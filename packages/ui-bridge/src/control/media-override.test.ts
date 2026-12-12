@@ -32,6 +32,7 @@ import { enableDevControls, resetDevControlsForTest } from '../core/dev-controls
 import { createHandlers } from '../server/handlers';
 import { UIBridgeRegistry } from '../core/registry';
 import { createActionExecutor } from './action-executor';
+import { styleWith } from '../core/__fixtures__/css-style';
 
 // ---------------------------------------------------------------------------
 // A minimal browser model for decode()/currentSrc
@@ -597,9 +598,8 @@ describe('restore verification reads the rendered state', () => {
     const real = window.getComputedStyle.bind(window);
     const spy = vi
       .spyOn(window, 'getComputedStyle')
-      .mockImplementation(
-        (el: Element) =>
-          ({ ...real(el), backgroundImage: `url("${abs('/c.png')}")` }) as CSSStyleDeclaration
+      .mockImplementation((el: Element) =>
+        styleWith(real(el), { backgroundImage: `url("${abs('/c.png')}")` })
       );
     try {
       const res = await restoreAll();

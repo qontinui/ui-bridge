@@ -29,11 +29,11 @@ import { resetGlobalRegistry, REDACTED_VALUE } from '../core/registry';
 import { executeCommand, type BridgeAccess } from '../react/commandHandlers';
 
 function makeHandlers() {
-  return createHandlers(
-    makeRegistryLike(),
-    { executeAction: async () => ({ success: true }) } as never,
-    { consoleCapture: null as never }
-  );
+  // No console capture: the config leaves it unset, which the handlers read as none.
+  return createHandlers(makeRegistryLike(), {
+    executeAction: async () => ({ success: true }),
+    executeComponentAction: async () => ({ success: true }),
+  });
 }
 
 const SEND_KEYS_PATH = '/control/page/send-keys';

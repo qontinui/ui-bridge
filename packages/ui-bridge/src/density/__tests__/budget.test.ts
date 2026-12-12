@@ -24,6 +24,7 @@ import {
 import { densityAsksHash } from '../hash';
 import { densityLintExitCode, densityProfileSentences, lintDensityTargets } from '../lint';
 import { measureDensity } from '../measure';
+import { Observation } from '../../observation/observation';
 import {
   parseDensityBudget,
   parseDensityTargets,
@@ -560,10 +561,11 @@ describe('density budget: a value that is only a bound is never judged as a poin
   it('a cell measured as unknown drafts no matrix cell and no rule', () => {
     const unknownCell: DensityBudgetInputCell = {
       cell: { role: 'buyer', viewport: { width: 0, height: 0 }, fixture: null },
-      observation: {
-        status: 'unknown',
-        unknown: { code: 'input_missing', detail: 'no viewport block' },
-      } as DensityBudgetInputCell['observation'],
+      observation: Observation.unknown(
+        'input_missing',
+        'no viewport block',
+        Observation.provenance({ producer: DENSITY_TEST_PRODUCER })
+      ),
     };
     const draft = draftDensityBudget([unknownCell]);
     expect(draft.matrix).toEqual([]);

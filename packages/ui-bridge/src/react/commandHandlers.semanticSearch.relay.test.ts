@@ -14,7 +14,8 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { createHandlers, type RegistryLike } from '../server/handlers';
+import { createHandlers, type ActionExecutorLike, type RegistryLike } from '../server/handlers';
+import type { ElementType } from '../core/types';
 import { getGlobalRegistry, resetGlobalRegistry } from '../core/registry';
 import type { SemanticSearchCriteria } from '../ai/types';
 import { listener, relayDispatchingTo, relayIntoListener } from './__tests__/relay-into-listener';
@@ -30,17 +31,17 @@ function directHandlers() {
     getComponentState: (id) => reg.getComponentState?.(id) ?? null,
     createSnapshot: () => reg.createSnapshot() as ReturnType<RegistryLike['createSnapshot']>,
   };
-  return createHandlers(
-    registryLike,
-    { executeAction: async () => ({ success: true }) } as never,
-    { consoleCapture: null as never, idleDetection: false } as never
-  );
+  const executor: ActionExecutorLike = {
+    executeAction: async () => ({ success: true }),
+    executeComponentAction: async () => ({ success: true }),
+  };
+  return createHandlers(registryLike, executor, { idleDetection: false });
 }
 
-function register(id: string, el: HTMLElement, type: string, label: string): void {
+function register(id: string, el: HTMLElement, type: ElementType, label: string): void {
   el.textContent = label;
   document.body.appendChild(el);
-  getGlobalRegistry().registerElement(id, el, { type: type as never, label });
+  getGlobalRegistry().registerElement(id, el, { type, label });
 }
 
 interface Envelope {
@@ -56,7 +57,7 @@ function ids(res: Envelope): string[] {
 
 async function bothTransports(criteria: SemanticSearchCriteria) {
   const direct = (await directHandlers().aiSemanticSearch!(criteria)) as Envelope;
-  const relay = (await relayIntoListener().aiSemanticSearch(criteria, {} as never)) as Envelope;
+  const relay = (await relayIntoListener().aiSemanticSearch(criteria, {})) as Envelope;
   expect(direct.success).toBe(true);
   expect(relay.success).toBe(true);
   return { direct, relay };
@@ -171,7 +172,7 @@ describe('a semantic search with no string query is refused, typed', () => {
       return { success: true };
     });
     for (const criteria of MISSING) {
-      const res = (await relay.aiSemanticSearch(criteria, {} as never)) as {
+      const res = (await relay.aiSemanticSearch(criteria, {})) as {
         success: boolean;
         error?: string;
         code?: string;

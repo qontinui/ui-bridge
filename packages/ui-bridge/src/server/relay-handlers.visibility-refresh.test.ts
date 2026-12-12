@@ -56,9 +56,7 @@ function snapshotWithOcclusion() {
 describe('relay visibility · refreshes the snapshot before reading it', () => {
   it('asks the browser for a snapshot when the cache is empty (first call)', async () => {
     const relay = freshRelay();
-    const queue = vi
-      .spyOn(relay, 'queueCommand')
-      .mockResolvedValue(snapshotWithOcclusion() as never);
+    const queue = vi.spyOn(relay, 'queueCommand').mockResolvedValue(snapshotWithOcclusion());
     const handlers = createRelayHandlers(relay);
 
     // No priming call — visibility is the very first thing asked.
@@ -79,7 +77,7 @@ describe('relay visibility · refreshes the snapshot before reading it', () => {
 
   it('does not report unknown_empty_registry when the page has elements', async () => {
     const relay = freshRelay();
-    vi.spyOn(relay, 'queueCommand').mockResolvedValue(snapshotWithOcclusion() as never);
+    vi.spyOn(relay, 'queueCommand').mockResolvedValue(snapshotWithOcclusion());
     const handlers = createRelayHandlers(relay);
 
     const res = await handlers.visibility!();
@@ -94,7 +92,7 @@ describe('relay visibility · refreshes the snapshot before reading it', () => {
       elements: [],
       components: [],
       workflows: [],
-    } as never);
+    });
     const handlers = createRelayHandlers(relay);
 
     const res = await handlers.visibility!();

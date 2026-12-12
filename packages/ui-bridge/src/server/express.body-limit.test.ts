@@ -236,12 +236,14 @@ describe.each([
         }
       },
     });
-    const response = await fetch(`http://127.0.0.1:${port}${PATH}`, {
+    // A streamed request body needs `duplex`, which the DOM `RequestInit` does not declare.
+    const init: RequestInit & { duplex: 'half' } = {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: stream,
       duplex: 'half',
-    } as RequestInit);
+    };
+    const response = await fetch(`http://127.0.0.1:${port}${PATH}`, init);
     expect(response.status).toBe(413);
     expect(response.headers.get('connection')).toBe('keep-alive');
     expect(JSON.parse(await response.text())).toMatchObject({ error: 'Request body too large' });

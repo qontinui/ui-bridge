@@ -23,6 +23,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { CommandRelay } from './command-relay';
 import { createRelayHandlers } from './relay-handlers';
+import { routedRead } from './__fixtures__/relay-routed-read';
 
 const relays: CommandRelay[] = [];
 
@@ -121,32 +122,32 @@ const byName = (name: string): 'cached' | 'live' => (name === 'live' ? 'live' : 
 const READERS: Reader[] = [
   {
     name: 'getElements',
-    read: (h, recency) => h.getElements!({ recency } as never),
+    read: (h, recency) => h.getElements!({ recency }),
     which: (d) => byLabel((d as Array<{ label: string }>)[0].label),
   },
   {
     name: 'getComponents',
-    read: (h, recency) => h.getComponents!({ recency } as never),
+    read: (h, recency) => h.getComponents!({ recency }),
     which: (d) => byName((d as { components: Array<{ name: string }> }).components[0].name),
   },
   {
     name: 'getComponent',
-    read: (h, recency) => h.getComponent!('cmp-1', { recency } as never),
+    read: (h, recency) => h.getComponent!('cmp-1', { recency }),
     which: (d) => byName((d as { name: string }).name),
   },
   {
     name: 'getWorkflows',
-    read: (h, recency) => h.getWorkflows!({ recency } as never),
+    read: (h, recency) => h.getWorkflows!({ recency }),
     which: (d) => byName((d as Array<{ name: string }>)[0].name),
   },
   {
     name: 'rankElements',
-    read: (h, recency) => h.rankElements!({ text: 'save', recency } as never),
+    read: (h, recency) => h.rankElements!(routedRead('rankElements', { text: 'save', recency })),
     which: (d) => byLabel((d as Array<{ element: { label: string } }>)[0].element.label),
   },
   {
     name: 'find',
-    read: (h, recency) => h.find!({ skipSettle: true, recency } as never),
+    read: (h, recency) => h.find!({ skipSettle: true, recency }),
     which: (d) => byLabel((d as { elements: Array<{ label: string }> }).elements[0].label),
   },
   {
@@ -156,7 +157,7 @@ const READERS: Reader[] = [
   },
   {
     name: 'getControlSnapshot',
-    read: (h, recency) => h.getControlSnapshot!({ recency } as never),
+    read: (h, recency) => h.getControlSnapshot!({ recency }),
     which: (d) => byLabel((d as { elements: Array<{ label: string }> }).elements[0].label),
   },
 ];
@@ -177,7 +178,7 @@ const FIND_REASON = reason('find', NOT_DELIVERED);
 
 /** Warm the cache with the `cached` snapshot, then age it past the TTL. */
 async function warm(r: ReturnType<typeof rig>): Promise<void> {
-  const warmed = await r.handlers.getControlSnapshot!({ recency: 'current' } as never);
+  const warmed = await r.handlers.getControlSnapshot!({ recency: 'current' });
   expect(warmed.success).toBe(true);
   await sleep(CACHE_TTL_MS * 2);
 }
@@ -338,16 +339,22 @@ describe("getElement · unpinned · no live answer: the cache arm answers by the
 describe('an owner-scoped caller reads its own snapshot cache', () => {
   it("no live answer: alice's cached data, marked; bob never sees it", async () => {
     const r = rig('alice');
-    const warmed = await r.handlers.getControlSnapshot!({ recency: 'current' } as never, {
-      callerUserId: 'alice',
-    });
+    const warmed = await r.handlers.getControlSnapshot!(
+      { recency: 'current' },
+      {
+        callerUserId: 'alice',
+      }
+    );
     expect(warmed.success).toBe(true);
     await sleep(CACHE_TTL_MS * 2);
     r.mode.current = 'unaccepted';
 
-    const alice = await r.handlers.getElements!({ recency: AGED } as never, {
-      callerUserId: 'alice',
-    });
+    const alice = await r.handlers.getElements!(
+      { recency: AGED },
+      {
+        callerUserId: 'alice',
+      }
+    );
     expect(alice.success).toBe(true);
     expect((alice.data as Array<{ label: string }>)[0].label).toBe('Save cached');
     expect(alice._meta).toMatchObject({
@@ -356,23 +363,32 @@ describe('an owner-scoped caller reads its own snapshot cache', () => {
       reason: reason('getControlSnapshot', NOT_DELIVERED),
     });
 
-    const bob = await r.handlers.getElements!({ recency: AGED } as never, {
-      callerUserId: 'bob',
-    });
+    const bob = await r.handlers.getElements!(
+      { recency: AGED },
+      {
+        callerUserId: 'bob',
+      }
+    );
     expect(bob.success).toBe(false);
     expect(JSON.stringify(bob)).not.toContain('Save cached');
   });
 
   it("a refresh alice's tab answered with a failure: that failure, never alice's cached data", async () => {
     const r = rig('alice');
-    await r.handlers.getControlSnapshot!({ recency: 'current' } as never, {
-      callerUserId: 'alice',
-    });
+    await r.handlers.getControlSnapshot!(
+      { recency: 'current' },
+      {
+        callerUserId: 'alice',
+      }
+    );
     await sleep(CACHE_TTL_MS * 2);
     r.mode.current = 'reported';
-    const res = await r.handlers.getComponents!({ recency: AGED } as never, {
-      callerUserId: 'alice',
-    });
+    const res = await r.handlers.getComponents!(
+      { recency: AGED },
+      {
+        callerUserId: 'alice',
+      }
+    );
     expect(res).toMatchObject({ success: false, code: 'ELEMENT_NOT_FOUND', data: TAB_FAILURE });
   });
 });
@@ -384,8 +400,8 @@ describe('refreshSnapshotIfNeeded · concurrent readers share one refresh and it
     r.mode.current = 'unaccepted';
     const before = r.counts.snapshots;
     const [a, b] = await Promise.all([
-      r.handlers.getElements!({ recency: AGED } as never),
-      r.handlers.getWorkflows!({ recency: AGED } as never),
+      r.handlers.getElements!({ recency: AGED }),
+      r.handlers.getWorkflows!({ recency: AGED }),
     ]);
     expect(r.counts.snapshots - before).toBe(1);
     for (const res of [a, b]) {
@@ -403,8 +419,8 @@ describe('refreshSnapshotIfNeeded · concurrent readers share one refresh and it
     r.mode.current = 'reported';
     const before = r.counts.snapshots;
     const [a, b] = await Promise.all([
-      r.handlers.getComponents!({ recency: AGED } as never),
-      r.handlers.getElements!({ recency: AGED } as never),
+      r.handlers.getComponents!({ recency: AGED }),
+      r.handlers.getElements!({ recency: AGED }),
     ]);
     expect(r.counts.snapshots - before).toBe(1);
     for (const res of [a, b]) {

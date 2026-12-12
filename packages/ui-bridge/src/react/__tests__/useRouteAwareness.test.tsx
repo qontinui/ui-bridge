@@ -86,7 +86,7 @@ describe('useRouteAwareness', () => {
       queryParams: {},
     };
 
-    const { rerender } = renderHook(({ info }) => useRouteAwareness(info), {
+    const { rerender } = renderHook(({ info }: { info: RouteInfo }) => useRouteAwareness(info), {
       initialProps: { info: initialInfo },
     });
 
@@ -122,9 +122,9 @@ describe('useRouteAwareness', () => {
     const bridgeContext = createMockBridgeContext(mockTracker);
     mockUseUIBridgeOptional.mockReturnValue(bridgeContext);
 
-    const { rerender } = renderHook(({ info }) => useRouteAwareness(info), {
+    const { rerender } = renderHook(({ info }: { info: RouteInfo }) => useRouteAwareness(info), {
       initialProps: {
-        info: { pattern: '/tasks', params: { id: '1' } } as RouteInfo,
+        info: { pattern: '/tasks', params: { id: '1' } },
       },
     });
 
@@ -143,12 +143,12 @@ describe('useRouteAwareness', () => {
     const bridgeContext = createMockBridgeContext(mockTracker);
     mockUseUIBridgeOptional.mockReturnValue(bridgeContext);
 
-    const { rerender } = renderHook(({ info }) => useRouteAwareness(info), {
+    const { rerender } = renderHook(({ info }: { info: RouteInfo }) => useRouteAwareness(info), {
       initialProps: {
         info: {
           pattern: '/tasks',
           queryParams: { page: '1' },
-        } as RouteInfo,
+        },
       },
     });
 
@@ -169,12 +169,12 @@ describe('useRouteAwareness', () => {
     const bridgeContext = createMockBridgeContext(mockTracker);
     mockUseUIBridgeOptional.mockReturnValue(bridgeContext);
 
-    const { rerender } = renderHook(({ info }) => useRouteAwareness(info), {
+    const { rerender } = renderHook(({ info }: { info: RouteInfo }) => useRouteAwareness(info), {
       initialProps: {
         info: {
           pattern: '/tasks',
           routeStack: ['/', '/tasks'],
-        } as RouteInfo,
+        },
       },
     });
 
@@ -207,8 +207,9 @@ describe('useRouteAwareness', () => {
     const bridgeContext = createMockBridgeContext(mockTracker);
     mockUseUIBridgeOptional.mockReturnValue(bridgeContext);
 
-    const { rerender } = renderHook(({ info }) => useRouteAwareness(info), {
-      initialProps: { info: { pattern: '/tasks/[id]' } as RouteInfo },
+    const initial: RouteInfo = { pattern: '/tasks/[id]' };
+    const { rerender } = renderHook(({ info }: { info: RouteInfo }) => useRouteAwareness(info), {
+      initialProps: { info: initial },
     });
 
     expect(mockTracker.setRouteInfo).toHaveBeenCalledTimes(1);
@@ -227,8 +228,8 @@ describe('useRouteAwareness', () => {
     const bridgeContext = createMockBridgeContext(mockTracker);
     mockUseUIBridgeOptional.mockReturnValue(bridgeContext);
 
-    const { rerender } = renderHook(({ info }) => useRouteAwareness(info), {
-      initialProps: { info: { pattern: '/search/[term]', patternSource: 'router' } as RouteInfo },
+    const { rerender } = renderHook(({ info }: { info: RouteInfo }) => useRouteAwareness(info), {
+      initialProps: { info: { pattern: '/search/[term]', patternSource: 'router' } },
     });
 
     rerender({ info: { pattern: null, patternSource: 'router' } });

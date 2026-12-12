@@ -39,7 +39,7 @@ const emptyBridge: BridgeAccess = {
 };
 
 async function ipc(action: string, payload: Record<string, unknown>): Promise<unknown> {
-  return executeCommand(action, payload as never, emptyBridge);
+  return executeCommand(action, payload, emptyBridge);
 }
 
 beforeEach(() => {

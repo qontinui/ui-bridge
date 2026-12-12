@@ -22,6 +22,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { DefaultNativeActionExecutor } from './action-executor';
 import { NativeUIBridgeRegistry } from '../core/registry';
+import type { NativeElementRef } from '../core/types';
+import type { RefObject } from 'react';
 import {
   setDefaultParamValidationMode,
   resetDefaultParamValidationMode,
@@ -32,8 +34,8 @@ function hang(): Promise<never> {
 }
 
 /** Minimal ref stand-in — the native registry only stores it. */
-function fakeRef() {
-  return { current: null } as never;
+function fakeRef(): RefObject<NativeElementRef> {
+  return { current: null };
 }
 
 describe('every native handler gets an options bag (review #2)', () => {

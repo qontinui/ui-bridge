@@ -26,6 +26,7 @@ import {
   type StyleGuideDesignAuditReport,
 } from './design-audit-core';
 import type { StyleGuideConfig } from './style-types';
+import { makeExtendedComputedStyles } from './__fixtures__/extended-computed-styles';
 
 /** A plain registered-element record: no DOM node anywhere. */
 interface PlainElement {
@@ -65,14 +66,13 @@ const adapter: DesignAuditAdapter<PlainElement> = {
   isReadable: (el): el is PlainElement => el.readable,
   records: (kept) =>
     kept.map(
-      (el) =>
-        ({
-          elementId: el.id,
-          type: el.type,
-          styles: el.styles as ExtendedComputedStyles,
-          pseudoElements: [],
-          rect: { x: 0, y: 0, width: 0, height: 0 },
-        }) as ElementDesignData
+      (el): ElementDesignData => ({
+        elementId: el.id,
+        type: el.type,
+        styles: makeExtendedComputedStyles(el.styles),
+        pseudoElements: [],
+        rect: { x: 0, y: 0, width: 0, height: 0 },
+      })
     ),
   heuristicInput: (el) => ({ id: el.id, ...el.heuristic }),
   defaultRootFontSizePx: () => {

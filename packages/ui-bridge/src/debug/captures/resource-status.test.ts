@@ -1102,7 +1102,7 @@ describe('resource-status capture', () => {
       })
     );
     const stored = sessionStorage.getItem(STORAGE_KEY);
-    const top = vi.spyOn(window, 'top', 'get').mockReturnValue({} as Window);
+    const top = vi.spyOn(window, 'top', 'get').mockReturnValue(null);
     try {
       const framed = install();
       await settle();
@@ -1593,7 +1593,13 @@ describe('resource-status classification', () => {
     });
     expect(report.breakdown).toEqual({ crashes: 0, errors: 0, warnings: 0 });
     const assessor = new ErrorImpactAssessor({
-      captureUIState: () => ({ elementCount: 0, visibleElements: [], url: '' }) as never,
+      captureUIState: () => ({
+        elementIds: new Set<string>(),
+        disabledIds: new Set<string>(),
+        errorBoundaryElements: new Set<string>(),
+        url: '',
+        timestamp: 0,
+      }),
     });
     expect(assessor.assessEvents([covered])).toHaveLength(0);
     expect(assessor.assessEvents([entry(503)])).toHaveLength(1);
@@ -1614,7 +1620,13 @@ describe('resource-status classification', () => {
     expect(report.breakdown).toEqual({ crashes: 0, errors: 0, warnings: 1 });
     const critical = { ...carried, resourceUrl: 'https://app.example.com/api/v1/auth/login' };
     const assessor = new ErrorImpactAssessor({
-      captureUIState: () => ({ elementCount: 0, visibleElements: [], url: '' }) as never,
+      captureUIState: () => ({
+        elementIds: new Set<string>(),
+        disabledIds: new Set<string>(),
+        errorBoundaryElements: new Set<string>(),
+        url: '',
+        timestamp: 0,
+      }),
     });
     // assessEvents assesses error and crash; a carried critical 5xx is an error.
     expect(assessor.assessEvents([critical])).toHaveLength(1);

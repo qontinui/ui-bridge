@@ -145,15 +145,7 @@ describe('POST /design/evaluate with context data-dense, on both transports', ()
     BLOCK_RECTS.forEach((rect, i) => {
       const el = document.createElement('div');
       el.textContent = `Block ${i}`;
-      el.getBoundingClientRect = () =>
-        ({
-          ...rect,
-          top: rect.y,
-          left: rect.x,
-          right: rect.x + rect.width,
-          bottom: rect.y + rect.height,
-          toJSON: () => rect,
-        }) as DOMRect;
+      el.getBoundingClientRect = () => new DOMRect(rect.x, rect.y, rect.width, rect.height);
       container.appendChild(el);
       getGlobalRegistry().registerElement(`block-${i}`, el, { type: 'generic' });
     });

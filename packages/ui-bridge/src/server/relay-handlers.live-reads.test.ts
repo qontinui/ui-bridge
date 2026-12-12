@@ -128,7 +128,7 @@ describe('relay getConsoleErrors · a live answer is the answer', () => {
     const relay = freshRelay();
     tab(relay, 'tab-a', 'getConsoleErrors', { kind: 'ok', value: ERRORS });
     const handlers = createRelayHandlers(relay);
-    expect(await handlers.getConsoleErrors!({} as never)).toEqual({
+    expect(await handlers.getConsoleErrors!({})).toEqual({
       success: true,
       data: ERRORS,
       timestamp: expect.any(Number),
@@ -141,9 +141,9 @@ describe('relay getConsoleErrors · a live answer is the answer', () => {
       const relay = freshRelay();
       const { mode } = tab(relay, 'tab-a', 'getConsoleErrors', { kind: 'ok', value: ERRORS });
       const handlers = createRelayHandlers(relay);
-      await handlers.getConsoleErrors!({} as never);
+      await handlers.getConsoleErrors!({});
       mode.current = { kind };
-      expect(await handlers.getConsoleErrors!({} as never)).toEqual(LIVE_FAILURE_ENVELOPE);
+      expect(await handlers.getConsoleErrors!({})).toEqual(LIVE_FAILURE_ENVELOPE);
     }
   );
 
@@ -151,9 +151,9 @@ describe('relay getConsoleErrors · a live answer is the answer', () => {
     const relay = freshRelay();
     const { mode } = tab(relay, 'tab-a', 'getConsoleErrors', { kind: 'ok', value: ERRORS });
     const handlers = createRelayHandlers(relay);
-    await handlers.getConsoleErrors!({} as never);
+    await handlers.getConsoleErrors!({});
     mode.current = { kind: 'unaccepted' };
-    expect(await handlers.getConsoleErrors!({} as never)).toEqual({
+    expect(await handlers.getConsoleErrors!({})).toEqual({
       success: true,
       data: ERRORS,
       timestamp: expect.any(Number),
@@ -169,16 +169,14 @@ describe('relay getConsoleErrors · a live answer is the answer', () => {
     const relay = freshRelay();
     tab(relay, 'tab-a', 'getConsoleErrors', { kind: 'unaccepted' });
     const handlers = createRelayHandlers(relay);
-    expect(await handlers.getConsoleErrors!({} as never)).toEqual(
-      noAnswerFailure('getConsoleErrors')
-    );
+    expect(await handlers.getConsoleErrors!({})).toEqual(noAnswerFailure('getConsoleErrors'));
   });
 
   it('grouped: a live success answers the groups', async () => {
     const relay = freshRelay();
     tab(relay, 'tab-a', 'getConsoleErrors', { kind: 'ok', value: GROUPED });
     const handlers = createRelayHandlers(relay);
-    expect(await handlers.getConsoleErrors!({ group: true } as never)).toEqual({
+    expect(await handlers.getConsoleErrors!({ group: true })).toEqual({
       success: true,
       data: GROUPED,
       timestamp: expect.any(Number),
@@ -189,9 +187,9 @@ describe('relay getConsoleErrors · a live answer is the answer', () => {
     const relay = freshRelay();
     const { mode } = tab(relay, 'tab-a', 'getConsoleErrors', { kind: 'ok', value: ERRORS });
     const handlers = createRelayHandlers(relay);
-    await handlers.getConsoleErrors!({} as never);
+    await handlers.getConsoleErrors!({});
     mode.current = { kind: 'unaccepted' };
-    expect(await handlers.getConsoleErrors!({ group: true } as never)).toEqual(
+    expect(await handlers.getConsoleErrors!({ group: true })).toEqual(
       noAnswerFailure('getConsoleErrors')
     );
   });
@@ -206,10 +204,10 @@ describe('relay getConsoleErrors · a live answer is the answer', () => {
       'alice'
     );
     const handlers = createRelayHandlers(relay);
-    await handlers.getConsoleErrors!({} as never, { callerUserId: 'alice' });
+    await handlers.getConsoleErrors!({}, { callerUserId: 'alice' });
     mode.current = { kind: 'unaccepted' };
 
-    const alice = await handlers.getConsoleErrors!({} as never, { callerUserId: 'alice' });
+    const alice = await handlers.getConsoleErrors!({}, { callerUserId: 'alice' });
     expect(alice).toMatchObject({
       success: true,
       data: ERRORS,
@@ -219,9 +217,7 @@ describe('relay getConsoleErrors · a live answer is the answer', () => {
       },
     });
     // The unscoped cache was never filled by alice's read.
-    expect(await handlers.getConsoleErrors!({} as never)).toEqual(
-      noAnswerFailure('getConsoleErrors')
-    );
+    expect(await handlers.getConsoleErrors!({})).toEqual(noAnswerFailure('getConsoleErrors'));
   });
 });
 
@@ -236,7 +232,7 @@ describe('relay getSemanticSnapshot · a live answer is the answer', () => {
     const relay = freshRelay();
     tab(relay, 'tab-a', 'getSemanticSnapshot', { kind: 'ok', value: SEMANTIC });
     const handlers = createRelayHandlers(relay);
-    expect(await handlers.getSemanticSnapshot!(undefined as never)).toEqual({
+    expect(await handlers.getSemanticSnapshot!(undefined)).toEqual({
       success: true,
       data: SEMANTIC,
       timestamp: expect.any(Number),
@@ -249,11 +245,9 @@ describe('relay getSemanticSnapshot · a live answer is the answer', () => {
       const relay = freshRelay();
       const { mode } = tab(relay, 'tab-a', 'getSemanticSnapshot', { kind: 'ok', value: SEMANTIC });
       const handlers = createRelayHandlers(relay);
-      await handlers.getSemanticSnapshot!(undefined as never);
+      await handlers.getSemanticSnapshot!(undefined);
       mode.current = { kind };
-      expect(await handlers.getSemanticSnapshot!(undefined as never)).toEqual(
-        LIVE_FAILURE_ENVELOPE
-      );
+      expect(await handlers.getSemanticSnapshot!(undefined)).toEqual(LIVE_FAILURE_ENVELOPE);
     }
   );
 
@@ -261,9 +255,9 @@ describe('relay getSemanticSnapshot · a live answer is the answer', () => {
     const relay = freshRelay();
     const { mode } = tab(relay, 'tab-a', 'getSemanticSnapshot', { kind: 'ok', value: SEMANTIC });
     const handlers = createRelayHandlers(relay);
-    await handlers.getSemanticSnapshot!(undefined as never);
+    await handlers.getSemanticSnapshot!(undefined);
     mode.current = { kind: 'unaccepted' };
-    expect(await handlers.getSemanticSnapshot!(undefined as never)).toEqual({
+    expect(await handlers.getSemanticSnapshot!(undefined)).toEqual({
       success: true,
       data: SEMANTIC,
       timestamp: expect.any(Number),
@@ -279,7 +273,7 @@ describe('relay getSemanticSnapshot · a live answer is the answer', () => {
     const relay = freshRelay();
     tab(relay, 'tab-a', 'getSemanticSnapshot', { kind: 'unaccepted' });
     const handlers = createRelayHandlers(relay);
-    expect(await handlers.getSemanticSnapshot!(undefined as never)).toEqual(
+    expect(await handlers.getSemanticSnapshot!(undefined)).toEqual(
       noAnswerFailure('getSemanticSnapshot')
     );
   });
@@ -307,7 +301,7 @@ describe('relay getRenderLog · a live answer is the answer', () => {
     tab(relay, 'tab-a', 'getRenderLog', { kind: 'ok', value: { entries: [LIVE_ENTRY] } });
     const handlers = createRelayHandlers(relay);
     seedServerLog(handlers);
-    expect(await handlers.getRenderLog!(undefined as never)).toEqual({
+    expect(await handlers.getRenderLog!(undefined)).toEqual({
       success: true,
       data: [LIVE_ENTRY],
       timestamp: expect.any(Number),
@@ -321,7 +315,7 @@ describe('relay getRenderLog · a live answer is the answer', () => {
       tab(relay, 'tab-a', 'getRenderLog', { kind });
       const handlers = createRelayHandlers(relay);
       seedServerLog(handlers);
-      expect(await handlers.getRenderLog!(undefined as never)).toEqual(LIVE_FAILURE_ENVELOPE);
+      expect(await handlers.getRenderLog!(undefined)).toEqual(LIVE_FAILURE_ENVELOPE);
     }
   );
 
@@ -335,7 +329,7 @@ describe('relay getRenderLog · a live answer is the answer', () => {
       tab(relay, 'tab-a', 'getRenderLog', { kind: 'ok', value: { log: [] } }, 'alice');
       const handlers = createRelayHandlers(relay);
       seedServerLog(handlers);
-      expect(await handlers.getRenderLog!(undefined as never, context)).toEqual({
+      expect(await handlers.getRenderLog!(undefined, context)).toEqual({
         success: false,
         error:
           'The tab answered getRenderLog without an `entries` list, so it reported no render log',
@@ -350,7 +344,7 @@ describe('relay getRenderLog · a live answer is the answer', () => {
     tab(relay, 'tab-a', 'getRenderLog', { kind: 'unaccepted' });
     const handlers = createRelayHandlers(relay);
     seedServerLog(handlers);
-    expect(await handlers.getRenderLog!(undefined as never)).toEqual({
+    expect(await handlers.getRenderLog!(undefined)).toEqual({
       success: true,
       data: [SERVER_ENTRY],
       timestamp: expect.any(Number),
@@ -366,7 +360,7 @@ describe('relay getRenderLog · a live answer is the answer', () => {
     tab(relay, 'tab-a', 'getRenderLog', { kind: 'unaccepted' }, 'alice');
     const handlers = createRelayHandlers(relay);
     seedServerLog(handlers);
-    expect(await handlers.getRenderLog!(undefined as never, { callerUserId: 'alice' })).toEqual(
+    expect(await handlers.getRenderLog!(undefined, { callerUserId: 'alice' })).toEqual(
       noAnswerFailure('getRenderLog')
     );
   });
@@ -420,7 +414,7 @@ describe('relay clearRenderLog · answers its effect (D6)', () => {
       data: { serverLogCleared: true },
     });
     // It was: the next read with no live answer serves an empty server log.
-    const after = await handlers.getRenderLog!(undefined as never);
+    const after = await handlers.getRenderLog!(undefined);
     expect(after.data).toEqual([]);
   });
 
@@ -477,9 +471,9 @@ describe('relay find · the relay arm', () => {
       const relay = freshRelay();
       findTab(relay, { kind });
       const handlers = createRelayHandlers(relay);
-      await handlers.getControlSnapshot!({ recency: 'current' } as never);
+      await handlers.getControlSnapshot!({ recency: 'current' });
 
-      const result = await handlers.find!({ skipSettle: true } as never);
+      const result = await handlers.find!({ skipSettle: true });
 
       expect(result).toEqual(LIVE_FAILURE_ENVELOPE);
       expect(JSON.stringify(result)).not.toContain('cached-el');
@@ -490,9 +484,9 @@ describe('relay find · the relay arm', () => {
     const relay = freshRelay();
     findTab(relay, { kind: 'unaccepted' });
     const handlers = createRelayHandlers(relay);
-    await handlers.getControlSnapshot!({ recency: 'current' } as never);
+    await handlers.getControlSnapshot!({ recency: 'current' });
 
-    const result = await handlers.find!({ skipSettle: true } as never);
+    const result = await handlers.find!({ skipSettle: true });
 
     expect(result.success).toBe(true);
     expect((result.data as { elements: Array<{ id: string }> }).elements.map((e) => e.id)).toEqual([

@@ -29,8 +29,7 @@ beforeEach(() => {
   button.textContent = 'Save';
   // jsdom has no layout: give the button a box so the relay does not refuse the click.
   Object.defineProperty(button, 'offsetParent', { configurable: true, get: () => document.body });
-  button.getBoundingClientRect = () =>
-    ({ x: 0, y: 0, width: 80, height: 24, top: 0, left: 0, right: 80, bottom: 24 }) as DOMRect;
+  button.getBoundingClientRect = () => new DOMRect(0, 0, 80, 24);
   document.body.appendChild(button);
 });
 

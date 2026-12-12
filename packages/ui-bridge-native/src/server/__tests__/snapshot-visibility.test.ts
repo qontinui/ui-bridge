@@ -51,7 +51,7 @@ interface ParsedElementsResponse {
 }
 
 function makeRef(): React.RefObject<NativeElementRef> {
-  return { current: {} as NativeElementRef };
+  return { current: {} };
 }
 
 function buildServer() {

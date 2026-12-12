@@ -247,7 +247,8 @@ describe('ErrorImpactAssessor', () => {
           level: 'warn',
           message: 'Just a warning',
           timestamp: Date.now(),
-        } as AnyCapturedEvent,
+          url: 'http://localhost:3000/app',
+        },
         makeReactError('React crash'),
       ];
 

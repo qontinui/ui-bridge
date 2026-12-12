@@ -10,6 +10,7 @@
 import { describe, expect, it } from 'vitest';
 import { createHandlers, type RegistryLike } from './handlers';
 import { fakeRegistryLike } from './__fixtures__/registry-like';
+import { makeActionExecutorLike } from './__fixtures__/server-handlers';
 
 function emptyRegistry(): RegistryLike {
   return fakeRegistryLike();
@@ -17,7 +18,7 @@ function emptyRegistry(): RegistryLike {
 
 /** A DOM-less host turns off the browser-only monitors (fetch/XHR interception, idle detection). */
 function nodomHandlers(): ReturnType<typeof createHandlers> {
-  return createHandlers(emptyRegistry(), {} as never, {
+  return createHandlers(emptyRegistry(), makeActionExecutorLike(), {
     networkMonitoring: false,
     idleDetection: false,
   });

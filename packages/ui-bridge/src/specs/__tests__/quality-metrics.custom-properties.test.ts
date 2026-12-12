@@ -14,6 +14,7 @@ import { describe, expect, it } from 'vitest';
 import { CUSTOM_PROPERTY_METRICS, METRIC_FUNCTIONS } from '../quality-metrics';
 import type { ElementDesignData, ExtendedComputedStyles } from '../../core/types';
 import type { QualityMetricId, ViewportDimensions } from '../quality-types';
+import { makeExtendedComputedStyles } from '../__fixtures__/extended-computed-styles';
 
 const VIEWPORT: ViewportDimensions = { width: 1280, height: 800 };
 
@@ -28,7 +29,7 @@ function element(
     elementId: id,
     type,
     rect,
-    styles: {
+    styles: makeExtendedComputedStyles({
       display: 'block',
       position: 'static',
       color: 'rgb(17, 24, 39)',
@@ -41,7 +42,7 @@ function element(
       paddingLeft: '16px',
       borderRadius: '6px',
       ...styles,
-    } as ExtendedComputedStyles,
+    }),
     customProperties,
   };
 }

@@ -141,8 +141,8 @@ describe('RedisRelayBus with a fake client', () => {
     try {
       const { bus, pub } = makeBus((s) => seen.push(s));
       pub.publish.mockReturnValue(Promise.reject(replyErrorWithCommand()));
-      bus.publishResponse({ commandId: 'c1' } as never);
-      bus.publishCommand({ id: 'c1' } as never);
+      bus.publishResponse({ commandId: 'c1', ok: true });
+      bus.publishCommand({ commandId: 'c1', action: 'getStates', payload: {}, timestamp: 0 });
       await new Promise((r) => setTimeout(r, 20));
       expect(unhandled).toEqual([]);
       expect(seen.length).toBeGreaterThan(0);
@@ -209,7 +209,7 @@ describe('RedisRelayBus with the real ioredis (tripwire)', () => {
           Redis,
           onError: (s) => summaries.push(s),
         });
-        bus?.publishCommand({ id: 'c1' } as never);
+        bus?.publishCommand({ commandId: 'c1', action: 'getStates', payload: {}, timestamp: 0 });
         await new Promise((r) => setTimeout(r, 400));
       });
       // control: the failing connection really did produce reports, so an empty capture cannot pass

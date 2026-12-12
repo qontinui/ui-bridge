@@ -51,12 +51,9 @@ function post(routes: ReturnType<typeof createNextRouteHandlers>, path: string, 
     }),
     { nextUrl }
   );
-  return routes.POST(
-    request as never,
-    {
-      params: { path: nextUrl.pathname.slice(BASE.length + 1) },
-    } as never
-  );
+  return routes.POST(request, {
+    params: { path: nextUrl.pathname.slice(BASE.length + 1) },
+  });
 }
 
 describe('relay-handlers · a relay destroyed under a command', () => {
@@ -105,7 +102,7 @@ describe('relay-handlers · a relay destroyed under a command', () => {
     spy.mockRejectedValue(new RelayDestroyedError());
     for (const result of [
       await handlers.getConsoleErrors!(),
-      await handlers.getConsoleErrors!({ group: true } as never),
+      await handlers.getConsoleErrors!({ group: true }),
       await handlers.getSemanticSnapshot!(),
     ]) {
       expect(result.success).toBe(false);

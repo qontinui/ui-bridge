@@ -8,7 +8,12 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { CommandRelay } from './command-relay';
 import { createRelayHandlers } from './relay-handlers';
-import type { ControlBatchRequest, ControlBatchResponse } from '../control/control-batch';
+import type {
+  ControlBatchRequest,
+  ControlBatchResponse,
+  ControlBatchStep,
+} from '../control/control-batch';
+import type { RelayTabRouting } from './types';
 
 const relays: CommandRelay[] = [];
 
@@ -121,7 +126,7 @@ describe('relay controlBatch', () => {
   });
 
   // A tab is picked for the whole batch, by the request; the steps ride inside it.
-  it.each([['tabId'], ['targetTabId']])(
+  it.each<['tabId' | 'targetTabId']>([['tabId'], ['targetTabId']])(
     'queues the batch to the tab its request names with %s, whatever tab a step names',
     async (key) => {
       const relay = freshRelay();
@@ -129,7 +134,7 @@ describe('relay controlBatch', () => {
       // Registered last, so it is the relay's primary tab: a command that is not
       // pinned, or is pinned by the step, lands here.
       const seenB = tab(relay, SUCCEEDED, 'tab-b');
-      const actions = [
+      const actions: ControlBatchStep[] = [
         {
           type: 'componentAction',
           componentId: 'scene:city',
@@ -137,10 +142,9 @@ describe('relay controlBatch', () => {
           tabId: 'tab-b',
         },
       ];
-      await createRelayHandlers(relay).controlBatch({
-        actions,
-        [key]: 'tab-a',
-      } as ControlBatchRequest);
+      const request: ControlBatchRequest & RelayTabRouting =
+        key === 'tabId' ? { actions, tabId: 'tab-a' } : { actions, targetTabId: 'tab-a' };
+      await createRelayHandlers(relay).controlBatch(request);
 
       expect(seenB).toEqual([]);
       // The request's own routing key is lifted off; the step reaches the tab as
@@ -159,7 +163,7 @@ describe('relay controlBatch', () => {
       // Registered last, so it is the relay's primary tab: where an unpinned
       // command lands.
       const seenB = tab(relay, SUCCEEDED, 'tab-b');
-      const actions = [
+      const actions: ControlBatchStep[] = [
         {
           type: 'componentAction',
           componentId: 'scene:city',
@@ -167,7 +171,7 @@ describe('relay controlBatch', () => {
           [key]: 'tab-a',
         },
       ];
-      await createRelayHandlers(relay).controlBatch({ actions } as ControlBatchRequest);
+      await createRelayHandlers(relay).controlBatch({ actions });
 
       // The step's tab was not read: the primary tab runs the batch, and the step
       // reaches it as sent.

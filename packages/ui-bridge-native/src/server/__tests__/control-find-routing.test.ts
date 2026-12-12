@@ -16,7 +16,7 @@ import type { NativeFindResponse } from '../../core/types';
  */
 
 function makeRef(): React.RefObject<NativeElementRef> {
-  return { current: {} as NativeElementRef };
+  return { current: {} };
 }
 
 interface ParsedFindResponse {

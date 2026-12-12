@@ -135,23 +135,12 @@ describe('InteractionInterceptor pointer attribution (a click on a canvas entity
         visible: true,
         inViewport: true,
       }),
-    } as Parameters<UIBridgeRegistry['registerElement']>[2]);
+    });
 
   /** A canvas at (10, 20), 800 x 600, registered as the DOM row `scene-host`. */
   const hostCanvas = (): HTMLCanvasElement => {
     const el = document.createElement('canvas');
-    el.getBoundingClientRect = () =>
-      ({
-        x: 10,
-        y: 20,
-        left: 10,
-        top: 20,
-        width: 800,
-        height: 600,
-        right: 810,
-        bottom: 620,
-        toJSON: () => ({}),
-      }) as DOMRect;
+    el.getBoundingClientRect = () => new DOMRect(10, 20, 800, 600);
     document.body.append(el);
     return el;
   };
@@ -262,18 +251,7 @@ describe('InteractionInterceptor pointer attribution (a click on a canvas entity
   /** A wrapper at (5, 6) holding `canvas`, as an app passes it to a scene as its host. */
   const wrapperAround = (inner: HTMLElement): HTMLDivElement => {
     const wrapper = document.createElement('div');
-    wrapper.getBoundingClientRect = () =>
-      ({
-        x: 5,
-        y: 6,
-        left: 5,
-        top: 6,
-        width: 900,
-        height: 700,
-        right: 905,
-        bottom: 706,
-        toJSON: () => ({}),
-      }) as DOMRect;
+    wrapper.getBoundingClientRect = () => new DOMRect(5, 6, 900, 700);
     document.body.append(wrapper);
     wrapper.append(inner);
     return wrapper;

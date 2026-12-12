@@ -43,14 +43,7 @@ export function makeSceneHost(parent: HTMLElement = document.body): HTMLCanvasEl
   canvas.className = 'play-area';
   canvas.id = 'scene';
   canvas.getBoundingClientRect = () =>
-    ({
-      ...HOST_RECT,
-      top: HOST_RECT.y,
-      left: HOST_RECT.x,
-      right: HOST_RECT.x + HOST_RECT.width,
-      bottom: HOST_RECT.y + HOST_RECT.height,
-      toJSON: () => ({}),
-    }) as DOMRect;
+    new DOMRect(HOST_RECT.x, HOST_RECT.y, HOST_RECT.width, HOST_RECT.height);
   parent.appendChild(canvas);
   return canvas;
 }

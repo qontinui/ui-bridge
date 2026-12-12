@@ -26,6 +26,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { CommandRelay } from './command-relay';
 import { createRelayHandlers } from './relay-handlers';
+import type { RelayTabRouting } from './types';
 import { createNextRouteHandlers } from './nextjs';
 import { createExpressApp } from './express';
 import { createStandaloneServer, type StandaloneServer } from './standalone';
@@ -320,14 +321,16 @@ describe('the relay ranks the verified context above a payload identity', () => 
   // names user-a and a context that names user-b, and must reach tab-b. Every
   // handler that reads an identity off its payload and dispatches live is
   // listed.
-  const asUserA = { __callerUserId: 'user-a' };
+  // Typed as the routing a transport adapter forwards plus its spliced caller
+  // key, so it passes for every handler's routing-bearing payload.
+  const asUserA: RelayTabRouting & { __callerUserId: string } = { __callerUserId: 'user-a' };
   const calls: Array<[string, (h: ReturnType<typeof createRelayHandlers>) => Promise<unknown>]> = [
-    ['find (relayCommand)', (h) => h.find({ text: 'Save', ...asUserA } as never, CONTEXT_B)],
-    ['getControlSnapshot', (h) => h.getControlSnapshot(asUserA as never, CONTEXT_B)],
-    ['getElement', (h) => h.getElement('save', asUserA as never, CONTEXT_B)],
-    ['getConsoleErrors', (h) => h.getConsoleErrors(asUserA as never, CONTEXT_B)],
-    ['getSemanticSnapshot', (h) => h.getSemanticSnapshot(asUserA as never, CONTEXT_B)],
-    ['getRenderLog', (h) => h.getRenderLog(asUserA as never, CONTEXT_B)],
+    ['find (relayCommand)', (h) => h.find({ text: 'Save', ...asUserA }, CONTEXT_B)],
+    ['getControlSnapshot', (h) => h.getControlSnapshot(asUserA, CONTEXT_B)],
+    ['getElement', (h) => h.getElement('save', asUserA, CONTEXT_B)],
+    ['getConsoleErrors', (h) => h.getConsoleErrors(asUserA, CONTEXT_B)],
+    ['getSemanticSnapshot', (h) => h.getSemanticSnapshot(asUserA, CONTEXT_B)],
+    ['getRenderLog', (h) => h.getRenderLog(asUserA, CONTEXT_B)],
   ];
 
   it.each(calls)('%s runs on the context caller tab', async (_name, call) => {

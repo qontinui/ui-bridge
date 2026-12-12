@@ -770,7 +770,9 @@ describe('createAIHandlers, the AI-only in-process factory', () => {
   it('answers an assertion that names nothing with UB-VALIDATION-ERROR, single and batch', async () => {
     mountPage();
     const ai = createAIHandlers(makeRegistryLike(), createActionExecutor(getGlobalRegistry()));
-    const single = await ai.aiAssert({} as Parameters<typeof ai.aiAssert>[0]);
+    // A well-typed request whose blank `target` selects nothing.
+    const namesNothing: Parameters<typeof ai.aiAssert>[0] = { target: '', type: 'exists' };
+    const single = await ai.aiAssert(namesNothing);
     expect(single).toMatchObject({ success: false, code: 'UB-VALIDATION-ERROR' });
     expect(single.error).toContain('the assertion names nothing to check');
     // type-boundary: the subject is a batch whose assertion names nothing,
@@ -820,7 +822,7 @@ describe('the relay with its tab unreachable', () => {
         elements: [{ id: 'save', type: 'button', label: 'Save', state: {} }],
         components: [],
         workflows: [],
-      } as never)
+      })
       .mockRejectedValue(new NoLiveAnswer('SDK_DISCONNECTED: no tab', 'not_delivered'));
     const handlers = createRelayHandlers(relay);
     expect((await handlers.getElements({ recency: 'current' })).success).toBe(true);
@@ -885,7 +887,7 @@ describe('the relay with a tab whose SDK predates the projection', () => {
       globalPrefix: `__uiBridgeProjectionOldSdk_${Math.random().toString(36).slice(2, 10)}`,
     });
     relays.push(relay);
-    const queue = vi.spyOn(relay, 'queueCommand').mockImplementation((async (action: string) => {
+    const queue = vi.spyOn(relay, 'queueCommand').mockImplementation(async (action: string) => {
       if (action === 'getElementState') {
         return { id: 'save', visible: true, enabled: true, isVisible: true, text: 'Save' };
       }
@@ -898,7 +900,7 @@ describe('the relay with a tab whose SDK predates the projection', () => {
         };
       }
       throw new Error(`Unknown command action: ${action}`);
-    }) as never);
+    });
     return { queue, handlers: createRelayHandlers(relay) };
   }
 
@@ -967,7 +969,7 @@ describe('the document sentinel', () => {
   let shimmedScrollBy = false;
   beforeAll(() => {
     if (!Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollBy')) {
-      HTMLElement.prototype.scrollBy = movingScrollBy as HTMLElement['scrollBy'];
+      HTMLElement.prototype.scrollBy = movingScrollBy;
       shimmedScrollBy = true;
     }
   });

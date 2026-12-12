@@ -16,6 +16,7 @@ import { createNextRouteHandlers } from './nextjs';
 import { createExpressApp } from './express';
 import { createStandaloneServer, type StandaloneServer } from './standalone';
 import type { UIBridgeServerHandlers } from './types';
+import { makeControlSnapshot } from '../control/__fixtures__/control-snapshot';
 
 describe('withoutReservedCaller', () => {
   it('drops the key and keeps every other field, without mutating its input', () => {
@@ -67,13 +68,19 @@ describe('withoutReservedCaller', () => {
 let received: unknown[][];
 
 function stubHandlers(): Partial<UIBridgeServerHandlers> {
-  const record = async (...args: unknown[]) => {
-    received.push(args);
-    return { success: true as const, data: null, timestamp: 0 };
-  };
   return {
-    getControlSnapshot: record as never,
-    find: record as never,
+    getControlSnapshot: async (...args) => {
+      received.push(args);
+      return { success: true, data: makeControlSnapshot(), timestamp: 0 };
+    },
+    find: async (...args) => {
+      received.push(args);
+      return {
+        success: true,
+        data: { elements: [], total: 0, durationMs: 0, timestamp: 0 },
+        timestamp: 0,
+      };
+    },
   };
 }
 

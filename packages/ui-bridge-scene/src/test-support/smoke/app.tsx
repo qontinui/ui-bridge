@@ -39,6 +39,7 @@ import { enableSceneTimeControl } from '../../dev';
 import { POSE_A, TenBoxes, createFixtureClock } from '../../fixtures/ten-boxes';
 import { useSceneEntity } from '../../react/useSceneEntity';
 import type { SceneEntry } from '../../types';
+import { fieldsOf, isFields, scenesKeyOf, type Fields } from '../../__fixtures__/bridge-reads';
 import {
   GPU_DRIVEN_PROBE,
   INTERCEPTOR,
@@ -333,15 +334,12 @@ function rendererFor(leg: LegId) {
 }
 
 async function scenes(): Promise<SceneEntry[]> {
-  const response = (await handlers.getControlSnapshot({ skipSettle: true })) as unknown as {
-    success: boolean;
-    data?: { scenes?: SceneEntry[] };
-    error?: string;
-  };
-  if (!response.success || !response.data?.scenes) {
+  const response = await handlers.getControlSnapshot({ skipSettle: true });
+  const scenes = response.success && response.data ? scenesKeyOf(response.data) : undefined;
+  if (!scenes) {
     throw new Error(`the snapshot route answered no scenes: ${response.error ?? 'no data'}`);
   }
-  return response.data.scenes;
+  return scenes;
 }
 
 async function mount(
@@ -432,34 +430,82 @@ async function invoke(
   return response.data;
 }
 
+/**
+ * The renderer's backend. R3F types `RootState.gl` as `WebGLRenderer`, but on
+ * the two `WebGPURenderer` legs it holds the renderer `rendererFor` built, so
+ * it is read as an unknown value and checked.
+ */
+function backendFields(): Fields | undefined {
+  const gl: unknown = state().gl;
+  if (!isFields(gl) || !isFields(gl.backend)) return undefined;
+  return gl.backend;
+}
+
+/** The handle on a WebGPU device this smoke uses (`three`'s backend types do not declare it). */
+interface GpuDeviceHandle {
+  destroy(): void;
+  lost: Promise<unknown>;
+}
+
+/** The WebGPU backend's device, checked to carry `destroy` and `lost`. */
+function gpuDevice(): GpuDeviceHandle | undefined {
+  const device = backendFields()?.device;
+  if (!isFields(device) || !(device.lost instanceof Promise)) return undefined;
+  const { destroy, lost } = device;
+  if (typeof destroy !== 'function') return undefined;
+  return { destroy: () => void Reflect.apply(destroy, device, []), lost };
+}
+
+/** The WebGL2 backend's context, on the `webgpu-gl` leg. */
+function backendGlContext(): WebGL2RenderingContext | undefined {
+  const context = backendFields()?.gl;
+  return context instanceof WebGL2RenderingContext ? context : undefined;
+}
+
 function loseGpu(): string {
-  const gl = state().gl as unknown as {
-    getContext?: () => WebGL2RenderingContext;
-    backend?: { gl?: WebGL2RenderingContext; device?: { destroy(): void } };
-  };
   if (mountedLeg === 'webgpu') {
-    const device = gl.backend?.device;
+    const device = gpuDevice();
     if (!device) throw new Error('the WebGPU backend has no device to destroy');
     device.destroy();
     return 'WebGPU device destroyed';
   }
-  const context = mountedLeg === 'webgl' ? gl.getContext?.() : gl.backend?.gl;
+  const context = mountedLeg === 'webgl' ? state().gl.getContext() : backendGlContext();
   const extension = context?.getExtension('WEBGL_lose_context');
   if (!context || !extension) throw new Error('no WEBGL_lose_context on the renderer context');
   extension.loseContext();
   return `WebGL context lost (isContextLost: ${String(context.isContextLost())})`;
 }
 
+/** The element-state route's answer, its `data` checked to carry a boolean `visible`. */
+function elementStateAnswer(
+  response: Awaited<ReturnType<typeof handlers.getElementState>>
+): ElementStateAnswer {
+  const answer: ElementStateAnswer = { success: response.success };
+  if (response.error !== undefined) answer.error = response.error;
+  if (response.data === undefined) return answer;
+  const data = fieldsOf(response.data, 'the element state');
+  if (typeof data.visible !== 'boolean') {
+    throw new Error(`the element state carries no boolean \`visible\`: ${JSON.stringify(data)}`);
+  }
+  answer.data = { visible: data.visible };
+  for (const key of ['visibilityReason', 'occludedBy'] as const) {
+    const value = data[key];
+    if (value === undefined) continue;
+    if (typeof value !== 'string') {
+      throw new Error(`the element state's \`${key}\` is not a string: ${JSON.stringify(data)}`);
+    }
+    answer.data[key] = value;
+  }
+  return answer;
+}
+
 const api: SceneSmokeApi = {
   mount,
   scenes,
-  elementState: (id) => handlers.getElementState(id) as unknown as Promise<ElementStateAnswer>,
+  elementState: async (id) => elementStateAnswer(await handlers.getElementState(id)),
   invoke,
   async act(id, request) {
-    const response = (await handlers.executeElementAction(
-      id,
-      request as unknown as Parameters<typeof handlers.executeElementAction>[1]
-    )) as {
+    const response = (await handlers.executeElementAction(id, request)) as {
       success: boolean;
       data?: ElementActionAnswer;
       error?: string;
@@ -555,8 +601,7 @@ const api: SceneSmokeApi = {
       // The canvas fires `webglcontextlost` from a task queued by `loseContext()`.
       return pollUntilReported(() => contextLostSeen, timeoutMs);
     }
-    const device = (state().gl as unknown as { backend?: { device?: { lost: Promise<unknown> } } })
-      .backend?.device;
+    const device = gpuDevice();
     if (!device) return false;
     return raceUntilReported(device.lost, timeoutMs);
   },

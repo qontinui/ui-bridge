@@ -1,7 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { NativeUIBridgeRegistry } from '../../core/registry';
 import { DefaultNativeActionExecutor } from '../../control/action-executor';
-import type { NativeElementRef } from '../../core/types';
 import { NativeUIBridgeServer } from '../http-server';
 
 /**
@@ -22,7 +21,7 @@ async function postAction(action: string): Promise<{ status: number; parsed: Par
   const registry = new NativeUIBridgeRegistry();
   registry.registerElement(
     'save',
-    { current: {} as unknown as NativeElementRef },
+    { current: {} },
     {
       type: 'pressable',
       label: 'Save',

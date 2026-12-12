@@ -39,7 +39,7 @@ interface MockContext {
 async function mountIdentified(): Promise<{ lose(): void }> {
   let context: MockContext | null = null;
   function Grab() {
-    context = useThree((s) => s.gl.getContext()) as unknown as MockContext;
+    context = useThree((s) => s.gl.getContext());
     return null;
   }
   mounted = await mount((registry) => (

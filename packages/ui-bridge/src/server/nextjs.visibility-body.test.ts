@@ -23,7 +23,19 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import { createNextRouteHandlers } from './nextjs';
-import { UI_BRIDGE_ROUTES, type UIBridgeServerHandlers } from './types';
+import { UI_BRIDGE_ROUTES, type UIBridgeServerHandlers, type VisibilityReport } from './types';
+
+/** A complete (empty-registry) report for the stub handler to answer. */
+const EMPTY_REPORT: VisibilityReport = {
+  occlusions: [],
+  clipped: [],
+  elementCount: 0,
+  minRatio: 0.02,
+  includeExpected: false,
+  expectedOverlayDetection: 'unavailable',
+  expectedOverlaysFiltered: 0,
+  verdict: 'unknown_empty_registry',
+};
 
 interface NextRequestLike extends Request {
   nextUrl: URL;
@@ -52,7 +64,7 @@ describe('POST /control/visibility · request body reaches the handler', () => {
   it('forwards minRatio / includeExpected / recency verbatim', async () => {
     const visibility = vi.fn<UIBridgeServerHandlers['visibility']>(async () => ({
       success: true as const,
-      data: {} as never,
+      data: EMPTY_REPORT,
       timestamp: Date.now(),
     }));
     const routes = createNextRouteHandlers({ visibility });
@@ -77,7 +89,7 @@ describe('POST /control/visibility · request body reaches the handler', () => {
   it('still works with an empty body (every knob is optional)', async () => {
     const visibility = vi.fn<UIBridgeServerHandlers['visibility']>(async () => ({
       success: true as const,
-      data: {} as never,
+      data: EMPTY_REPORT,
       timestamp: Date.now(),
     }));
     const routes = createNextRouteHandlers({ visibility });

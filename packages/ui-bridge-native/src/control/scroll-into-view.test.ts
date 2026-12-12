@@ -20,7 +20,7 @@ const WINDOW = { width: 393, height: 830 };
 const INNER_VIEW = { tag: 'inner-content-view' };
 
 function asRef(current: Record<string, unknown> | null): React.RefObject<NativeElementRef> {
-  return { current: current as unknown as NativeElementRef };
+  return { current: current };
 }
 
 /** A ScrollView-shaped ref: `scrollTo` plus an inner-view accessor. */
@@ -411,6 +411,7 @@ describe('scrollIntoView — review follow-ups', () => {
     registry.registerElement('nulled', asRef({}), {
       type: 'view',
       scrollAncestorId: 'operations-overview',
+      // type-boundary: a JS caller's `actions: null` is the runtime-tolerance input under test
       actions: null as unknown as undefined,
     });
     expect(registry.getElement('explicit')?.actions).toEqual(['press']);

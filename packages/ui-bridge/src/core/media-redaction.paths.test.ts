@@ -29,6 +29,7 @@ import { CommandRelay } from '../server/command-relay';
 import { NoLiveAnswer } from '../server/live-answer';
 import { executeCommand, type BridgeAccess } from '../react/commandHandlers';
 import { makeImage, registerMedia, stubBox } from '../react/__tests__/media-fixture';
+import { queueAnswering } from '../control/__fixtures__/relay-queue';
 
 const SECRET = 'SECRET123';
 const bridge: BridgeAccess = {
@@ -71,10 +72,12 @@ const PATHS: Record<string, () => Promise<string>> = {
   },
   async 'relay cached find'() {
     const relay = new CommandRelay({ globalPrefix: `__uiBridgeRedactPaths_${Math.random()}` });
-    vi.spyOn(relay, 'queueCommand').mockImplementation((async (action: string) => {
-      if (action === 'getControlSnapshot') return getGlobalRegistry().createSnapshot();
-      throw new NoLiveAnswer('timeout: no browser answered', 'unanswered');
-    }) as never);
+    vi.spyOn(relay, 'queueCommand').mockImplementation(
+      queueAnswering(async (action: string) => {
+        if (action === 'getControlSnapshot') return getGlobalRegistry().createSnapshot();
+        throw new NoLiveAnswer('timeout: no browser answered', 'unanswered');
+      })
+    );
     return JSON.stringify(await createRelayHandlers(relay).find({ mediaOnly: true }));
   },
 };

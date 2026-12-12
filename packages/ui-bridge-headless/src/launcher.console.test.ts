@@ -53,6 +53,7 @@ vi.mock('playwright', () => ({
 
 // vitest hoists vi.mock above this import, so the launcher binds the fake.
 import { launchHeadlessTab } from './launcher.js';
+import { silenceWrites, writtenBy } from './__fixtures__/relay-fetch.js';
 
 /** A fake Playwright `ConsoleMessage` with no source location. */
 const consoleMessage = (type: string, text: string) => ({
@@ -68,15 +69,14 @@ const locatedConsoleMessage = (type: string, text: string, url: string) => ({
 });
 
 describe('launchHeadlessTab · console forwarding goes to stderr, never stdout', () => {
-  let stdout: ReturnType<typeof vi.spyOn>;
-  let stderr: ReturnType<typeof vi.spyOn>;
+  let stdout: ReturnType<typeof silenceWrites>;
+  let stderr: ReturnType<typeof silenceWrites>;
 
-  const written = (spy: ReturnType<typeof vi.spyOn>): string[] =>
-    (spy.mock.calls as unknown as unknown[][]).map((c) => String(c[0]));
+  const written = writtenBy;
 
   beforeEach(() => {
-    stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
-    stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    stdout = silenceWrites(process.stdout);
+    stderr = silenceWrites(process.stderr);
   });
 
   afterEach(() => {

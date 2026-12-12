@@ -287,7 +287,7 @@ describe('relay executeElementAction · an unknown-verb suggestion is a verb thi
     getGlobalRegistry().registerElement('heading-1', host, {
       type: 'custom',
       actions: [],
-    } as never);
+    });
     const res = await relayAction('heading-1', { action: 'scrollintoview' });
     expect(res.success).toBe(false);
     expect(String(res.error)).toContain("Did you mean 'scrollIntoView'?");
@@ -301,10 +301,13 @@ describe('relay executeElementAction · an unknown-verb suggestion is a verb thi
     document.body.appendChild(host);
     // `press` is the NATIVE vocabulary's verb; a caller can still declare it on
     // a web element, and the relay switch has no case for it.
-    getGlobalRegistry().registerElement('search', host, {
-      type: 'input',
-      actions: ['press'],
-    } as never);
+    const options: Record<string, unknown> = { type: 'input', actions: ['press'] };
+    getGlobalRegistry().registerElement(
+      'search',
+      host,
+      // type-boundary: the subject is `press`, a native verb `StandardAction` does not admit on the web
+      options as never
+    );
     const res = await relayAction('search', { action: 'Press' });
     expect(res.success).toBe(false);
     expect(String(res.error)).toMatch(/^Unknown action 'Press'/);

@@ -150,7 +150,7 @@ it("the injected capture does not record the relay base's own endpoints as page 
   // records, and the real client would open a stream and post heartbeats.
   vi.doMock('../relay/relay-client', () => ({ startRelayClient: () => undefined }));
   window.fetch = (async () => new Response('busy', { status: 503 })) as typeof fetch;
-  window.__uiBridgeInjectedConfig = { uiBridgeBase: RELAY_BASE } as never;
+  window.__uiBridgeInjectedConfig = { uiBridgeBase: RELAY_BASE };
 
   await bootInjected(() => import('./bootstrap'));
   const cap = (await realmCapture())!;
@@ -198,7 +198,7 @@ it('injection first, provider later: the provider retires the injected capture, 
   const { initializeUIBridge } = await import('../react/UIBridgeProviderInit');
   let internals: ProviderInternals | undefined;
   try {
-    internals = initializeUIBridge({ config: {} as never, features: {} });
+    internals = initializeUIBridge({ config: {}, features: {} });
     const providerCapture = internals.browserCapture as BrowserEventCapture;
     expect(providerCapture).not.toBe(injected);
 
@@ -250,7 +250,7 @@ it('a third party that wrapped console.error and fetch after injection keeps its
   const { initializeUIBridge } = await import('../react/UIBridgeProviderInit');
   let internals: ProviderInternals | undefined;
   try {
-    internals = initializeUIBridge({ config: {} as never, features: {} });
+    internals = initializeUIBridge({ config: {}, features: {} });
 
     console.error('seen by everyone');
     await window.fetch('http://app.test/data');

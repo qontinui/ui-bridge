@@ -79,7 +79,7 @@ describe('Phase 1 — component action wire shape', () => {
   });
 
   it('GET /control/components emits the full action incl. paramSchema and path', async () => {
-    const handlers = createHandlers(makeRegistryLike(), makeActionExecutor() as never);
+    const handlers = createHandlers(makeRegistryLike(), makeActionExecutor());
     const resp = await handlers.getComponents();
 
     expect(resp.success).toBe(true);
@@ -107,7 +107,7 @@ describe('Phase 1 — component action wire shape', () => {
   });
 
   it('GET /control/component/:id emits the same action shape', async () => {
-    const handlers = createHandlers(makeRegistryLike(), makeActionExecutor() as never);
+    const handlers = createHandlers(makeRegistryLike(), makeActionExecutor());
     const resp = await handlers.getComponent('login-form');
 
     expect(resp.success).toBe(true);
@@ -129,7 +129,7 @@ describe('Phase 1 — component action wire shape', () => {
   });
 
   it('drops `handler` — it is a function, so JSON.stringify strips it', async () => {
-    const handlers = createHandlers(makeRegistryLike(), makeActionExecutor() as never);
+    const handlers = createHandlers(makeRegistryLike(), makeActionExecutor());
     const resp = await handlers.getComponents();
 
     // Present in memory (the handler must still be callable)...
@@ -153,7 +153,7 @@ describe('Phase 1 — component action wire shape', () => {
   });
 
   it('carries the component-level actionInvocationPath template', async () => {
-    const handlers = createHandlers(makeRegistryLike(), makeActionExecutor() as never);
+    const handlers = createHandlers(makeRegistryLike(), makeActionExecutor());
     const resp = await handlers.getComponents();
 
     const wire = overTheWire(resp.data) as {
@@ -172,7 +172,7 @@ describe('Phase 1 — component action wire shape', () => {
       actions: [{ id: 'ping', handler: () => 'pong' }],
     });
 
-    const handlers = createHandlers(makeRegistryLike(), makeActionExecutor() as never);
+    const handlers = createHandlers(makeRegistryLike(), makeActionExecutor());
     const resp = await handlers.getComponents();
 
     const wire = overTheWire(resp.data) as {

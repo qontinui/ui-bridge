@@ -4,6 +4,8 @@ import { NativeUIBridgeRegistry } from '../../core/registry';
 import { createDesignHandlers, type QualityEvaluatorModule } from '../design-handlers';
 import { asDesignAuditCore } from '../design-audit-native';
 import type { HandlerContext } from '../types';
+import { specsQualityEvaluator } from '../__fixtures__/specs-modules';
+import type { ElementDesignData } from '../../design/design-types';
 
 /**
  * Native `/design/evaluate` runs the SDK's request parser
@@ -14,10 +16,10 @@ import type { HandlerContext } from '../types';
  * because `vi.mock` does not intercept this file's CJS `require`.
  */
 
-const evaluator = specs as unknown as QualityEvaluatorModule;
+const evaluator = specsQualityEvaluator();
 
 function ctx(body: unknown): HandlerContext {
-  return { params: {}, query: {}, body } as unknown as HandlerContext;
+  return { params: {}, query: {}, body };
 }
 
 function handlers() {
@@ -159,7 +161,7 @@ describe('native /design/evaluate quality context', () => {
 
   it('an empty elementIds selects no element, as on the web transports', async () => {
     const registry = new NativeUIBridgeRegistry();
-    registry.registerElement('a', { current: {} } as never, { type: 'view' });
+    registry.registerElement('a', { current: {} }, { type: 'view' });
     const h = createDesignHandlers(registry, () => ({ width: 400, height: 800 }), {
       qualityEvaluator: evaluator,
     });
@@ -174,15 +176,15 @@ describe('native /design/evaluate quality context', () => {
 
   it('every design route selects exactly the given elementIds and refuses malformed ones', async () => {
     const registry = new NativeUIBridgeRegistry();
-    registry.registerElement('a', { current: {} } as never, { type: 'view' });
-    registry.registerElement('b', { current: {} } as never, { type: 'view' });
+    registry.registerElement('a', { current: {} }, { type: 'view' });
+    registry.registerElement('b', { current: {} }, { type: 'view' });
     const diffed: number[] = [];
     const h = createDesignHandlers(registry, () => ({ width: 400, height: 800 }), {
       qualityEvaluator: {
         ...evaluator,
-        diffSnapshots: (baseline: unknown, current: unknown[]) => {
+        diffSnapshots: (baseline: unknown, current: ElementDesignData[]) => {
           diffed.push(current.length);
-          return evaluator.diffSnapshots(baseline, current as never);
+          return evaluator.diffSnapshots(baseline, current);
         },
       },
       designAudit: asDesignAuditCore(specs),

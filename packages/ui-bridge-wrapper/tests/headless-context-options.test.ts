@@ -21,10 +21,10 @@ const fake = vi.hoisted(() => ({
   subscribed: [] as string[],
   context: {
     marker: 'context',
-    on: (event: string) => {
+    on: (event: string): void => {
       fake.subscribed.push(event);
     },
-  } as Record<string, unknown>,
+  },
 }));
 
 vi.mock('@qontinui/ui-bridge-headless', () => ({

@@ -30,18 +30,7 @@ function place(testId: string, x: number, y: number, w: number, h: number): HTML
   const el = document.createElement('div');
   el.setAttribute('data-testid', testId);
   el.textContent = testId;
-  el.getBoundingClientRect = () =>
-    ({
-      x,
-      y,
-      width: w,
-      height: h,
-      top: y,
-      left: x,
-      right: x + w,
-      bottom: y + h,
-      toJSON: () => ({}),
-    }) as DOMRect;
+  el.getBoundingClientRect = () => new DOMRect(x, y, w, h);
   document.body.appendChild(el);
   boxes.push({ el, rect: { x, y, w, h } });
   return el;
@@ -112,18 +101,7 @@ describe('captureDOMSnapshot — one accessible name per captured element', () =
   it('leaves the top-level accessibleName absent when the canonical name is empty', () => {
     // No attribute, id or text at all: no rung of the canonical chain names it.
     const bare = document.createElement('section');
-    bare.getBoundingClientRect = () =>
-      ({
-        x: 0,
-        y: 0,
-        width: 80,
-        height: 24,
-        top: 0,
-        left: 0,
-        right: 80,
-        bottom: 24,
-        toJSON: () => ({}),
-      }) as DOMRect;
+    bare.getBoundingClientRect = () => new DOMRect(0, 0, 80, 24);
     document.body.appendChild(bare);
     boxes.push({ el: bare, rect: { x: 0, y: 0, w: 80, h: 24 } });
 

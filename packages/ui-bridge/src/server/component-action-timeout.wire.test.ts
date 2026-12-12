@@ -20,8 +20,10 @@
  */
 
 import { describe, it, expect, beforeEach } from 'vitest';
-import { createHandlers } from './handlers';
+import { createHandlers, type ActionExecutorLike } from './handlers';
 import { makeRegistryLike } from './__fixtures__/registry-like';
+import { makeNextRequest } from './__fixtures__/next-request';
+import type { ComponentActionRequest } from '../control/types';
 import { createControlHandlers } from './nextjs';
 import { UIBridgeWSHandler } from './websocket-handler';
 import type { createRelayHandlers } from './relay-handlers';
@@ -37,10 +39,10 @@ import {
 /** Every request the executor was handed, in order. */
 let seen: Array<Record<string, unknown>>;
 
-function recordingExecutor() {
+function recordingExecutor(): ActionExecutorLike {
   return {
     executeAction: async () => ({ success: true }),
-    executeComponentAction: async (id: string, request: Record<string, unknown>) => {
+    executeComponentAction: async (id: string, request: ComponentActionRequest) => {
       seen.push({ id, ...request });
       return { success: true, result: 'ok', durationMs: 1, timestamp: 0 };
     },
@@ -58,7 +60,7 @@ beforeEach(() => {
 
 describe('direct HTTP handlers (server/handlers.ts)', () => {
   it('forwards timeoutMs to the executor', async () => {
-    const handlers = createHandlers(makeRegistryLike(), recordingExecutor() as never);
+    const handlers = createHandlers(makeRegistryLike(), recordingExecutor());
 
     await handlers.executeComponentAction('login-form', {
       action: 'submit',
@@ -71,7 +73,7 @@ describe('direct HTTP handlers (server/handlers.ts)', () => {
   });
 
   it('leaves timeoutMs undefined when the caller omits it', async () => {
-    const handlers = createHandlers(makeRegistryLike(), recordingExecutor() as never);
+    const handlers = createHandlers(makeRegistryLike(), recordingExecutor());
 
     await handlers.executeComponentAction('login-form', { action: 'submit', params: {} });
 
@@ -87,7 +89,7 @@ describe('direct HTTP handlers (server/handlers.ts)', () => {
 
 describe('direct HTTP handlers forward verifyEffect and requestId', () => {
   it('executeComponentAction forwards both to the executor', async () => {
-    const handlers = createHandlers(makeRegistryLike(), recordingExecutor() as never);
+    const handlers = createHandlers(makeRegistryLike(), recordingExecutor());
 
     await handlers.executeComponentAction('login-form', {
       action: 'submit',
@@ -107,7 +109,7 @@ describe('direct HTTP handlers forward verifyEffect and requestId', () => {
   });
 
   it('invokeComponentAction hoists verifyEffect out of the body', async () => {
-    const handlers = createHandlers(makeRegistryLike(), recordingExecutor() as never);
+    const handlers = createHandlers(makeRegistryLike(), recordingExecutor());
 
     await handlers.invokeComponentAction('login-form', 'submit', {
       user: 'ada',
@@ -128,16 +130,19 @@ describe('direct HTTP handlers forward verifyEffect and requestId', () => {
 
 describe('Next.js route adapter (server/nextjs.ts)', () => {
   it('carries timeoutMs from the POST body through to the executor', async () => {
-    const handlers = createHandlers(makeRegistryLike(), recordingExecutor() as never);
+    const handlers = createHandlers(makeRegistryLike(), recordingExecutor());
     const control = createControlHandlers(handlers);
 
-    const request = new Request('https://test.local/control/component/login-form/action/submit', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ params: { user: 'ada' }, timeoutMs: 2500 }),
-    });
+    const request = makeNextRequest(
+      'https://test.local/control/component/login-form/action/submit',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ params: { user: 'ada' }, timeoutMs: 2500 }),
+      }
+    );
 
-    await control.component.POST(request as never, {
+    await control.component.POST(request, {
       params: { id: 'login-form', actionId: 'submit' },
     });
 
@@ -153,7 +158,7 @@ describe('Next.js route adapter (server/nextjs.ts)', () => {
 
 describe('WebSocket handler (server/websocket-handler.ts)', () => {
   it('forwards the payload timeoutMs', async () => {
-    const handlers = createHandlers(makeRegistryLike(), recordingExecutor() as never);
+    const handlers = createHandlers(makeRegistryLike(), recordingExecutor());
     const ws = new UIBridgeWSHandler(handlers);
 
     const sent: string[] = [];
@@ -269,9 +274,7 @@ describe('WebSocket handler forwards verifyEffect and requestId', () => {
   }
 
   it('forwards a boolean verifyEffect and a string requestId', async () => {
-    const ws = new UIBridgeWSHandler(
-      createHandlers(makeRegistryLike(), recordingExecutor() as never)
-    );
+    const ws = new UIBridgeWSHandler(createHandlers(makeRegistryLike(), recordingExecutor()));
 
     send(ws, {
       componentId: 'login-form',
@@ -298,9 +301,7 @@ describe('WebSocket handler forwards verifyEffect and requestId', () => {
   // instruction" in `react/commandHandlers.effectVerification.relay.test.ts`
   // drives the real executor).
   it('hands a non-boolean verifyEffect on as it is, for the executor to judge', async () => {
-    const ws = new UIBridgeWSHandler(
-      createHandlers(makeRegistryLike(), recordingExecutor() as never)
-    );
+    const ws = new UIBridgeWSHandler(createHandlers(makeRegistryLike(), recordingExecutor()));
 
     send(ws, { componentId: 'login-form', action: 'submit', verifyEffect: 'true' });
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -309,9 +310,7 @@ describe('WebSocket handler forwards verifyEffect and requestId', () => {
   });
 
   it('carries a request field added to the list, and leaves componentId behind', async () => {
-    const ws = new UIBridgeWSHandler(
-      createHandlers(makeRegistryLike(), recordingExecutor() as never)
-    );
+    const ws = new UIBridgeWSHandler(createHandlers(makeRegistryLike(), recordingExecutor()));
 
     await asIfARequestField('futureOptIn', async () => {
       send(ws, { componentId: 'login-form', action: 'submit', params: {}, futureOptIn: 'x' });

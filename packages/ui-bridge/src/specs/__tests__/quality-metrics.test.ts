@@ -784,25 +784,22 @@ describe('colour metrics read oklch', () => {
   });
 
   it('evaluateQuality reads a null weight or threshold as not given, and refuses an unusable weight', () => {
-    const ctx = (config: Record<string, unknown>) => ({
+    const ctx = (config: Record<string, unknown>): QualityContext => ({
       name: 'mine',
       description: '',
-      metrics: { contentOverflow: config },
+      // type-boundary: the subject is a wire metric config the declared type forbids (null, NaN, 'heavy').
+      metrics: { contentOverflow: config as never },
     });
-    expect(() =>
-      evaluateQuality([], DEFAULT_VIEWPORT, ctx({ thresholds: null }) as never)
-    ).not.toThrow();
-    expect(() =>
-      evaluateQuality([], DEFAULT_VIEWPORT, ctx({ weight: null }) as never)
-    ).not.toThrow();
+    expect(() => evaluateQuality([], DEFAULT_VIEWPORT, ctx({ thresholds: null }))).not.toThrow();
+    expect(() => evaluateQuality([], DEFAULT_VIEWPORT, ctx({ weight: null }))).not.toThrow();
     for (const weight of [-1, Number.POSITIVE_INFINITY, Number.NaN, 'heavy']) {
-      expect(() => evaluateQuality([], DEFAULT_VIEWPORT, ctx({ weight }) as never)).toThrow(
+      expect(() => evaluateQuality([], DEFAULT_VIEWPORT, ctx({ weight }))).toThrow(
         /weight a finite number >= 0/
       );
     }
-    expect(() =>
-      evaluateQuality([], DEFAULT_VIEWPORT, ctx({ thresholds: 'high' }) as never)
-    ).toThrow(/from 0 to 100/);
+    expect(() => evaluateQuality([], DEFAULT_VIEWPORT, ctx({ thresholds: 'high' }))).toThrow(
+      /from 0 to 100/
+    );
   });
 
   it('wcagContrastCompliance reads a CSS-wide keyword background as no background, measured over the backdrop read', () => {
@@ -872,6 +869,7 @@ describe('colour metrics read oklch', () => {
       { name: 'x', metrics: { contentOverflow: { thresholds: { good: 40, warning: 80 } } } },
     ];
     for (const ctx of bad) {
+      // type-boundary: the subject is a wire context the declared type forbids.
       expect(() => evaluateQuality([], DEFAULT_VIEWPORT, ctx as never)).toThrow(/Quality context/);
     }
   });

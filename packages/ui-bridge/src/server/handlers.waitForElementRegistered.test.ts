@@ -10,17 +10,18 @@
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createHandlers } from './handlers';
+import type { WaitForElementPredicate, WaitForElementRequest } from './types';
 import { makeRegistryLike } from './__fixtures__/registry-like';
+import { makeActionExecutorLike } from './__fixtures__/server-handlers';
 import { getGlobalRegistry, resetGlobalRegistry } from '../core/registry';
 
 function makeHandlers() {
   return createHandlers(
     makeRegistryLike(),
-    {
+    makeActionExecutorLike({
       executeAction: async () => ({ success: true }),
       executeComponentAction: async () => ({ success: true }),
-    } as never,
-    { consoleCapture: null as never }
+    })
   );
 }
 
@@ -128,7 +129,7 @@ describe('waitForElementRegistered (server-side) · selector arm', () => {
     expect(data.reason).toBe('timeout');
   });
 
-  it.each([
+  it.each<[string, WaitForElementPredicate | undefined]>([
     ['no predicate', undefined],
     ['an empty predicate', {}],
     ['a predicate of empty strings', { id: '', label: '', testId: '', selector: '' }],
@@ -140,10 +141,12 @@ describe('waitForElementRegistered (server-side) · selector arm', () => {
       // was returned as a success — the selector-only bug's twin.
       register('button-give-feedback-0', document.createElement('button'), 'Give Feedback');
 
-      const resp = await makeHandlers().waitForElementRegistered({
-        predicate: predicate as never,
-        timeoutMs: 150,
-      });
+      // 'no predicate' is a body with the key absent, as an HTTP caller can send it.
+      // type-boundary: the subject is a body with no predicate, which WaitForElementRequest requires
+      const noPredicate: WaitForElementRequest = { timeoutMs: 150 } as never;
+      const request: WaitForElementRequest =
+        predicate === undefined ? noPredicate : { predicate, timeoutMs: 150 };
+      const resp = await makeHandlers().waitForElementRegistered(request);
 
       expect(resp.success).toBe(false);
       expect(resp.code).toBe('UB-VALIDATION-ERROR');

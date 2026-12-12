@@ -12,6 +12,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
+import type { QualityContext } from '../quality-types';
 import {
   BUILT_IN_CONTEXTS,
   DesignRequestError,
@@ -88,6 +89,7 @@ describe('parseEvaluateRequest', () => {
 
   it('refuses an unusable context the style guide declares', () => {
     const err = thrown(() =>
+      // type-boundary: the subject is a style-guide context the declared type forbids.
       parseEvaluateRequest({ context: 'brand' }, { qualityContexts: { brand: {} as never } })
     );
     expect(err.message).toBe(
@@ -115,10 +117,10 @@ describe('parseEvaluateRequest', () => {
   });
 
   it('prefers a declared style-guide context over the built-in of that name', () => {
-    const brand = { name: 'mobile', description: 'mine', metrics: {} };
+    const brand: QualityContext = { name: 'mobile', description: 'mine', metrics: {} };
     const parsed = parseEvaluateRequest(
       { context: 'mobile' },
-      { qualityContexts: { mobile: brand as never } }
+      { qualityContexts: { mobile: brand } }
     );
     expect(parsed.context).toBe(brand);
   });

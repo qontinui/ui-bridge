@@ -29,6 +29,17 @@ const inertExecutor: ActionExecutorLike = {
   executeComponentAction: async () => ({ success: false, error: 'no executor in this test' }),
 };
 
+/**
+ * A complete `ActionExecutorLike`: the inert executor above with `overrides`
+ * on top, so a test that stubs only `executeAction` still hands
+ * `createHandlers` every required member, each checked against its signature.
+ */
+export function makeActionExecutorLike(
+  overrides: Partial<ActionExecutorLike> = {}
+): ActionExecutorLike {
+  return { ...inertExecutor, ...overrides };
+}
+
 /** Real handlers over nothing, with `overrides` on top. */
 export function makeServerHandlers(
   overrides: Partial<UIBridgeServerHandlers> = {}

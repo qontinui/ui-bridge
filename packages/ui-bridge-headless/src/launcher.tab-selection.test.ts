@@ -10,15 +10,12 @@
 
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { selectOwnTab, waitForUiBridgeRegistration } from './launcher.js';
+import { fakeFetch, jsonResponse } from './__fixtures__/relay-fetch.js';
 
 const BASE = 'http://127.0.0.1:9876/ui-bridge';
 
 function relayServing(tabs: unknown[]) {
-  globalThis.fetch = vi.fn(async () => ({
-    ok: true,
-    status: 200,
-    json: async () => ({ data: { tabs } }),
-  })) as unknown as typeof fetch;
+  globalThis.fetch = fakeFetch(() => jsonResponse({ data: { tabs } })).fetch;
 }
 
 const foreign = { tabId: 'foreign', verifiedOrigin: 'https://mail.example' };

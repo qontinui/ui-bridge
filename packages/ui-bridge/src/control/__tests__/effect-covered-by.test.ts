@@ -18,7 +18,7 @@ import { BackgroundObserver } from '../../ai/background-observer';
 import { makeSemanticSnapshotManager } from '../../ai/__fixtures__/semantic-snapshot-manager';
 import type { AIDiscoveredElement, SemanticSnapshot } from '../../ai/types';
 import type { ElementState } from '../../core/types';
-import type { ControlSnapshot } from '../types';
+import { makeControlSnapshot } from '../__fixtures__/control-snapshot';
 import { computeVerification } from '../effect-containment';
 import { composeSignatures, type CompositionStep } from '../effect-composition';
 import { EffectVerifier } from '../effect-verifier';
@@ -374,7 +374,7 @@ describe('coveredBy — concurrent attribution', () => {
     observer = new BackgroundObserver(
       {
         snapshotManager: makeSemanticSnapshotManager(() => next),
-        createControlSnapshot: () => ({}) as ControlSnapshot,
+        createControlSnapshot: () => makeControlSnapshot(),
         onCapture: async () => {
           captured += 1;
         },

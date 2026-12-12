@@ -223,12 +223,12 @@ describe('ifToken', () => {
 describe('withFreshness', () => {
   it('returns an already-wrapped action as it is, so a second wrap adds no second check', () => {
     const handler = vi.fn(() => 'ran');
-    const action = {
+    const action: SceneComponentAction = {
       id: 'probe.read',
       effect: 'read',
       paramSchema: { type: 'object', properties: {}, additionalProperties: false },
       handler,
-    } as unknown as SceneComponentAction;
+    };
     const current = vi.fn(() => 'aaaaaaaaaaaaaaaa');
     const once = withFreshness(action, current);
     expect(once).not.toBe(action);
@@ -238,7 +238,7 @@ describe('withFreshness', () => {
     // A double wrap would strip ifToken in the outer layer and check nothing
     // in the inner one; the guard means a stale token is still refused.
     const twice = withFreshness(withFreshness(action, current), current);
-    expect(() => twice.handler({ ifToken: 'ffffffffffffffff' }, {} as never)).toThrow(
+    expect(() => twice.handler({ ifToken: 'ffffffffffffffff' }, {})).toThrow(
       /scene moved since token/
     );
     expect(current).toHaveBeenCalledTimes(1);

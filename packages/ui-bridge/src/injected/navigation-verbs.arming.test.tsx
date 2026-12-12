@@ -278,9 +278,11 @@ describe('injected execute("navigateByAdapter")', () => {
     slots.navigateHandler = navigateHandler;
     const registry = new UIBridgeRegistry();
     const handlers = createHandlers(registry, new DefaultActionExecutor(registry));
-    const pageNavigate = vi
-      .spyOn(handlers, 'pageNavigate')
-      .mockResolvedValue({ success: true, data: { url: '/settings' } as never, timestamp: 1 });
+    const pageNavigate = vi.spyOn(handlers, 'pageNavigate').mockResolvedValue({
+      success: true,
+      data: { success: true, url: '/settings', timestamp: 1 },
+      timestamp: 1,
+    });
     const result = await handlers.navigateByAdapter({ page: 'settings' });
     expect(pageNavigate).toHaveBeenCalledWith({ url: '/settings' });
     expect(result).toMatchObject({

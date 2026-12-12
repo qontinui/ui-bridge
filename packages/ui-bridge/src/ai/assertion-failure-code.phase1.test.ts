@@ -121,12 +121,13 @@ describe('Phase 1 — AssertionResult.failureCode', () => {
         code: 'UB-ASSERT-ELEMENT-MISSING',
       },
       {
-        req: { target: 'Visible One', type: 'exists', message: undefined } as never,
+        req: { target: 'Visible One', type: 'exists', message: undefined },
         code: 'UB-ASSERT-VISIBILITY',
       },
       // Checks that compare nothing: unmeasured, coded UB-OBS-* / UB-VALIDATION-ERROR.
       { req: { target: 'Visible One', type: 'hasClass', expected: 'x' }, code: 'UB-OBS-' },
       { req: { target: 'Visible One', type: 'noOverlap' }, code: 'UB-VALIDATION-ERROR' },
+      // type-boundary: the subject is a wire request naming an assertion type the union forbids.
       { req: { target: 'Visible One', type: 'nope' as never }, code: 'UB-VALIDATION-ERROR' },
     ];
 

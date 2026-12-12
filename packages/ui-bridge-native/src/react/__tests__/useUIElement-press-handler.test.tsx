@@ -35,6 +35,16 @@ vi.mock('react-native', () => ({
 import { useUIElement, useUIElementWithProps } from '../useUIElement';
 import { UIBridgeNativeProvider, useUIBridgeNative } from '../UIBridgeNativeProvider';
 
+/**
+ * Options as a plain-JS consumer passes them: a press-needing type with no
+ * `onPress`, which the TS signature rejects. The runtime warning under test
+ * exists for exactly these callers.
+ */
+function fromJsConsumer(opts: { id: string; type: 'button' | 'pressable' }) {
+  // type-boundary: options the signature forbids are the runtime-tolerance input under test
+  return opts as unknown as Parameters<typeof useUIElement>[0];
+}
+
 function Wrapper({ children }: { children: ReactNode }) {
   return <UIBridgeNativeProvider>{children}</UIBridgeNativeProvider>;
 }
@@ -46,6 +56,7 @@ describe('useUIElement — press-handler type-tightening (TS-level)', () => {
   // runs via tsc) will fail on the un-erroring `@ts-expect-error` lines.
 
   it('rejects type:"button" without handlers.onPress', () => {
+    // type-boundary: this directive is the compile-time assertion under test
     // @ts-expect-error — Phase 1 guard: button requires handlers.onPress
     const opts: Parameters<typeof useUIElement>[0] = {
       id: 'tsd-button-1',
@@ -56,6 +67,7 @@ describe('useUIElement — press-handler type-tightening (TS-level)', () => {
   });
 
   it('rejects type:"pressable" without handlers.onPress', () => {
+    // type-boundary: this directive is the compile-time assertion under test
     // @ts-expect-error — Phase 1 guard: pressable requires handlers.onPress
     const opts: Parameters<typeof useUIElement>[0] = {
       id: 'tsd-pressable-1',
@@ -124,12 +136,7 @@ describe('useUIElement — press-handler runtime warning', () => {
     // Bypass the TS narrowing intentionally — the runtime check exists for
     // JS consumers + `as any` escape hatches.
     const opts = { id: 'dead-button-1', type: 'button' as const };
-    renderHook(
-      () =>
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        useUIElement(opts as any),
-      { wrapper: Wrapper }
-    );
+    renderHook(() => useUIElement(fromJsConsumer(opts)), { wrapper: Wrapper });
 
     // Warning is deferred via setTimeout(0); advance timers to flush.
     act(() => {
@@ -147,12 +154,7 @@ describe('useUIElement — press-handler runtime warning', () => {
 
   it('warns when a pressable is registered without onPress', () => {
     const opts = { id: 'dead-pressable-1', type: 'pressable' as const };
-    renderHook(
-      () =>
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        useUIElement(opts as any),
-      { wrapper: Wrapper }
-    );
+    renderHook(() => useUIElement(fromJsConsumer(opts)), { wrapper: Wrapper });
 
     act(() => {
       vi.advanceTimersByTime(1);
@@ -222,12 +224,7 @@ describe('useUIElement — press-handler runtime warning', () => {
   it('warns only ONCE per id even across remounts', () => {
     const opts = { id: 'dedup-id-1', type: 'button' as const };
 
-    const { unmount } = renderHook(
-      () =>
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        useUIElement(opts as any),
-      { wrapper: Wrapper }
-    );
+    const { unmount } = renderHook(() => useUIElement(fromJsConsumer(opts)), { wrapper: Wrapper });
     act(() => {
       vi.advanceTimersByTime(1);
     });
@@ -235,12 +232,7 @@ describe('useUIElement — press-handler runtime warning', () => {
 
     // Re-register same id on a fresh provider — module-level dedupe should
     // still suppress.
-    renderHook(
-      () =>
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        useUIElement(opts as any),
-      { wrapper: Wrapper }
-    );
+    renderHook(() => useUIElement(fromJsConsumer(opts)), { wrapper: Wrapper });
     act(() => {
       vi.advanceTimersByTime(1);
     });

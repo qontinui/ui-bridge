@@ -66,19 +66,9 @@ const AIMED: Point = { x: 130, y: 90 };
 const CENTRE: Point = { x: 200, y: 110 };
 
 function stubRect(el: Element, box: Box): void {
-  const rect = {
-    x: box.left,
-    y: box.top,
-    left: box.left,
-    top: box.top,
-    width: box.width,
-    height: box.height,
-    right: box.left + box.width,
-    bottom: box.top + box.height,
-  };
   Object.defineProperty(el, 'getBoundingClientRect', {
     configurable: true,
-    value: () => ({ ...rect, toJSON: () => rect }) as DOMRect,
+    value: () => new DOMRect(box.left, box.top, box.width, box.height),
   });
 }
 

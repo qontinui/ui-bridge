@@ -10,34 +10,37 @@
  */
 
 import { describe, expect, it, vi } from 'vitest';
-import type { NextRequest } from 'next/server';
+import type { FindRequest, FindResponse } from '@qontinui/ui-bridge/control';
 import { createControlHandlers, createNextRouteHandlers } from './nextjs';
-import type { UIBridgeServerHandlers } from './types';
+import type { APIResponse } from './types';
+import { makeServerHandlers } from './__fixtures__/server-handlers';
+import { makeNextRequest, type AdapterNextRequest } from './__fixtures__/next-request';
 
 function makeRequest(
   path: string,
   body: string,
   contentType?: string,
   extraHeaders: Record<string, string> = {}
-): NextRequest {
-  const url = `http://localhost:3000/api/ui-bridge${path}`;
+): AdapterNextRequest {
   const headers: Record<string, string> = { ...extraHeaders };
   if (contentType) headers['Content-Type'] = contentType;
-  const req = new Request(url, {
+  return makeNextRequest(`http://localhost:3000/api/ui-bridge${path}`, {
     method: 'POST',
     headers,
     // Bytes, not a string: a string body is given `text/plain` by `Request`.
     body: new TextEncoder().encode(body),
   });
-  Object.defineProperty(req, 'nextUrl', { value: new URL(url) });
-  return req as unknown as NextRequest;
 }
 
-const ok = { success: true as const, data: {} as never, timestamp: 0 };
+const ok: APIResponse<FindResponse> = {
+  success: true,
+  data: { elements: [], total: 0, durationMs: 0, timestamp: 0 },
+  timestamp: 0,
+};
 
 function setup() {
-  const find = vi.fn(async (..._args: unknown[]) => ok);
-  const handlers = { find } as unknown as UIBridgeServerHandlers;
+  const find = vi.fn(async (_request?: FindRequest) => ok);
+  const handlers = makeServerHandlers({ find });
   const routes = createNextRouteHandlers(handlers);
   const post = (body: string, contentType?: string) =>
     routes.POST(makeRequest('/control/find', body, contentType), {

@@ -10,39 +10,29 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { waitForUiBridgeRegistration } from './launcher.js';
+import { fakeFetch, jsonResponse, silenceWrites, writtenBy } from './__fixtures__/relay-fetch.js';
 
 const BASE = 'http://relay.local/api/ui-bridge';
 
-type FetchCall = { url: string; headers: Record<string, string> };
-
 /** Stub `fetch`: 401 unless a bearer is presented, mimicking a gated relay. */
 function gatedRelay(validToken: string, tabId = 'tab-42') {
-  const calls: FetchCall[] = [];
-  const stub = vi.fn(async (url: string, init?: { headers?: Record<string, string> }) => {
-    const headers = init?.headers ?? {};
-    calls.push({ url, headers });
-    if (headers.Authorization !== `Bearer ${validToken}`) {
-      return { ok: false, status: 401, json: async () => ({}) } as unknown as Response;
-    }
-    return {
-      ok: true,
-      status: 200,
-      json: async () => ({ data: { tabs: [{ tabId }] } }),
-    } as unknown as Response;
-  });
+  const { fetch: stub, calls } = fakeFetch(({ headers }) =>
+    headers.Authorization !== `Bearer ${validToken}`
+      ? jsonResponse({}, 401)
+      : jsonResponse({ data: { tabs: [{ tabId }] } })
+  );
   return { stub, calls };
 }
 
 describe('waitForUiBridgeRegistration · auth (U4)', () => {
   const realFetch = globalThis.fetch;
-  let stderr: ReturnType<typeof vi.spyOn>;
+  let stderr: ReturnType<typeof silenceWrites>;
 
   /** Everything the poll wrote to stderr, flattened. */
-  const stderrText = (): string =>
-    (stderr.mock.calls as unknown as unknown[][]).map((c) => String(c[0])).join('');
+  const stderrText = (): string => writtenBy(stderr).join('');
 
   beforeEach(() => {
-    stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    stderr = silenceWrites(process.stderr);
   });
 
   afterEach(() => {
@@ -53,7 +43,7 @@ describe('waitForUiBridgeRegistration · auth (U4)', () => {
 
   it('THE FIX: with the auth token, a gated relay reports the REAL tabId', async () => {
     const { stub, calls } = gatedRelay('tok-abc', 'tab-real');
-    globalThis.fetch = stub as unknown as typeof fetch;
+    globalThis.fetch = stub;
 
     const result = await waitForUiBridgeRegistration(BASE, 2_000, { authToken: 'tok-abc' });
 
@@ -64,7 +54,7 @@ describe('waitForUiBridgeRegistration · auth (U4)', () => {
 
   it('REGRESSION: without the token, the gated relay 401s → tabId null (the reported bug)', async () => {
     const { stub } = gatedRelay('tok-abc');
-    globalThis.fetch = stub as unknown as typeof fetch;
+    globalThis.fetch = stub;
 
     const result = await waitForUiBridgeRegistration(BASE, 600);
 
@@ -77,7 +67,7 @@ describe('waitForUiBridgeRegistration · auth (U4)', () => {
 
   it('forwards X-Caller-User-Id so per-user tab scoping returns the caller OWN tab', async () => {
     const { stub, calls } = gatedRelay('tok-abc', 'tab-mine');
-    globalThis.fetch = stub as unknown as typeof fetch;
+    globalThis.fetch = stub;
 
     const result = await waitForUiBridgeRegistration(BASE, 2_000, {
       authToken: 'tok-abc',
@@ -89,12 +79,9 @@ describe('waitForUiBridgeRegistration · auth (U4)', () => {
   });
 
   it('an UNgated relay still works with no auth (anonymous poll, unchanged)', async () => {
-    const stub = vi.fn(async () => ({
-      ok: true,
-      status: 200,
-      json: async () => ({ data: { tabs: [{ tabId: 'tab-open' }] } }),
-    })) as unknown as typeof fetch;
-    globalThis.fetch = stub;
+    globalThis.fetch = fakeFetch(() =>
+      jsonResponse({ data: { tabs: [{ tabId: 'tab-open' }] } })
+    ).fetch;
 
     const result = await waitForUiBridgeRegistration(BASE, 2_000);
     expect(result).toEqual({ tabId: 'tab-open', ok: true });
@@ -102,7 +89,7 @@ describe('waitForUiBridgeRegistration · auth (U4)', () => {
 
   it('a rejected token says so explicitly', async () => {
     const { stub } = gatedRelay('tok-good');
-    globalThis.fetch = stub as unknown as typeof fetch;
+    globalThis.fetch = stub;
 
     const result = await waitForUiBridgeRegistration(BASE, 600, { authToken: 'tok-BAD' });
 

@@ -8,7 +8,14 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { Observation, ObservationError, UNKNOWN_CODES, isUnknownCode } from './observation';
+import {
+  Observation,
+  ObservationError,
+  UNKNOWN_CODES,
+  isUnknownCode,
+  type ObservationCoverage,
+  type ObservationProvenance,
+} from './observation';
 
 const producer = { id: 'sdk/test', version: '0.0.0-test' };
 
@@ -184,6 +191,7 @@ describe('Observation status arms', () => {
 
   it('unknown refuses a code outside the closed set', () => {
     expect(() =>
+      // type-boundary: the subject is a code outside the closed UnknownCode set.
       Observation.unknown('nope' as never, 'x', Observation.provenance({ producer }))
     ).toThrow(ObservationError);
   });
@@ -230,8 +238,12 @@ describe('UnknownCode', () => {
 });
 
 describe('constructors refuse what the Rust canon refuses', () => {
-  const cov = (over: Partial<Record<string, unknown>>) =>
-    ({ considered: 1, measured: 1, unmeasured: [], ...over }) as never;
+  const cov = (over: Partial<ObservationCoverage>): ObservationCoverage => ({
+    considered: 1,
+    measured: 1,
+    unmeasured: [],
+    ...over,
+  });
 
   it('refuses negative or non-integer counts', () => {
     for (const bad of [
@@ -248,13 +260,17 @@ describe('constructors refuse what the Rust canon refuses', () => {
     expect(() =>
       Observation.provenance({
         producer,
-        coverage: cov({ unmeasured: [{ dimension: 'geometry', count: 1, code: 'nope' }] }),
+        coverage: cov({
+          // type-boundary: the subject is a wire coverage naming a code outside the closed set.
+          unmeasured: [{ dimension: 'geometry', count: 1, code: 'nope' as never }],
+        }),
       })
     ).toThrow(/not an UnknownCode/);
   });
 
   it('refuses a source that is not an object or null', () => {
     for (const bad of [[], 'snap-1', 3]) {
+      // type-boundary: the subject is a wire source the declared type forbids.
       expect(() => Observation.provenance({ producer, source: bad as never })).toThrow(
         /source must be a JSON object or null/
       );
@@ -277,6 +293,7 @@ describe('constructors refuse what the Rust canon refuses', () => {
   it('re-checks a hand-built provenance handed to a constructor', () => {
     const good = Observation.provenance({ producer });
     expect(() => Observation.measured(1, { ...good, confidence: 2 })).toThrow(/confidence/);
+    // type-boundary: the subject is a hand-built source the declared type forbids.
     expect(() => Observation.absent({ ...good, source: [] as never })).toThrow(/source/);
     expect(() =>
       Observation.unknown('input_missing', 'x', {
@@ -320,12 +337,14 @@ describe('timestamps and cache inputs are checked like the Rust canon', () => {
     expect(() =>
       Observation.measured(1, {
         ...good(),
+        // type-boundary: the subject is a non-string key input the declared type forbids.
         cache: { hit: true, storedAt: null, keyInputs: ['mutation_id', 7 as never] },
       })
     ).toThrow(/keyInputs/);
     expect(() =>
       Observation.provenance({
         producer,
+        // type-boundary: the subject is a non-string key input the declared type forbids.
         cache: { hit: false, storedAt: null, keyInputs: [{} as never] },
       })
     ).toThrow(/keyInputs/);
@@ -333,7 +352,7 @@ describe('timestamps and cache inputs are checked like the Rust canon', () => {
 });
 
 describe('Observation provenance — hand-built timestamps are calendar-checked', () => {
-  const withStoredAt = (storedAt: string) => {
+  const withStoredAt = (storedAt: string): ObservationProvenance => {
     const prov = Observation.provenance({ producer });
     return { ...prov, cache: { hit: true, storedAt, keyInputs: ['request'] } };
   };
@@ -347,7 +366,7 @@ describe('Observation provenance — hand-built timestamps are calendar-checked'
     '2026-01-01T00:00:00+05:60',
     '2026-02-29T00:00:00Z',
   ])('refuses the impossible instant %s instead of rolling it over', (bad) => {
-    expect(() => Observation.measured(1, withStoredAt(bad) as never)).toThrow(ObservationError);
+    expect(() => Observation.measured(1, withStoredAt(bad))).toThrow(ObservationError);
   });
 
   it.each([
@@ -356,6 +375,6 @@ describe('Observation provenance — hand-built timestamps are calendar-checked'
     '2026-06-30T23:59:60Z',
     '2026-01-01t00:00:00.5-05:30',
   ])('accepts the valid instant %s', (good) => {
-    expect(() => Observation.measured(1, withStoredAt(good) as never)).not.toThrow();
+    expect(() => Observation.measured(1, withStoredAt(good))).not.toThrow();
   });
 });

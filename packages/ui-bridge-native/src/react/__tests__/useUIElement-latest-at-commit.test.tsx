@@ -64,7 +64,7 @@ vi.mock('../UIBridgeNativeProvider', async (importOriginal) => {
 import { UIBridgeNativeProvider, useUIBridgeNative } from '../UIBridgeNativeProvider';
 import { useUIElement, useUIElementWithProps } from '../useUIElement';
 
-const g = globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+const g = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
 let savedAct: boolean | undefined;
 beforeAll(() => {
   savedAct = g.IS_REACT_ACT_ENVIRONMENT;

@@ -7,7 +7,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { ElementLogEntry } from '../core/types';
 import { getGlobalEffectStore, resetGlobalEffectStore } from '../control/effect-store';
-import type { EffectRecordEntry } from '../control/effect-store';
+import { makeEffectRecordEntry } from './__fixtures__/effect-record';
 import {
   ELEMENT_HISTORY_PAYLOAD_SHAPE,
   RECENT_EFFECTS_PAYLOAD_SHAPE,
@@ -17,14 +17,14 @@ import {
   type ElementHistorySource,
 } from './history-commands';
 
-const ENTRY = {
+const ENTRY: ElementLogEntry = {
   id: 'eel-1',
   elementId: 'dom-go',
   eventType: 'element:stateChanged',
   level: 'info',
   timestamp: 1,
   message: 'State changed: dom-go',
-} as ElementLogEntry;
+};
 
 /** A registry that records what it was asked. */
 function logRegistry(hasLog?: boolean) {
@@ -120,9 +120,9 @@ describe('elementHistoryCommand · a registry that keeps no history', () => {
 });
 
 describe('recentEffectsCommand · the limit coercion', () => {
-  const A = { action: 'a', timestamp: 1 } as EffectRecordEntry;
-  const B = { action: 'b', timestamp: 2 } as EffectRecordEntry;
-  const C = { action: 'c', timestamp: 3 } as EffectRecordEntry;
+  const A = makeEffectRecordEntry({ action: 'a', timestamp: 1 });
+  const B = makeEffectRecordEntry({ action: 'b', timestamp: 2 });
+  const C = makeEffectRecordEntry({ action: 'c', timestamp: 3 });
 
   it.each([
     ['no payload', undefined, [C, B, A]],

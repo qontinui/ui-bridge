@@ -32,14 +32,7 @@ const BOX = { x: 10, y: 20, width: 96, height: 32 };
 /** jsdom has no layout: give a node a box so it reads as visible and measured. */
 function withBox<T extends HTMLElement>(el: T): T {
   Object.defineProperty(el, 'offsetParent', { configurable: true, get: () => document.body });
-  el.getBoundingClientRect = () =>
-    ({
-      ...BOX,
-      top: BOX.y,
-      left: BOX.x,
-      right: BOX.x + BOX.width,
-      bottom: BOX.y + BOX.height,
-    }) as DOMRect;
+  el.getBoundingClientRect = () => new DOMRect(BOX.x, BOX.y, BOX.width, BOX.height);
   return el;
 }
 

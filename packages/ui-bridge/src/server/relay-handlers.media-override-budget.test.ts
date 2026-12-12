@@ -16,7 +16,7 @@ import {
 function relayWith(options: { wsTimeoutMs?: number; sseTimeoutMs?: number } = {}) {
   const prefix = `__uiBridgeTest_${Math.random().toString(36).slice(2, 10)}`;
   const relay = new CommandRelay({ globalPrefix: prefix, ...options });
-  const queue = vi.spyOn(relay, 'queueCommand').mockResolvedValue({ success: true } as never);
+  const queue = vi.spyOn(relay, 'queueCommand').mockResolvedValue({ success: true });
   return { relay, queue, handlers: createRelayHandlers(relay) };
 }
 

@@ -43,7 +43,10 @@ import {
   COMPONENT_ACTION_REQUEST_FIELDS as ENGINE_FIELDS,
   componentActionInvocation as engineComponentActionInvocation,
 } from '@qontinui/ui-bridge/control';
-import { createHandlers, type RegistryLike } from './handlers';
+import { createHandlers } from './handlers';
+import { fakeRegistryLike } from './__fixtures__/registry-like';
+import { recordingExecutor } from './__fixtures__/action-executor';
+import { makeNextRequest } from './__fixtures__/next-request';
 import { UIBridgeWSHandler } from './websocket-handler';
 import { createExpressApp, createExpressRouter } from './express';
 import { createNextRouteHandlers } from './nextjs';
@@ -52,35 +55,13 @@ import type { UIBridgeServerHandlers } from './types';
 
 let seen: Array<Record<string, unknown>>;
 
-function recordingExecutor() {
-  return {
-    executeAction: async () => ({ success: true }),
-    executeComponentAction: async (id: string, request: Record<string, unknown>) => {
-      seen.push({ id, ...request });
-      return { success: true, result: 'ok', durationMs: 0, timestamp: 0 };
-    },
-  };
-}
-
-function emptyRegistry(): RegistryLike {
-  return {
-    getAllElements: () => [],
-    getElement: () => undefined,
-    getAllComponents: () => [],
-    getComponent: () => ({ id: 'login-form', name: 'Login Form', actions: [] }),
-    createSnapshot: () =>
-      ({
-        timestamp: 0,
-        elements: [],
-        components: [],
-        workflows: [],
-        activeRuns: [],
-      }) as unknown as ReturnType<RegistryLike['createSnapshot']>,
-  };
-}
-
 function makeHandlers(): UIBridgeServerHandlers {
-  return createHandlers(emptyRegistry(), recordingExecutor() as never);
+  return createHandlers(
+    fakeRegistryLike({
+      getComponent: () => ({ id: 'login-form', name: 'Login Form', actions: [] }),
+    }),
+    recordingExecutor((call) => seen.push(call))
+  );
 }
 
 /** Run `run` as if `name` were a `ComponentActionRequest` field, listed here. */
@@ -160,6 +141,7 @@ describe('requestId and verifyEffect are checked here as well as at the executor
   it('the direct handler drops a non-string requestId and a non-boolean verifyEffect', async () => {
     const request = { action: 'submit', params: {}, ...malformed };
 
+    // type-boundary: the subject is a request whose requestId is a number and verifyEffect a string, which ComponentActionRequest forbids; this hop must drop both
     await makeHandlers().executeComponentAction('login-form', request as never);
 
     expect(seen).toHaveLength(1);
@@ -451,19 +433,15 @@ describe('POST /control/component/:id/action/:actionId reaches the action throug
   it('through the Next.js catch-all (createNextRouteHandlers)', async () => {
     const routes = createNextRouteHandlers(makeHandlers());
     const url = `http://localhost/api/ui-bridge/control/component/login-form/action/submit`;
-    const request = Object.assign(
-      new Request(url, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(BODY),
-      }),
-      { nextUrl: new URL(url) }
-    );
+    const request = makeNextRequest(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(BODY),
+    });
 
-    const response = await routes.POST(
-      request as never,
-      { params: { path: ['control', 'component', 'login-form', 'action', 'submit'] } } as never
-    );
+    const response = await routes.POST(request, {
+      params: { path: ['control', 'component', 'login-form', 'action', 'submit'] },
+    });
 
     expect(((await response.json()) as Record<string, unknown>).success).toBe(true);
     expect(seen).toEqual([EXPECTED]);

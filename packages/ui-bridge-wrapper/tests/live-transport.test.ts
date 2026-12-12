@@ -12,52 +12,13 @@
 import { describe, it, expect } from 'vitest';
 import { LiveSessionTransport } from '../src/transports/live.js';
 import { WrapperTransportError } from '../src/types.js';
-
-type Listener = (ev?: unknown) => void;
-
-class FakeWebSocket {
-  static last: FakeWebSocket | null = null;
-  readonly sent: string[] = [];
-  readyState = 0;
-  private readonly listeners = new Map<string, Listener[]>();
-
-  constructor(readonly url: string) {
-    FakeWebSocket.last = this;
-    queueMicrotask(() => {
-      this.readyState = 1;
-      this.emit('open');
-    });
-  }
-
-  send(data: string): void {
-    this.sent.push(data);
-  }
-
-  close(): void {
-    this.readyState = 3;
-  }
-
-  addEventListener(type: string, listener: Listener): void {
-    const list = this.listeners.get(type) ?? [];
-    list.push(listener);
-    this.listeners.set(type, list);
-  }
-
-  emit(type: string, ev?: unknown): void {
-    for (const l of this.listeners.get(type) ?? []) l(ev);
-  }
-
-  /** Deliver a server frame. */
-  receive(frame: unknown): void {
-    this.emit('message', { data: JSON.stringify(frame) });
-  }
-}
+import { FakeWebSocket } from './__fixtures__/fake-websocket.js';
 
 function makeTransport(): LiveSessionTransport {
   return new LiveSessionTransport(
     { kind: 'live', runnerUrl: 'ws://127.0.0.1:9876/ui-bridge/ws', appId: 'victim-app' },
     undefined,
-    { webSocketCtor: FakeWebSocket as never }
+    { webSocketCtor: FakeWebSocket }
   );
 }
 
@@ -131,7 +92,7 @@ describe('LiveSessionTransport register frame always carries appName', () => {
     const transport = new LiveSessionTransport(
       { kind: 'live', runnerUrl: 'ws://127.0.0.1:9876/ui-bridge/ws', ...config },
       undefined,
-      { webSocketCtor: FakeWebSocket as never }
+      { webSocketCtor: FakeWebSocket }
     );
     const ready = transport.ready();
     const ws = await registered();
@@ -165,7 +126,7 @@ describe('LiveSessionTransport register frame always carries appName', () => {
           new LiveSessionTransport(
             { kind: 'live', runnerUrl: 'ws://127.0.0.1:9876/ui-bridge/ws', appId },
             undefined,
-            { webSocketCtor: FakeWebSocket as never }
+            { webSocketCtor: FakeWebSocket }
           )
       ).toThrow(expect.objectContaining({ code: 'INVALID_CONFIG' }));
     }

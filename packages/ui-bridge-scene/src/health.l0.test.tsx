@@ -11,7 +11,7 @@ import { create } from '@react-three/test-renderer';
 import { UIBridgeRegistry, createActionExecutor } from '@qontinui/ui-bridge';
 import { createHandlers } from '@qontinui/ui-bridge/server/handlers';
 import { CANVAS, POSE_A, TenBoxes } from './fixtures/ten-boxes';
-import type { SceneEntry } from './types';
+import { scenesKeyOf } from './__fixtures__/bridge-reads';
 
 let rendered: Awaited<ReturnType<typeof create>> | null = null;
 
@@ -36,10 +36,8 @@ describe('scene health (L0)', () => {
     );
     const handlers = createHandlers(registry, createActionExecutor(registry));
     const health = async () => {
-      const response = (await handlers.getControlSnapshot({ skipSettle: true })) as unknown as {
-        data?: { scenes?: SceneEntry[] };
-      };
-      return response.data?.scenes?.find((s) => s.sceneId === 'city')?.health;
+      const response = await handlers.getControlSnapshot({ skipSettle: true });
+      return scenesKeyOf(response.data)?.find((s) => s.sceneId === 'city')?.health;
     };
     const target = canvas as HTMLCanvasElement | null;
     if (!target) throw new Error('the canvas was not reached');

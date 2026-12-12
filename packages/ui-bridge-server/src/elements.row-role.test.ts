@@ -18,20 +18,16 @@
 
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { UIBridgeRegistry } from '@qontinui/ui-bridge/core';
-import { createHandlers, type ActionExecutorLike, type RegistryLike } from './handlers';
+import { createHandlers, type ActionExecutorLike } from './handlers';
+import { liveRegistryLike } from './__fixtures__/registry-like';
+import { makeActionExecutorLike } from './__fixtures__/action-executor';
+import { polyfillCssEscape } from './__fixtures__/css-escape';
 
-const executor: ActionExecutorLike = {
-  executeAction: async () => ({ success: true }) as never,
-  executeComponentAction: async () => ({ success: true }),
-};
+const executor: ActionExecutorLike = makeActionExecutorLike();
 
 // jsdom has no `CSS.escape`, which the registry uses to build a selector for
 // the registered id; the ids here are plain word characters.
-beforeAll(() => {
-  const g = globalThis as unknown as { CSS?: { escape?: (s: string) => string } };
-  g.CSS ??= {};
-  g.CSS.escape ??= (s: string) => s;
-});
+beforeAll(polyfillCssEscape);
 
 afterEach(() => {
   document.body.innerHTML = '';
@@ -44,7 +40,7 @@ function registry(): UIBridgeRegistry {
   div.textContent = 'Div action';
   document.body.appendChild(div);
   reg.registerElement('xdiv', div, {
-    type: 'custom' as never,
+    type: 'custom',
     label: 'Div action',
     role: 'button',
   });
@@ -59,18 +55,18 @@ function registry(): UIBridgeRegistry {
 
 describe('server-package element rows carry the registered row role', () => {
   it('getElements answers serialized rows with the registered row role', async () => {
-    const handlers = createHandlers(registry() as unknown as RegistryLike, executor);
+    const handlers = createHandlers(liveRegistryLike(registry()), executor);
     const res = await handlers.getElements();
     expect(res.success).toBe(true);
-    const rows = res.data as unknown as Array<{ id: string; role?: string; element?: unknown }>;
+    const rows = res.data ?? [];
     const roles = Object.fromEntries(rows.map((r) => [r.id, r.role]));
     expect(roles).toEqual({ xdiv: 'button', alink: 'link' });
     // A serialized row, not the live entry: no DOM node rides the wire.
-    expect(rows.every((r) => r.element === undefined)).toBe(true);
+    expect(rows.every((r) => !('element' in r) || r.element === undefined)).toBe(true);
   });
 
   it('getElement answers the same row', async () => {
-    const handlers = createHandlers(registry() as unknown as RegistryLike, executor);
+    const handlers = createHandlers(liveRegistryLike(registry()), executor);
     const xdiv = await handlers.getElement('xdiv');
     const alink = await handlers.getElement('alink');
     expect((xdiv.data as { role?: string }).role).toBe('button');

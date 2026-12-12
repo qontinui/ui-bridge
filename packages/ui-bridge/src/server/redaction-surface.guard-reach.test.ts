@@ -416,7 +416,7 @@ describe('the match-based guard-reach check of the redaction-surface ratchet', (
           return results.map(rewrite);
         }
       };
-    const run = (Eslint: unknown) =>
+    const run = (Eslint: typeof RealESLint) =>
       guardReachProblems({
         configs: BASE,
         cwd: ROOT,
@@ -424,7 +424,7 @@ describe('the match-based guard-reach check of the redaction-surface ratchet', (
         sanctioned: SANCTIONED,
         readSource: sourceOf(),
         ESLint: Eslint,
-      } as never).then((r) => r.checkProblems.join('\n'));
+      }).then((r) => r.checkProblems.join('\n'));
     // Blind: suppressions are dropped and the probe always reports cleanly.
     const blind = await run(
       stubbed((r) => {
@@ -462,13 +462,22 @@ describe('the match-based guard-reach check of the redaction-surface ratchet', (
     // parse"), but no directive was SEEN, so the control must report blindness.
     const { ESLint: RealESLint } = await import('eslint');
     class Unparseable extends RealESLint {
-      async lintText(...args: Parameters<ESLint['lintText']>) {
+      async lintText(...args: Parameters<ESLint['lintText']>): Promise<ESLint.LintResult[]> {
         const results = await super.lintText(...args);
         return results.map((r) => ({
           ...r,
           suppressedMessages: [],
-          messages: [{ ruleId: null, fatal: true, severity: 2, message: 'Parsing error', line: 1 }],
-        })) as never;
+          messages: [
+            {
+              ruleId: null,
+              fatal: true,
+              severity: 2,
+              message: 'Parsing error',
+              line: 1,
+              column: 1,
+            },
+          ],
+        }));
       }
     }
     const result = await guardReachProblems({
@@ -478,7 +487,7 @@ describe('the match-based guard-reach check of the redaction-surface ratchet', (
       sanctioned: SANCTIONED,
       readSource: sourceOf(),
       ESLint: Unparseable,
-    } as never);
+    });
     expect(result.checkProblems.join('\n')).toContain(
       'the inline-configuration check of `no-restricted-syntax` did not see 13 injected directive(s)'
     );
@@ -487,7 +496,7 @@ describe('the match-based guard-reach check of the redaction-surface ratchet', (
   it('reports a blind positive control under checkProblems, never as a bypass', async () => {
     const { ESLint: RealESLint } = await import('eslint');
     class Blind extends RealESLint {
-      async lintText(...args: Parameters<ESLint['lintText']>) {
+      async lintText(...args: Parameters<ESLint['lintText']>): Promise<ESLint.LintResult[]> {
         const results = await super.lintText(...args);
         return results.map((r) => {
           const probe = [...r.messages, ...(r.suppressedMessages ?? [])].find(
@@ -502,10 +511,11 @@ describe('the match-based guard-reach check of the redaction-surface ratchet', (
                 severity: 2,
                 message: probe ? probe.message : 'x',
                 line: 1,
+                column: 1,
               },
             ],
           };
-        }) as never;
+        });
       }
     }
     const result = await guardReachProblems({
@@ -515,7 +525,7 @@ describe('the match-based guard-reach check of the redaction-surface ratchet', (
       sanctioned: SANCTIONED,
       readSource: sourceOf(),
       ESLint: Blind,
-    } as never);
+    });
     expect(result.sourceBypassProblems).toEqual([]);
     expect(result.checkProblems.join('\n')).toContain('did not see');
   });
@@ -628,7 +638,7 @@ describe('the match-based guard-reach check of the redaction-surface ratchet', (
       readSource: () => `${CLEAN_SOURCE}${MARK}\n`,
       additiveScopes: ADDITIVE_SCOPES,
       ESLint: Counting,
-    } as never);
+    });
     expect(result.problems).toEqual([]);
     expect(result.checkProblems).toEqual([]);
     // reach.ts is guarded by both: one lint, not one per rule.
@@ -827,6 +837,7 @@ describe('the match-based guard-reach check of the redaction-surface ratchet', (
     expect(lanes).toContain('.github/actions/x/action.yml:4 runs eslint with --rule');
     // No srcPrefix: refused, never a silent pass.
     expect(
+      // type-boundary: the subject is a JS caller omitting the srcPrefix the type requires; it must be refused, not pass.
       suppressionProblems({
         suppressionFiles: [at('eslint-suppressions.json', sup)],
         packageFiles: [],

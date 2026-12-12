@@ -56,7 +56,7 @@ import { NativeUIBridgeRegistry, resetGlobalRegistry } from './core/registry';
 import type { NativeElementRef } from './core/types';
 
 function makeRef(): React.RefObject<NativeElementRef> {
-  return { current: null } as React.RefObject<NativeElementRef>;
+  return { current: null };
 }
 
 describe('the native subtree has a type gate at all', () => {

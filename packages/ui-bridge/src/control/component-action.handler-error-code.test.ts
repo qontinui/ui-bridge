@@ -105,7 +105,7 @@ describe('a component action handler’s typed throw keeps its code', () => {
     const run = async (action: string) =>
       (await executeCommand(
         'executeComponentAction',
-        { id: 'scene', request: { action } } as never,
+        { id: 'scene', request: { action } },
         emptyBridge
       )) as ComponentActionResponse;
     expect(shapeOf(await run('pick'))).toEqual(TYPED);
@@ -116,7 +116,7 @@ describe('a component action handler’s typed throw keeps its code', () => {
     const handlers = createHandlers(
       getGlobalRegistry(),
       createActionExecutor(getGlobalRegistry()),
-      { consoleCapture: null as never }
+      {}
     );
     const viaRequest = await handlers.executeComponentAction('scene', { action: 'pick' });
     const viaRoute = await handlers.invokeComponentAction('scene', 'pick', {});

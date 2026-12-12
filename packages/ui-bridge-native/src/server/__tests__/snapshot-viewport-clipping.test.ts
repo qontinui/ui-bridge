@@ -33,7 +33,7 @@ interface ParsedSnapshotResponse {
 }
 
 function makeRef(): React.RefObject<NativeElementRef> {
-  return { current: {} as NativeElementRef };
+  return { current: {} };
 }
 
 /** A 393 x 830 dp window — a Galaxy S23 in portrait, the reported device. */

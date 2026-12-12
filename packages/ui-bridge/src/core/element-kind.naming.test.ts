@@ -96,15 +96,18 @@ describe('impliedAriaRole', () => {
   });
 });
 
-const row = (id: string, type: string, extra: Partial<FindFilterableElement> = {}) =>
-  ({
-    id,
-    type,
-    actions: ['click'],
-    category: 'interactive',
-    state: { visible: true },
-    ...extra,
-  }) as FindFilterableElement;
+const row = (
+  id: string,
+  type: string,
+  extra: Partial<FindFilterableElement> = {}
+): FindFilterableElement => ({
+  id,
+  type,
+  actions: ['click'],
+  category: 'interactive',
+  state: { visible: true },
+  ...extra,
+});
 
 describe('the canonical find filter', () => {
   const rows = [

@@ -25,6 +25,7 @@ import {
   normalizedForms,
   referencesOf,
   reportedTokensOf,
+  type TokenAttributedProperty,
   isUniversalSelector,
   scrubScriptValue,
   varNames,
@@ -37,6 +38,12 @@ import type { StyleGuideConfig } from '../../specs/style-types';
 import { customPropertyConsistency } from '../../specs/quality-metrics';
 import { REDACTED_VALUE } from '../../core/redaction';
 import type { ElementDesignData } from '../../core/types';
+import {
+  crossOriginSheet,
+  fakeMatchMedia,
+  fakeSheet,
+  styleSheetList,
+} from '../__fixtures__/style-sheets';
 
 /** Whether `el` is the token probe (`ai/token-probe.ts`). */
 function isProbe(el: Element): boolean {
@@ -59,9 +66,12 @@ function browserComputes(
     let stated = values.get(el as Element);
     if (!stated && probe && isProbe(el as Element)) {
       const inline = (el as HTMLElement).style;
-      stated = new Proxy({} as Record<string, string>, {
-        get: (_t, longhand: string) => probe(inline, longhand, el as HTMLElement),
-      });
+      stated = new Proxy<Record<string, string>>(
+        {},
+        {
+          get: (_t, longhand: string) => probe(inline, longhand, el as HTMLElement),
+        }
+      );
     }
     if (!stated || pseudo) return computed;
     const own = computed.getPropertyValue.bind(computed);
@@ -268,7 +278,7 @@ describe('design tokens', () => {
   it('expands a box shorthand per side: each side gets only its own token', () => {
     sheet('.p { padding: var(--s2) var(--s4); margin: var(--m1) var(--m2) var(--m3) var(--m4); }');
     const refs = referencesOf((style.sheet!.cssRules[0] as CSSStyleRule).style)!;
-    const names = (p: string) => refs.get(p as never)?.[0].names;
+    const names = (p: TokenAttributedProperty) => refs.get(p)?.[0].names;
     expect([
       names('paddingTop'),
       names('paddingRight'),
@@ -797,10 +807,9 @@ describe('design tokens', () => {
       cssText: '@container (min-width: 1px) { .t { --mid: var(--user); } }',
       cssRules: [fakeRule('.t', '--mid: var(--user)')],
     });
-    vi.spyOn(document, 'styleSheets', 'get').mockReturnValue([
-      style.sheet,
-      { cssRules: [container] },
-    ] as never);
+    vi.spyOn(document, 'styleSheets', 'get').mockReturnValue(
+      styleSheetList([style.sheet!, fakeSheet({ cssRules: [container] })])
+    );
     const card = add('div', 'card');
     card.style.setProperty('--user', 'Alice');
     const el = add('h2', 't', card);
@@ -852,7 +861,7 @@ describe('design tokens', () => {
 
     // A rule added to an @import-ed sheet.
     const importedRules: CSSStyleRule[] = [];
-    const sheetWithImport = {
+    const sheetWithImport = fakeSheet({
       cssRules: [
         {
           cssText: '@import url(theme.css);',
@@ -861,8 +870,8 @@ describe('design tokens', () => {
         },
         fakeRule('.b', '--y: var(--x3)'),
       ],
-    };
-    vi.spyOn(document, 'styleSheets', 'get').mockReturnValue([sheetWithImport] as never);
+    });
+    vi.spyOn(document, 'styleSheets', 'get').mockReturnValue(styleSheetList([sheetWithImport]));
     expect(getCSSCustomProperties(el)['--y']).not.toBe(REDACTED_VALUE);
     importedRules.push(fakeRule('.a', '--x3: var(--user)'));
     expect(getCSSCustomProperties(el)['--y']).toBe(REDACTED_VALUE);
@@ -968,10 +977,9 @@ describe('design tokens', () => {
       cssText: '@scope (.card) { --mid: var(--user); }',
       cssRules: [{ style: holder.style }],
     });
-    vi.spyOn(document, 'styleSheets', 'get').mockReturnValue([
-      style.sheet,
-      { cssRules: [scope] },
-    ] as never);
+    vi.spyOn(document, 'styleSheets', 'get').mockReturnValue(
+      styleSheetList([style.sheet!, fakeSheet({ cssRules: [scope] })])
+    );
     const el = document.createElement('div');
     el.className = 'b';
     el.style.setProperty('--user', 'Alice');
@@ -1029,12 +1037,10 @@ describe('design tokens', () => {
     browserComputes(new Map([[el, { '--hidden': 'Alice' }]]));
     // Every sheet readable: --hidden is declared nowhere, so --y is not script-derived.
     expect(getCSSCustomProperties(el)['--y']).not.toBe(REDACTED_VALUE);
-    const crossOrigin = {
-      get cssRules(): CSSRuleList {
-        throw new DOMException('cross-origin stylesheet', 'SecurityError');
-      },
-    };
-    vi.spyOn(document, 'styleSheets', 'get').mockReturnValue([crossOrigin, style.sheet] as never);
+    const crossOrigin = crossOriginSheet();
+    vi.spyOn(document, 'styleSheets', 'get').mockReturnValue(
+      styleSheetList([crossOrigin, style.sheet!])
+    );
     // --hidden may be declared (from --user) in the sheet that could not be read.
     expect(getCSSCustomProperties(el)['--y']).toBe(REDACTED_VALUE);
   });
@@ -1044,18 +1050,18 @@ describe('design tokens', () => {
     sheet('.h { --font-heading: var(--font-display, Georgia, serif); }');
     const el = add('h1', 'h');
     el.style.setProperty('--accent', '#ff0000');
-    const crossOrigin = {
-      get cssRules(): CSSRuleList {
-        throw new DOMException('cross-origin stylesheet', 'SecurityError');
-      },
-    };
-    vi.spyOn(document, 'styleSheets', 'get').mockReturnValue([crossOrigin, style.sheet] as never);
+    const crossOrigin = crossOriginSheet();
+    vi.spyOn(document, 'styleSheets', 'get').mockReturnValue(
+      styleSheetList([crossOrigin, style.sheet!])
+    );
     // Nothing gives --font-display a value: nothing reaches the element through it.
     browserComputes(new Map([[el, { '--font-display': '' }]]));
     expect(getCSSCustomProperties(el)['--font-heading']).not.toBe(REDACTED_VALUE);
     // The same chain with a value there may carry a script value: scrubbed.
     vi.restoreAllMocks();
-    vi.spyOn(document, 'styleSheets', 'get').mockReturnValue([crossOrigin, style.sheet] as never);
+    vi.spyOn(document, 'styleSheets', 'get').mockReturnValue(
+      styleSheetList([crossOrigin, style.sheet!])
+    );
     browserComputes(new Map([[el, { '--font-display': 'Alice Smith' }]]));
     expect(getCSSCustomProperties(el)['--font-heading']).toBe(REDACTED_VALUE);
   });
@@ -1064,43 +1070,40 @@ describe('design tokens', () => {
     sheet('.h { --space-heading: var(--space-display, 2rem); }');
     const el = add('h1', 'h');
     el.style.setProperty('--accent', '#ff0000');
-    const crossOrigin = {
-      get cssRules(): CSSRuleList {
-        throw new DOMException('cross-origin stylesheet', 'SecurityError');
-      },
-    };
+    const crossOrigin = crossOriginSheet();
     // Its registered initial value gives it a value everywhere.
     browserComputes(new Map([[el, { '--space-display': '3rem' }]]));
-    const registration = (syntax: string): unknown => ({
-      cssRules: [
-        {
-          name: '--space-display',
-          syntax,
-          inherits: true,
-          initialValue: '3rem',
-          cssText: `@property --space-display { syntax: "${syntax}"; inherits: true; initial-value: 3rem; }`,
-        },
-      ],
-    });
-    const sheets = (...extra: unknown[]): void => {
-      vi.spyOn(document, 'styleSheets', 'get').mockReturnValue([
-        crossOrigin,
-        style.sheet,
-        ...extra,
-      ] as never);
+    const registration = (syntax: string): CSSStyleSheet =>
+      fakeSheet({
+        cssRules: [
+          {
+            name: '--space-display',
+            syntax,
+            inherits: true,
+            initialValue: '3rem',
+            cssText: `@property --space-display { syntax: "${syntax}"; inherits: true; initial-value: 3rem; }`,
+          },
+        ],
+      });
+    const sheets = (...extra: CSSStyleSheet[]): void => {
+      vi.spyOn(document, 'styleSheets', 'get').mockReturnValue(
+        styleSheetList([crossOrigin, style.sheet!, ...extra])
+      );
     };
     // A <length> cannot be arbitrary text: declared.
     sheets(registration('<length>'));
     expect(getCSSCustomProperties(el)['--space-heading']).not.toBe(REDACTED_VALUE);
     // Read from the text where the engine has no CSSPropertyRule.
-    sheets({
-      cssRules: [
-        {
-          cssText:
-            '@property --space-display { syntax: "<length>"; inherits: true; initial-value: 3rem; }',
-        },
-      ],
-    });
+    sheets(
+      fakeSheet({
+        cssRules: [
+          {
+            cssText:
+              '@property --space-display { syntax: "<length>"; inherits: true; initial-value: 3rem; }',
+          },
+        ],
+      })
+    );
     expect(getCSSCustomProperties(el)['--space-heading']).not.toBe(REDACTED_VALUE);
     // An untyped registration may hold any text: still fails closed.
     for (const untyped of ['*', '<string>', '<custom-ident>', '<url>', '<image>']) {
@@ -1118,14 +1121,12 @@ describe('design tokens', () => {
     wrapper.style.setProperty('--accent', '#ff0000');
     const theme = add('div', 'theme', wrapper);
     const leaf = { id: 'k', element: add('span', 'k', theme) };
-    const crossOrigin = {
-      get cssRules(): CSSRuleList {
-        throw new DOMException('cross-origin stylesheet', 'SecurityError');
-      },
-    };
+    const crossOrigin = crossOriginSheet();
     const scoped = (fontDisplay: string): string => {
       vi.restoreAllMocks();
-      vi.spyOn(document, 'styleSheets', 'get').mockReturnValue([crossOrigin, style.sheet] as never);
+      vi.spyOn(document, 'styleSheets', 'get').mockReturnValue(
+        styleSheetList([crossOrigin, style.sheet!])
+      );
       browserComputes(new Map([[theme, { '--font-display': fontDisplay }]]));
       return Object.values(collectDesignBatch([leaf]).scopes)[0].overrides['--font-heading'];
     };
@@ -1137,18 +1138,13 @@ describe('design tokens', () => {
     sheet(':root { --font-heading: var(--font-display, Georgia, serif); }');
     const root = document.documentElement;
     root.style.setProperty('--accent', '#ff0000');
-    const crossOrigin = {
-      get cssRules(): CSSRuleList {
-        throw new DOMException('cross-origin stylesheet', 'SecurityError');
-      },
-    };
+    const crossOrigin = crossOriginSheet();
     try {
       const token = (fontDisplay: string): string => {
         vi.restoreAllMocks();
-        vi.spyOn(document, 'styleSheets', 'get').mockReturnValue([
-          crossOrigin,
-          style.sheet,
-        ] as never);
+        vi.spyOn(document, 'styleSheets', 'get').mockReturnValue(
+          styleSheetList([crossOrigin, style.sheet!])
+        );
         browserComputes(new Map([[root, { '--font-display': fontDisplay }]]));
         return collectDesignBatch([{ id: 'k', element: add('span', 'k') }]).tokens['--font-heading']
           .value;
@@ -1161,7 +1157,7 @@ describe('design tokens', () => {
   });
 
   it('root tokens and scope overrides follow a hop in a @media that does not hold', () => {
-    window.matchMedia = ((query: string) => ({ matches: !query.includes('9999px') })) as never;
+    window.matchMedia = fakeMatchMedia((query) => !query.includes('9999px'));
     try {
       sheet(
         ':root { --bg: var(--mid); }',
@@ -1367,12 +1363,10 @@ describe('design tokens', () => {
 
   it('with a sheet it could not read, an undeclared inherited colour is unknown, not initial', () => {
     sheet(':root { --x: 1px; }');
-    const crossOrigin = {
-      get cssRules(): CSSRuleList {
-        throw new DOMException('cross-origin stylesheet', 'SecurityError');
-      },
-    };
-    vi.spyOn(document, 'styleSheets', 'get').mockReturnValue([crossOrigin, style.sheet] as never);
+    const crossOrigin = crossOriginSheet();
+    vi.spyOn(document, 'styleSheets', 'get').mockReturnValue(
+      styleSheetList([crossOrigin, style.sheet!])
+    );
     const parent = add('div', 'parent');
     const child = add('span', 'child', parent);
     const black = { color: 'rgb(0, 0, 0)' };
@@ -1401,7 +1395,7 @@ describe('design tokens', () => {
   });
 
   it('the fallback var() graph includes rules whose condition does not hold now', () => {
-    window.matchMedia = ((query: string) => ({ matches: !query.includes('9999px') })) as never;
+    window.matchMedia = fakeMatchMedia((query) => !query.includes('9999px'));
     try {
       sheet('@media (min-width: 9999px) { .a { --x: var(--user); } }', '.b { --y: var(--x); }');
       const el = document.createElement('div');
@@ -1780,7 +1774,7 @@ describe('design tokens', () => {
   // ------------------------------------------------------------ coverage
 
   it('a @media that does not match is skipped and counted', () => {
-    window.matchMedia = ((query: string) => ({ matches: !query.includes('9999px') })) as never;
+    window.matchMedia = fakeMatchMedia((query) => !query.includes('9999px'));
     sheet(
       ':root { --fs: 20px; --fs2: 30px; }',
       '@media (min-width: 9999px) { .m { font-size: var(--fs); } }',
@@ -1806,14 +1800,16 @@ describe('design tokens', () => {
       '@supports (nope: 1) { .s { color: var(--a); } }',
       '@supports (display: grid) { .g { color: var(--a); } }'
     );
-    const unplaceable = {
+    const unplaceable = fakeSheet({
       cssRules: [
         { cssText: '@container (min-width: 1px) { .c { color: red; } }', cssRules: [] },
         { cssText: '@scope (.a) { .b { color: red; } }', cssRules: [] },
         { cssText: '@starting-style { .t { color: red; } }', cssRules: [] },
       ],
-    };
-    vi.spyOn(document, 'styleSheets', 'get').mockReturnValue([style.sheet, unplaceable] as never);
+    });
+    vi.spyOn(document, 'styleSheets', 'get').mockReturnValue(
+      styleSheetList([style.sheet!, unplaceable])
+    );
     const coverage = emptyCoverage();
     const selectors = [...styleRules(document, { descend: true, coverage })].map((r) => r.selector);
     expect(selectors).toEqual(['.g']);
@@ -1828,7 +1824,7 @@ describe('design tokens', () => {
   });
 
   it('walks @import, adopted sheets, nested rules and nested declarations; skips unapplied sheets', () => {
-    window.matchMedia = ((query: string) => ({ matches: query !== 'print' })) as never;
+    window.matchMedia = fakeMatchMedia((query) => query !== 'print');
     const decl = (text: string) => {
       const el = document.createElement('div');
       el.setAttribute('style', text);
@@ -1851,11 +1847,11 @@ describe('design tokens', () => {
       nested,
     ]);
     const sheets = [
-      { cssRules: [imported, card] },
-      { disabled: true, cssRules: [styleRule('.disabled', 'color: red')] },
-      { media: { mediaText: 'print' }, cssRules: [styleRule('.print', 'color: red')] },
+      fakeSheet({ cssRules: [imported, card] }),
+      fakeSheet({ disabled: true, cssRules: [styleRule('.disabled', 'color: red')] }),
+      fakeSheet({ media: 'print', cssRules: [styleRule('.print', 'color: red')] }),
     ];
-    vi.spyOn(document, 'styleSheets', 'get').mockReturnValue(sheets as never);
+    vi.spyOn(document, 'styleSheets', 'get').mockReturnValue(styleSheetList(sheets));
     Object.defineProperty(document, 'adoptedStyleSheets', {
       configurable: true,
       value: [{ cssRules: [styleRule('.adopted', 'color: var(--a)')] }],

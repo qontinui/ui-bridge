@@ -2,7 +2,6 @@ import { describe, it, expect } from 'vitest';
 import { NativeUIBridgeRegistry } from '../../core/registry';
 import { DefaultNativeActionExecutor } from '../../control/action-executor';
 import { NativeUIBridgeServer } from '../http-server';
-import type { NativeElementRef } from '../../core/types';
 import type { RouteProvider } from '../types';
 
 /**
@@ -138,16 +137,8 @@ describe('GET /control/snapshot — canonical route/activeTab through the server
       },
       subscribe: () => () => {},
     });
-    registry.registerElement(
-      'on-route',
-      { current: {} as NativeElementRef },
-      { registrationRoute: '/settings' }
-    );
-    registry.registerElement(
-      'off-route',
-      { current: {} as NativeElementRef },
-      { registrationRoute: '/other' }
-    );
+    registry.registerElement('on-route', { current: {} }, { registrationRoute: '/settings' });
+    registry.registerElement('off-route', { current: {} }, { registrationRoute: '/other' });
 
     const res = await server.handleRequest({
       method: 'GET',
@@ -178,11 +169,7 @@ describe('GET /control/snapshot — canonical route/activeTab through the server
       },
       subscribe: () => () => {},
     });
-    registry.registerElement(
-      'row-0',
-      { current: {} as NativeElementRef },
-      { registrationRoute: '/settings' }
-    );
+    registry.registerElement('row-0', { current: {} }, { registrationRoute: '/settings' });
 
     const res = await server.handleRequest({
       method: 'GET',

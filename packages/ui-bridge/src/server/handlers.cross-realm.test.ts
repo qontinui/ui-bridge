@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createHandlers, materializeElements, type RegistryLike } from './handlers';
 import { getGlobalRegistry, resetGlobalRegistry } from '../core/registry';
 import { createActionExecutor } from '../control/action-executor';
+import { makeElementState } from '../core/__fixtures__/element-builders';
 
 function makeHandlers() {
   const reg = getGlobalRegistry();
@@ -20,7 +21,7 @@ function makeHandlers() {
     getComponent: (id) => reg.getComponent(id),
     createSnapshot: () => reg.createSnapshot() as ReturnType<RegistryLike['createSnapshot']>,
   };
-  return createHandlers(registry, createActionExecutor(reg), { consoleCapture: null as never });
+  return createHandlers(registry, createActionExecutor(reg));
 }
 
 describe('aiSemanticSearch — an element from another realm', () => {
@@ -94,7 +95,7 @@ describe('the §4.6 label scrub — an element from another realm', () => {
   it('the visibility report scrubs an occluded foreign row’s label', async () => {
     const row = getGlobalRegistry().getElement('pay')!;
     // jsdom has no layout: stand the occlusion verdict in directly.
-    row.getState = () => ({ occludedBy: 'chat-widget', occludedPct: 50 }) as never;
+    row.getState = () => makeElementState({ occludedBy: 'chat-widget', occludedPct: 50 });
     const res = (await makeHandlers().visibility!()) as {
       success: boolean;
       data: { occlusions: Array<{ element: string; label?: string }> };

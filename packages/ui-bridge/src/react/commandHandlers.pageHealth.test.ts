@@ -16,13 +16,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { executeCommand, type BridgeAccess } from './commandHandlers';
 import { getGlobalRegistry, resetGlobalRegistry } from '../core/registry';
 import { SDK_PAGE_HEALTH_PRODUCER_ID, type PageHealthObservation } from '../server/page-health';
-import { createHandlers } from '../server/handlers';
+import { createHandlers, type ActionExecutorLike } from '../server/handlers';
 
 const emptyBridge: BridgeAccess = {
   elements: [],
   getElement: () => undefined,
   components: [],
   workflows: [],
+};
+
+/** pageHealth runs no action; an executor that answers success to anything. */
+const inertExecutor: ActionExecutorLike = {
+  executeAction: async () => ({ success: true }),
+  executeComponentAction: async () => ({ success: true }),
 };
 
 async function pageHealth(): Promise<PageHealthObservation> {
@@ -39,14 +45,9 @@ function laidOut(
   const el = document.createElement(tag);
   el.textContent = text;
   container.appendChild(el);
-  vi.spyOn(el, 'getBoundingClientRect').mockReturnValue({
-    ...rect,
-    top: rect.y,
-    left: rect.x,
-    right: rect.x + rect.width,
-    bottom: rect.y + rect.height,
-    toJSON: () => ({}),
-  } as DOMRect);
+  vi.spyOn(el, 'getBoundingClientRect').mockReturnValue(
+    new DOMRect(rect.x, rect.y, rect.width, rect.height)
+  );
   return el;
 }
 
@@ -135,9 +136,9 @@ describe('executeCommand · pageHealth', () => {
   });
 
   it('a snapshot with no elements array answers unknown{input_missing}, not []-coerced', async () => {
-    vi.spyOn(getGlobalRegistry(), 'createSnapshot').mockReturnValue(
-      {} as ReturnType<ReturnType<typeof getGlobalRegistry>['createSnapshot']>
-    );
+    // type-boundary: the subject is a snapshot with no `elements` array, which the snapshot type forbids
+    const hollow = {} as never;
+    vi.spyOn(getGlobalRegistry(), 'createSnapshot').mockReturnValue(hollow);
 
     const obs = await pageHealth();
 
@@ -164,11 +165,7 @@ describe('executeCommand · pageHealth', () => {
 
   it('answers the same report as the server pageHealth handler over the same registry', async () => {
     populate(container);
-    const handlers = createHandlers(
-      getGlobalRegistry(),
-      { executeAction: async () => ({ success: true }) } as never,
-      { idleDetection: false }
-    );
+    const handlers = createHandlers(getGlobalRegistry(), inertExecutor, { idleDetection: false });
 
     const fromCommand = await pageHealth();
     const fromServer = await handlers.pageHealth();

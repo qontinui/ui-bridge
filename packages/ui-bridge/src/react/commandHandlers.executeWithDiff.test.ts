@@ -494,18 +494,18 @@ describe('relay aiExecute withDiff · the shared tracker path', () => {
     expect(direct.timeline).toBeDefined();
 
     const handlers = createRelayHandlers(relayRunningTheDispatcher());
-    const viaRelay = await handlers.aiExecute!(payload as never);
+    const viaRelay = await handlers.aiExecute!(payload);
     expect(viaRelay.success).toBe(false);
     expect(String(viaRelay.error).length).toBeGreaterThan(0);
   }, 30_000);
 
   it('plain aiExecute over the relay: a failed action is already an OUTER failure', async () => {
     const handlers = createRelayHandlers(relayRunningTheDispatcher());
-    const failed = await handlers.aiExecute!({ instruction: 'click Nonexistent widget' } as never);
+    const failed = await handlers.aiExecute!({ instruction: 'click Nonexistent widget' });
     expect(failed.success).toBe(false);
     expect(String(failed.error).length).toBeGreaterThan(0);
 
-    const ok = await handlers.aiExecute!({ instruction: 'click Publish' } as never);
+    const ok = await handlers.aiExecute!({ instruction: 'click Publish' });
     expect(ok.success).toBe(true);
   }, 30_000);
 

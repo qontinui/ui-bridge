@@ -20,6 +20,8 @@ import { resetGlobalRegistry } from '../core/registry';
 import { NLActionExecutor } from '../ai/nl-action-executor';
 import { parseNLInstruction } from '../ai/nl-action-parser';
 import type { NLActionResponse, StructuredFailureInfo } from '../ai/types';
+import { makeElementState } from '../core/__fixtures__/element-builders';
+import { trustDeveloperContent } from '../core/redaction';
 
 beforeAll(() => {
   if (typeof document !== 'undefined' && !document.elementFromPoint) {
@@ -52,14 +54,26 @@ const failure: StructuredFailureInfo = {
 };
 
 function nlResponse(success: boolean): NLActionResponse {
-  return {
+  const response: NLActionResponse = {
     success,
     executedAction: 'click',
+    elementUsed: {
+      id: 'btn',
+      type: 'button',
+      tagName: 'BUTTON',
+      actions: ['click'],
+      state: makeElementState(),
+      registered: true,
+      description: trustDeveloperContent('btn'),
+      aliases: [],
+      suggestedActions: ['click'],
+    },
     confidence: 0.9,
+    elementState: makeElementState(),
     durationMs: 1,
     timestamp: Date.now(),
-    ...(success ? {} : { error: 'still hidden' }),
-  } as NLActionResponse;
+  };
+  return success ? response : { ...response, error: 'still hidden' };
 }
 
 describe('attemptRecovery · one verdict field (attemptSucceeded)', () => {
@@ -71,7 +85,7 @@ describe('attemptRecovery · one verdict field (attemptSucceeded)', () => {
 
   it('a strategy that acts answers envelope success with attemptSucceeded: true', async () => {
     vi.spyOn(NLActionExecutor.prototype, 'execute').mockResolvedValue(nlResponse(true));
-    const handlers = createHandlers(makeRegistryLike(), executor as never);
+    const handlers = createHandlers(makeRegistryLike(), executor);
 
     const res = await handlers.attemptRecovery({
       failure,
@@ -95,7 +109,7 @@ describe('attemptRecovery · one verdict field (attemptSucceeded)', () => {
       .spyOn(NLActionExecutor.prototype, 'execute')
       .mockResolvedValueOnce(nlResponse(false))
       .mockResolvedValueOnce(nlResponse(true));
-    const handlers = createHandlers(makeRegistryLike(), executor as never);
+    const handlers = createHandlers(makeRegistryLike(), executor);
 
     // The fallback counts against the budget: one suggestion + the fallback
     // needs maxRetries: 2.
@@ -119,7 +133,7 @@ describe('attemptRecovery · one verdict field (attemptSucceeded)', () => {
 
   it('an attempt in which no strategy reported success answers envelope success: false, 400, RECOVERY_FAILED', async () => {
     vi.spyOn(NLActionExecutor.prototype, 'execute').mockResolvedValue(nlResponse(false));
-    const handlers = createHandlers(makeRegistryLike(), executor as never);
+    const handlers = createHandlers(makeRegistryLike(), executor);
 
     const res = await handlers.attemptRecovery({
       failure,
@@ -146,7 +160,7 @@ describe('attemptRecovery · one verdict field (attemptSucceeded)', () => {
   // loop's catch in `attemptRecovery`, handlers.ts).
   it('strategies that throw are not-acted, not a success', async () => {
     vi.spyOn(NLActionExecutor.prototype, 'execute').mockRejectedValue(new Error('boom'));
-    const handlers = createHandlers(makeRegistryLike(), executor as never);
+    const handlers = createHandlers(makeRegistryLike(), executor);
 
     const res = await handlers.attemptRecovery({
       failure,
@@ -171,7 +185,7 @@ describe('attemptRecovery · one verdict field (attemptSucceeded)', () => {
       },
     };
     const spy = vi.spyOn(NLActionExecutor.prototype, 'execute');
-    const handlers = createHandlers(registry, executor as never);
+    const handlers = createHandlers(registry, executor);
 
     const res = await handlers.attemptRecovery({
       failure,
@@ -213,7 +227,7 @@ describe('attemptRecovery · one verdict field (attemptSucceeded)', () => {
       }
       return response;
     });
-    const handlers = createHandlers(makeRegistryLike(), executor as never);
+    const handlers = createHandlers(makeRegistryLike(), executor);
 
     const res = await handlers.attemptRecovery({
       failure,
@@ -251,7 +265,7 @@ describe('attemptRecovery · one verdict field (attemptSucceeded)', () => {
       });
       return response;
     });
-    const handlers = createHandlers(makeRegistryLike(), executor as never);
+    const handlers = createHandlers(makeRegistryLike(), executor);
 
     const res = await handlers.attemptRecovery({
       failure: {
@@ -281,7 +295,7 @@ describe('attemptRecovery · one verdict field (attemptSucceeded)', () => {
     const spy = vi
       .spyOn(NLActionExecutor.prototype, 'execute')
       .mockResolvedValue(nlResponse(false));
-    const handlers = createHandlers(makeRegistryLike(), executor as never);
+    const handlers = createHandlers(makeRegistryLike(), executor);
 
     const res = await handlers.attemptRecovery({
       failure: {
@@ -308,7 +322,7 @@ describe('attemptRecovery · one verdict field (attemptSucceeded)', () => {
     const spy = vi
       .spyOn(NLActionExecutor.prototype, 'execute')
       .mockResolvedValue(nlResponse(false));
-    const handlers = createHandlers(makeRegistryLike(), executor as never);
+    const handlers = createHandlers(makeRegistryLike(), executor);
 
     const res = await handlers.attemptRecovery({
       failure: {
@@ -331,7 +345,7 @@ describe('attemptRecovery · one verdict field (attemptSucceeded)', () => {
     const spy = vi
       .spyOn(NLActionExecutor.prototype, 'execute')
       .mockResolvedValue(nlResponse(false));
-    const handlers = createHandlers(makeRegistryLike(), executor as never);
+    const handlers = createHandlers(makeRegistryLike(), executor);
 
     const res = await handlers.attemptRecovery({
       failure: {
@@ -358,7 +372,7 @@ describe('attemptRecovery · one verdict field (attemptSucceeded)', () => {
     const spy = vi
       .spyOn(NLActionExecutor.prototype, 'execute')
       .mockResolvedValue(nlResponse(false));
-    const handlers = createHandlers(makeRegistryLike(), executor as never);
+    const handlers = createHandlers(makeRegistryLike(), executor);
 
     const res = await handlers.attemptRecovery({
       failure: {
@@ -390,7 +404,7 @@ describe('attemptRecovery · one verdict field (attemptSucceeded)', () => {
     const spy = vi
       .spyOn(NLActionExecutor.prototype, 'execute')
       .mockResolvedValue(nlResponse(false));
-    const handlers = createHandlers(makeRegistryLike(), executor as never);
+    const handlers = createHandlers(makeRegistryLike(), executor);
 
     const res = await handlers.attemptRecovery({
       failure: {
@@ -421,7 +435,7 @@ describe('attemptRecovery · one verdict field (attemptSucceeded)', () => {
     const spy = vi
       .spyOn(NLActionExecutor.prototype, 'execute')
       .mockResolvedValue(nlResponse(false));
-    const handlers = createHandlers(makeRegistryLike(), executor as never);
+    const handlers = createHandlers(makeRegistryLike(), executor);
 
     await handlers.attemptRecovery({
       failure: {
@@ -447,7 +461,7 @@ describe('attemptRecovery · one verdict field (attemptSucceeded)', () => {
     const spy = vi
       .spyOn(NLActionExecutor.prototype, 'execute')
       .mockResolvedValue(nlResponse(false));
-    const handlers = createHandlers(makeRegistryLike(), executor as never);
+    const handlers = createHandlers(makeRegistryLike(), executor);
 
     const res = await handlers.attemptRecovery({
       failure: {
@@ -477,7 +491,7 @@ describe('attemptRecovery · one verdict field (attemptSucceeded)', () => {
     const spy = vi
       .spyOn(NLActionExecutor.prototype, 'execute')
       .mockResolvedValue(nlResponse(false));
-    const handlers = createHandlers(makeRegistryLike(), executor as never);
+    const handlers = createHandlers(makeRegistryLike(), executor);
 
     const res = await handlers.attemptRecovery({
       failure: {
@@ -499,7 +513,7 @@ describe('attemptRecovery · one verdict field (attemptSucceeded)', () => {
 
   it('a successful case variant of the TARGET is the original performed (targets compare case-insensitively)', async () => {
     vi.spyOn(NLActionExecutor.prototype, 'execute').mockResolvedValue(nlResponse(true));
-    const handlers = createHandlers(makeRegistryLike(), executor as never);
+    const handlers = createHandlers(makeRegistryLike(), executor);
 
     const res = await handlers.attemptRecovery({
       failure: {
@@ -522,7 +536,7 @@ describe('attemptRecovery · one verdict field (attemptSucceeded)', () => {
       .spyOn(NLActionExecutor.prototype, 'execute')
       .mockResolvedValueOnce(nlResponse(false))
       .mockResolvedValueOnce(nlResponse(true));
-    const handlers = createHandlers(makeRegistryLike(), executor as never);
+    const handlers = createHandlers(makeRegistryLike(), executor);
 
     const res = await handlers.attemptRecovery({
       failure: {
@@ -552,7 +566,7 @@ describe('attemptRecovery · one verdict field (attemptSucceeded)', () => {
     const spy = vi
       .spyOn(NLActionExecutor.prototype, 'execute')
       .mockResolvedValue(nlResponse(false));
-    const handlers = createHandlers(makeRegistryLike(), executor as never);
+    const handlers = createHandlers(makeRegistryLike(), executor);
 
     await handlers.attemptRecovery({
       failure: {
@@ -582,7 +596,7 @@ describe('attemptRecovery · one verdict field (attemptSucceeded)', () => {
       const spy = vi
         .spyOn(NLActionExecutor.prototype, 'execute')
         .mockResolvedValue(nlResponse(true));
-      const handlers = createHandlers(makeRegistryLike(), executor as never);
+      const handlers = createHandlers(makeRegistryLike(), executor);
 
       const res = await handlers.attemptRecovery({
         failure: {
@@ -705,8 +719,9 @@ describe('attemptRecovery · one verdict field (attemptSucceeded)', () => {
     ],
   ])('%s is a 400 validation refusal that did not act', async (_label, payload) => {
     const spy = vi.spyOn(NLActionExecutor.prototype, 'execute');
-    const handlers = createHandlers(makeRegistryLike(), executor as never);
+    const handlers = createHandlers(makeRegistryLike(), executor);
 
+    // type-boundary: the subject is a malformed request body the request type forbids; the handler must refuse it at run time.
     const res = await handlers.attemptRecovery(payload as never);
 
     expect(spy).not.toHaveBeenCalled();
@@ -726,14 +741,15 @@ describe('attemptRecovery · one verdict field (attemptSucceeded)', () => {
     ['a null retryable and suggestion', [{ suggestion: null, retryable: null }]],
   ])('%s is valid (null is absent)', async (_label, suggestedActions) => {
     vi.spyOn(NLActionExecutor.prototype, 'execute').mockResolvedValue(nlResponse(true));
-    const handlers = createHandlers(makeRegistryLike(), executor as never);
+    const handlers = createHandlers(makeRegistryLike(), executor);
 
     const res = await handlers.attemptRecovery({
-      failure: { ...failure, suggestedActions },
+      // type-boundary: the subject is a suggestion carrying nulls the suggestion type forbids; the handler must read null as absent.
+      failure: { ...failure, suggestedActions: suggestedActions as never },
       instruction: 'click btn',
       elementId: 'btn',
       maxRetries: 1,
-    } as never);
+    });
 
     expect(res.success).toBe(true);
     expect(res.data!.attemptSucceeded).toBe(true);
@@ -773,8 +789,9 @@ describe('attemptRecovery · one verdict field (attemptSucceeded)', () => {
       maxRetries: 2,
     };
     const spy = vi.spyOn(NLActionExecutor.prototype, 'execute').mockResolvedValue(nlResponse(true));
-    const handlers = createHandlers(makeRegistryLike(), executor as never);
+    const handlers = createHandlers(makeRegistryLike(), executor);
 
+    // type-boundary: the subject is the Python clients' payload, whose unset optionals are null where the request type says absent.
     const res = await handlers.attemptRecovery(pythonPayload as never);
 
     expect(res.success).toBe(true);
@@ -787,7 +804,7 @@ describe('attemptRecovery · one verdict field (attemptSucceeded)', () => {
 
   it('a maxRetries of 1 runs (the smallest budget)', async () => {
     const spy = vi.spyOn(NLActionExecutor.prototype, 'execute').mockResolvedValue(nlResponse(true));
-    const handlers = createHandlers(makeRegistryLike(), executor as never);
+    const handlers = createHandlers(makeRegistryLike(), executor);
 
     const res = await handlers.attemptRecovery({
       failure,
@@ -808,7 +825,7 @@ describe('attemptRecovery · one verdict field (attemptSucceeded)', () => {
     ['null', { suggestedActions: null as unknown as StructuredFailureInfo['suggestedActions'] }],
   ])('a %s suggestedActions is valid (nothing to sort)', async (_label, extra) => {
     vi.spyOn(NLActionExecutor.prototype, 'execute').mockResolvedValue(nlResponse(true));
-    const handlers = createHandlers(makeRegistryLike(), executor as never);
+    const handlers = createHandlers(makeRegistryLike(), executor);
 
     const res = await handlers.attemptRecovery({
       failure: { errorCode: 'UB-ELEM-NOT-VISIBLE', message: 'm', retryRecommended: true, ...extra },
@@ -839,7 +856,7 @@ describe('attemptRecovery · RECOVERY_FAILED says what stopped the attempt', () 
 
   it('names the used-up budget and what it left untried', async () => {
     vi.spyOn(NLActionExecutor.prototype, 'execute').mockResolvedValue(nlResponse(false));
-    const handlers = createHandlers(makeRegistryLike(), executor as never);
+    const handlers = createHandlers(makeRegistryLike(), executor);
 
     const res = await handlers.attemptRecovery({
       failure: { ...failure, suggestedActions: three },
@@ -855,7 +872,7 @@ describe('attemptRecovery · RECOVERY_FAILED says what stopped the attempt', () 
 
   it('names strategies the at-most-once guard skipped', async () => {
     vi.spyOn(NLActionExecutor.prototype, 'execute').mockResolvedValue(nlResponse(false));
-    const handlers = createHandlers(makeRegistryLike(), executor as never);
+    const handlers = createHandlers(makeRegistryLike(), executor);
 
     const res = await handlers.attemptRecovery({
       failure: {
@@ -877,7 +894,7 @@ describe('attemptRecovery · RECOVERY_FAILED says what stopped the attempt', () 
 
   it('keeps "All recovery strategies exhausted" when every strategy ran', async () => {
     vi.spyOn(NLActionExecutor.prototype, 'execute').mockResolvedValue(nlResponse(false));
-    const handlers = createHandlers(makeRegistryLike(), executor as never);
+    const handlers = createHandlers(makeRegistryLike(), executor);
 
     const res = await handlers.attemptRecovery({
       failure,
@@ -916,7 +933,7 @@ describe('attemptRecovery · a blank suggestion command is no command', () => {
       const spy = vi
         .spyOn(NLActionExecutor.prototype, 'execute')
         .mockImplementation(async ({ instruction }) => nlResponse(instruction === 'click btn'));
-      const handlers = createHandlers(makeRegistryLike(), executor as never);
+      const handlers = createHandlers(makeRegistryLike(), executor);
 
       const res = await handlers.attemptRecovery({
         failure: {
@@ -943,7 +960,7 @@ describe('attemptRecovery · a blank suggestion command is no command', () => {
     const spy = vi
       .spyOn(NLActionExecutor.prototype, 'execute')
       .mockResolvedValue(nlResponse(false));
-    const handlers = createHandlers(makeRegistryLike(), executor as never);
+    const handlers = createHandlers(makeRegistryLike(), executor);
 
     const res = await handlers.attemptRecovery({
       failure: {
@@ -977,7 +994,7 @@ describe('attemptRecovery · a blank suggestion command is no command', () => {
       const spy = vi
         .spyOn(NLActionExecutor.prototype, 'execute')
         .mockResolvedValue(nlResponse(false));
-      const handlers = createHandlers(makeRegistryLike(), executor as never);
+      const handlers = createHandlers(makeRegistryLike(), executor);
 
       const res = await handlers.attemptRecovery({
         failure: {
@@ -1007,7 +1024,7 @@ describe('attemptRecovery · a blank suggestion command is no command', () => {
 
   it('a command with content is sent as written, untrimmed, and still sorts as a command', async () => {
     const spy = vi.spyOn(NLActionExecutor.prototype, 'execute').mockResolvedValue(nlResponse(true));
-    const handlers = createHandlers(makeRegistryLike(), executor as never);
+    const handlers = createHandlers(makeRegistryLike(), executor);
 
     const res = await handlers.attemptRecovery({
       failure: {

@@ -10,42 +10,39 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import type { DiscoveredElement } from '@qontinui/ui-bridge/control';
 import { createHandlers, type ActionExecutorLike, type RegistryLike } from './handlers';
+import { fakeRegistryLike, makeControlSnapshot } from './__fixtures__/registry-like';
+import { makeActionExecutorLike } from './__fixtures__/action-executor';
+import {
+  makeElementRow,
+  makeElementState,
+  scrubbedText,
+  type ElementRow,
+} from './__fixtures__/element-rows';
 
-function row(id: string, type: string, role: string | undefined, label: string): DiscoveredElement {
-  return {
-    id,
+function row(id: string, type: string, role: string | undefined, label: string): ElementRow {
+  return makeElementRow(id, {
     type,
-    label,
+    label: scrubbedText(label),
     tagName: type === 'link' ? 'a' : 'button',
     role,
     actions: ['click'],
-    registered: true,
-    state: { visible: true, enabled: true, focused: false, textContent: label },
-  } as unknown as DiscoveredElement;
+    state: makeElementState({ textContent: scrubbedText(label) }),
+  });
 }
 
-function registry(elements: DiscoveredElement[]): RegistryLike {
-  return {
+function registry(elements: ElementRow[]): RegistryLike {
+  return fakeRegistryLike({
     getAllElements: () => elements,
     getElement: (id: string) => elements.find((e) => e.id === id),
-    getAllComponents: () => [],
-    getComponent: () => undefined,
     findElements: () => [],
-    createSnapshot: () =>
-      ({ elements, components: [], workflows: [], timestamp: 0 }) as unknown as ReturnType<
-        RegistryLike['createSnapshot']
-      >,
-  } as unknown as RegistryLike;
+    createSnapshot: () => makeControlSnapshot({ elements }),
+  });
 }
 
-const executor: ActionExecutorLike = {
-  executeAction: async () => ({ success: true }) as never,
-  executeComponentAction: async () => ({ success: true }),
-};
+const executor: ActionExecutorLike = makeActionExecutorLike();
 
-async function searchIds(elements: DiscoveredElement[], role: string): Promise<string[]> {
+async function searchIds(elements: ElementRow[], role: string): Promise<string[]> {
   const handlers = createHandlers(registry(elements), executor);
   const res = (await handlers.aiSemanticSearch!({ query: 'item', threshold: 0, role })) as {
     success: boolean;
@@ -77,7 +74,7 @@ describe('server aiSemanticSearch role filter uses the one role rule', () => {
 });
 
 describe('server aiSemanticSearch type filter answers by kind family', () => {
-  async function searchByType(elements: DiscoveredElement[], type: string): Promise<string[]> {
+  async function searchByType(elements: ElementRow[], type: string): Promise<string[]> {
     const handlers = createHandlers(registry(elements), executor);
     const res = (await handlers.aiSemanticSearch!({ query: 'item', threshold: 0, type })) as {
       success: boolean;
@@ -103,6 +100,7 @@ describe('server aiSemanticSearch type filter answers by kind family', () => {
 describe('server aiSemanticSearch refuses a body with no query', () => {
   it('answers UB-VALIDATION-ERROR, not a raw TypeError', async () => {
     const handlers = createHandlers(registry(ROWS), executor);
+    // type-boundary: the subject is a body with no `query`, which SemanticSearchCriteria requires; the handler must refuse it rather than throw
     const res = (await handlers.aiSemanticSearch!({ threshold: 0 } as never)) as {
       success: boolean;
       code?: string;

@@ -47,7 +47,7 @@ describe('executeElementAction handler — whole-request pass-through', () => {
   beforeEach(() => {
     registry = new UIBridgeRegistry();
     executor = new DefaultActionExecutor(registry);
-    handlers = createHandlers(registry, executor as never);
+    handlers = createHandlers(registry, executor);
     container = document.createElement('div');
     document.body.appendChild(container);
   });

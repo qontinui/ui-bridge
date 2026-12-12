@@ -16,11 +16,12 @@
 import { it, expect, afterEach } from 'vitest';
 import { UIBridgeRegistry, serializeRegisteredElement } from './registry';
 import { readField } from '../server/__fixtures__/read-field';
+import type { MediaObservation } from './types';
 
 const SECRET = 'SECRET123';
 
 /** A measured media observation carrying secret URL and text fields. */
-function secretObservation() {
+function secretObservation(): MediaObservation {
   const at = new Date().toISOString();
   return {
     status: 'measured',
@@ -67,9 +68,9 @@ it('a redacted media element ships no secret in its snapshot entry, in state or 
   const registry = new UIBridgeRegistry();
   registry.registerMediaElement('media-clip', video, {
     mediaType: 'video',
-    mediaMetadata: secretObservation() as never,
+    mediaMetadata: secretObservation(),
     label: 'Recording',
-    refreshMetadata: () => secretObservation() as never,
+    refreshMetadata: () => secretObservation(),
   });
 
   const entry = serializeRegisteredElement(registry.getElement('media-clip')!);

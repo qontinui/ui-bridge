@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
-import type { Page } from 'playwright';
 import {
+  type LoginDrivePage,
   isCognito,
   pathOf,
   isSuccessPath,
@@ -90,7 +90,11 @@ const noopLocator = (overrides: Partial<MockLocator> = {}): MockLocator => {
 };
 
 /** Build a single element-locator (one row in a multi-match list). */
-const elementLocator = (visible: boolean, calls: { fills: string[]; clicks: number }, text = ''): MockLocator =>
+const elementLocator = (
+  visible: boolean,
+  calls: { fills: string[]; clicks: number },
+  text = ''
+): MockLocator =>
   noopLocator({
     isVisible: async () => visible,
     fill: async (val: string) => {
@@ -122,7 +126,19 @@ interface MockPageOpts {
   calls: { fills: string[]; clicks: number };
 }
 
-function makeMockPage(opts: MockPageOpts): Page {
+/** Run `fn` with `globalThis.location` set to `url`, restoring what was there. */
+function inLocation<R>(url: URL, fn: () => R): R {
+  const before = Object.getOwnPropertyDescriptor(globalThis, 'location');
+  Object.defineProperty(globalThis, 'location', { value: url, configurable: true });
+  try {
+    return fn();
+  } finally {
+    if (before) Object.defineProperty(globalThis, 'location', before);
+    else Reflect.deleteProperty(globalThis, 'location');
+  }
+}
+
+function makeMockPage(opts: MockPageOpts): LoginDrivePage {
   // `urls` are the SETTLED states in order. page.url() returns the current
   // settled state (stable between waits); each successful waitForURL advances
   // to the next state. A rejected waitForURL does NOT advance.
@@ -130,12 +146,12 @@ function makeMockPage(opts: MockPageOpts): Page {
   let waitForURLCalls = 0;
   const emailBtn = opts.emailBtn ?? elementLocator(true, opts.calls);
 
-  const page = {
+  const page: LoginDrivePage = {
     url: () => opts.urls[Math.min(urlIdx, opts.urls.length - 1)]!,
     getByRole: () => emailBtn,
     getByText: () => emailBtn,
     locator: (sel: string) => opts.locators?.[sel]?.() ?? noopLocator(),
-    waitForURL: async (pred: (u: { toString(): string }) => boolean) => {
+    waitForURL: async (pred) => {
       waitForURLCalls += 1;
       // The page navigates to the next settled state regardless; a rejecting
       // wait means the predicate was never satisfied there (e.g. stuck on
@@ -143,12 +159,14 @@ function makeMockPage(opts: MockPageOpts): Page {
       if (urlIdx < opts.urls.length - 1) urlIdx += 1;
       if (opts.rejectWaitForURLAt === waitForURLCalls) throw new Error('timeout');
       // exercise the predicate against the new url (result unused by the mock)
-      pred({ toString: () => opts.urls[Math.min(urlIdx, opts.urls.length - 1)]! });
+      pred(new URL(opts.urls[Math.min(urlIdx, opts.urls.length - 1)]!));
     },
     waitForLoadState: async () => {},
     waitForFunction: async () => {},
-    evaluate: async () => pathOf(opts.urls[Math.min(urlIdx, opts.urls.length - 1)]!),
-  } as unknown as Page;
+    // Runs the in-page function against the settled URL's `location`, as the page would.
+    evaluate: async (fn) =>
+      inLocation(new URL(opts.urls[Math.min(urlIdx, opts.urls.length - 1)]!), fn),
+  };
   return page;
 }
 
@@ -161,7 +179,11 @@ describe('loginDrive', () => {
     const visibleSubmit = elementLocator(true, calls);
     const page = makeMockPage({
       // login page -> cognito (form) -> authed landing
-      urls: ['https://qontinui.io/login', 'https://auth.qontinui.io/login', 'https://qontinui.io/build/workflows'],
+      urls: [
+        'https://qontinui.io/login',
+        'https://auth.qontinui.io/login',
+        'https://qontinui.io/build/workflows',
+      ],
       calls,
       locators: {
         '#signInFormUsername': () => listLocator([hiddenEmail, visibleEmail]),
@@ -181,7 +203,11 @@ describe('loginDrive', () => {
     const roleFallback = elementLocator(true, calls);
     let roleCalls = 0;
     const page = makeMockPage({
-      urls: ['https://qontinui.io/login', 'https://auth.qontinui.io/login', 'https://qontinui.io/dashboard'],
+      urls: [
+        'https://qontinui.io/login',
+        'https://auth.qontinui.io/login',
+        'https://qontinui.io/dashboard',
+      ],
       calls,
       emailBtn: elementLocator(true, calls),
       locators: {
@@ -194,7 +220,7 @@ describe('loginDrive', () => {
     });
     // Override getByRole so the role fallback is observable: the email button
     // (continue-with-email) and the submit role fallback both go through getByRole.
-    (page as unknown as { getByRole: (o?: unknown) => MockLocator }).getByRole = () => {
+    page.getByRole = () => {
       roleCalls += 1;
       return roleFallback;
     };
@@ -209,7 +235,11 @@ describe('loginDrive', () => {
     const calls = { fills: [] as string[], clicks: 0 };
     const page = makeMockPage({
       // login -> cognito -> stuck on /auth/callback (post-submit wait rejects)
-      urls: ['https://qontinui.io/login', 'https://auth.qontinui.io/login', 'https://qontinui.io/auth/callback'],
+      urls: [
+        'https://qontinui.io/login',
+        'https://auth.qontinui.io/login',
+        'https://qontinui.io/auth/callback',
+      ],
       calls,
       // 2nd waitForURL (the post-submit "leave callback" wait) times out
       rejectWaitForURLAt: 2,
@@ -241,11 +271,32 @@ describe('loginDrive', () => {
     expect(r.landingPath).toBe('/build/workflows');
   });
 
+  it('(f) the injected-ready wait passes its 15 s timeout as an OPTION, not as the page argument', async () => {
+    const calls = { fills: [] as string[], clicks: 0 };
+    const page = makeMockPage({
+      urls: ['https://qontinui.io/login', 'https://qontinui.io/build/workflows'],
+      calls,
+    });
+    const waits: unknown[][] = [];
+    page.waitForFunction = async (...args: unknown[]) => {
+      waits.push(args.slice(1));
+    };
+    const r = await loginDrive(page, { email: 'e@x.io', password: 'pw', timeoutMs: 1000 });
+    expect(r.ok).toBe(true);
+    // Playwright reads `waitForFunction(fn, arg, options)`: a timeout in the
+    // second slot is handed to the page function and the wait keeps its default.
+    expect(waits).toEqual([[undefined, { timeout: 15000 }]]);
+  });
+
   it('(e) bounce-back-to-login → ok:false', async () => {
     const calls = { fills: [] as string[], clicks: 0 };
     const page = makeMockPage({
       // login -> cognito -> bounced back to the app /login page
-      urls: ['https://qontinui.io/login', 'https://auth.qontinui.io/login', 'https://qontinui.io/login?next=%2Fbuild'],
+      urls: [
+        'https://qontinui.io/login',
+        'https://auth.qontinui.io/login',
+        'https://qontinui.io/login?next=%2Fbuild',
+      ],
       calls,
       locators: {
         '#signInFormUsername': () => listLocator([elementLocator(true, calls)]),

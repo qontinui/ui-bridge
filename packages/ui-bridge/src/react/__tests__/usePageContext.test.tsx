@@ -87,9 +87,12 @@ describe('usePageContext', () => {
       breadcrumb: ['Tasks', 'Task #42'],
     };
 
-    const { rerender } = renderHook(({ ctx }) => usePageContext(ctx), {
-      initialProps: { ctx: initialContext },
-    });
+    const { rerender } = renderHook(
+      ({ ctx }: { ctx: DeveloperPageContext }) => usePageContext(ctx),
+      {
+        initialProps: { ctx: initialContext },
+      }
+    );
 
     expect(mockTracker.setPageContext).toHaveBeenCalledTimes(1);
     expect(mockTracker.setPageContext).toHaveBeenCalledWith(initialContext);
@@ -123,11 +126,14 @@ describe('usePageContext', () => {
     const bridgeContext = createMockBridgeContext(mockTracker);
     mockUseUIBridgeOptional.mockReturnValue(bridgeContext);
 
-    const { rerender } = renderHook(({ ctx }) => usePageContext(ctx), {
-      initialProps: {
-        ctx: { name: 'Dashboard', section: 'main' } as DeveloperPageContext,
-      },
-    });
+    const { rerender } = renderHook(
+      ({ ctx }: { ctx: DeveloperPageContext }) => usePageContext(ctx),
+      {
+        initialProps: {
+          ctx: { name: 'Dashboard', section: 'main' },
+        },
+      }
+    );
 
     expect(mockTracker.setPageContext).toHaveBeenCalledTimes(1);
 
@@ -144,11 +150,14 @@ describe('usePageContext', () => {
     const bridgeContext = createMockBridgeContext(mockTracker);
     mockUseUIBridgeOptional.mockReturnValue(bridgeContext);
 
-    const { rerender } = renderHook(({ ctx }) => usePageContext(ctx), {
-      initialProps: {
-        ctx: { name: 'Page', meta: { version: 1 } } as DeveloperPageContext,
-      },
-    });
+    const { rerender } = renderHook(
+      ({ ctx }: { ctx: DeveloperPageContext }) => usePageContext(ctx),
+      {
+        initialProps: {
+          ctx: { name: 'Page', meta: { version: 1 } },
+        },
+      }
+    );
 
     expect(mockTracker.setPageContext).toHaveBeenCalledTimes(1);
 

@@ -30,7 +30,7 @@ import type { NativeElementRef } from '../../core/types';
  */
 
 function makeRef(): React.RefObject<NativeElementRef> {
-  return { current: {} as NativeElementRef };
+  return { current: {} };
 }
 
 function buildServer(viewportProvider?: () => { width: number; height: number }) {

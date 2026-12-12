@@ -44,6 +44,7 @@ import {
   type TimelineResult,
 } from '../src/timeline-capture.js';
 import { HandlerRegistry } from '../src/handler-registry.js';
+import { evaluateInRealm } from './__fixtures__/page-realm.js';
 
 const dirs: string[] = [];
 function tmp(): string {
@@ -196,7 +197,7 @@ describe('network emulation is applied through CDP, and only what was sent is st
     const { page, sent } = fakePage();
     const registry = new HandlerRegistry();
     registerNetworkEmulation(registry, { throttle: parseThrottle('fast-3g'), noCache: false });
-    const res = await registry.dispatch(APPLY_NETWORK_ACTION, undefined, { page } as never);
+    const res = await registry.dispatch(APPLY_NETWORK_ACTION, undefined, { page });
     expect(res).toMatchObject({ name: 'fast-3g', applied: true, cacheDisabled: false });
     expect(sent.at(-1)![0]).toBe('Network.emulateNetworkConditions');
   });
@@ -222,12 +223,12 @@ describe('captureTimeline', () => {
     const shotAt: number[] = [];
     const refuseFrom = opts.refuseFromShot ?? 1;
     const page: TimelinePage = {
-      evaluate: (async () => ({
+      evaluate: evaluateInRealm({
         devicePixelRatio: 2,
         innerWidth: 400,
         innerHeight: 300,
         colorScheme: 'light',
-      })) as TimelinePage['evaluate'],
+      }),
       screenshot: async () => {
         shots += 1;
         calls.push(`shot${shots}`);
@@ -367,11 +368,11 @@ describe('captureTimeline', () => {
     const { page } = timelinePage();
     const registry = new HandlerRegistry();
     registerTimelineCapture(registry, () => ({ name: 'slow-3g', applied: true }), base);
-    const res = (await registry.dispatch(
+    const res = await registry.dispatch<{ dir: string; network: unknown }>(
       CAPTURE_TIMELINE_ACTION,
       { dir: 'tl', frames: 1, intervalMs: 0 },
-      { page } as never
-    )) as { dir: string; network: unknown };
+      { page }
+    );
     expect(res.dir).toBe(join(base, 'tl'));
     expect(res.network).toEqual({ name: 'slow-3g', applied: true });
   });

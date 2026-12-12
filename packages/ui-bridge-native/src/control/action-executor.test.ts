@@ -5,7 +5,7 @@ import type { NativeElementRef } from '../core/types';
 import type { NativeActionEvent } from './types';
 
 function makeRef(handlers: Record<string, unknown> = {}): React.RefObject<NativeElementRef> {
-  return { current: { ...handlers } as unknown as NativeElementRef };
+  return { current: { ...handlers } };
 }
 
 function makePressableRegistry(elementId = 'btn'): {

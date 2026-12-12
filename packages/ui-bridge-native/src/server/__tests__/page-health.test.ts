@@ -22,7 +22,7 @@ import type { NativeElementRef } from '../../core/types';
  */
 
 function makeRef(): React.RefObject<NativeElementRef> {
-  return { current: {} as NativeElementRef };
+  return { current: {} };
 }
 
 const VIEWPORT = { width: 400, height: 800 };
@@ -590,7 +590,7 @@ describe('page-health observation envelope (sdk-native)', () => {
     const unstated = {
       type: 'text',
       state: { mounted: true, layout: null },
-    } as unknown as PageHealthElement;
+    };
     const obs = diagnosePageHealth({
       elements: [unstated, laidOut('text', 0, 0, 400, 400, { visible: false })],
       registeredComponents: 1,
@@ -606,7 +606,7 @@ describe('page-health observation envelope (sdk-native)', () => {
   });
 
   it('an element with no `state` at all is counted, not a producer_failed throw', () => {
-    const noState = { type: 'text' } as unknown as PageHealthElement;
+    const noState = { type: 'text' };
     const obs = diagnosePageHealth({
       elements: [laidOut('text', 0, 0, 400, 400), noState],
       registeredComponents: 1,
@@ -625,7 +625,7 @@ describe('page-health observation envelope (sdk-native)', () => {
     const unstated = {
       type: 'text',
       state: { mounted: true, layout: null },
-    } as unknown as PageHealthElement;
+    };
     const obs = diagnosePageHealth({
       elements: [
         laidOut('text', 0, 0, 400, 400),

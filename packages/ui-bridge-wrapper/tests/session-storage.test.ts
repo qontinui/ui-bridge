@@ -26,9 +26,7 @@ describe('SESSION_STORAGE_EXCLUDED_KEYS contract', () => {
     // The wrapper's session-storage-capture module deliberately carries NO
     // static dependency on the optional headless peer, so the constant is
     // duplicated rather than imported. This test is the sync enforcement.
-    expect([...SESSION_STORAGE_EXCLUDED_KEYS]).toEqual([
-      ...HEADLESS_SESSION_STORAGE_EXCLUDED_KEYS,
-    ]);
+    expect([...SESSION_STORAGE_EXCLUDED_KEYS]).toEqual([...HEADLESS_SESSION_STORAGE_EXCLUDED_KEYS]);
   });
 
   it('tripwire: the constant is exactly ["__uiBridge_tabId"]', () => {
@@ -249,9 +247,7 @@ describe('buildMultiOriginSessionStorageMap (capture side, all frames)', () => {
   });
 
   it('returns an empty map when no frame contributes', () => {
-    expect(
-      buildMultiOriginSessionStorageMap([{ url: 'about:blank', kv: { a: '1' } }])
-    ).toEqual({});
+    expect(buildMultiOriginSessionStorageMap([{ url: 'about:blank', kv: { a: '1' } }])).toEqual({});
     expect(buildMultiOriginSessionStorageMap([])).toEqual({});
   });
 
@@ -372,19 +368,23 @@ describe('restoreSessionStorageInitScript picks the right origin per-frame (rest
   // Just Works (each frame restores its own slice).
   function runForOrigin(map: Record<string, Record<string, string>>, origin: string) {
     const store: Record<string, string> = {};
-    const g = globalThis as unknown as {
-      location?: { origin: string };
-      sessionStorage?: { setItem(k: string, v: string): void };
+    // The two frame globals the init-script reads, each just the member it touches.
+    const frameGlobals: Record<'location' | 'sessionStorage', object> = {
+      location: { origin },
+      sessionStorage: { setItem: (k: string, v: string) => void (store[k] = v) },
     };
-    const prevLoc = g.location;
-    const prevSS = g.sessionStorage;
-    g.location = { origin };
-    g.sessionStorage = { setItem: (k, v) => void (store[k] = v) };
+    const before = new Map<string, PropertyDescriptor | undefined>();
+    for (const [name, value] of Object.entries(frameGlobals)) {
+      before.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+      Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
+    }
     try {
       restoreSessionStorageInitScript(map);
     } finally {
-      g.location = prevLoc;
-      g.sessionStorage = prevSS;
+      for (const [name, descriptor] of before) {
+        if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+        else Reflect.deleteProperty(globalThis, name);
+      }
     }
     return store;
   }

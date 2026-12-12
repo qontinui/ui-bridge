@@ -3,6 +3,7 @@
  * (`app.tsx`) exposes and the node-side helpers (`page.ts`) call. Types and
  * literal ids only, so both sides share one shape and neither loads the other.
  */
+import type { ControlActionRequest } from '@qontinui/ui-bridge';
 import type { SceneEntry, ScreenRect } from '../../types';
 
 /**
@@ -142,7 +143,7 @@ export interface SceneSmokeApi {
     params?: Record<string, unknown>
   ): Promise<ActionAnswer>;
   /** An element action through the executor door (`executeElementAction` route). */
-  act(id: string, request: Record<string, unknown>): Promise<ElementActionAnswer>;
+  act(id: string, request: ControlActionRequest): Promise<ElementActionAnswer>;
   /** An element action through the relay door (core's `executeCommand('executeElementAction', …)`). */
   relay(id: string, request: Record<string, unknown>): Promise<ElementActionAnswer>;
   /** Every R3F pointer event the fixture's meshes received since the last {@link clearEvents}, in order. */

@@ -33,7 +33,7 @@ const SHARED_SURROGATE_SRC = 'http://localhost:3001/img/\ud800.png';
 const SHARED_SURROGATE_DIGEST = '6f45e1fb51856d9f4f25eea51558783cc2c060af2ba43ea46c8bdab5dbdf23a6';
 
 function makeRef(): React.RefObject<NativeElementRef> {
-  return { current: {} as NativeElementRef };
+  return { current: {} };
 }
 
 describe('deriveInteractable', () => {

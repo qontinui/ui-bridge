@@ -35,6 +35,7 @@ import {
   setDevicePixelRatio,
   stubBox,
 } from '../react/__tests__/media-fixture';
+import { queueAnswering } from './__fixtures__/relay-queue';
 
 const bridge: BridgeAccess = {
   elements: [],
@@ -88,10 +89,12 @@ const ARMS: Record<string, (req: FindRequest) => Promise<ArmAnswer>> = {
     // The browser does not answer `find`; the relay serves its cached
     // snapshot — a real one, serialized by this registry.
     const relay = new CommandRelay({ globalPrefix: `__uiBridgeMediaArms_${Math.random()}` });
-    vi.spyOn(relay, 'queueCommand').mockImplementation((async (action: string) => {
-      if (action === 'getControlSnapshot') return getGlobalRegistry().createSnapshot();
-      throw new NoLiveAnswer('timeout: no browser answered', 'unanswered');
-    }) as never);
+    vi.spyOn(relay, 'queueCommand').mockImplementation(
+      queueAnswering(async (action: string) => {
+        if (action === 'getControlSnapshot') return getGlobalRegistry().createSnapshot();
+        throw new NoLiveAnswer('timeout: no browser answered', 'unanswered');
+      })
+    );
     const res = await createRelayHandlers(relay).find({ ...req, skipSettle: true });
     return res.success
       ? {
@@ -340,23 +343,25 @@ describe('arm-specific behaviour', () => {
 
   it('the cached arm refuses a media-fact filter over rows that carry no observation', async () => {
     const relay = new CommandRelay({ globalPrefix: `__uiBridgeLegacy_${Math.random()}` });
-    vi.spyOn(relay, 'queueCommand').mockImplementation((async (action: string) => {
-      if (action !== 'getControlSnapshot') throw new NoLiveAnswer('timeout', 'unanswered');
-      // A snapshot from an SDK build that predates the envelope.
-      return {
-        timestamp: Date.now(),
-        elements: [
-          {
-            id: 'old-img',
-            category: 'media',
-            state: { visible: true },
-            mediaMetadata: { mediaType: 'image', loadingState: 'error', isDecorative: false },
-          },
-        ],
-        components: [],
-        workflows: [],
-      };
-    }) as never);
+    vi.spyOn(relay, 'queueCommand').mockImplementation(
+      queueAnswering(async (action: string) => {
+        if (action !== 'getControlSnapshot') throw new NoLiveAnswer('timeout', 'unanswered');
+        // A snapshot from an SDK build that predates the envelope.
+        return {
+          timestamp: Date.now(),
+          elements: [
+            {
+              id: 'old-img',
+              category: 'media',
+              state: { visible: true },
+              mediaMetadata: { mediaType: 'image', loadingState: 'error', isDecorative: false },
+            },
+          ],
+          components: [],
+          workflows: [],
+        };
+      })
+    );
 
     const res = await createRelayHandlers(relay).find({ brokenOnly: true });
     expect(res.success).toBe(false);
@@ -368,23 +373,25 @@ describe('arm-specific behaviour', () => {
 
   it('a refusal the BROWSER answered is returned as-is — never replaced by a cache guess', async () => {
     const relay = new CommandRelay({ globalPrefix: `__uiBridgeRefusal_${Math.random()}` });
-    const queue = vi.spyOn(relay, 'queueCommand').mockImplementation((async (action: string) => {
-      if (action === 'find') {
-        // What commandHandlers' find answers for a FindRefusalError.
-        return {
-          success: false,
-          error: 'contradiction',
-          code: 'UB-VALIDATION-ERROR',
-          refusal: {
+    const queue = vi.spyOn(relay, 'queueCommand').mockImplementation(
+      queueAnswering(async (action: string) => {
+        if (action === 'find') {
+          // What commandHandlers' find answers for a FindRefusalError.
+          return {
+            success: false,
+            error: 'contradiction',
             code: 'UB-VALIDATION-ERROR',
-            options: ['mediaOnly', 'interactiveOnly'],
-            transport: 'relay',
-            detail: 'contradiction',
-          },
-        };
-      }
-      return getGlobalRegistry().createSnapshot();
-    }) as never);
+            refusal: {
+              code: 'UB-VALIDATION-ERROR',
+              options: ['mediaOnly', 'interactiveOnly'],
+              transport: 'relay',
+              detail: 'contradiction',
+            },
+          };
+        }
+        return getGlobalRegistry().createSnapshot();
+      })
+    );
 
     const res = await createRelayHandlers(relay).find({ mediaOnly: true, interactiveOnly: true });
     expect(res.success).toBe(false);
@@ -399,11 +406,13 @@ describe('arm-specific behaviour', () => {
   // tab reported fell back to the cache. A live answer is now the answer.
   it('a browser failure that is NOT a typed refusal is that failure — never replaced by the cache', async () => {
     const relay = new CommandRelay({ globalPrefix: `__uiBridgeInnerFail_${Math.random()}` });
-    const queue = vi.spyOn(relay, 'queueCommand').mockImplementation((async (action: string) => {
-      // A page-side handler that threw: an inner failure with no `refusal`.
-      if (action === 'find') return { success: false, error: 'handler crashed' };
-      return getGlobalRegistry().createSnapshot();
-    }) as never);
+    const queue = vi.spyOn(relay, 'queueCommand').mockImplementation(
+      queueAnswering(async (action: string) => {
+        // A page-side handler that threw: an inner failure with no `refusal`.
+        if (action === 'find') return { success: false, error: 'handler crashed' };
+        return getGlobalRegistry().createSnapshot();
+      })
+    );
 
     const res = await createRelayHandlers(relay).find({ mediaOnly: true });
     expect(res.success).toBe(false);

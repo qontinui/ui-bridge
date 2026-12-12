@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { NativeUIBridgeRegistry } from './registry';
-import type { NativeElementRef, RouteInfo } from './types';
+import type { RouteInfo } from './types';
 
 /**
  * The registry's route-info slot, emitted as `page.route` (plan
@@ -99,11 +99,7 @@ describe('NativeUIBridgeRegistry route info → page.route', () => {
 
   it('leaves page unaffected by the visibleOnly and currentRouteOnly options', () => {
     const registry = new NativeUIBridgeRegistry();
-    registry.registerElement(
-      'on-route',
-      { current: {} as NativeElementRef },
-      { registrationRoute: '/profile/alice' }
-    );
+    registry.registerElement('on-route', { current: {} }, { registrationRoute: '/profile/alice' });
     registry.setRouteInfo(PROFILE);
     const expected = { route: { pattern: '/profile/[user]', patternSource: 'router' } };
     expect(

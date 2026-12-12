@@ -2,7 +2,9 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import * as tsParser from '@typescript-eslint/parser';
 import { RuleTester } from '@typescript-eslint/rule-tester';
+import { TSESLint } from '@typescript-eslint/utils';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { clearModuleCache, requireActionEffectRule } from '../src/rules/require-action-effect';
@@ -107,7 +109,7 @@ afterAll(() => {
 
 const ruleTester = new RuleTester({
   languageOptions: {
-    parser: require('@typescript-eslint/parser'),
+    parser: tsParser,
     parserOptions: {
       ecmaVersion: 2022,
       sourceType: 'module',
@@ -518,17 +520,17 @@ ruleTester.run('require-action-effect', requireActionEffectRule, {
  * turns a clean run red, and that restoring it turns it green again.
  */
 describe('mutation check — the rule is what makes the difference', () => {
-  const { Linter } = require('eslint') as typeof import('eslint');
-
   function lint(code: string): { count: number; messages: string[] } {
-    const linter = new Linter({ configType: 'flat' });
+    // typescript-eslint's typing of ESLint's `Linter`, whose flat config takes
+    // a typescript-eslint rule module as it is.
+    const linter = new TSESLint.Linter({ configType: 'flat' });
     const results = linter.verify(
       code,
       [
         {
           files: ['**/*.ts'],
           languageOptions: {
-            parser: require('@typescript-eslint/parser'),
+            parser: tsParser,
             parserOptions: { ecmaVersion: 2022, sourceType: 'module' },
           },
           plugins: {
@@ -536,7 +538,7 @@ describe('mutation check — the rule is what makes the difference', () => {
           },
           rules: { 'ui-bridge/require-action-effect': 'error' },
         },
-      ] as never,
+      ],
       'mutation.ts'
     );
     return {

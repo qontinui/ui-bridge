@@ -62,10 +62,7 @@ async function heartbeat(
     }),
     { nextUrl: new URL(url) }
   );
-  const response = await routes.POST(
-    request as never,
-    { params: { path: ['heartbeat'] } } as never
-  );
+  const response = await routes.POST(request, { params: { path: ['heartbeat'] } });
   expect(response.status).toBe(200);
   return ((await response.json()) as { data: Record<string, unknown> }).data;
 }

@@ -107,6 +107,7 @@ describe('launchHeadlessTab — context emulation options', () => {
       launchHeadlessTab({
         url: 'http://app.local/',
         headless: true,
+        // type-boundary: the subject is an untyped caller's out-of-union colour scheme, which the launcher must refuse at run time
         colorScheme: 'sepia' as unknown as 'dark',
       })
     ).rejects.toThrow(/colorScheme must be 'light' or 'dark'/);

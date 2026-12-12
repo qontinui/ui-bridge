@@ -12,7 +12,7 @@ import { serializeElementCustomActions } from './element-actions';
 import { gateActionParams } from './param-gate';
 import { resetDefaultParamValidationMode, setDefaultParamValidationMode } from './param-schema';
 import { NativeUIBridgeRegistry } from './registry';
-import type { CustomAction, NativeElementRef } from './types';
+import type { CustomAction } from './types';
 import { DefaultNativeActionExecutor } from '../control/action-executor';
 
 const AMOUNT_SCHEMA = {
@@ -38,7 +38,7 @@ function executorWith(calls: unknown[]): DefaultNativeActionExecutor {
   const registry = new NativeUIBridgeRegistry();
   registry.registerElement(
     'wallet',
-    { current: {} as unknown as NativeElementRef },
+    { current: {} },
     { type: 'button', actions: ['press'], customActions: { pay: payAction(calls) } }
   );
   return new DefaultNativeActionExecutor(registry);

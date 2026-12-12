@@ -121,7 +121,7 @@ function tab(
 
 /** Fill the unscoped snapshot cache, and prove it now holds the id. */
 async function warmCache(handlers: ReturnType<typeof createRelayHandlers>): Promise<void> {
-  const snap = await handlers.getControlSnapshot!({ recency: 'current' } as never);
+  const snap = await handlers.getControlSnapshot!({ recency: 'current' });
   expect(snap.success).toBe(true);
   expect((snap.data as { elements: Array<{ id: string }> }).elements.map((e) => e.id)).toContain(
     ID

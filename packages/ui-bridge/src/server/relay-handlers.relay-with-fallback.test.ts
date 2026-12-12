@@ -61,14 +61,14 @@ const USERS: User[] = [
     action: 'getActionHistory',
     payload: { limit: 5 },
     fallback: [],
-    call: (h) => h.getActionHistory!({ limit: 5 } as never) as Promise<APIResponse<unknown>>,
+    call: (h) => h.getActionHistory!({ limit: 5 }) as Promise<APIResponse<unknown>>,
   },
   {
     name: 'getRecentEffects',
     action: 'getRecentEffects',
     payload: { limit: 5 },
     fallback: [],
-    call: (h) => h.getRecentEffects!({ limit: 5 } as never) as Promise<APIResponse<unknown>>,
+    call: (h) => h.getRecentEffects!({ limit: 5 }) as Promise<APIResponse<unknown>>,
   },
   {
     name: 'getStates',
@@ -137,8 +137,7 @@ const USERS: User[] = [
     action: 'getElementHistory',
     payload: { elementId: 'el-1', options: { limit: 3 } },
     fallback: [],
-    call: (h) =>
-      h.getElementHistory!('el-1', { limit: 3 } as never) as Promise<APIResponse<unknown>>,
+    call: (h) => h.getElementHistory!('el-1', { limit: 3 }) as Promise<APIResponse<unknown>>,
   },
 ];
 
@@ -233,7 +232,7 @@ describe.each(USERS)('relayWithFallback · $name', ({ action, payload, fallback,
   it("the tab's inner failure is a failure carrying its code, never an outer success", async () => {
     const relay = freshRelay();
     const inner = { success: false, code: 'SOME_CODE', error: 'the page could not read it' };
-    vi.spyOn(relay, 'queueCommand').mockResolvedValue(inner as never);
+    vi.spyOn(relay, 'queueCommand').mockResolvedValue(inner);
     const result = await call(createRelayHandlers(relay));
 
     expect(result).toEqual({
@@ -247,7 +246,7 @@ describe.each(USERS)('relayWithFallback · $name', ({ action, payload, fallback,
 
   it('a live success passes through', async () => {
     const relay = freshRelay();
-    vi.spyOn(relay, 'queueCommand').mockResolvedValue(LIVE_PAYLOAD as never);
+    vi.spyOn(relay, 'queueCommand').mockResolvedValue(LIVE_PAYLOAD);
     const result = await call(createRelayHandlers(relay));
 
     expect(result).toEqual({ success: true, data: LIVE_PAYLOAD, timestamp: expect.any(Number) });
@@ -299,7 +298,7 @@ describe('relayWithFallback · routing', () => {
 
   it("the context's tab pin reaches the relay as targetTabId", async () => {
     const relay = freshRelay();
-    const spy = vi.spyOn(relay, 'queueCommand').mockResolvedValue([] as never);
+    const spy = vi.spyOn(relay, 'queueCommand').mockResolvedValue([]);
     await createRelayHandlers(relay).getStates!({ targetTabId: 'tab-b' });
 
     expect(spy).toHaveBeenCalledWith('getStates', {}, { targetTabId: 'tab-b' });
@@ -342,7 +341,7 @@ describe('relayWithFallback · getSpecs with injected specs', () => {
 
   it('a live answer holding no specs: serves the injected specs', async () => {
     const relay = freshRelay();
-    vi.spyOn(relay, 'queueCommand').mockResolvedValue({} as never);
+    vi.spyOn(relay, 'queueCommand').mockResolvedValue({});
     const result = await createRelayHandlers(relay, { specs }).getSpecs!();
 
     expect(result).toEqual(INJECTED);
@@ -350,7 +349,7 @@ describe('relayWithFallback · getSpecs with injected specs', () => {
 
   it('a live answer with specs: the live specs win', async () => {
     const relay = freshRelay();
-    vi.spyOn(relay, 'queueCommand').mockResolvedValue({ 'spec-live': {} } as never);
+    vi.spyOn(relay, 'queueCommand').mockResolvedValue({ 'spec-live': {} });
     const result = await createRelayHandlers(relay, { specs }).getSpecs!();
 
     expect(result).toEqual({
@@ -363,7 +362,7 @@ describe('relayWithFallback · getSpecs with injected specs', () => {
   it("the tab's inner failure is that failure, not the injected specs", async () => {
     const relay = freshRelay();
     const inner = { success: false, code: 'SOME_CODE', error: 'the page could not read it' };
-    vi.spyOn(relay, 'queueCommand').mockResolvedValue(inner as never);
+    vi.spyOn(relay, 'queueCommand').mockResolvedValue(inner);
     const result = await createRelayHandlers(relay, { specs }).getSpecs!();
 
     expect(result).toEqual({

@@ -353,11 +353,8 @@ describe('the ratchet fails on each misalignment it exists to catch', () => {
     host,
   });
   const { signatures } = interfaceSignatures(program, fileName, 'Shapes', 'HandlerContext');
-  const check = (route: Partial<RouteDefinition> & { handler: string }) =>
-    misalignments(
-      { method: 'POST', path: '/x', ...route } as RouteDefinition,
-      signatures.get(route.handler)
-    );
+  const check = (route: Partial<RouteDefinition> & Pick<RouteDefinition, 'handler'>) =>
+    misalignments({ method: 'POST', path: '/x', ...route }, signatures.get(route.handler));
 
   it('accepts a context parameter however its type is spelled', () => {
     expect(check({ handler: 'aliasCtx' })).toEqual([]);

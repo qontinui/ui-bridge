@@ -201,7 +201,7 @@ describe('relayed idle reads · the tab answers IDLE_DETECTOR_UNAVAILABLE', () =
     ],
     [
       'waitForTargets',
-      (h: ReturnType<typeof createRelayHandlers>) => h.waitForTargets!({ targets: [] } as never),
+      (h: ReturnType<typeof createRelayHandlers>) => h.waitForTargets!({ targets: [] }),
     ],
   ])(
     '%s (rejected) → failure carrying IDLE_DETECTOR_UNAVAILABLE and the message',
@@ -566,7 +566,7 @@ describe('relayed getStateSummary · a never-filled caller cache', () => {
     await handlers.getControlSnapshot({});
     // A forced read the tab fails: the cache keeps the last good snapshot,
     // now marked stale.
-    await handlers.getControlSnapshot!({ recency: 'current' } as never);
+    await handlers.getControlSnapshot!({ recency: 'current' });
     seen.length = 0;
     const r = await handlers.getStateSummary();
     expect(r.success).toBe(true);

@@ -10,16 +10,17 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { createHandlers } from './handlers';
 import { makeRegistryLike } from './__fixtures__/registry-like';
+import { makeActionExecutorLike } from './__fixtures__/server-handlers';
 import { resetGlobalRegistry, getGlobalRegistry } from '../core/registry';
 import { executeCommand, type BridgeAccess } from '../react/commandHandlers';
 import { invalidStatesMessage, unknownInteractionStates } from '../ai/interaction-states';
 import { CommandRelay } from './command-relay';
 import { createRelayHandlers } from './relay-handlers';
 
-const actionExecutor = {
+const actionExecutor = makeActionExecutorLike({
   executeAction: async () => ({ success: true }),
   executeComponentAction: async () => ({ success: true }),
-};
+});
 
 const emptyBridge: BridgeAccess = {
   elements: [],
@@ -69,10 +70,9 @@ describe('getElementStateStyles refuses unknown states', () => {
   });
 
   it('HTTP door: a typo is a validation error, not default styles under the typo', async () => {
-    const handlers = createHandlers(makeRegistryLike(), actionExecutor as never, {
-      consoleCapture: null as never,
-    });
+    const handlers = createHandlers(makeRegistryLike(), actionExecutor);
     const resp = await handlers.getElementStateStyles('b', {
+      // type-boundary: a name outside InteractionStateName is the input this refusal is about
       states: ['focus_visible'] as never,
     });
     expect(resp.success).toBe(false);
@@ -82,9 +82,7 @@ describe('getElementStateStyles refuses unknown states', () => {
   });
 
   it('HTTP door: known states still read', async () => {
-    const handlers = createHandlers(makeRegistryLike(), actionExecutor as never, {
-      consoleCapture: null as never,
-    });
+    const handlers = createHandlers(makeRegistryLike(), actionExecutor);
     const resp = await handlers.getElementStateStyles('b', { states: ['hover'] });
     expect(resp.success).toBe(true);
     expect(resp.data!.stateStyles.map((s) => s.state)).toEqual(['default', 'hover']);
@@ -103,10 +101,8 @@ describe('getElementStateStyles refuses unknown states', () => {
   });
 
   it('HTTP door and relay: null states mean the default set, as omitted does', async () => {
-    const handlers = createHandlers(makeRegistryLike(), actionExecutor as never, {
-      consoleCapture: null as never,
-    });
-    const resp = await handlers.getElementStateStyles('b', { states: null as never });
+    const handlers = createHandlers(makeRegistryLike(), actionExecutor);
+    const resp = await handlers.getElementStateStyles('b', { states: null });
     expect(resp.success).toBe(true);
     expect(resp.data!.stateStyles.map((s) => s.state)).toContain('focus-visible');
     const out = (await executeCommand(
@@ -131,8 +127,8 @@ describe('getElementStateStyles refuses unknown states', () => {
     try {
       const resp = await createRelayHandlers(relay).getElementStateStyles(
         'b',
-        { states: ['focus_visible'] as never },
-        undefined as never
+        // type-boundary: a name outside InteractionStateName is the input this refusal is about
+        { states: ['focus_visible'] as never }
       );
       expect(resp.success).toBe(false);
       expect(resp.code).toBe('UB-VALIDATION-ERROR');

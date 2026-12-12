@@ -1,8 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import * as specs from '@qontinui/ui-bridge/specs';
 import { NativeUIBridgeRegistry } from '../../core/registry';
-import { createDesignHandlers, type QualityEvaluatorModule } from '../design-handlers';
+import { createDesignHandlers } from '../design-handlers';
 import type { HandlerContext } from '../types';
+import { specsQualityEvaluator } from '../__fixtures__/specs-modules';
 
 /**
  * Native's request refusals equal the shared parsers' (plan
@@ -19,7 +20,7 @@ import type { HandlerContext } from '../types';
  */
 
 function ctx(body: unknown): HandlerContext {
-  return { params: {}, query: {}, body } as unknown as HandlerContext;
+  return { params: {}, query: {}, body };
 }
 
 /** The message `parse` throws for `body`; fails when it accepts the body. */
@@ -135,7 +136,7 @@ describe('native request refusals equal the shared parsers', () => {
     '/design/evaluate %s matches parseEvaluateRequest (SDK injected)',
     async (_name, body) => {
       const withSdk = createDesignHandlers(new NativeUIBridgeRegistry(), undefined, {
-        qualityEvaluator: specs as unknown as QualityEvaluatorModule,
+        qualityEvaluator: specsQualityEvaluator(),
       });
       const expected = sharedRefusal((b) => specs.parseEvaluateRequest(b, null), body);
       const res = await withSdk.evaluateQuality(ctx(body));

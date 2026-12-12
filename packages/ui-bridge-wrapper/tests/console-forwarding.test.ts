@@ -61,7 +61,7 @@ afterEach(() => {
 describe('installRedactedConsoleForwarder', () => {
   it('writes one redacted stderr line for a console error and nothing to stdout', () => {
     const { context, emit } = makeFakeContext();
-    installRedactedConsoleForwarder(context as never);
+    installRedactedConsoleForwarder(context);
     emit(
       'console',
       consoleMessage(
@@ -78,7 +78,7 @@ describe('installRedactedConsoleForwarder', () => {
 
   it('forwards every console type to stderr, never stdout', () => {
     const { context, emit } = makeFakeContext();
-    installRedactedConsoleForwarder(context as never);
+    installRedactedConsoleForwarder(context);
     for (const type of ['log', 'debug', 'info', 'warning', 'error']) {
       emit('console', consoleMessage(type, `hello ${type}`));
     }
@@ -94,7 +94,7 @@ describe('installRedactedConsoleForwarder', () => {
 
   it('redacts an uncaught page error', () => {
     const { context, emit } = makeFakeContext();
-    installRedactedConsoleForwarder(context as never);
+    installRedactedConsoleForwarder(context);
     emit('weberror', {
       error: () => new Error(`fetch https://x.example/?code=abc failed (${JWT})`),
     });

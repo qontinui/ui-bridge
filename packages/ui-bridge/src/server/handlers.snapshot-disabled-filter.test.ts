@@ -84,9 +84,7 @@ describe('getControlSnapshot · ?withDisabledOnly=true (Item 2)', () => {
     container.appendChild(enabled);
     reg.registerElement('enabled-btn', enabled);
 
-    return createHandlers(makeRegistryLike(), makeActionExecutor() as never, {
-      consoleCapture: null as never,
-    });
+    return createHandlers(makeRegistryLike(), makeActionExecutor());
   }
 
   it('default (no flag) returns all three elements unchanged', async () => {

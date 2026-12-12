@@ -31,8 +31,7 @@ const QUERY = 'dom-query';
 /** jsdom has no layout: give a node a box so the dispatcher does not refuse to act on it. */
 function withBox<T extends HTMLElement>(el: T): T {
   Object.defineProperty(el, 'offsetParent', { configurable: true, get: () => document.body });
-  el.getBoundingClientRect = () =>
-    ({ x: 0, y: 0, width: 160, height: 24, top: 0, left: 0, right: 160, bottom: 24 }) as DOMRect;
+  el.getBoundingClientRect = () => new DOMRect(0, 0, 160, 24);
   return el;
 }
 

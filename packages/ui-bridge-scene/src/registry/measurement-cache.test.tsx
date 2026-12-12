@@ -7,6 +7,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { POSE_A, POSE_B, TenBoxes } from '../fixtures/ten-boxes';
 import { invoke, mount, type Mounted } from '../test-support/mount';
+import { scenesOf } from '../__fixtures__/bridge-reads';
 
 vi.mock('../geometry/visibility', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../geometry/visibility')>();
@@ -31,8 +32,7 @@ afterEach(async () => {
 describe('measurement cache', () => {
   it('measures each of the 11 entities exactly once per snapshot, and afresh for the next', () => {
     const m = mounted as Mounted;
-    const snapshot = m.registry.createSnapshot() as unknown as { scenes: unknown[] };
-    expect(snapshot.scenes.length).toBe(1);
+    expect(scenesOf(m.registry.createSnapshot()).length).toBe(1);
     expect(measured.mock.calls.length).toBe(11);
     m.registry.createSnapshot();
     expect(measured.mock.calls.length).toBe(22);
@@ -86,11 +86,8 @@ describe('measurement cache', () => {
     mounted = await mount((registry) => <TenBoxes registry={registry} pose={POSE_A} plots={120} />);
     measured.mockClear();
     const m = mounted;
-    const snapshot = (await m.registry.createSnapshotAsync()) as unknown as {
-      elements: unknown[];
-      scenes: Array<{ entities: unknown[] }>;
-    };
-    expect([snapshot.elements.length, snapshot.scenes[0].entities.length]).toEqual([121, 121]);
+    const snapshot = await m.registry.createSnapshotAsync();
+    expect([snapshot.elements.length, scenesOf(snapshot)[0].entities.length]).toEqual([121, 121]);
     // 121 rows serialize in batches of 50, 50 and 21, with a task yield
     // between batches. Each row is measured once, in its own batch: 121.
     // The `scenes` enricher runs in the last batch's task, so it reuses those

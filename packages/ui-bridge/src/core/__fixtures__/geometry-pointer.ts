@@ -72,15 +72,7 @@ export function makePointerHost(): {
 } {
   const host = makeSceneHost();
   const r = POINTER_HOST_RECT;
-  host.getBoundingClientRect = () =>
-    ({
-      ...r,
-      top: r.y,
-      left: r.x,
-      right: r.x + r.width,
-      bottom: r.y + r.height,
-      toJSON: () => ({}),
-    }) as DOMRect;
+  host.getBoundingClientRect = () => new DOMRect(r.x, r.y, r.width, r.height);
   const events: HostEvent[] = [];
   const records: HostRecord[] = [];
   for (const type of RECORDED) {

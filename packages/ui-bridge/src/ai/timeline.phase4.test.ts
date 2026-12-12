@@ -26,6 +26,7 @@ import type {
 import { probePerfEntrySupport, observeLayoutShifts } from '../perf';
 import { installWebVitalsCapture } from '../debug/captures/web-vitals';
 import { installLongTaskCapture } from '../debug/captures/long-tasks';
+import type { AnyCapturedEvent, LongTaskCapturedEvent } from '../debug/browser-capture-types';
 import { __resetGlobalBookmarkStoreForTest } from './bookmarks';
 import { track } from '../core/__tests__/tracked-run';
 
@@ -227,18 +228,21 @@ describe('perf/ probe', () => {
 
   it('web-vitals CLS and long-task capture use the shared observers', () => {
     installPerformanceObserver(['layout-shift', 'longtask', 'largest-contentful-paint', 'event']);
-    const emitted: Array<Record<string, unknown>> = [];
-    const stopVitals = installWebVitalsCapture((e) => emitted.push(e as never));
-    const stopLong = installLongTaskCapture((e) => emitted.push(e as never));
+    const emitted: AnyCapturedEvent[] = [];
+    const stopVitals = installWebVitalsCapture((e) => emitted.push(e));
+    const stopLong = installLongTaskCapture((e) => emitted.push(e));
     FakePerformanceObserver.emit('layout-shift', [
       { startTime: 1, value: 0.2, hadRecentInput: false, sources: [] },
       { startTime: 2, value: 0.5, hadRecentInput: true, sources: [] },
     ]);
     FakePerformanceObserver.emit('longtask', [{ startTime: 3, duration: 80.4 }]);
-    const cls = emitted.filter((e) => e.metric === 'CLS').map((e) => e.value);
+    const cls = emitted.flatMap((e) =>
+      e.type === 'web-vital' && e.metric === 'CLS' ? [e.value] : []
+    );
     // One CLS event per observer batch; the recent-input shift is excluded.
     expect(cls).toEqual([0.2]);
-    expect(emitted.find((e) => e.type === 'long-task')?.durationMs).toBe(80);
+    const longTask = emitted.find((e): e is LongTaskCapturedEvent => e.type === 'long-task');
+    expect(longTask?.durationMs).toBe(80);
     stopVitals();
     stopLong();
     expect(FakePerformanceObserver.live.size).toBe(0);

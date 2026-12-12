@@ -1,12 +1,14 @@
 /**
  * The test type-escape census — a ratchet that only shrinks.
  *
- * Every test file in this package is type-checked (`test-type-gate.coverage.test.ts`
- * pins that), but a test that type-checks THROUGH an escape pins nothing about
- * the type it escapes: when the production type drifts, the cast keeps
- * compiling and the drift is invisible. This file counts those escapes in every
- * `src/**\/*.test.ts(x)` and `src/**\/*.test-d.ts` file — and every helper
- * module under a `__tests__/` or `__fixtures__/` directory — with the TypeScript
+ * Test code is type-checked by each package's `typecheck` script (this
+ * package's `test-type-gate.coverage.test.ts` pins that here), but a test that
+ * type-checks THROUGH an escape pins nothing about the type it escapes: when
+ * the production type drifts, the cast keeps compiling and the drift is
+ * invisible. This file counts those escapes in every package's test code — each
+ * `*.test.ts(x)` / `*.test-d.ts` file, every helper module under a
+ * `__tests__/`, `__fixtures__/`, `test-support/` or `fixtures/` directory, and
+ * everything under a package's `tests/` or root `__tests__/` — with the TypeScript
  * compiler API rather than a regex (so prose and string literals never count,
  * and an `any` written as `Array<any>` always does). Five categories:
  *
@@ -31,11 +33,14 @@
  *   exactly as a double cast does; a double cast that ends in `never` counts
  *   once, as `doubleCast`;
  * - `partialCast` — a single assertion to a type REFERENCE (not `const`,
- *   `unknown` or `never`, and not a double cast) whose operand, parentheses
+ *   `unknown` or `never`, and not a double cast) — or to a member of one
+ *   (`X['styles']`) or a union naming one (`X | null`) — whose operand, parentheses
  *   unwrapped, is an object literal (`{ … } as DOMRect`) or an identifier whose
  *   nearest declaration in the same file — a parameter or variable — is
  *   annotated `Partial<…>`, `Pick<…>`, or an intersection holding one
  *   (`bridgeOf(parts: Pick<X, 'a'> & Partial<X>) { return parts as X; }`).
+ *   An array literal holding an object literal, asserted to a list of such a
+ *   type (`[{ … }] as X[]`, `as ReadonlyArray<X>`), counts the same way.
  *   Such a cast fakes a value that is missing required members (parentheses,
  *   `!` and `satisfies` around the operand are seen through). The rule is
  *   syntactic on purpose: a checker-backed "not assignable" rule would also
@@ -61,26 +66,32 @@
  * (`core/__fixtures__/`, `control/__fixtures__/`, `server/__fixtures__/`).
  *
  * The assertions:
- * - no file holds an unmarked `doubleCast`, `any` or `directive` — each is
- *   removed or is a marked boundary, so a new one is a red test;
- * - the unmarked `asNever` and `partialCast` counts per file EXACTLY equal
- *   `ESCAPE_BUDGET`. It is a ratchet: entries only go DOWN (or disappear) as
- *   fakes become typed builders, never up — a new `as never` or object-literal
- *   `as T` anywhere is a red test, and so is a removed one until its entry is
- *   lowered (so the ratchet tightens in the same edit that earns it);
+ * - no file holds an unmarked escape in ANY category — each is removed or is
+ *   a marked boundary, so a new one anywhere is a red test;
  * - the marked counts per file EXACTLY equal `BOUNDARY_PINS`, so a new or moved
  *   boundary is a reviewed edit there and a removed one must be recorded;
- * - every file either literal names exists, and each walked root holds its
- *   minimum population and its named helper;
+ * - every file `BOUNDARY_PINS` names exists; the walked roots are exactly
+ *   every package's discovered test roots, each holding its minimum population
+ *   (and, for the largest, its named helper); a package with no TypeScript
+ *   test file is listed by name;
  * - no comment in a test file carries a `type-boundary:` with an empty reason.
  *
- * Keys are repo-relative (`packages/ui-bridge/src/…`).
+ * Known limit: inside a walked root, a helper directory is test code only
+ * under one of the four names above; a helper module in, say, `src/mocks/` is
+ * walked only if it is itself named `*.test.*` or `*-test-fixture.*`.
+ *
+ * The census walks every workspace package (`packages/ui-bridge-wrapper/tests`
+ * and the rest, not only this one). Keys are repo-relative
+ * (`packages/ui-bridge/src/…`).
  *
  * Plan `2026-12-07-ui-bridge-test-escape-census-to-zero` (Phase 1 armed it
  * with a per-file budget; Phases 2-5 drove that budget to zero and deleted it).
  * Plan `2026-12-10-ui-bridge-test-escape-census-counts-as-never-and-pins-boundaries-per-file`
  * Phase 1 added `asNever` / `partialCast` with a per-file `ESCAPE_BUDGET` and
- * replaced the package-wide boundary ceiling with per-file `BOUNDARY_PINS`.
+ * replaced the package-wide boundary ceiling with per-file `BOUNDARY_PINS`;
+ * Phases 3-6 drove this package's budget to zero, Phase 7 widened the walk to
+ * every package, and Phases 8-11 drove the siblings to zero and deleted
+ * `ESCAPE_BUDGET`.
  */
 
 import { describe, it, expect } from 'vitest';
@@ -96,30 +107,88 @@ const REPO_ROOT = resolve(PACKAGE_DIR, '..', '..');
 const CATEGORIES = ['doubleCast', 'any', 'directive', 'asNever', 'partialCast'] as const;
 type Category = (typeof CATEGORIES)[number];
 type Counts = Partial<Record<Category, number>>;
-/** The categories held at zero unmarked; the other two are under `ESCAPE_BUDGET`. */
-const ZERO_CATEGORIES = ['doubleCast', 'any', 'directive'] as const satisfies readonly Category[];
-/** The categories the per-file `ESCAPE_BUDGET` ratchet holds. */
-const BUDGET_CATEGORIES = ['asNever', 'partialCast'] as const satisfies readonly Category[];
 
 /**
- * The roots the census walks, each with a floor just under its population at
- * the time of writing and one named helper that must be found — so a walk
- * regression that drops a directory of escape-free files is caught too.
+ * The test roots of every workspace package: each `packages/<name>/` directory's
+ * `src/`, `tests/` and root `__tests__/`, discovered from the directory listing
+ * rather than a hand list, so a new package is censused by default.
  */
-const ROOTS: readonly { root: string; minFiles: number; helper: string }[] = [
-  {
-    root: 'packages/ui-bridge/src',
+const TEST_ROOT_NAMES = ['src', 'tests', '__tests__'] as const;
+function discoverRoots(): string[] {
+  const roots: string[] = [];
+  for (const pkg of readdirSync(join(REPO_ROOT, 'packages'), { withFileTypes: true })) {
+    if (!pkg.isDirectory()) continue;
+    for (const name of TEST_ROOT_NAMES) {
+      const root = `packages/${pkg.name}/${name}`;
+      if (existsSync(join(REPO_ROOT, root))) roots.push(root);
+    }
+  }
+  return roots.sort();
+}
+
+/**
+ * Each walked root's floor — just under its TypeScript test-file population at
+ * the time of writing — and, for the largest, one named helper that must be
+ * found. The discovered roots must EQUAL this map's keys: a new root is a
+ * reviewed edit here, and a root that stops being walked fails its floor.
+ */
+const ROOT_FLOORS: Record<string, { minFiles: number; helper?: string }> = {
+  'packages/create-ui-bridge-wrapper/src': { minFiles: 0 },
+  'packages/create-ui-bridge-wrapper/tests': { minFiles: 4 },
+  'packages/ui-bridge-cli-args/src': { minFiles: 1 },
+  'packages/ui-bridge-eslint-plugin/__tests__': { minFiles: 2 },
+  'packages/ui-bridge-eslint-plugin/src': { minFiles: 0 },
+  'packages/ui-bridge-extension/src': { minFiles: 0 },
+  'packages/ui-bridge-extension/tests': { minFiles: 3 },
+  'packages/ui-bridge-headless/src': { minFiles: 15 },
+  'packages/ui-bridge-native/src': { minFiles: 75 },
+  'packages/ui-bridge-python/tests': { minFiles: 0 },
+  'packages/ui-bridge-scene/src': { minFiles: 35 },
+  'packages/ui-bridge-server/src': { minFiles: 20 },
+  'packages/ui-bridge-wrapper/src': { minFiles: 0 },
+  'packages/ui-bridge-wrapper/tests': { minFiles: 33 },
+  'packages/ui-bridge/src': {
     minFiles: 660,
     helper: 'packages/ui-bridge/src/server/__fixtures__/server-handlers.ts',
   },
-];
+};
+
+/**
+ * Packages that hold no TypeScript test file, listed so one is never skipped
+ * silently: a package here that gains one, or one missing from here that has
+ * none, is a red test.
+ */
+const PACKAGES_WITHOUT_TS_TESTS: readonly string[] = ['packages/ui-bridge-python'];
 
 /**
  * Marked (kept) boundaries per file, EXACTLY. A new or moved boundary is a
  * reviewed edit here; removing one lowers (or deletes) its entry here.
  */
 const BOUNDARY_PINS: Record<string, Counts> = {
+  'packages/ui-bridge-headless/src/launcher.emulation.test.ts': { doubleCast: 1 },
+  'packages/ui-bridge-native/src/control/action-invocation.remediation.test.ts': { doubleCast: 1 },
+  'packages/ui-bridge-native/src/control/actionVocabulary.test.ts': { doubleCast: 1 },
+  'packages/ui-bridge-native/src/control/scroll-into-view.test.ts': { doubleCast: 1 },
+  'packages/ui-bridge-native/src/core/registry.test.ts': { directive: 1 },
+  'packages/ui-bridge-native/src/react/__tests__/routePattern.test.ts': { doubleCast: 1 },
+  'packages/ui-bridge-native/src/react/__tests__/useUIElement-press-handler.test.tsx': {
+    doubleCast: 1,
+    directive: 2,
+  },
+  'packages/ui-bridge-native/src/server/__fixtures__/specs-modules.ts': { doubleCast: 1 },
+  'packages/ui-bridge-native/src/server/__tests__/control-tap.test.ts': { partialCast: 1 },
+  'packages/ui-bridge-native/src/server/__tests__/pairing.test.ts': { doubleCast: 3 },
+  'packages/ui-bridge-scene/src/loaders/gltf-entities.test.tsx': { doubleCast: 2 },
+  'packages/ui-bridge-server/src/__fixtures__/registry-like.ts': { doubleCast: 1 },
+  'packages/ui-bridge-server/src/component-action-request.test.ts': { asNever: 1 },
+  'packages/ui-bridge-server/src/page-health.observation.test.ts': { doubleCast: 1 },
+  'packages/ui-bridge-server/src/semantic-search.role.test.ts': { asNever: 1 },
+  'packages/ui-bridge-server/src/standalone.robustness.test.ts': { doubleCast: 1 },
+  'packages/ui-bridge-wrapper/tests/live-transport-screenshot.test.ts': { partialCast: 1 },
   'packages/ui-bridge/src/ai/__tests__/design-inspector.contrast-oklch.test.ts': { doubleCast: 2 },
+  'packages/ui-bridge/src/ai/assertion-failure-code.phase1.test.ts': { asNever: 1 },
+  'packages/ui-bridge/src/ai/assertions.test.ts': { asNever: 1 },
+  'packages/ui-bridge/src/control/action-executor.unknown-action-hint.test.ts': { asNever: 1 },
   'packages/ui-bridge/src/control/action-invocation.remediation.test.ts': { doubleCast: 7 },
   'packages/ui-bridge/src/control/component-effect-verification.phase5.test.ts': { doubleCast: 1 },
   'packages/ui-bridge/src/control/control-batch.test.ts': { directive: 1 },
@@ -127,260 +196,51 @@ const BOUNDARY_PINS: Record<string, Counts> = {
   'packages/ui-bridge/src/control/failure-details.phase1.test.ts': { doubleCast: 1 },
   'packages/ui-bridge/src/core/composed-tree.effective-opacity.test.ts': { directive: 1 },
   'packages/ui-bridge/src/core/find-filter.null-text.test.ts': { doubleCast: 2 },
+  'packages/ui-bridge/src/core/geometry-element.readers.test.ts': { doubleCast: 1 },
+  'packages/ui-bridge/src/core/geometry-element.test.ts': { asNever: 1 },
   'packages/ui-bridge/src/core/navigation-url.test.ts': { doubleCast: 1 },
   'packages/ui-bridge/src/core/registry-enrichers.test.ts': { doubleCast: 1 },
   'packages/ui-bridge/src/core/registry.snapshot-identity.test.ts': { doubleCast: 1 },
+  'packages/ui-bridge/src/injected/control-batch.parity.test.ts': { asNever: 1 },
   'packages/ui-bridge/src/injected/element-action-history.parity.test.ts': { doubleCast: 1 },
   'packages/ui-bridge/src/injected/injected-case-fence.bootstrap.test.ts': { doubleCast: 1 },
+  'packages/ui-bridge/src/injected/read-verbs.parity.test.ts': { asNever: 1 },
   'packages/ui-bridge/src/native/control/action-invocation.remediation.test.ts': { doubleCast: 1 },
   'packages/ui-bridge/src/native/react/__tests__/routePattern.test.ts': { doubleCast: 1 },
+  'packages/ui-bridge/src/observation/observation.test.ts': { asNever: 6 },
+  'packages/ui-bridge/src/react/commandHandlers.assert.relay.test.ts': { asNever: 3 },
   'packages/ui-bridge/src/react/commandHandlers.componentActionWhole.relay.test.ts': {
     doubleCast: 1,
   },
+  'packages/ui-bridge/src/react/commandHandlers.customActionPrecedence.test.ts': { asNever: 1 },
   'packages/ui-bridge/src/react/commandHandlers.designEvaluate.test.ts': { doubleCast: 1 },
+  'packages/ui-bridge/src/react/commandHandlers.designInspect.test.ts': { asNever: 4 },
+  'packages/ui-bridge/src/react/commandHandlers.pageHealth.test.ts': { asNever: 1 },
   'packages/ui-bridge/src/react/commandHandlers.semanticSearch.relay.test.ts': { doubleCast: 1 },
   'packages/ui-bridge/src/server/__fixtures__/redis-relay-bus.ts': { doubleCast: 1 },
   'packages/ui-bridge/src/server/effects-recent-route.test.ts': { doubleCast: 1 },
   'packages/ui-bridge/src/server/element-projection.transports.test.ts': { doubleCast: 1 },
   'packages/ui-bridge/src/server/handlers.phase1-2.test.ts': { directive: 2 },
+  'packages/ui-bridge/src/server/handlers.state-styles-validation.test.ts': { asNever: 2 },
+  'packages/ui-bridge/src/server/handlers.waitForElementRegistered.test.ts': { asNever: 1 },
   'packages/ui-bridge/src/server/page-health.observation.test.ts': { doubleCast: 1 },
   'packages/ui-bridge/src/server/page-keyboard-and-batch-read.test.ts': { doubleCast: 1 },
-  'packages/ui-bridge/src/server/recovery-attempt.verdict.test.ts': { doubleCast: 1 },
+  'packages/ui-bridge/src/server/recovery-attempt.verdict.test.ts': { doubleCast: 1, asNever: 3 },
+  'packages/ui-bridge/src/server/redaction-surface.guard-reach.test.ts': { asNever: 1 },
   'packages/ui-bridge/src/server/relay-bus.redis.test.ts': { doubleCast: 2, directive: 1 },
+  'packages/ui-bridge/src/server/relay-handlers.iter3.test.ts': { asNever: 1 },
+  'packages/ui-bridge/src/server/spawn-headless.test.ts': { asNever: 1 },
   'packages/ui-bridge/src/server/standalone.robustness.test.ts': { doubleCast: 1 },
-  'packages/ui-bridge/src/specs/__tests__/design-compare.review-fixes-2.test.ts': { doubleCast: 1 },
+  'packages/ui-bridge/src/specs/__tests__/design-compare.review-fixes-2.test.ts': {
+    doubleCast: 1,
+    asNever: 1,
+  },
+  'packages/ui-bridge/src/specs/__tests__/design-compare.test.ts': { asNever: 1 },
+  'packages/ui-bridge/src/specs/__tests__/quality-metrics.test.ts': { asNever: 2 },
   'packages/ui-bridge/src/specs/__tests__/quality/consistency-metrics.test.ts': { doubleCast: 1 },
   'packages/ui-bridge/src/specs/__tests__/quality/contrast.test.ts': { doubleCast: 1 },
+  'packages/ui-bridge/src/specs/__tests__/request-parsers.test.ts': { asNever: 1 },
   'packages/ui-bridge/src/specs/__tests__/style-inference.review-fixes.test.ts': { doubleCast: 1 },
-};
-
-/**
- * Unmarked `asNever` / `partialCast` escapes per file, EXACTLY — a ratchet:
- * entries only go down or disappear, never up. A file with neither has no entry.
- */
-const ESCAPE_BUDGET: Record<string, Counts> = {
-  'packages/ui-bridge/src/ai/__tests__/design-tokens.test.ts': { asNever: 17, partialCast: 1 },
-  'packages/ui-bridge/src/ai/assertion-failure-code.phase1.test.ts': { asNever: 2 },
-  'packages/ui-bridge/src/ai/assertions.test.ts': { asNever: 2 },
-  'packages/ui-bridge/src/ai/integration.test.ts': { partialCast: 4 },
-  'packages/ui-bridge/src/ai/search-engine.redaction.test.ts': { asNever: 2 },
-  'packages/ui-bridge/src/ai/timeline.phase4.test.ts': { asNever: 2 },
-  'packages/ui-bridge/src/control/__tests__/effect-covered-by.test.ts': { partialCast: 1 },
-  'packages/ui-bridge/src/control/action-executor.dead-end-failure.test.ts': { asNever: 3 },
-  'packages/ui-bridge/src/control/action-executor.forced-hover.test.ts': { partialCast: 1 },
-  'packages/ui-bridge/src/control/action-executor.html5.test.ts': { asNever: 1 },
-  'packages/ui-bridge/src/control/action-executor.modifiers.test.ts': { asNever: 1 },
-  'packages/ui-bridge/src/control/action-executor.positioned-click.test.ts': { partialCast: 1 },
-  'packages/ui-bridge/src/control/action-executor.redaction.test.ts': { asNever: 1 },
-  'packages/ui-bridge/src/control/action-executor.test.ts': { partialCast: 1 },
-  'packages/ui-bridge/src/control/action-executor.unknown-action-hint.test.ts': { asNever: 1 },
-  'packages/ui-bridge/src/control/component-action.handler-error-code.test.ts': { asNever: 2 },
-  'packages/ui-bridge/src/control/component-capture.test.tsx': { asNever: 4, partialCast: 3 },
-  'packages/ui-bridge/src/control/control-batch.test.ts': { partialCast: 1 },
-  'packages/ui-bridge/src/control/effect-uncapped-containment.integration.test.ts': {
-    partialCast: 1,
-  },
-  'packages/ui-bridge/src/control/find-media-arms.test.ts': { asNever: 4 },
-  'packages/ui-bridge/src/control/find-payload-custom-actions.test.ts': { partialCast: 1 },
-  'packages/ui-bridge/src/control/media-override.test.ts': { partialCast: 1 },
-  'packages/ui-bridge/src/control/scroll-test-fixture.ts': { partialCast: 1 },
-  'packages/ui-bridge/src/control/scroll-visibility.test.ts': { partialCast: 1 },
-  'packages/ui-bridge/src/control/text-visibility.transports.test.ts': { partialCast: 2 },
-  'packages/ui-bridge/src/control/wait-for-clickable.interaction-blockers.test.ts': {
-    asNever: 2,
-    partialCast: 1,
-  },
-  'packages/ui-bridge/src/core/__fixtures__/geometry-pointer.ts': { partialCast: 1 },
-  'packages/ui-bridge/src/core/__fixtures__/geometry-scene.ts': { partialCast: 1 },
-  'packages/ui-bridge/src/core/__tests__/geometry-arming-fixture.ts': {
-    asNever: 3,
-    partialCast: 1,
-  },
-  'packages/ui-bridge/src/core/__tests__/registry.occlusion.test.ts': { partialCast: 1 },
-  'packages/ui-bridge/src/core/composed-tree.effective-opacity.test.ts': { partialCast: 1 },
-  'packages/ui-bridge/src/core/element-kind.naming.test.ts': { partialCast: 1 },
-  'packages/ui-bridge/src/core/element-state.aria-busy.test.ts': { partialCast: 1 },
-  'packages/ui-bridge/src/core/element-state.display-contents.test.ts': { partialCast: 1 },
-  'packages/ui-bridge/src/core/element-state.parity.test.ts': { partialCast: 1 },
-  'packages/ui-bridge/src/core/find-filter.hit-test-cost.test.ts': { asNever: 2, partialCast: 1 },
-  'packages/ui-bridge/src/core/find-filter.test.ts': { asNever: 4, partialCast: 1 },
-  'packages/ui-bridge/src/core/find-filter.visible-cost.test.ts': { partialCast: 1 },
-  'packages/ui-bridge/src/core/geometry-arming.test.ts': { asNever: 2 },
-  'packages/ui-bridge/src/core/geometry-element.readers.test.ts': { asNever: 1 },
-  'packages/ui-bridge/src/core/geometry-element.test.ts': { asNever: 5 },
-  'packages/ui-bridge/src/core/geometry-entity-state.test.ts': { asNever: 1 },
-  'packages/ui-bridge/src/core/inspector-panel.observers.test.ts': { partialCast: 1 },
-  'packages/ui-bridge/src/core/media-redaction.paths.test.ts': { asNever: 1 },
-  'packages/ui-bridge/src/core/media-scrub.arming.test.ts': { asNever: 2 },
-  'packages/ui-bridge/src/core/param-gate.doors.test.ts': { asNever: 1 },
-  'packages/ui-bridge/src/core/redaction.brand.test-d.ts': { asNever: 1 },
-  'packages/ui-bridge/src/core/registry.snapshot-redaction.test.ts': { asNever: 2 },
-  'packages/ui-bridge/src/core/registry.stale-content.test.ts': { partialCast: 1 },
-  'packages/ui-bridge/src/ctr/__tests__/ctr-integration.test.ts': { partialCast: 1 },
-  'packages/ui-bridge/src/debug/captures/framework-overlays.explicit-role.test.ts': {
-    partialCast: 1,
-  },
-  'packages/ui-bridge/src/debug/captures/hmr.test.ts': { partialCast: 1 },
-  'packages/ui-bridge/src/debug/captures/resource-status.test.ts': { asNever: 2, partialCast: 1 },
-  'packages/ui-bridge/src/debug/captures/retired-patch.test.ts': { partialCast: 1 },
-  'packages/ui-bridge/src/debug/error-impact.test.ts': { partialCast: 1 },
-  'packages/ui-bridge/src/debug/inspector.self-occlusion.test.tsx': { partialCast: 1 },
-  'packages/ui-bridge/src/density/__tests__/core-followups.test.ts': { partialCast: 2 },
-  'packages/ui-bridge/src/idle/__tests__/idle-visibility-collapse.test.ts': { partialCast: 1 },
-  'packages/ui-bridge/src/injected/bootstrap.capture.test.ts': { asNever: 3 },
-  'packages/ui-bridge/src/injected/control-batch.arming.test.ts': { partialCast: 1 },
-  'packages/ui-bridge/src/injected/control-batch.parity.test.ts': { asNever: 9, partialCast: 1 },
-  'packages/ui-bridge/src/injected/element-action-history.parity.test.ts': {
-    asNever: 3,
-    partialCast: 2,
-  },
-  'packages/ui-bridge/src/injected/element-state-aria-busy.arming.test.ts': { partialCast: 1 },
-  'packages/ui-bridge/src/injected/execute-element-action-payload.arming.test.ts': {
-    partialCast: 1,
-  },
-  'packages/ui-bridge/src/injected/execute-with-diff-timeline.arming.test.ts': { partialCast: 1 },
-  'packages/ui-bridge/src/injected/get-element.arming.test.ts': { partialCast: 1 },
-  'packages/ui-bridge/src/injected/navigation-verbs.arming.test.tsx': { asNever: 1 },
-  'packages/ui-bridge/src/injected/read-verbs.arming.test.ts': { partialCast: 5 },
-  'packages/ui-bridge/src/injected/read-verbs.parity.test.ts': { asNever: 2, partialCast: 3 },
-  'packages/ui-bridge/src/native/control/action-executor.unknown-action-hint.test.ts': {
-    asNever: 1,
-  },
-  'packages/ui-bridge/src/native/control/action-invocation.remediation.test.ts': { asNever: 1 },
-  'packages/ui-bridge/src/native/core/registry.test.ts': { partialCast: 1 },
-  'packages/ui-bridge/src/native/native-type-gate.followup.test.ts': { partialCast: 1 },
-  'packages/ui-bridge/src/observation/observation.test.ts': { asNever: 8 },
-  'packages/ui-bridge/src/react/__tests__/relay-into-listener.ts': { asNever: 1 },
-  'packages/ui-bridge/src/react/__tests__/useBuildIdWatcher.test.tsx': { partialCast: 1 },
-  'packages/ui-bridge/src/react/__tests__/usePageContext.test.tsx': { partialCast: 2 },
-  'packages/ui-bridge/src/react/__tests__/useRouteAwareness.test.tsx': { partialCast: 5 },
-  'packages/ui-bridge/src/react/__tests__/useUIRelationship.test.tsx': { partialCast: 1 },
-  'packages/ui-bridge/src/react/bbox-tracker.ownership.test.ts': { partialCast: 2 },
-  'packages/ui-bridge/src/react/bbox-tracker.test.ts': { partialCast: 2 },
-  'packages/ui-bridge/src/react/commandHandlers.assert.relay.test.ts': { asNever: 18 },
-  'packages/ui-bridge/src/react/commandHandlers.attemptRecovery.test.ts': { asNever: 1 },
-  'packages/ui-bridge/src/react/commandHandlers.componentAction.test.ts': { asNever: 1 },
-  'packages/ui-bridge/src/react/commandHandlers.componentActionWhole.relay.test.ts': { asNever: 4 },
-  'packages/ui-bridge/src/react/commandHandlers.customActionPrecedence.test.ts': { asNever: 2 },
-  'packages/ui-bridge/src/react/commandHandlers.designCompare.test.ts': { partialCast: 1 },
-  'packages/ui-bridge/src/react/commandHandlers.designInspect.test.ts': {
-    asNever: 8,
-    partialCast: 1,
-  },
-  'packages/ui-bridge/src/react/commandHandlers.executeWithDiff.test.ts': { asNever: 3 },
-  'packages/ui-bridge/src/react/commandHandlers.find.row-role.relay.test.ts': { asNever: 3 },
-  'packages/ui-bridge/src/react/commandHandlers.pageHealth.test.ts': { asNever: 1, partialCast: 2 },
-  'packages/ui-bridge/src/react/commandHandlers.positioned-click.test.ts': { partialCast: 1 },
-  'packages/ui-bridge/src/react/commandHandlers.semanticSearch.relay.test.ts': { asNever: 6 },
-  'packages/ui-bridge/src/react/commandHandlers.waitOptions.relay.test.ts': { partialCast: 1 },
-  'packages/ui-bridge/src/react/history-commands.test.ts': { partialCast: 4 },
-  'packages/ui-bridge/src/react/media-find.relay.arming.test.tsx': { asNever: 4 },
-  'packages/ui-bridge/src/recording/interaction-interceptor.test.ts': { partialCast: 2 },
-  'packages/ui-bridge/src/relay/relay-client.tab-key.test.ts': { partialCast: 1 },
-  'packages/ui-bridge/src/render-log/dom-capture.element-state.test.ts': { partialCast: 2 },
-  'packages/ui-bridge/src/server/command-relay.local-delivery.followups.test.ts': { asNever: 2 },
-  'packages/ui-bridge/src/server/command-relay.parked-slot.test.ts': { asNever: 7 },
-  'packages/ui-bridge/src/server/command-relay.redelivery.test.ts': { asNever: 3 },
-  'packages/ui-bridge/src/server/component-action-effect.phase4.test.ts': { asNever: 2 },
-  'packages/ui-bridge/src/server/component-action-predict-route.phase6.test.ts': { asNever: 1 },
-  'packages/ui-bridge/src/server/component-action-timeout.wire.test.ts': { asNever: 10 },
-  'packages/ui-bridge/src/server/component-action-wire-shape.test.ts': { asNever: 5 },
-  'packages/ui-bridge/src/server/dom-fallback.discovery-cost.test.ts': { partialCast: 1 },
-  'packages/ui-bridge/src/server/dom-fallback.visible.test.ts': { partialCast: 1 },
-  'packages/ui-bridge/src/server/element-projection.transports.test.ts': { asNever: 2 },
-  'packages/ui-bridge/src/server/express.body-limit.test.ts': { partialCast: 1 },
-  'packages/ui-bridge/src/server/handlers.action-request-passthrough.test.ts': { asNever: 1 },
-  'packages/ui-bridge/src/server/handlers.capture-feed.test.ts': { asNever: 3 },
-  'packages/ui-bridge/src/server/handlers.capture-unavailable.test.ts': { asNever: 1 },
-  'packages/ui-bridge/src/server/handlers.click-by-text.positioned.test.ts': {
-    asNever: 2,
-    partialCast: 1,
-  },
-  'packages/ui-bridge/src/server/handlers.control-elements-row-role.test.ts': { asNever: 5 },
-  'packages/ui-bridge/src/server/handlers.cross-realm.test.ts': { asNever: 2 },
-  'packages/ui-bridge/src/server/handlers.element-state-parity.arming.test.ts': {
-    asNever: 1,
-    partialCast: 1,
-  },
-  'packages/ui-bridge/src/server/handlers.execute-with-diff-timeline.test.ts': {
-    asNever: 6,
-    partialCast: 1,
-  },
-  'packages/ui-bridge/src/server/handlers.execute-with-diff-verdict.test.ts': { asNever: 2 },
-  'packages/ui-bridge/src/server/handlers.geometry.test.ts': { asNever: 1 },
-  'packages/ui-bridge/src/server/handlers.inner-failure-envelope.test.ts': { asNever: 1 },
-  'packages/ui-bridge/src/server/handlers.phase1-2.test.ts': { asNever: 11 },
-  'packages/ui-bridge/src/server/handlers.readvalue.redaction.test.ts': { asNever: 2 },
-  'packages/ui-bridge/src/server/handlers.registry-label.redaction.test.ts': { asNever: 3 },
-  'packages/ui-bridge/src/server/handlers.semantic-search-role.test.ts': { asNever: 6 },
-  'packages/ui-bridge/src/server/handlers.snapshot-disabled-filter.test.ts': { asNever: 2 },
-  'packages/ui-bridge/src/server/handlers.state-styles-validation.test.ts': { asNever: 10 },
-  'packages/ui-bridge/src/server/handlers.style-inference-audit.test.ts': {
-    asNever: 6,
-    partialCast: 1,
-  },
-  'packages/ui-bridge/src/server/handlers.style-inference-nodom.test.ts': { asNever: 1 },
-  'packages/ui-bridge/src/server/handlers.thrown-codes.test.ts': { asNever: 2 },
-  'packages/ui-bridge/src/server/handlers.wait-options.route.test.ts': { partialCast: 1 },
-  'packages/ui-bridge/src/server/handlers.waitForElementRegistered.test.ts': { asNever: 3 },
-  'packages/ui-bridge/src/server/nextjs.command-unknown.test.ts': { asNever: 2 },
-  'packages/ui-bridge/src/server/nextjs.context-arg-scoping.test.ts': { asNever: 4 },
-  'packages/ui-bridge/src/server/nextjs.heartbeat-fleet-registered.test.ts': { asNever: 2 },
-  'packages/ui-bridge/src/server/nextjs.malformed-body.test.ts': { asNever: 1, partialCast: 1 },
-  'packages/ui-bridge/src/server/nextjs.named-helpers.scoping.test.ts': { asNever: 1 },
-  'packages/ui-bridge/src/server/nextjs.node-construct.test.ts': { asNever: 4 },
-  'packages/ui-bridge/src/server/nextjs.visibility-body.test.ts': { asNever: 2 },
-  'packages/ui-bridge/src/server/page-health.observation.test.ts': { asNever: 18 },
-  'packages/ui-bridge/src/server/page-keyboard-and-batch-read.test.ts': { asNever: 2 },
-  'packages/ui-bridge/src/server/recovery-attempt.iter4.test.ts': { asNever: 4 },
-  'packages/ui-bridge/src/server/recovery-attempt.phase3.test.ts': { asNever: 2 },
-  'packages/ui-bridge/src/server/recovery-attempt.verdict.test.ts': { asNever: 34, partialCast: 1 },
-  'packages/ui-bridge/src/server/redaction-surface.guard-reach.test.ts': { asNever: 7 },
-  'packages/ui-bridge/src/server/relay-bus.redaction.test.ts': { asNever: 3 },
-  'packages/ui-bridge/src/server/relay-handlers.context-arg-scoping.test.ts': { asNever: 9 },
-  'packages/ui-bridge/src/server/relay-handlers.control-batch.test.ts': { partialCast: 2 },
-  'packages/ui-bridge/src/server/relay-handlers.get-element-state.test.ts': { asNever: 1 },
-  'packages/ui-bridge/src/server/relay-handlers.get-element.test.ts': { asNever: 4 },
-  'packages/ui-bridge/src/server/relay-handlers.inner-failure-envelope.test.ts': { asNever: 1 },
-  'packages/ui-bridge/src/server/relay-handlers.instrument-unavailable.test.ts': { asNever: 2 },
-  'packages/ui-bridge/src/server/relay-handlers.iter3.test.ts': { asNever: 2 },
-  'packages/ui-bridge/src/server/relay-handlers.live-reads.test.ts': { asNever: 28 },
-  'packages/ui-bridge/src/server/relay-handlers.malformed-snapshot.test.ts': { asNever: 7 },
-  'packages/ui-bridge/src/server/relay-handlers.media-override-budget.test.ts': { asNever: 1 },
-  'packages/ui-bridge/src/server/relay-handlers.no-result-timeout.test.ts': { asNever: 2 },
-  'packages/ui-bridge/src/server/relay-handlers.per-user-scoping.test.ts': { asNever: 3 },
-  'packages/ui-bridge/src/server/relay-handlers.relay-destroyed.test.ts': { asNever: 3 },
-  'packages/ui-bridge/src/server/relay-handlers.relay-with-fallback.test.ts': { asNever: 9 },
-  'packages/ui-bridge/src/server/relay-handlers.snapshot-cache-reads.test.ts': { asNever: 17 },
-  'packages/ui-bridge/src/server/relay-handlers.visibility-refresh.test.ts': { asNever: 3 },
-  'packages/ui-bridge/src/server/relay-instrument-unavailable.e2e.test.ts': { asNever: 1 },
-  'packages/ui-bridge/src/server/relay-per-tab-routing.test.ts': { asNever: 16 },
-  'packages/ui-bridge/src/server/relay-transport-scoping.test.ts': { asNever: 1 },
-  'packages/ui-bridge/src/server/reserved-caller.test.ts': { asNever: 2 },
-  'packages/ui-bridge/src/server/route-argument-alignment.test.ts': { partialCast: 1 },
-  'packages/ui-bridge/src/server/route-arguments.in-process.test.ts': { asNever: 1 },
-  'packages/ui-bridge/src/server/route-scoping.test.ts': { asNever: 6 },
-  'packages/ui-bridge/src/server/spawn-headless.test.ts': { asNever: 11 },
-  'packages/ui-bridge/src/server/standalone.robustness.test.ts': { partialCast: 1 },
-  'packages/ui-bridge/src/server/stream-lease.test.ts': { asNever: 2 },
-  'packages/ui-bridge/src/server/visible-verdict.effective-opacity.test.ts': {
-    asNever: 2,
-    partialCast: 1,
-  },
-  'packages/ui-bridge/src/server/visible-verdict.find-by-text-and-wait.test.ts': {
-    asNever: 9,
-    partialCast: 1,
-  },
-  'packages/ui-bridge/src/server/window-scope.test.ts': { asNever: 1 },
-  'packages/ui-bridge/src/specs/__tests__/design-compare.review-fixes-2.test.ts': { asNever: 3 },
-  'packages/ui-bridge/src/specs/__tests__/design-compare.test.ts': { asNever: 1 },
-  'packages/ui-bridge/src/specs/__tests__/quality-contexts.data-dense.test.ts': { partialCast: 1 },
-  'packages/ui-bridge/src/specs/__tests__/quality-metrics.custom-properties.test.ts': {
-    partialCast: 1,
-  },
-  'packages/ui-bridge/src/specs/__tests__/quality-metrics.test.ts': { asNever: 5 },
-  'packages/ui-bridge/src/specs/__tests__/request-parsers.test.ts': { asNever: 2 },
-  'packages/ui-bridge/src/specs/design-audit-core.test.ts': { partialCast: 1 },
 };
 
 interface FileCensus {
@@ -569,8 +429,43 @@ function censusOf(fileName: string, text: string, isTypeTest: boolean): FileCens
   };
   const isPartialFake = (node: ts.AsExpression | ts.TypeAssertion): boolean => {
     const target = unwrapType(node.type);
-    if (!ts.isTypeReferenceNode(target)) return false;
-    if (ts.isIdentifier(target.typeName) && target.typeName.text === 'const') return false;
+    // A named type, or a member of one (`X['styles']`) — both name a type the
+    // literal claims to be.
+    if (ts.isIndexedAccessTypeNode(target)) return isFakeOperand(node);
+    // A list of them (`[{ … }] as X[]`, `as Array<X>`), or a union naming one
+    // (`{ … } as X | null`).
+    if (isArrayOfNamed(target)) return isFakeArrayLiteral(node);
+    if (ts.isUnionTypeNode(target)) {
+      const members = target.types.map(unwrapType);
+      return (
+        (members.some(isNamed) && isFakeOperand(node)) ||
+        (members.some(isArrayOfNamed) && isFakeArrayLiteral(node))
+      );
+    }
+    if (!isNamed(target)) return false;
+    return isFakeOperand(node);
+  };
+  const isNamed = (t: ts.TypeNode): boolean =>
+    ts.isIndexedAccessTypeNode(t) ||
+    (ts.isTypeReferenceNode(t) && !(ts.isIdentifier(t.typeName) && t.typeName.text === 'const'));
+  const isArrayOfNamed = (t: ts.TypeNode): boolean => {
+    if (ts.isArrayTypeNode(t)) return isNamed(unwrapType(t.elementType));
+    if (ts.isTypeOperatorNode(t)) return isArrayOfNamed(unwrapType(t.type));
+    return (
+      ts.isTypeReferenceNode(t) &&
+      ts.isIdentifier(t.typeName) &&
+      (t.typeName.text === 'Array' || t.typeName.text === 'ReadonlyArray') &&
+      (t.typeArguments ?? []).some((a) => isNamed(unwrapType(a)))
+    );
+  };
+  const isFakeArrayLiteral = (node: ts.AsExpression | ts.TypeAssertion): boolean => {
+    const operand = unwrap(node.expression);
+    return (
+      ts.isArrayLiteralExpression(operand) &&
+      operand.elements.some((e) => ts.isObjectLiteralExpression(unwrap(e)))
+    );
+  };
+  const isFakeOperand = (node: ts.AsExpression | ts.TypeAssertion): boolean => {
     // The same wrappers a double cast sees through: parentheses, `!`, `satisfies`.
     const operand = unwrap(node.expression);
     if (ts.isObjectLiteralExpression(operand)) return true;
@@ -628,23 +523,35 @@ function censusOf(fileName: string, text: string, isTypeTest: boolean): FileCens
   return census;
 }
 
+/** How many `.ts(x)` files (declarations aside) sit anywhere under `dir`. */
+function tsFilesUnder(dir: string): number {
+  let n = 0;
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name === 'node_modules') continue;
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) n += tsFilesUnder(full);
+    else if (/\.tsx?$/.test(entry.name) && !entry.name.endsWith('.d.ts')) n += 1;
+  }
+  return n;
+}
+
 /**
  * Every test-only TypeScript file under `dir`, repo-relative with `/`: each
  * `*.test.ts(x)` / `*.test-d.ts`, every `.ts(x)` helper module inside a
- * `__tests__/` or `__fixtures__/` directory, the vitest setup file
- * (`test-setup.ts`) and any `*-test-fixture.ts(x)` beside the code (shared
- * builders and seams are test code too, and an escape moved into one is still
- * an escape).
+ * `__tests__/`, `__fixtures__/`, `test-support/` or `fixtures/` directory (or
+ * anywhere under a `tests/` / `__tests__/` root, which the caller marks), the
+ * vitest setup file (`test-setup.ts`) and any `*-test-fixture.ts(x)` beside the
+ * code (shared builders and seams are test code too, and an escape moved into
+ * one is still an escape).
  */
+const TEST_DIR_NAMES: readonly string[] = ['__tests__', '__fixtures__', 'test-support', 'fixtures'];
 function testFiles(dir: string, inTestDir = false): string[] {
   const out: string[] = [];
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const full = join(dir, entry.name);
     if (entry.isDirectory()) {
       if (entry.name === 'node_modules') continue;
-      out.push(
-        ...testFiles(full, inTestDir || entry.name === '__tests__' || entry.name === '__fixtures__')
-      );
+      out.push(...testFiles(full, inTestDir || TEST_DIR_NAMES.includes(entry.name)));
     } else if (
       /\.test\.tsx?$|\.test-d\.ts$|^test-setup\.tsx?$|-test-fixture\.tsx?$/.test(entry.name) ||
       (inTestDir && /\.tsx?$/.test(entry.name) && !entry.name.endsWith('.d.ts'))
@@ -806,9 +713,16 @@ describe('the census walker counts what it names', () => {
       'const s = <Foo>{ x: 1 };',
       'const p: Partial<X> = {};',
       'const q = p as X;',
+      "const m = {} as X['styles'];",
+      'const l = [{ x: 1 }] as Foo[];',
+      'const n = [{ x: 1 }] as ReadonlyArray<Foo>;',
+      'const u = { x: 1 } as Foo | null;',
+      'const v = [{ x: 1 }] as Array<Foo>;',
+      'const o = [{ x: 1 }] as readonly Foo[];',
+      'const t = [{ x: 1 }] as Foo[] | undefined;',
     ].join('\n');
     expect(censusOf('probe.test.ts', text, false)).toEqual({
-      unmarked: { partialCast: 4 },
+      unmarked: { partialCast: 11 },
       marked: {},
       emptyMarkers: [],
     });
@@ -825,6 +739,7 @@ describe('the census walker counts what it names', () => {
       "const el = document.querySelector('input') as HTMLInputElement;",
       'function f(parts: X) { return parts as Y; }',
       'function g(parts: Partial<X>) { const parts2 = parts; return parts2 as X; }',
+      'const nums = [1, 2] as Foo[];',
     ].join('\n');
     expect(censusOf('probe.test.ts', text, false)).toEqual({
       unmarked: {},
@@ -908,7 +823,13 @@ describe('the census walker counts what it names', () => {
 });
 
 describe('the test type-escape census', () => {
-  const files = ROOTS.flatMap(({ root }) => testFiles(join(REPO_ROOT, root))).sort();
+  const roots = discoverRoots();
+  const files = roots
+    .flatMap((root) => {
+      const name = root.slice(root.lastIndexOf('/') + 1);
+      return testFiles(join(REPO_ROOT, root), name !== 'src');
+    })
+    .sort();
   const census = new Map(
     files.map((file) => [
       file,
@@ -919,43 +840,58 @@ describe('the test type-escape census', () => {
   // Per root: a floor just under its population, and its named helper. Beyond
   // that, one file from each arm of the walk beyond `*.test.*`, so dropping an
   // arm is caught even when the floor still holds.
-  it('walks the whole population of every root', () => {
-    for (const { root, minFiles, helper } of ROOTS) {
+  it('walks every package test root, each at its floor', () => {
+    expect(roots).toEqual(Object.keys(ROOT_FLOORS).sort());
+    for (const [root, { minFiles, helper }] of Object.entries(ROOT_FLOORS)) {
       const inRoot = files.filter((f) => f.startsWith(`${root}/`));
       expect(inRoot.length, root).toBeGreaterThanOrEqual(minFiles);
-      expect(inRoot, root).toContain(helper);
+      if (helper) expect(inRoot, root).toContain(helper);
     }
+    const packages = [...new Set(roots.map((r) => r.slice(0, r.lastIndexOf('/'))))];
+    const withoutTests = packages
+      .filter((pkg) => !files.some((f) => f.startsWith(`${pkg}/`)))
+      .sort();
+    expect(withoutTests).toEqual([...PACKAGES_WITHOUT_TS_TESTS].sort());
+    const allPackages = readdirSync(join(REPO_ROOT, 'packages'), { withFileTypes: true })
+      .filter((d) => d.isDirectory())
+      .map((d) => `packages/${d.name}`)
+      .sort();
+    expect(packages.sort(), 'a package with no test root').toEqual(allPackages);
+    // A TypeScript file in a package directory that is neither a walked root nor
+    // build output would be test code the census never reads.
+    const outsideRoots = allPackages.flatMap((pkg) =>
+      readdirSync(join(REPO_ROOT, pkg), { withFileTypes: true })
+        .filter(
+          (d) =>
+            d.isDirectory() &&
+            !['node_modules', 'dist', ...TEST_ROOT_NAMES].includes(d.name) &&
+            tsFilesUnder(join(REPO_ROOT, pkg, d.name)) > 0
+        )
+        .map((d) => `${pkg}/${d.name}`)
+    );
+    expect(outsideRoots).toEqual([]);
     for (const helper of [
       'packages/ui-bridge/src/react/__tests__/scan-wait.ts',
       'packages/ui-bridge/src/test-setup.ts',
       'packages/ui-bridge/src/control/scroll-test-fixture.ts',
+      'packages/ui-bridge-scene/src/test-support/smoke/app.tsx',
+      'packages/ui-bridge-scene/src/fixtures/poses.ts',
     ]) {
       expect(files).toContain(helper);
     }
   });
 
-  it('no file holds an unmarked double cast, any or directive', () => {
+  it('no file holds an unmarked escape in any category', () => {
     const unmarked: Record<string, Counts> = {};
     for (const [file, c] of census) {
-      const zero = pick(c.unmarked, ZERO_CATEGORIES);
-      if (Object.keys(zero).length > 0) unmarked[file] = zero;
+      const found = pick(c.unmarked, CATEGORIES);
+      if (Object.keys(found).length > 0) unmarked[file] = found;
     }
-    // A failure names each file and category. Remove the escape — or, when the
-    // test's subject is a value the type forbids, mark it with
-    // "type-boundary: <reason>" and add it to BOUNDARY_PINS in the same edit.
+    // A failure names each file and category. Remove the escape with a typed
+    // builder — or, when the test's subject is a value the type forbids, mark
+    // it with "type-boundary: <reason>" and add it to BOUNDARY_PINS in the
+    // same edit.
     expect(unmarked).toEqual({});
-  });
-
-  it('unmarked as-never and partial casts per file equal ESCAPE_BUDGET', () => {
-    const measured: Record<string, Counts> = {};
-    for (const [file, c] of census) {
-      const budgeted = pick(c.unmarked, BUDGET_CATEGORIES);
-      if (Object.keys(budgeted).length > 0) measured[file] = budgeted;
-    }
-    // A file over its entry gained an escape: replace it with a typed builder.
-    // A file under its entry lost one: lower (or delete) the entry — the
-    // budget only ever goes down.
-    expect(measured).toEqual(ESCAPE_BUDGET);
   });
 
   it('marked boundaries per file equal BOUNDARY_PINS', () => {
@@ -967,10 +903,8 @@ describe('the test type-escape census', () => {
     expect(measured).toEqual(BOUNDARY_PINS);
   });
 
-  it('every file ESCAPE_BUDGET and BOUNDARY_PINS name exists', () => {
-    const missing = [...Object.keys(ESCAPE_BUDGET), ...Object.keys(BOUNDARY_PINS)].filter(
-      (file) => !existsSync(join(REPO_ROOT, file))
-    );
+  it('every file BOUNDARY_PINS names exists', () => {
+    const missing = Object.keys(BOUNDARY_PINS).filter((file) => !existsSync(join(REPO_ROOT, file)));
     expect(missing).toEqual([]);
   });
 

@@ -9,42 +9,36 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import type { DiscoveredElement } from '@qontinui/ui-bridge/control';
 import { createHandlers, type ActionExecutorLike, type RegistryLike } from './handlers';
+import { fakeRegistryLike, makeControlSnapshot } from './__fixtures__/registry-like';
+import { makeActionExecutorLike } from './__fixtures__/action-executor';
+import {
+  makeElementRow,
+  makeElementState,
+  scrubbedText,
+  type ElementRow,
+} from './__fixtures__/element-rows';
 
 const COUNT = 600;
 
-function button(i: number): DiscoveredElement {
-  return {
-    id: `b${i}`,
-    type: 'button',
-    label: `Item ${i}`,
-    tagName: 'button',
-    actions: ['click'],
-    registered: true,
-    state: { visible: true, enabled: true, focused: false, textContent: `Item ${i}` },
-  } as unknown as DiscoveredElement;
+function button(i: number): ElementRow {
+  return makeElementRow(`b${i}`, {
+    label: scrubbedText(`Item ${i}`),
+    state: makeElementState({ textContent: scrubbedText(`Item ${i}`) }),
+  });
 }
 
 function registry(): RegistryLike {
   const elements = Array.from({ length: COUNT }, (_, i) => button(i));
-  return {
+  return fakeRegistryLike({
     getAllElements: () => elements,
     getElement: (id: string) => elements.find((e) => e.id === id),
-    getAllComponents: () => [],
-    getComponent: () => undefined,
     findElements: () => [],
-    createSnapshot: () =>
-      ({ elements, components: [], workflows: [], timestamp: 0 }) as unknown as ReturnType<
-        RegistryLike['createSnapshot']
-      >,
-  } as unknown as RegistryLike;
+    createSnapshot: () => makeControlSnapshot({ elements }),
+  });
 }
 
-const executor: ActionExecutorLike = {
-  executeAction: async () => ({ success: true }) as never,
-  executeComponentAction: async () => ({ success: true }),
-};
+const executor: ActionExecutorLike = makeActionExecutorLike();
 
 describe('aiSemanticSearch scan width', () => {
   it('scans every element and finds a match past the 500th', async () => {

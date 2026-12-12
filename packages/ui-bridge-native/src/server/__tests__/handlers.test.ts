@@ -5,6 +5,7 @@ import type { NativeActionExecutor } from '../../control/types';
 import type { RouteProvider } from '../types';
 import { createServerHandlers } from '../handlers';
 import { NativeUIBridgeServer } from '../http-server';
+import { fakeExecutor } from '../../control/__fixtures__/action-executor';
 
 /**
  * Minimal `NativeActionExecutor` stub. The handlers covered by these tests
@@ -14,20 +15,11 @@ import { NativeUIBridgeServer } from '../http-server';
  * loudly instead of silently passing.
  */
 function makeStubExecutor(): NativeActionExecutor {
-  const unused = (): never => {
-    throw new Error('executor method should not be called by snapshot/health handlers');
-  };
-  return {
-    executeAction: unused,
-    executeComponentAction: unused,
-    find: unused,
-    waitForElement: unused,
-    onActionExecuted: () => () => {},
-  } as unknown as NativeActionExecutor;
+  return fakeExecutor({}, 'executor method should not be called by snapshot/health handlers');
 }
 
 function makeRef(): React.RefObject<NativeElementRef> {
-  return { current: {} as NativeElementRef };
+  return { current: {} };
 }
 
 describe('snapshot.registration coverage', () => {
@@ -369,7 +361,7 @@ describe('measure-on-snapshot refresh (read-time geometry)', () => {
     impl: (cb: (pageX: number, pageY: number, w: number, h: number) => void) => void
   ): React.RefObject<NativeElementRef> {
     return {
-      current: { measureInWindow: impl } as unknown as NativeElementRef,
+      current: { measureInWindow: impl },
     };
   }
 
@@ -432,22 +424,15 @@ describe('measure-on-snapshot refresh (read-time geometry)', () => {
     registry.updateElementState('retry-btn', { visible: true, layout: staleLayout });
 
     const executed: Array<{ elementId: string; action: string }> = [];
-    const executor = {
-      executeAction: async (elementId: string, req: { action: string }) => {
-        executed.push({ elementId, action: req.action });
-        return { success: true, timestamp: Date.now() };
+    const executor = fakeExecutor(
+      {
+        executeAction: async (elementId, req) => {
+          executed.push({ elementId, action: req.action });
+          return { success: true, durationMs: 0, timestamp: Date.now() };
+        },
       },
-      executeComponentAction: () => {
-        throw new Error('not used');
-      },
-      find: () => {
-        throw new Error('not used');
-      },
-      waitForElement: () => {
-        throw new Error('not used');
-      },
-      onActionExecuted: () => () => {},
-    } as unknown as NativeActionExecutor;
+      'not used'
+    );
 
     const handlers = createServerHandlers(registry, executor);
 

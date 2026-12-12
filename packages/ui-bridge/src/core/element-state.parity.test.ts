@@ -40,18 +40,7 @@ let boxes: Box[] = [];
 const realElementFromPoint = document.elementFromPoint;
 
 function withBox<T extends HTMLElement>(el: T, x: number, y: number, w: number, h: number): T {
-  el.getBoundingClientRect = () =>
-    ({
-      x,
-      y,
-      width: w,
-      height: h,
-      top: y,
-      left: x,
-      right: x + w,
-      bottom: y + h,
-      toJSON: () => ({}),
-    }) as DOMRect;
+  el.getBoundingClientRect = () => new DOMRect(x, y, w, h);
   boxes.push({ el, rect: { x, y, w, h } });
   return el;
 }

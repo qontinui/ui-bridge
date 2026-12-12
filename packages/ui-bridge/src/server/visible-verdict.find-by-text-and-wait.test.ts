@@ -41,18 +41,7 @@ let boxes: Box[] = [];
 const realElementFromPoint = document.elementFromPoint;
 
 function place(el: HTMLElement, x: number, y: number, w: number, h: number): HTMLElement {
-  el.getBoundingClientRect = () =>
-    ({
-      x,
-      y,
-      width: w,
-      height: h,
-      top: y,
-      left: x,
-      right: x + w,
-      bottom: y + h,
-      toJSON: () => ({}),
-    }) as DOMRect;
+  el.getBoundingClientRect = () => new DOMRect(x, y, w, h);
   Object.defineProperty(el, 'offsetParent', { configurable: true, get: () => document.body });
   if (!el.isConnected) document.body.appendChild(el);
   boxes.push({ el, rect: { x, y, w, h } });
@@ -127,14 +116,10 @@ type Condition = 'visible' | 'clickable';
 type Arm = (id: string, condition: Condition) => Promise<{ matched: boolean }>;
 
 const serverArm: Arm = async (id, condition) => {
-  const handlers = createHandlers(
-    makeRegistryLike(),
-    {
-      executeAction: async () => ({ success: true }),
-      executeComponentAction: async () => ({ success: true }),
-    } as never,
-    { consoleCapture: null as never }
-  );
+  const handlers = createHandlers(makeRegistryLike(), {
+    executeAction: async () => ({ success: true }),
+    executeComponentAction: async () => ({ success: true }),
+  });
   const resp = await handlers.waitForElementByCondition({
     selector: { id },
     condition,
@@ -154,14 +139,10 @@ const relayArm: Arm = async (id, condition) =>
 type RegisteredArm = (id: string) => Promise<{ element?: { id: string }; reason?: string }>;
 
 const serverRegisteredArm: RegisteredArm = async (id) => {
-  const handlers = createHandlers(
-    makeRegistryLike(),
-    {
-      executeAction: async () => ({ success: true }),
-      executeComponentAction: async () => ({ success: true }),
-    } as never,
-    { consoleCapture: null as never }
-  );
+  const handlers = createHandlers(makeRegistryLike(), {
+    executeAction: async () => ({ success: true }),
+    executeComponentAction: async () => ({ success: true }),
+  });
   const resp = await handlers.waitForElementRegistered({
     predicate: { id },
     requirement: 'visible',
@@ -338,9 +319,7 @@ describe('clickable per arm', () => {
     place(original, 0, 300, 80, 24);
     registry.registerElement('swap', original, { type: 'button', label: 'swap' });
     const withExecutor = async () => {
-      const handlers = createHandlers(makeRegistryLike(), createActionExecutor(registry), {
-        consoleCapture: null as never,
-      });
+      const handlers = createHandlers(makeRegistryLike(), createActionExecutor(registry));
       const resp = await handlers.waitForElementByCondition({
         selector: { id: 'swap' },
         condition: 'clickable',
@@ -403,14 +382,10 @@ describe('waitForElementRegistered visible, server DOM-selector fallback (unregi
   // judges a synthetic row with no `state`, which is where its live-node
   // fallback runs.
   async function waitSelector(selector: string) {
-    const handlers = createHandlers(
-      makeRegistryLike(),
-      {
-        executeAction: async () => ({ success: true }),
-        executeComponentAction: async () => ({ success: true }),
-      } as never,
-      { consoleCapture: null as never }
-    );
+    const handlers = createHandlers(makeRegistryLike(), {
+      executeAction: async () => ({ success: true }),
+      executeComponentAction: async () => ({ success: true }),
+    });
     const resp = await handlers.waitForElementRegistered({
       predicate: { selector },
       requirement: 'visible',
@@ -509,9 +484,7 @@ describe('server clickable probes the executor target without mutating it', () =
   });
 
   async function clickableWait(executor: ReturnType<typeof createActionExecutor>, id: string) {
-    const handlers = createHandlers(makeRegistryLike(), executor, {
-      consoleCapture: null as never,
-    });
+    const handlers = createHandlers(makeRegistryLike(), executor);
     const resp = await handlers.waitForElementByCondition({
       selector: { id },
       condition: 'clickable',
@@ -587,9 +560,7 @@ describe('render-check refusals agree on every arm: an <option> (own style, optg
   }
 
   async function serverClickable(id: string): Promise<boolean> {
-    const handlers = createHandlers(makeRegistryLike(), createActionExecutor(getGlobalRegistry()), {
-      consoleCapture: null as never,
-    });
+    const handlers = createHandlers(makeRegistryLike(), createActionExecutor(getGlobalRegistry()));
     const resp = await handlers.waitForElementByCondition({
       selector: { id },
       condition: 'clickable',

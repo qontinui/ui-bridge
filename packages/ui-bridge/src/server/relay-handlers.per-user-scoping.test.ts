@@ -38,7 +38,7 @@ describe('relay-handlers · per-user scoping (§4.2)', () => {
 
   it('lifts __callerUserId from the payload into ownerCheck on queueCommand', async () => {
     registerOwnedTab(relay, 'tab-a', 'alice');
-    const spy = vi.spyOn(relay, 'queueCommand').mockResolvedValue({} as never);
+    const spy = vi.spyOn(relay, 'queueCommand').mockResolvedValue({});
     const handlers = createRelayHandlers(relay);
 
     // executeElementAction is the canonical mutating route. The Next.js
@@ -95,7 +95,7 @@ describe('relay-handlers · per-user scoping (§4.2)', () => {
 
   it('matching ownerCheck routes through normally', async () => {
     registerOwnedTab(relay, 'tab-a', 'alice');
-    const spy = vi.spyOn(relay, 'queueCommand').mockResolvedValue({ ok: true } as never);
+    const spy = vi.spyOn(relay, 'queueCommand').mockResolvedValue({ ok: true });
     const handlers = createRelayHandlers(relay);
 
     const result = await handlers.executeElementAction!(
@@ -113,7 +113,7 @@ describe('relay-handlers · per-user scoping (§4.2)', () => {
 
   it('omitting __callerUserId leaves admin-style ownerCheck-less dispatch', async () => {
     registerOwnedTab(relay, 'tab-a', 'alice');
-    const spy = vi.spyOn(relay, 'queueCommand').mockResolvedValue({} as never);
+    const spy = vi.spyOn(relay, 'queueCommand').mockResolvedValue({});
     const handlers = createRelayHandlers(relay);
 
     await handlers.executeElementAction!(

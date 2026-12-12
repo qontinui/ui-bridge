@@ -613,11 +613,11 @@ describe('the scene idle signal', () => {
       const log: string[] = [];
       const realRaf = globalThis.requestAnimationFrame;
       globalThis.requestAnimationFrame = (cb: FrameRequestCallback) =>
-        setTimeout(() => {
+        window.setTimeout(() => {
           log.push('frame');
           s.renderFrame();
           cb(performance.now());
-        }, 5) as unknown as number;
+        }, 5);
       const mark = s.runtime.markPendingFrame.bind(s.runtime);
       s.runtime.markPendingFrame = () => {
         log.push('mark');
@@ -662,7 +662,7 @@ describe('the scene idle signal', () => {
         s.renderFrame();
       }, 5);
       globalThis.requestAnimationFrame = (cb: FrameRequestCallback) =>
-        setTimeout(() => cb(performance.now()), 5) as unknown as number;
+        window.setTimeout(() => cb(performance.now()), 5);
       const mark = s.runtime.markPendingFrame.bind(s.runtime);
       s.runtime.markPendingFrame = () => {
         log.push('mark');

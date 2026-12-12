@@ -114,12 +114,9 @@ async function openStream(
   const request = Object.assign(new Request(url, { method: 'GET', signal: controller.signal }), {
     nextUrl,
   });
-  const response = await routes.GET(
-    request as never,
-    {
-      params: { path: ['commands', 'stream'] },
-    } as never
-  );
+  const response = await routes.GET(request, {
+    params: { path: ['commands', 'stream'] },
+  });
   const reader = (response.body as ReadableStream<Uint8Array>).getReader();
   const decoder = new TextDecoder();
   const frames: Frame[] = [];

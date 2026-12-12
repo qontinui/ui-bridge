@@ -12,7 +12,8 @@
  */
 
 import { beforeEach, describe, expect, it } from 'vitest';
-import { createHandlers, type RegistryLike } from './handlers';
+import { createHandlers, type ActionExecutorLike, type RegistryLike } from './handlers';
+import type { ComponentActionRequest } from '../control/types';
 import { createNextRouteHandlers } from './nextjs';
 import { fakeRegistryLike } from './__fixtures__/registry-like';
 
@@ -26,10 +27,10 @@ function registry(): RegistryLike {
   return fakeRegistryLike({ getActionHistory: () => ['first', 'second', 'third'] });
 }
 
-function recordingExecutor() {
+function recordingExecutor(): ActionExecutorLike {
   return {
     executeAction: async () => ({ success: true }),
-    executeComponentAction: async (id: string, request: Record<string, unknown>) => {
+    executeComponentAction: async (id: string, request: ComponentActionRequest) => {
       executed.push({ id, ...request });
       return { success: true, result: 'ok', durationMs: 1, timestamp: 0 };
     },
@@ -47,9 +48,7 @@ async function inProcessCall(
   path: string,
   body?: unknown
 ): Promise<Record<string, unknown>> {
-  const routes = createNextRouteHandlers(
-    createHandlers(registry(), recordingExecutor() as never, NO_IDLE)
-  );
+  const routes = createNextRouteHandlers(createHandlers(registry(), recordingExecutor(), NO_IDLE));
   const url = `http://app.test${BASE}${path}`;
   const init: RequestInit = { method, headers: { 'Content-Type': 'application/json' } };
   if (body !== undefined) init.body = JSON.stringify(body);

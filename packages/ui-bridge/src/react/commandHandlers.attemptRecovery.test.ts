@@ -25,7 +25,7 @@ describe('relay attemptRecovery stub', () => {
         failure: { errorCode: 'UB-ELEM-NOT-VISIBLE', message: 'm', retryRecommended: true },
         instruction: 'click btn',
         maxRetries: 1,
-      } as never,
+      },
       emptyBridge
     )) as { success: boolean; error?: string; data?: unknown };
 

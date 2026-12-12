@@ -9,7 +9,9 @@
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createHandlers, type RegistryLike } from './handlers';
+import type { ElementType } from '../core/types';
 import { getGlobalRegistry, resetGlobalRegistry } from '../core/registry';
+import { makeActionExecutorLike } from './__fixtures__/server-handlers';
 
 function makeHandlers() {
   const reg = getGlobalRegistry();
@@ -23,8 +25,8 @@ function makeHandlers() {
   };
   return createHandlers(
     registryLike,
-    { executeAction: async () => ({ success: true }) } as never,
-    { consoleCapture: null as never, idleDetection: false } as never
+    makeActionExecutorLike({ executeAction: async () => ({ success: true }) }),
+    { idleDetection: false }
   );
 }
 
@@ -89,7 +91,7 @@ describe('aiSemanticSearch role filter uses the one role rule', () => {
     el.textContent = 'Mixed item';
     document.body.appendChild(el);
     getGlobalRegistry().registerElement('mixed', el, {
-      type: 'custom' as never,
+      type: 'custom',
       label: 'Mixed item',
       role: 'x-custom Button',
     });
@@ -102,10 +104,10 @@ describe('aiSemanticSearch role filter uses the one role rule', () => {
 // registration hint alone — and the result reports that same role. The row
 // role's order: `registeredRowRole`'s docstring (`core/a11y`).
 describe('aiSemanticSearch finds an element by its live or implicit role', () => {
-  function registerBare(id: string, el: HTMLElement, type: string, label: string): void {
+  function registerBare(id: string, el: HTMLElement, type: ElementType, label: string): void {
     el.textContent = label;
     document.body.appendChild(el);
-    getGlobalRegistry().registerElement(id, el, { type: type as never, label });
+    getGlobalRegistry().registerElement(id, el, { type, label });
   }
 
   it('a native <button> and a <div role="button">, registered without the role option, are found by button', async () => {
@@ -164,7 +166,7 @@ describe('aiSemanticSearch finds an element by its live or implicit role', () =>
     div.textContent = 'Stale item';
     document.body.appendChild(div);
     getGlobalRegistry().registerElement('stale', div, {
-      type: 'custom' as never,
+      type: 'custom',
       label: 'Stale item',
       role: 'button',
     });

@@ -26,6 +26,7 @@ import {
 } from './action-effect';
 import { NativeUIBridgeRegistry } from './registry';
 import { createServerHandlers } from '../server/handlers';
+import { fakeExecutor, okAction } from '../control/__fixtures__/action-executor';
 
 describe('Phase 4 — NATIVE_STANDARD_ACTION_EFFECTS (ui-bridge-native)', () => {
   it('classifies every native verb exactly as written here', () => {
@@ -124,10 +125,13 @@ describe('Phase 4 — effect on the wire (ui-bridge-native)', () => {
         { id: 'rename', label: 'Rename', handler: () => 'renamed' },
       ],
     });
-    return createServerHandlers(registry, {
-      executeAction: async () => ({ success: true }),
-      executeComponentAction: async () => ({ success: true }),
-    } as never);
+    return createServerHandlers(
+      registry,
+      fakeExecutor({
+        executeAction: async () => okAction(),
+        executeComponentAction: async () => okAction(),
+      })
+    );
   }
 
   it('getComponents emits the annotation', async () => {
@@ -142,9 +146,11 @@ describe('Phase 4 — effect on the wire (ui-bridge-native)', () => {
   });
 
   it('getComponent emits the annotation', async () => {
-    const resp = (await seedAndHandlers().getComponent({
+    const resp = await seedAndHandlers().getComponent({
       params: { id: 'invoice-row' },
-    } as never)) as { data: unknown };
+      query: {},
+      body: undefined,
+    });
     const wire = JSON.parse(JSON.stringify(resp.data)) as {
       component: { actions: Array<Record<string, unknown>> };
     };

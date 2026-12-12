@@ -62,6 +62,7 @@ describe('expoRouterPattern', () => {
   });
 
   it('returns null for a non-string segment', () => {
+    // type-boundary: a non-string segment is the runtime-tolerance input under test
     expect(expoRouterPattern([42 as unknown as string])).toBeNull();
   });
 

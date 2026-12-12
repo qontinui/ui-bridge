@@ -52,7 +52,7 @@ describe('attemptRecovery · iter-4 Item A — operator-contract pass-through', 
   afterEach(() => resetGlobalRegistry());
 
   it('short-circuits when failure.errorCode === WRONG_TYPE_PARAM', async () => {
-    const handlers = createHandlers(makeRegistryLike(), makeActionExecutor() as never);
+    const handlers = createHandlers(makeRegistryLike(), makeActionExecutor());
 
     const failure: StructuredFailureInfo = {
       errorCode: 'WRONG_TYPE_PARAM',
@@ -79,7 +79,7 @@ describe('attemptRecovery · iter-4 Item A — operator-contract pass-through', 
   });
 
   it('short-circuits when failure.errorCode === MISSING_PARAM', async () => {
-    const handlers = createHandlers(makeRegistryLike(), makeActionExecutor() as never);
+    const handlers = createHandlers(makeRegistryLike(), makeActionExecutor());
 
     const failure: StructuredFailureInfo = {
       errorCode: 'MISSING_PARAM',
@@ -110,7 +110,7 @@ describe('attemptRecovery · iter-4 Item A — operator-contract pass-through', 
     // short-circuit logic is wrong and the recovery path reaches the
     // executor, the test fails with the throw message rather than a
     // graceful pass.
-    const handlers = createHandlers(makeRegistryLike(), makeActionExecutor() as never);
+    const handlers = createHandlers(makeRegistryLike(), makeActionExecutor());
 
     const failure: StructuredFailureInfo = {
       errorCode: 'WRONG_TYPE_PARAM',
@@ -150,7 +150,7 @@ describe('attemptRecovery · iter-4 Item A — operator-contract pass-through', 
     const handlers = createHandlers(makeRegistryLike(), {
       executeAction: async () => ({ success: false, error: 'no element' }),
       executeComponentAction: async () => ({ success: false }),
-    } as never);
+    });
 
     const failure: StructuredFailureInfo = {
       errorCode: 'UB-ELEM-NOT-VISIBLE',

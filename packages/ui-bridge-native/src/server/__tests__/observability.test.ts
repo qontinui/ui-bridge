@@ -163,9 +163,9 @@ describe('NetworkRequestBuffer', () => {
   });
 
   it('records a successful fetch with status + duration', async () => {
-    globalThis.fetch = vi.fn(async () => {
+    globalThis.fetch = vi.fn<typeof fetch>(async () => {
       return new Response('hi', { status: 200 });
-    }) as unknown as typeof fetch;
+    });
 
     buf.install();
 
@@ -182,9 +182,9 @@ describe('NetworkRequestBuffer', () => {
   });
 
   it('records a failing fetch with status=0 + ok=false', async () => {
-    globalThis.fetch = vi.fn(async () => {
+    globalThis.fetch = vi.fn<typeof fetch>(async () => {
       throw new Error('network down');
-    }) as unknown as typeof fetch;
+    });
 
     buf.install();
 
@@ -198,9 +198,7 @@ describe('NetworkRequestBuffer', () => {
   });
 
   it('captures custom HTTP method from init', async () => {
-    globalThis.fetch = vi.fn(
-      async () => new Response(null, { status: 204 })
-    ) as unknown as typeof fetch;
+    globalThis.fetch = vi.fn<typeof fetch>(async () => new Response(null, { status: 204 }));
     buf.install();
 
     await fetch('https://example.test/post', { method: 'post' });
@@ -211,9 +209,7 @@ describe('NetworkRequestBuffer', () => {
   });
 
   it('drops oldest on overflow', async () => {
-    globalThis.fetch = vi.fn(
-      async () => new Response('', { status: 200 })
-    ) as unknown as typeof fetch;
+    globalThis.fetch = vi.fn<typeof fetch>(async () => new Response('', { status: 200 }));
     buf.install();
 
     for (let i = 0; i < 7; i++) {
@@ -295,13 +291,13 @@ describe('NativeUIBridgeServer — observability endpoints', () => {
     server.setAdapter(adapter);
 
     // Stub fetch *before* start() so the patched fetch wraps the stub.
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn<typeof fetch>(async (input: RequestInfo | URL) => {
       const url = typeof input === 'string' ? input : String(input);
       if (url.includes('badurl')) {
         throw new Error('connection refused');
       }
       return new Response('{}', { status: 200 });
-    }) as unknown as typeof fetch;
+    });
 
     await server.start();
 
@@ -423,9 +419,7 @@ describe('NativeUIBridgeServer — observability endpoints', () => {
     const adapter = makeStubAdapter();
     server.setAdapter(adapter);
 
-    globalThis.fetch = vi.fn(
-      async () => new Response('{}', { status: 200 })
-    ) as unknown as typeof fetch;
+    globalThis.fetch = vi.fn<typeof fetch>(async () => new Response('{}', { status: 200 }));
 
     await server.start();
 

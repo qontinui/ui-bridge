@@ -400,6 +400,7 @@ describe('Matching', () => {
   it('refuses a matching mode that is not one of the two', () => {
     expect(() =>
       matchElements(layoutOne(TOKENS_A), layoutOne(TOKENS_A), {
+        // type-boundary: the subject is a matching mode the declared union forbids.
         matching: 'text-only' as never,
       })
     ).toThrow(DesignCompareInputError);

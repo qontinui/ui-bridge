@@ -38,7 +38,7 @@ const CABLE_PAIR: HTTPRequest = {
 type TestAdapter = WebSocketServerAdapter & { starts: number; http: RequestHandler };
 
 function fakeAdapter(): TestAdapter {
-  const adapter = {
+  const adapter: TestAdapter = {
     starts: 0,
     http: (async () => {
       throw new Error('never started');
@@ -52,7 +52,7 @@ function fakeAdapter(): TestAdapter {
     broadcast() {},
     sendToConnection() {},
   };
-  return adapter as unknown as TestAdapter;
+  return adapter;
 }
 
 function storeWith(state: { token: string | null }): PairingStore {

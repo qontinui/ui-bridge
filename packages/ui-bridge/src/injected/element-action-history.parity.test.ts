@@ -20,6 +20,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getGlobalRegistry, setGlobalRegistry, UIBridgeRegistry } from '../core/registry';
 import { DefaultActionExecutor } from '../control/action-executor';
 import { createHandlers } from '../server/handlers';
+import type { ControlBatchRequest } from '../control/control-batch';
 import type { ControlActionRequest } from '../control/types';
 import { bootInjected, settleInjectedCase, type InjectedRuntime } from './injected-case-fence';
 
@@ -31,14 +32,7 @@ const THROWN_SECRET = 'secret-xyz';
 function withBox<T extends HTMLElement>(el: T): T {
   const box = { x: 10, y: 20, width: 96, height: 32 };
   Object.defineProperty(el, 'offsetParent', { configurable: true, get: () => document.body });
-  el.getBoundingClientRect = () =>
-    ({
-      ...box,
-      top: box.y,
-      left: box.x,
-      right: box.x + box.width,
-      bottom: box.y + box.height,
-    }) as DOMRect;
+  el.getBoundingClientRect = () => new DOMRect(box.x, box.y, box.width, box.height);
   return el;
 }
 
@@ -96,7 +90,7 @@ function eventTypes(entries: Entry[]): string[] {
 const PAIR = ['action:started', 'action:completed'];
 
 describe('controlBatch of N action steps writes exactly N pairs', () => {
-  const batch = {
+  const batch: ControlBatchRequest = {
     actions: [
       { type: 'action', id: 'dom-go', request: { action: 'click' } },
       { type: 'wait', ms: 1 },
@@ -112,7 +106,7 @@ describe('controlBatch of N action steps writes exactly N pairs', () => {
   });
 
   it('in-process', async ({ api, handlers }) => {
-    const answer = await handlers.controlBatch(batch as never);
+    const answer = await handlers.controlBatch(batch);
     expect(answer.success).toBe(true);
     expect(eventTypes(await history(api, 'dom-go'))).toEqual([...PAIR, ...PAIR, ...PAIR]);
   });
@@ -132,7 +126,7 @@ describe('executeWithDiff records its action once', () => {
     const answer = await handlers.executeWithDiff({
       elementAction: { elementId: 'dom-go', action: 'click' },
       settleTimeout: 50,
-    } as never);
+    });
     expect((answer.data as { actionSuccess: boolean }).actionSuccess).toBe(true);
     expect(eventTypes(await history(api, 'dom-go'))).toEqual(PAIR);
   }, 30_000);
@@ -140,7 +134,7 @@ describe('executeWithDiff records its action once', () => {
 
 describe('the in-process NL executor records the action it ran', () => {
   it('aiExecute "click Go"', async ({ api, handlers }) => {
-    const answer = await handlers.aiExecute({ instruction: 'click Go' } as never);
+    const answer = await handlers.aiExecute({ instruction: 'click Go' });
     expect(answer.success).toBe(true);
     const entries = await history(api, 'dom-go');
     expect(eventTypes(entries)).toEqual(PAIR);
@@ -294,7 +288,7 @@ describe('a verb that is neither built in nor registered is recorded as "unknown
   });
 
   it('in-process', async ({ api, handlers }) => {
-    await handlers.executeElementAction('dom-go', { action: VERB } as ControlActionRequest);
+    await handlers.executeElementAction('dom-go', { action: VERB });
     const entries = await history(api, 'dom-go');
     expect(eventTypes(entries)).toEqual(['action:started', 'action:failed']);
     expect(entries.map((e) => e.data.action)).toEqual(['unknown', 'unknown']);

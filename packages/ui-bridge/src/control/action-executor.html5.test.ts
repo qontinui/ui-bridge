@@ -53,7 +53,7 @@ async function eventsOf(params: Record<string, unknown>): Promise<string[]> {
       releaseDelay: 0,
       ...params,
     },
-  } as never);
+  });
   expect(result.success, String(result.error)).toBe(true);
   return seen;
 }

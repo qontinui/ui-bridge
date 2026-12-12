@@ -68,7 +68,7 @@ describe('Next.js · context-arg scoping (§4.2 follow-up)', () => {
     // fallback. Mock queueCommand so we don't await a real browser.
     relay.subscribeToCommands(() => {}, 'tab-b-bob');
     relay.recordRegistration('tab-b-bob', { userId: 'bob', sessionId: 's' });
-    const spy = vi.spyOn(relay, 'queueCommand').mockResolvedValue({} as never);
+    const spy = vi.spyOn(relay, 'queueCommand').mockResolvedValue({});
     const handlers = createRelayHandlers(relay);
     const routes = createNextRouteHandlers(handlers, { relay });
 
@@ -88,7 +88,7 @@ describe('Next.js · context-arg scoping (§4.2 follow-up)', () => {
   it('POST /render-log/snapshot WITHOUT X-Caller-User-Id → no ownerCheck (admin path)', async () => {
     relay.subscribeToCommands(() => {}, 'tab-b-bob');
     relay.recordRegistration('tab-b-bob', { userId: 'bob', sessionId: 's' });
-    const spy = vi.spyOn(relay, 'queueCommand').mockResolvedValue({} as never);
+    const spy = vi.spyOn(relay, 'queueCommand').mockResolvedValue({});
     const handlers = createRelayHandlers(relay);
     const routes = createNextRouteHandlers(handlers, { relay });
 
@@ -107,7 +107,7 @@ describe('Next.js · context-arg scoping (§4.2 follow-up)', () => {
   it('DELETE /render-log with X-Caller-User-Id: alice → ownerCheck for alice', async () => {
     relay.subscribeToCommands(() => {}, 'tab-b-bob');
     relay.recordRegistration('tab-b-bob', { userId: 'bob', sessionId: 's' });
-    const spy = vi.spyOn(relay, 'queueCommand').mockResolvedValue({} as never);
+    const spy = vi.spyOn(relay, 'queueCommand').mockResolvedValue({});
     const handlers = createRelayHandlers(relay);
     const routes = createNextRouteHandlers(handlers, { relay });
 
@@ -132,7 +132,7 @@ describe('Next.js · context-arg scoping (§4.2 follow-up)', () => {
   it('GET /control/element/elem-x/state with X-Caller-User-Id: alice → ownerCheck for alice', async () => {
     relay.subscribeToCommands(() => {}, 'tab-b-bob');
     relay.recordRegistration('tab-b-bob', { userId: 'bob', sessionId: 's' });
-    const spy = vi.spyOn(relay, 'queueCommand').mockResolvedValue({ visible: true } as never);
+    const spy = vi.spyOn(relay, 'queueCommand').mockResolvedValue({ visible: true });
     const handlers = createRelayHandlers(relay);
     const routes = createNextRouteHandlers(handlers, { relay });
 

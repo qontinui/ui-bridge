@@ -205,11 +205,11 @@ describe('useUIRelationship', () => {
     mockUseUIBridgeOptional.mockReturnValue(bridgeContext);
 
     const { rerender } = renderHook(
-      ({ meta }) =>
+      ({ meta }: { meta: Record<string, unknown> }) =>
         useUIRelationship('sort-dropdown', 'data-table', 'controls', {
           metadata: meta,
         }),
-      { initialProps: { meta: { field: 'sortOrder' } as Record<string, unknown> } }
+      { initialProps: { meta: { field: 'sortOrder' } } }
     );
 
     expect(mockTracker.declare).toHaveBeenCalledTimes(1);

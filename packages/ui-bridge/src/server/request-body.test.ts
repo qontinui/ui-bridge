@@ -7,8 +7,16 @@ import {
   type Server,
 } from 'node:http';
 import { connect, Socket, type AddressInfo } from 'node:net';
+import { makeServerHandlers } from './__fixtures__/server-handlers';
 import { createExpressApp, createExpressRouter } from './express';
 import { discardRest, dropIfConnectionEnded, interpretJsonBody } from './request-body';
+
+/**
+ * The handler table the Express servers below route to. Every 413 here is
+ * decided by the body reader before any route runs, so no handler is reached.
+ * Built once, before any test fakes a timer.
+ */
+const handlers = makeServerHandlers();
 
 // The one body rule every adapter (standalone, Express, Next.js) ends in.
 describe('interpretJsonBody', () => {
@@ -486,10 +494,7 @@ describe('discardRest', () => {
     const path = '/ui-bridge/control/snapshot';
 
     async function serveExpress() {
-      // The empty handler table only logs each unrouted route; the 413 is
-      // decided by the body reader before any route.
-      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-      const app = createExpressApp({} as Parameters<typeof createExpressApp>[0]);
+      const app = createExpressApp(handlers);
       return serve(app as (req: IncomingMessage, res: ServerResponse) => void);
     }
 
@@ -595,13 +600,7 @@ describe('discardRest', () => {
 
     /** createExpressApp, behind a handler that is shown each request first. */
     async function serveExpressSeeing(see: (req: IncomingMessage) => void) {
-      // The empty handler table only logs each unrouted route; the 413 is
-      // decided by the body reader before any route.
-      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-      const app = createExpressApp({} as Parameters<typeof createExpressApp>[0]) as (
-        req: IncomingMessage,
-        res: ServerResponse
-      ) => void;
+      const app = createExpressApp(handlers) as (req: IncomingMessage, res: ServerResponse) => void;
       return serve((req, res) => {
         see(req);
         app(req, res);
@@ -614,16 +613,10 @@ describe('discardRest', () => {
      * first.
      */
     async function serveRouterSeeing(see: (req: IncomingMessage) => void) {
-      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
       // eslint-disable-next-line @typescript-eslint/no-require-imports
       const express = require('express');
       const app = express();
-      app.use(
-        '/ui-bridge',
-        createExpressRouter({} as Parameters<typeof createExpressRouter>[0], {
-          useBodyParser: true,
-        })
-      );
+      app.use('/ui-bridge', createExpressRouter(handlers, { useBodyParser: true }));
       return serve((req, res) => {
         see(req);
         app(req, res);

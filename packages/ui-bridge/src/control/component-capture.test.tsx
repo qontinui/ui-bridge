@@ -30,6 +30,8 @@ import { deepestCommonFiber, type FiberLike } from './react-fiber';
 import { CommandRelay } from '../server/command-relay';
 import { createRelayHandlers } from '../server/relay-handlers';
 import { createHandlers, type RegistryLike } from '../server/handlers';
+import { makeActionExecutorLike } from '../server/__fixtures__/server-handlers';
+import { makeControlSnapshot } from './__fixtures__/control-snapshot';
 import { UI_BRIDGE_ROUTES } from '../server/types';
 import { actEnvironment, setActEnvironment } from '../react/__fixtures__/act-environment';
 
@@ -51,14 +53,7 @@ const realRect = Element.prototype.getBoundingClientRect;
 beforeAll(() => {
   Element.prototype.getBoundingClientRect = function (this: Element) {
     const r = rects.get(this) ?? { x: 0, y: 0, width: 0, height: 0 };
-    return {
-      ...r,
-      left: r.x,
-      top: r.y,
-      right: r.x + r.width,
-      bottom: r.y + r.height,
-      toJSON: () => r,
-    } as DOMRect;
+    return new DOMRect(r.x, r.y, r.width, r.height);
   };
 });
 afterAll(() => {
@@ -105,7 +100,7 @@ function fakeRegistry(
     getComponent: (id: string) => (components[id] ? { id, ...components[id] } : undefined),
     getAllElements: () => entries,
     getAllComponents: () => Object.keys(components).map((id) => ({ id, ...components[id] })),
-    createSnapshot: () => ({ timestamp: 0, elements: [], components: [], workflows: [] }) as never,
+    createSnapshot: () => makeControlSnapshot(),
   };
 }
 
@@ -336,7 +331,7 @@ describe('capture routes', () => {
     }
     render(<Box />);
     const registry = fakeRegistry({ box: q('div.box') }, { ghost: { elementIds: [] } });
-    const handlers = createHandlers(registry, {} as never);
+    const handlers = createHandlers(registry, makeActionExecutorLike());
 
     const ok = await handlers.getElementCapture('box');
     expect(ok.success).toBe(true);
@@ -554,7 +549,10 @@ describe('captureComponent — truncation', () => {
 
 describe('capture refusal envelope', () => {
   it('puts reason at the top level on the direct path, keeping data.reason', async () => {
-    const handlers = createHandlers(fakeRegistry({}, { ghost: { elementIds: [] } }), {} as never);
+    const handlers = createHandlers(
+      fakeRegistry({}, { ghost: { elementIds: [] } }),
+      makeActionExecutorLike()
+    );
     const refused = await handlers.getComponentCapture('ghost');
     expect(refused).toMatchObject({
       error: 'component_capture_refused',
@@ -976,8 +974,17 @@ describe('extractComponentFiberProps — a stale (alternate) owner is resolved t
     const root: FiberLike = { tag: 3 };
     const rootAlt: FiberLike = { tag: 3, alternate: root };
     root.alternate = rootAlt;
-    const stale = { tag: 0, return: root, memoizedProps: { v: 'old' } } as FiberLike;
-    const live = { tag: 0, return: root, memoizedProps: { v: 'new' }, child: host } as FiberLike;
+    const stale: FiberLike & { memoizedProps?: unknown } = {
+      tag: 0,
+      return: root,
+      memoizedProps: { v: 'old' },
+    };
+    const live: FiberLike & { memoizedProps?: unknown } = {
+      tag: 0,
+      return: root,
+      memoizedProps: { v: 'new' },
+      child: host,
+    };
     stale.alternate = live;
     live.alternate = stale;
     host.return = live;
@@ -1041,7 +1048,7 @@ describe('captureComponent — props are opt-in', () => {
 
   it('the direct route reads props only for ?props=true', async () => {
     const { el, reads } = countingPropsElement();
-    const handlers = createHandlers(fakeRegistry({ el }), {} as never);
+    const handlers = createHandlers(fakeRegistry({ el }), makeActionExecutorLike());
     const off = await handlers.getElementCapture('el', {});
     expect((off.data as { props: unknown }).props).toBeNull();
     const junk = await handlers.getElementCapture('el', { props: 'yes' });

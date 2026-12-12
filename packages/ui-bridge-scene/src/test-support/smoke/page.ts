@@ -5,6 +5,7 @@
  */
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
 import { expect, type TaskMeta } from 'vitest';
+import type { ControlActionRequest } from '@qontinui/ui-bridge';
 import type { CameraPose } from '../../fixtures/poses';
 import type { SceneEntityEntry, SceneEntry, SceneReadback, ScreenRect } from '../../types';
 import { DEVICE_SCALE_FACTOR, PAGE_VIEWPORT } from './fixture-server';
@@ -177,7 +178,7 @@ export class LegPage {
   }
 
   /** An element action through the executor door. */
-  act(id: string, request: Record<string, unknown>): Promise<ElementActionAnswer> {
+  act(id: string, request: ControlActionRequest): Promise<ElementActionAnswer> {
     return this.page.evaluate(({ i, r }) => window.SceneSmoke.act(i, r), { i: id, r: request });
   }
 

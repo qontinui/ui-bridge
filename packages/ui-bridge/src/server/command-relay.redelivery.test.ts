@@ -90,10 +90,7 @@ async function openStream(
     ? { 'X-Caller-User-Id': options.caller }
     : {};
   const request = Object.assign(new Request(url, { method: 'GET', headers }), { nextUrl });
-  const response = await routes.GET(
-    request as never,
-    { params: { path: ['commands', 'stream'] } } as never
-  );
+  const response = await routes.GET(request, { params: { path: ['commands', 'stream'] } });
   const reader = (response.body as ReadableStream<Uint8Array>).getReader();
   const decoder = new TextDecoder();
   const commands: Delivered[] = [];
@@ -164,10 +161,14 @@ async function strandedCommand(
     ...(caller ? { caller } : {}),
   });
   const outcome = track(
-    relay.queueCommand('getTabInfo', {}, {
-      targetTabId: 'tab-a',
-      ...(caller ? { senderUserId: caller } : {}),
-    } as never)
+    relay.queueCommand(
+      'getTabInfo',
+      {},
+      {
+        targetTabId: 'tab-a',
+        ...(caller ? { senderUserId: caller } : {}),
+      }
+    )
   );
   await vi.advanceTimersByTimeAsync(0);
   expect(first.commands.map((c) => c.action)).toEqual(['getTabInfo']);

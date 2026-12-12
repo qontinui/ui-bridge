@@ -13,6 +13,7 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 import { UIBridgeRegistry, resetGlobalRegistry } from './registry';
 import { computeAllFingerprints } from './element-fingerprint';
 import { createHandlers } from '../server/handlers';
+import type { AssertionRequest } from '../ai/types';
 import { createActionExecutor } from '../control/action-executor';
 import { trackElementBbox } from '../react/bbox-tracker';
 import { RecordingSessionManager } from '../recording/session-manager';
@@ -89,7 +90,7 @@ it('server aiSearch gives a geometry entity no icon alias from its host canvas c
   addEntity(registry, 'plot-1', armingHost());
   const handlers = createHandlers(...handlerArgs(registry, createActionExecutor(registry)));
 
-  const res = (await handlers.aiSearch({ text: 'delete' } as never)) as {
+  const res = (await handlers.aiSearch({ text: 'delete' })) as {
     data: { results: unknown[]; scannedCount: number };
   };
 
@@ -102,12 +103,14 @@ it('server aiAssert reads no class off a geometry entity host canvas', async () 
   addEntity(registry, 'plot-1', armingHost());
   const handlers = createHandlers(...handlerArgs(registry, createActionExecutor(registry)));
 
-  const res = (await handlers.aiAssert({
+  // `skipSettle` is read by the handler but not declared on `AssertionRequest`.
+  const request: AssertionRequest & { skipSettle: boolean } = {
     target: 'plot-1',
     type: 'hasClass',
     expected: 'play-area',
     skipSettle: true,
-  } as never)) as { data: { outcome: string; passed: boolean } };
+  };
+  const res = (await handlers.aiAssert(request)) as { data: { outcome: string; passed: boolean } };
 
   expect(res.data.outcome).toBe('unmeasured');
   expect(res.data.passed).toBe(false);

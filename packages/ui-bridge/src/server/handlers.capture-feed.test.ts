@@ -24,13 +24,14 @@ import {
 import { BrowserEventCapture } from '../debug/browser-capture';
 import { fakeRegistryLike } from './__fixtures__/registry-like';
 import type { AnyCapturedEvent } from '../debug/browser-capture-types';
+import { makeActionExecutorLike } from './__fixtures__/server-handlers';
 
 function emptyRegistry(): RegistryLike {
   return fakeRegistryLike();
 }
 
 function handlersWith(consoleCapture: BrowserEventCaptureLike | ConsoleCapturelike) {
-  return createHandlers(emptyRegistry(), {} as never, {
+  return createHandlers(emptyRegistry(), makeActionExecutorLike(), {
     networkMonitoring: false,
     idleDetection: false,
     consoleCapture,
@@ -150,7 +151,7 @@ describe('the handlers feed survives a setOnEvent write (D4)', () => {
     cap = new BrowserEventCapture();
     cap.install();
     const firstSeen: string[] = [];
-    createHandlers(emptyRegistry(), {} as never, {
+    createHandlers(emptyRegistry(), makeActionExecutorLike(), {
       networkMonitoring: false,
       idleDetection: false,
       consoleCapture: cap,
@@ -182,7 +183,7 @@ describe('the handlers feed survives a setOnEvent write (D4)', () => {
       },
     });
     expect(() =>
-      createHandlers(throwingRegistry, {} as never, {
+      createHandlers(throwingRegistry, makeActionExecutorLike(), {
         networkMonitoring: false,
         idleDetection: false,
         consoleCapture: cap!,
