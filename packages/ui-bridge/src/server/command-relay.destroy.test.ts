@@ -10,6 +10,12 @@ import { CommandRelay, RelayDestroyedError, type WebSocketClient } from './comma
 import type { RelayBus } from './relay-bus';
 import { openRelaySubscriptions } from '../test-setup';
 
+/** `globalThis[key]`: the relay parks its prefix-wide sweep handle on a global. */
+function globalAt(key: string): unknown {
+  const value: unknown = Reflect.get(globalThis, key);
+  return value;
+}
+
 function uniquePrefix(): string {
   return `__uiBridgeDestroy_${Math.random().toString(36).slice(2, 10)}`;
 }
@@ -198,7 +204,7 @@ describe('CommandRelay.destroy()', () => {
 
   it('forgets the commands it delivered for another instance', () => {
     const r = relay();
-    const deliveries = (r as unknown as { busDeliveries: Map<string, unknown> }).busDeliveries;
+    const deliveries = r['busDeliveries'];
     deliveries.set('cmd-1', { targetTabId: 'tab-1', expiresAt: Date.now() + 60_000 });
 
     r.destroy();
@@ -209,18 +215,17 @@ describe('CommandRelay.destroy()', () => {
   it('lets a relay built later on the same prefix arm its own cleanup sweep', () => {
     const prefix = uniquePrefix();
     const key = `${prefix}CleanupInterval`;
-    const g = globalThis as unknown as Record<string, unknown>;
     const first = relay({ globalPrefix: prefix });
     // Built before the destroy() below, so it holds the first sweep's handle.
     const sibling = relay({ globalPrefix: prefix });
-    const firstSweep = g[key];
+    const firstSweep = globalAt(key);
     expect(firstSweep).toBeDefined();
 
     first.destroy();
-    expect(g[key]).toBeUndefined();
+    expect(globalAt(key)).toBeUndefined();
 
     relay({ globalPrefix: prefix });
-    const secondSweep = g[key];
+    const secondSweep = globalAt(key);
     expect(secondSweep).toBeDefined();
     expect(secondSweep).not.toBe(firstSweep);
     expect(vi.getTimerCount()).toBe(1);
@@ -228,43 +233,41 @@ describe('CommandRelay.destroy()', () => {
     // destroy() is prefix-wide, so a relay still holding the first sweep's
     // handle clears the later relay's sweep too: nothing is left running.
     sibling.destroy();
-    expect(g[key]).toBeUndefined();
+    expect(globalAt(key)).toBeUndefined();
     expect(vi.getTimerCount()).toBe(0);
   });
 
   it("clears a sweep a relay's own registration re-armed when a sibling holding a stale handle is destroyed", () => {
     const prefix = uniquePrefix();
     const key = `${prefix}CleanupInterval`;
-    const g = globalThis as unknown as Record<string, unknown>;
     const a = relay({ globalPrefix: prefix, proactiveSnapshot: false });
     const b = relay({ globalPrefix: prefix, proactiveSnapshot: false });
     a.destroy();
     // a is reused: its registration re-arms the prefix sweep, which b never saw.
     a.registerWebSocketClient(wsClient('ws-1'));
-    expect(g[key]).toBeDefined();
+    expect(globalAt(key)).toBeDefined();
 
     b.destroy();
 
     expect(b.getTransportDiagnostics().wsClientCount).toBe(0);
-    expect(g[key]).toBeUndefined();
+    expect(globalAt(key)).toBeUndefined();
     expect(vi.getTimerCount()).toBe(0);
   });
 
   it('clears a sweep a sibling re-armed when an already-destroyed relay is destroyed again', () => {
     const prefix = uniquePrefix();
     const key = `${prefix}CleanupInterval`;
-    const g = globalThis as unknown as Record<string, unknown>;
     const a = relay({ globalPrefix: prefix, proactiveSnapshot: false });
     const b = relay({ globalPrefix: prefix, proactiveSnapshot: false });
     a.destroy();
     // b's registration re-arms the sweep; a holds no handle at all now.
     b.registerWebSocketClient(wsClient('ws-1'));
-    expect(g[key]).toBeDefined();
+    expect(globalAt(key)).toBeDefined();
 
     a.destroy();
 
     expect(b.getTransportDiagnostics().wsClientCount).toBe(0);
-    expect(g[key]).toBeUndefined();
+    expect(globalAt(key)).toBeUndefined();
     expect(vi.getTimerCount()).toBe(0);
   });
 
@@ -410,30 +413,29 @@ describe('CommandRelay.destroy()', () => {
   it('re-arms the cleanup sweep when a transport registers after destroy(), and clears it again', () => {
     const prefix = uniquePrefix();
     const key = `${prefix}CleanupInterval`;
-    const g = globalThis as unknown as Record<string, unknown>;
     const r = relay({ globalPrefix: prefix, proactiveSnapshot: false });
-    const firstSweep = g[key];
+    const firstSweep = globalAt(key);
     expect(firstSweep).toBeDefined();
 
     r.destroy();
-    expect(g[key]).toBeUndefined();
+    expect(globalAt(key)).toBeUndefined();
     expect(vi.getTimerCount()).toBe(0);
 
     // The relay is reused: its transport gets a stale-tab prune again.
     r.registerWebSocketClient(wsClient('ws-1'));
-    expect(g[key]).toBeDefined();
-    expect(g[key]).not.toBe(firstSweep);
+    expect(globalAt(key)).toBeDefined();
+    expect(globalAt(key)).not.toBe(firstSweep);
     const prune = vi.spyOn(r, 'pruneStaleTabs');
     vi.advanceTimersByTime(60_000);
     expect(prune).toHaveBeenCalled();
 
     r.destroy();
-    expect(g[key]).toBeUndefined();
+    expect(globalAt(key)).toBeUndefined();
     expect(vi.getTimerCount()).toBe(0);
 
     // The SSE door re-arms it too.
     const stream = r.openCommandStream(() => {}, 'tab-1');
-    expect(g[key]).toBeDefined();
+    expect(globalAt(key)).toBeDefined();
     stream.unsubscribe();
   });
 
@@ -457,7 +459,7 @@ describe('CommandRelay.destroy()', () => {
 
   it("does not fail an owner-scoped command over to the user's other tab registered right after destroy()", async () => {
     const r = relay({ proactiveSnapshot: false });
-    const ownership = (r as unknown as { tabOwnership: Map<string, unknown> }).tabOwnership;
+    const ownership = r['tabOwnership'];
     const own = (tabId: string) =>
       ownership.set(tabId, { userId: 'u1', sessionId: 's1', firstSeen: 0, lastSeen: 0 });
     const first = wsClient('tab-a');
@@ -489,10 +491,6 @@ describe('CommandRelay.destroy()', () => {
     r.registerWebSocketClient({ ...wsClient('ws-gone'), isConnected: () => false });
     const later = wsClient('ws-new');
     vi.spyOn(console, 'log').mockImplementation(() => {});
-    const seams = r as unknown as {
-      waitForConnection: (ms: number, makeError: () => Error) => Promise<void>;
-      queueCommandInner: (...args: unknown[]) => Promise<unknown>;
-    };
     // The only waitForConnection call is the reconnection wait (the stale
     // client skips the initial one). Model the order the real wait can
     // produce: the gate opens, so the wait RESOLVES; only then, before
@@ -501,7 +499,9 @@ describe('CommandRelay.destroy()', () => {
     // pending rejects it with RelayDestroyedError instead, which never
     // reaches the retry.) The `.then` below is registered on the resolved
     // promise before queueCommand's own `await` is, so it runs first.
-    const wait = vi.spyOn(seams, 'waitForConnection').mockImplementationOnce(() => {
+    // The two seams are private methods, reached by element access (which
+    // TypeScript type-checks against the real member) and replaced in place.
+    const wait = vi.fn(r['waitForConnection'].bind(r)).mockImplementationOnce(() => {
       const opened = Promise.resolve();
       void opened.then(() => {
         r.destroy();
@@ -509,7 +509,13 @@ describe('CommandRelay.destroy()', () => {
       });
       return opened;
     });
-    const inner = vi.spyOn(seams, 'queueCommandInner');
+    r['waitForConnection'] = wait;
+    const inner = vi.fn();
+    const realInner = r['queueCommandInner'].bind(r);
+    r['queueCommandInner'] = (...args) => {
+      inner(...args);
+      return realInner(...args);
+    };
     const outcome = track(r.queueCommand('getControlSnapshot', {}));
     await flushMicrotasks();
 

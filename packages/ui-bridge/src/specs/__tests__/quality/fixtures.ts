@@ -5,7 +5,12 @@
  */
 
 import type { ElementDesignData, ExtendedComputedStyles } from '../../../core/types';
+import { makeExtendedComputedStyles } from '../../__fixtures__/extended-computed-styles';
 import type { ViewportDimensions } from '../../quality-types';
+import {
+  DISPROPORTION_PENALTIES,
+  type DisproportionHit,
+} from '../../quality/disproportionate-space';
 
 export type Rect = { x: number; y: number; width: number; height: number };
 export type Structure = NonNullable<ElementDesignData['structure']>;
@@ -13,11 +18,13 @@ export type Group = NonNullable<Structure['group']>;
 
 export const DESKTOP: ViewportDimensions = { width: 1280, height: 800 };
 
-export function styles(overrides: Record<string, string> = {}): ExtendedComputedStyles {
-  return {
-    display: 'block',
-    visibility: 'visible',
-    opacity: '1',
+export function styles(overrides: Partial<ExtendedComputedStyles> = {}): ExtendedComputedStyles {
+  // A test that states only the `overflow` shorthand gets EMPTY longhands, which
+  // the overflow reader treats as absent, so it parses the shorthand itself
+  // (one value or `x y`) — the path those tests exist to exercise.
+  const longhands = overrides.overflow === undefined ? {} : { overflowX: '', overflowY: '' };
+  return makeExtendedComputedStyles({
+    ...longhands,
     color: '#111111',
     backgroundColor: 'rgba(0, 0, 0, 0)',
     fontSize: '16px',
@@ -25,12 +32,8 @@ export function styles(overrides: Record<string, string> = {}): ExtendedComputed
     fontWeight: '400',
     lineHeight: '24px',
     borderRadius: '0px',
-    paddingTop: '0px',
-    paddingLeft: '0px',
-    position: 'static',
-    overflow: 'visible',
     ...overrides,
-  } as unknown as ExtendedComputedStyles;
+  });
 }
 
 /** A design-data element; `structure` (when given) is filled with harmless defaults. */
@@ -312,4 +315,59 @@ export function category(rawData: Record<string, unknown> | undefined, name: str
   const categories = rawData?.categories as Record<string, Category> | undefined;
   if (!categories) throw new Error('informationDensity reported no rawData.categories');
   return categories[name];
+}
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+function isStringArray(v: unknown): v is string[] {
+  return Array.isArray(v) && v.every((x) => typeof x === 'string');
+}
+
+/** A `disproportionateSpace` hit as `informationDensity` reports it in rawData. */
+export type ReportedDisproportionHit = DisproportionHit & { regionIds: string[] };
+
+/**
+ * Checks a rawData hit's shape at runtime rather than casting it: every field
+ * of `DisproportionHit` the kind declares, plus `regionIds`.
+ */
+function isReportedDisproportionHit(v: unknown): v is ReportedDisproportionHit {
+  if (!isRecord(v) || typeof v.kind !== 'string') return false;
+  const base =
+    isStringArray(v.groupKeys) &&
+    isStringArray(v.elementIds) &&
+    isStringArray(v.regionIds) &&
+    typeof v.firstScreenShare === 'number' &&
+    isRecord(v.rect) &&
+    typeof v.penalty === 'number' &&
+    typeof v.reason === 'string';
+  if (!base) return false;
+  if (v.kind === 'primary-below-fold') {
+    return typeof v.topPx === 'number' && typeof v.screensBelow === 'number' && isRecord(v.above);
+  }
+  return Object.prototype.hasOwnProperty.call(DISPROPORTION_PENALTIES, v.kind);
+}
+
+/** The `disproportionateSpace` hits of an `informationDensity` rawData, shape-checked. */
+export function disproportionHits(
+  rawData: Record<string, unknown> | undefined
+): ReportedDisproportionHit[] {
+  const hits: unknown[] = category(rawData, 'disproportionateSpace').hits;
+  return hits.map((h, i) => {
+    if (!isReportedDisproportionHit(h)) {
+      throw new Error(`disproportionateSpace hit ${i} is not a DisproportionHit`);
+    }
+    return h;
+  });
+}
+
+/** One undeclared field of a rawData category (e.g. `primaryContent`), unread. */
+export function categoryField(
+  rawData: Record<string, unknown> | undefined,
+  name: string,
+  field: string
+): unknown {
+  const c: unknown = category(rawData, name);
+  return isRecord(c) ? c[field] : undefined;
 }

@@ -15,26 +15,17 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createHandlers, type RegistryLike } from './handlers';
+import { createHandlers } from './handlers';
 import type { WaitForElementByConditionRequest, WaitForElementRequest } from './types';
 import { getGlobalRegistry, resetGlobalRegistry } from '../core/registry';
 import { createActionExecutor } from '../control/action-executor';
 import type { CustomAction } from '../core/types';
+import { makeRegistryLike } from './__fixtures__/registry-like';
+import { readField } from './__fixtures__/read-field';
 import { READING_STATE_RECT, makeSceneHost, reading } from '../core/__fixtures__/geometry-scene';
 
-function registryLike(): RegistryLike {
-  const reg = getGlobalRegistry();
-  return {
-    getAllElements: () => reg.getAllElements(),
-    getElement: (id) => reg.getElement(id),
-    getAllComponents: () => reg.getAllComponents(),
-    getComponent: (id) => reg.getComponent(id),
-    createSnapshot: () => reg.createSnapshot() as ReturnType<RegistryLike['createSnapshot']>,
-  };
-}
-
 function makeHandlers() {
-  return createHandlers(registryLike(), createActionExecutor(getGlobalRegistry()), {
+  return createHandlers(makeRegistryLike(), createActionExecutor(getGlobalRegistry()), {
     consoleCapture: null as never,
   });
 }
@@ -78,34 +69,31 @@ describe('server handlers — geometry-backed elements', () => {
     });
 
     const res = await makeHandlers().getElement('plot-1');
-    const row = res.data as unknown as Record<string, unknown>;
+    const row = res.data;
 
     expect(res.success).toBe(true);
-    expect(row.tagName).toBe('geometry');
-    expect(row.role).toBe('button');
-    expect(row.accessibleName).toBe('Red cube');
-    expect(row.ariaLabel).toBeUndefined();
-    expect(row.title).toBeUndefined();
-    expect(row.text).toBeUndefined();
-    expect(row.bbox).toEqual({ x: 100, y: 50, width: 40, height: 30 });
-    expect(row.visible).toBe(true);
-    expect((row.state as { rect: unknown }).rect).toEqual(READING_STATE_RECT);
+    expect(row?.tagName).toBe('geometry');
+    expect(row?.role).toBe('button');
+    expect(row?.accessibleName).toBe('Red cube');
+    expect(readField(row, 'ariaLabel')).toBeUndefined();
+    expect(readField(row, 'title')).toBeUndefined();
+    expect(readField(row, 'text')).toBeUndefined();
+    expect(readField(row, 'bbox')).toEqual({ x: 100, y: 50, width: 40, height: 30 });
+    expect(readField(row, 'visible')).toBe(true);
+    expect(row?.state.rect).toEqual(READING_STATE_RECT);
 
-    const off = (await makeHandlers().getElement('plot-off')).data as unknown as Record<
-      string,
-      unknown
-    >;
-    expect(off.bbox).toBeUndefined();
-    expect(off.visible).toBe(false);
+    const off = (await makeHandlers().getElement('plot-off')).data;
+    expect(readField(off, 'bbox')).toBeUndefined();
+    expect(readField(off, 'visible')).toBe(false);
   });
 
   it('materializes a geometry row without measuring the host canvas', async () => {
     getGlobalRegistry().registerElement('plot-m', host, { geometry: () => reading() });
     const hostLayoutReads = vi.spyOn(host, 'getBoundingClientRect');
 
-    const row = (await makeHandlers().getElement('plot-m')).data as unknown as { bbox: unknown };
+    const row = (await makeHandlers().getElement('plot-m')).data;
 
-    expect(row.bbox).toEqual({ x: 100, y: 50, width: 40, height: 30 });
+    expect(readField(row, 'bbox')).toEqual({ x: 100, y: 50, width: 40, height: 30 });
     expect(hostLayoutReads).toHaveBeenCalledTimes(0);
   });
 
@@ -134,7 +122,7 @@ describe('server handlers — geometry-backed elements', () => {
   });
 
   it("getElementReactState never reads the canvas's React internals", async () => {
-    (host as unknown as Record<string, unknown>)['__reactProps$scene'] = { 'data-world': 'city' };
+    Reflect.set(host, '__reactProps$scene', { 'data-world': 'city' });
     getGlobalRegistry().registerElement('plot-r', host, { geometry: () => reading() });
 
     const res = await makeHandlers().getElementReactState('plot-r');

@@ -44,7 +44,7 @@ interface GoldenCase {
   snapshotId: string;
 }
 
-const CASES = golden as unknown as Record<string, GoldenCase>;
+const CASES: Record<string, GoldenCase> = golden;
 
 describe('snapshot signature — spec v1 golden vectors', () => {
   for (const [name, expected] of Object.entries(CASES)) {

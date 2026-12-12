@@ -41,8 +41,19 @@ function declaredSig(overrides: Partial<EffectSignature> = {}): EffectSignature 
   };
 }
 
-/** A minimal snapshot — the fixtures' `predicts` never reads it. */
-const EMPTY_SNAPSHOT = { page: {}, elements: [] } as unknown as SemanticSnapshot;
+/** An empty snapshot — the fixtures' `predicts` never reads it. */
+const EMPTY_SNAPSHOT: SemanticSnapshot = {
+  timestamp: 0,
+  snapshotId: 'empty',
+  page: { url: 'http://localhost/', title: '', activeModals: [] },
+  elements: [],
+  elementsTotal: 0,
+  elementsTruncated: false,
+  forms: [],
+  activeModals: [],
+  summary: '',
+  elementCounts: {},
+};
 const PARAMS: ActionParams = { action: 'delete' };
 
 /**

@@ -18,7 +18,8 @@ import {
 import { canonicalColor } from '../style-color';
 import { runStyleAudit } from '../style-validator';
 import { STYLE_GUIDE_VERSION, type StyleGuideConfig } from '../style-types';
-import type { ElementDesignData } from '../../core/types';
+import type { ElementDesignData, ExtendedComputedStyles } from '../../core/types';
+import { makeExtendedComputedStyles } from '../__fixtures__/extended-computed-styles';
 
 function el(id: string, styles: Record<string, unknown>): StyleSample {
   return { elementId: id, styles: styles as Record<string, string> };
@@ -50,14 +51,14 @@ function guideWith(
   };
 }
 
-function designData(styles: Record<string, string>): ElementDesignData {
+function designData(styles: Partial<ExtendedComputedStyles>): ElementDesignData {
   return {
     elementId: 'a',
     type: 'div',
-    styles,
+    styles: makeExtendedComputedStyles(styles),
     pseudoElements: [],
     rect: { x: 0, y: 0, width: 0, height: 0 },
-  } as unknown as ElementDesignData;
+  };
 }
 
 // A1 / A7 — rem resolves against the measured root font size everywhere.
@@ -118,6 +119,7 @@ describe('non-string style values', () => {
     const guide = guideWith({}, [
       { id: 'w', constraints: [{ type: 'exact', property: 'fontWeight', value: '700' }] },
     ]);
+    // type-boundary: the subject is a numeric computed value (a native bridge's fontWeight) the string-typed style forbids
     const data = [designData({ fontWeight: 700 as unknown as string })];
     expect(runStyleAudit(data, guide).failedCount).toBe(0);
   });

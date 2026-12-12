@@ -18,6 +18,7 @@ import { connect } from 'node:net';
 import { WebSocket } from 'ws';
 import { StandaloneServer } from './standalone';
 import type { UIBridgeServerHandlers } from './types';
+import { makeServerHandlers } from './__fixtures__/server-handlers';
 
 type Call = { handler: string; args: unknown[] };
 
@@ -66,7 +67,8 @@ async function start(calls: Call[], config: Record<string, unknown> = {}) {
   });
   await server.start();
   // The Node server the StandaloneServer listens with.
-  const http = (server as unknown as { server: import('node:http').Server }).server;
+  const http = server['server'];
+  if (!http) throw new Error('the standalone server is not listening');
   http.on('request', (req) => {
     lastRequestEnded = new Promise((resolve) => req.on('end', resolve));
   });
@@ -302,10 +304,7 @@ describe('a request pipelined behind a refused upload', () => {
     const calls: Call[] = [];
     const { port } = await start(calls);
     let requests = 0;
-    (server as unknown as { server: import('node:http').Server }).server.on(
-      'request',
-      () => (requests += 1)
-    );
+    server!['server']!.on('request', () => (requests += 1));
 
     // Past the limit plus the read-off cap, plus 1 MiB, so the bytes still to
     // come after the refusal are past the cap whatever chunk tripped it: the
@@ -351,9 +350,12 @@ describe('a handler result that stringifies to undefined', () => {
     // A function stringifies to undefined; sendJSON must still declare a
     // length (Buffer.byteLength(undefined) throws), and not turn it into a 500.
     server = new StandaloneServer(
-      {
-        executeElementAction: async () => () => undefined,
-      } as unknown as UIBridgeServerHandlers,
+      makeServerHandlers({
+        // type-boundary: the subject is a handler answering a function, which
+        // the handler type forbids (it answers an APIResponse).
+        executeElementAction: (async () => () =>
+          undefined) as unknown as UIBridgeServerHandlers['executeElementAction'],
+      }),
       { host: '127.0.0.1', port: 0, log: () => {} }
     );
     await server.start();

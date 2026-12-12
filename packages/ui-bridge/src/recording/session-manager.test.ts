@@ -56,11 +56,7 @@ describe('RecordingSessionManager', () => {
         inViewport: true,
       }),
     } as Parameters<UIBridgeRegistry['registerElement']>[2]);
-    (
-      registry as unknown as {
-        registerPointResolver?: (h: HTMLElement, r: (x: number, y: number) => string) => void;
-      }
-    ).registerPointResolver?.(canvas, () => 'scene:city:plot-3');
+    registry.registerPointResolver(canvas, () => 'scene:city:plot-3');
 
     const session = new RecordingSessionManager(registry);
     session.start();

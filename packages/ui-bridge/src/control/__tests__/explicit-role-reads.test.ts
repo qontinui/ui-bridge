@@ -18,7 +18,6 @@ import { UIBridgeRegistry } from '../../core/registry';
 import { inferActions, inferElementType } from '../../core/element-kind';
 import { DefaultActionExecutor } from '../action-executor';
 import { findOpenDropdown, isComboboxLike } from '../combobox-select';
-import type { UIStateSnapshot } from '../../debug/error-impact';
 
 afterEach(() => {
   document.body.innerHTML = '';
@@ -53,9 +52,8 @@ describe('the action executor detects an error boundary by the ARIA token rule',
     });
     const executor = new DefaultActionExecutor(registry);
     // The snapshot the error-impact assessor diffs before/after an action.
-    const snapshot = (
-      executor as unknown as { captureUIStateSnapshot(): UIStateSnapshot }
-    ).captureUIStateSnapshot();
+    // Element access reaches the private reader without widening the executor's type.
+    const snapshot = executor['captureUIStateSnapshot']();
     expect(snapshot.errorBoundaryElements.has('boom')).toBe(true);
   });
 });

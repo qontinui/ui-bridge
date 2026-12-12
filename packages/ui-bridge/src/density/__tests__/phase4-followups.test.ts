@@ -14,6 +14,7 @@ import { parseDensityCapture, type DensityCapture, type DensityItem } from '../s
 import { densityBlocks, densityPins } from '../structure';
 import {
   DENSITY_TEST_PRODUCER,
+  densityTestItem,
   densityTestSnapshot,
   type DensityTestElementSpec,
   type DensityTestSnapshotSpec,
@@ -464,7 +465,7 @@ describe('Phase 4 follow-ups: finders, filters and pagers', () => {
 
   it('a root-chain key and an anchored tag path inside one nav name one nav; sibling navs two', () => {
     const item = (path: string[], siblingKey: string | null): DensityItem =>
-      ({ path, siblingKey, cousinRowKey: null }) as unknown as DensityItem;
+      densityTestItem({ path, siblingKey, cousinRowKey: null });
     const tags = ['html', 'body', 'main', 'section', 'nav'];
     const rooted = densityNavPrefix(item(tags, '/html/body/main/section/nav'));
     const anchored = densityNavPrefix(item([...tags, 'ul', 'li'], '@id=pages/li[2]'));

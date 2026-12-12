@@ -4,7 +4,7 @@
 import { describe, it, expect, afterEach, beforeEach } from 'vitest';
 import { getGlobalRegistry } from './registry';
 import { DefaultActionExecutor } from '../control/action-executor';
-import { createHandlers, type RegistryLike } from '../server/handlers';
+import { createHandlers } from '../server/handlers';
 import { registerMedia, stubBox } from '../react/__tests__/media-fixture';
 import { REDACTED_VALUE } from './redaction';
 
@@ -28,10 +28,7 @@ afterEach(() => {
 describe('canvas / svg altText — boundary below the media element', () => {
   async function payloads(): Promise<string[]> {
     const registry = getGlobalRegistry();
-    const handlers = createHandlers(
-      registry as unknown as RegistryLike,
-      new DefaultActionExecutor(registry) as never
-    );
+    const handlers = createHandlers(registry, new DefaultActionExecutor(registry) as never);
     const find = JSON.stringify(await handlers.find({ mediaOnly: true, skipSettle: true }));
     const snapshot = JSON.stringify(registry.createSnapshot());
     return [find, snapshot];
@@ -52,7 +49,7 @@ describe('canvas / svg altText — boundary below the media element', () => {
     document.body.innerHTML =
       `<div id="host"><svg id="s" viewBox="0 0 1 1"><title>Logo ` +
       `<tspan data-bridge-redact="true">${SECRET}</tspan></title></svg></div>`;
-    const svg = document.getElementById('s') as unknown as HTMLElement;
+    const svg = document.getElementById('s')!;
     stubBox(svg, 50, 50);
     registerMedia(getGlobalRegistry(), 'svg-1', svg);
     const [find, snapshot] = await payloads();

@@ -9,9 +9,10 @@
 
 import { describe, expect, it } from 'vitest';
 import { createHandlers, type RegistryLike } from './handlers';
+import { fakeRegistryLike } from './__fixtures__/registry-like';
 
 function emptyRegistry(): RegistryLike {
-  return { getAllElements: () => [] } as unknown as RegistryLike;
+  return fakeRegistryLike();
 }
 
 /** A DOM-less host turns off the browser-only monitors (fetch/XHR interception, idle detection). */

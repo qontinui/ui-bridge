@@ -466,7 +466,7 @@ describe('§4.2 · recordRegistration ownership-transfer proof gate', () => {
   it("a record naming the caller does not let it replace another identity's stream", () => {
     const relay = freshRelay();
     relay.openCommandStream(() => {}, 'tab-a', 'alice');
-    (relay as unknown as { tabOwnership: Map<string, unknown> }).tabOwnership.set('tab-a', {
+    relay['tabOwnership'].set('tab-a', {
       userId: 'bob',
       sessionId: 'forged',
       firstSeen: Date.now(),
@@ -696,7 +696,7 @@ describe('§4.2 · cross-instance bus envelope ownership enforcement', () => {
     // Defense in depth: the record and the stream's identity disagree (a state
     // the registration rules do not produce), and the stream's identity wins.
     const forgeRecord = (relay: CommandRelay, tabId: string, userId: string) =>
-      (relay as unknown as { tabOwnership: Map<string, unknown> }).tabOwnership.set(tabId, {
+      relay['tabOwnership'].set(tabId, {
         userId,
         sessionId: 'forged',
         firstSeen: Date.now(),

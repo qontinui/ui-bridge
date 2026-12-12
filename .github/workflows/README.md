@@ -217,14 +217,14 @@ must report. Its steps:
 3. `npm run test:smoke -w packages/ui-bridge-scene` under
    `UI_BRIDGE_REQUIRE_CHROMIUM=1`, so a missing Chromium fails instead of
    skipping. The package's `test:smoke` writes `.smoke-report.json`
-   (gitignored) and ends with `assert-no-skipped-tests.mjs --min-passed=144`,
+   (gitignored) and ends with `assert-no-skipped-tests.mjs --min-passed=150`,
    so the floor below holds wherever `test:smoke` runs.
 4. The **smoke floor**: `assert-no-skipped-tests.mjs .smoke-report.json
-   --min-passed=144`: 27 cases on each of three legs (WebGL2 on SwiftShader;
+   --min-passed=150`: 27 cases on each of three legs (WebGL2 on SwiftShader;
    WebGPU on SwiftShader-Vulkan; the same WebGPU renderer forced onto WebGL2),
    plus the freeze smoke's 11 (T-1 to T-3 on each leg, T-4 on the two
    `WebGPURenderer` legs), plus the health smoke's 12 (H-1 to H-4 on each
-   leg), plus the pointer smoke's 30 (P-1 to P-10 on each leg), plus the
+   leg), plus the pointer smoke's 36 (P-1 to P-12 on each leg), plus the
    recording smoke's 6 (R-1 and R-2 on each leg), plus the gpu-driven smoke's
    4 (G-1 and G-2 on the two `WebGPURenderer` legs).
    `test:smoke` applies the same floor; this step names it in this workflow's

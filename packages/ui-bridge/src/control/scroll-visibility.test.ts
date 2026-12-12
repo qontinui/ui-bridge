@@ -281,7 +281,9 @@ describe('scrollIntoViewVerified — the action path reads the same chain', () =
 });
 
 describe('scrollOriginReversed — the physical axes whose scroll origin is right / bottom', () => {
-  const cs = (o: Partial<Record<string, string>>) => o as unknown as CSSStyleDeclaration;
+  /** A real declaration carrying `o`'s values. */
+  const cs = (o: Partial<Record<string, string>>): CSSStyleDeclaration =>
+    Object.assign(document.createElement('div').style, o);
   const cases: Array<[string, Partial<Record<string, string>>, boolean, boolean]> = [
     ['horizontal-tb ltr', {}, false, false],
     ['direction: rtl', { direction: 'rtl' }, true, false],

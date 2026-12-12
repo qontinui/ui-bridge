@@ -1701,6 +1701,7 @@ describe('saturationConsistency reads a translucent colour as it renders over it
             groupOpacity: 0.5,
             // A deserialised map with one null entry: it would read as a silent 0.
             map: {
+              // type-boundary: the subject is a deserialised map entry the type forbids (null); the reader must reject it at runtime
               m: [null, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 0] as unknown as number[],
               c: [8.5, 12, 20, 1],
             },

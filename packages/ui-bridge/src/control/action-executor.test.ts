@@ -379,11 +379,10 @@ describe('DefaultActionExecutor - param validation', () => {
 
     const result = await executor.executeAction('email-input', {
       action: 'type',
-      // Cast through unknown so the test can simulate a JS caller passing the
-      // wrong key (TypeScript would catch this at compile time, but the bug
-      // we're guarding against ships from runtime callers — Rust handlers
-      // forwarding free-form JSON, NL parsers, end-users via curl, etc.).
-      params: { value: 'foo@example.com' } as unknown as { text: string },
+      // A caller passing the wrong key: `params` is a free-form record, and the
+      // bug we're guarding against ships from runtime callers — Rust handlers
+      // forwarding free-form JSON, NL parsers, end-users via curl, etc.
+      params: { value: 'foo@example.com' },
     });
 
     expect(result.success).toBe(false);
@@ -420,7 +419,7 @@ describe('DefaultActionExecutor - param validation', () => {
 
     const result = await executor.executeAction('size-select', {
       action: 'select',
-      params: {} as unknown as { value: string },
+      params: {},
     });
 
     expect(result.success).toBe(false);
@@ -436,7 +435,7 @@ describe('DefaultActionExecutor - param validation', () => {
 
     const result = await executor.executeAction('search-input', {
       action: 'sendKeys',
-      params: {} as unknown as { keys: { key: string }[] },
+      params: {},
     });
 
     expect(result.success).toBe(false);
@@ -510,7 +509,7 @@ describe('DefaultActionExecutor - param validation', () => {
 
     const result = await executor.executeAction('cmd-bar', {
       action: 'sendKeys',
-      params: { keys: [{ key: 'a' }, 42] } as unknown as { keys: { key: string }[] },
+      params: { keys: [{ key: 'a' }, 42] },
     });
 
     expect(result.success).toBe(false);
@@ -528,7 +527,7 @@ describe('DefaultActionExecutor - param validation', () => {
 
     const result = await executor.executeAction('cmd-bar', {
       action: 'sendKeys',
-      params: { keys: [{ modifiers: { ctrl: true } }] } as unknown as { keys: { key: string }[] },
+      params: { keys: [{ modifiers: { ctrl: true } }] },
     });
 
     expect(result.success).toBe(false);

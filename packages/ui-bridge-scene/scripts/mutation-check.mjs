@@ -7,6 +7,17 @@
  * - `occluder-filter` (Scene Bridge `unit`): a nearer hit by another object no
  *   longer blocks the point. Must fail src/geometry/visibility.test.tsx's six
  *   occluder cases.
+ * - `pointer-interceptor` (by hand): the pointer target reads every R3F
+ *   receiver met through another object as outside the entity. Must fail
+ *   src/geometry/pointer-target.test.tsx's case 18, whose first receiver is
+ *   the entity's own group around a nested gpuDriven child.
+ * - `pointer-interceptor-gpu-owned` (by hand): a receiver inside the entity
+ *   counts as the entity's own even when it is drawn elsewhere. Must fail
+ *   the same file's case 23, a nested gpuDriven child's own onClick.
+ * - `pointer-interceptor-own-hit` (by hand): a hit on the entity's own object
+ *   that R3F calls a handler for, in front of its surface, no longer ends the
+ *   walk. Must fail the same file's case 22, an own handler-less hit-box
+ *   whose chain reaches a shared handler.
  * - `readback-ablation` (Scene Bridge `smoke`): the readback's ablation render
  *   no longer hides the entity. Must fail src/readback.smoke.test.ts's S-2 and
  *   S-3 "drew in its region" cases, S-6's flicker case and S-7, on every leg.

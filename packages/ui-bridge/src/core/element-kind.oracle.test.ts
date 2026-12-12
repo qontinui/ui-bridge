@@ -53,6 +53,7 @@ import { releaseForcedPseudoState } from '../control/forced-hover';
 import { executeCommand, type BridgeAccess } from '../react/commandHandlers';
 import { useAutoRegister } from '../react/useAutoRegister';
 import type { UIBridgeContextValue } from '../react/UIBridgeProvider';
+import { makeUIBridgeContextValue } from '../react/__fixtures__/bridge-context';
 import { scanDOMForInteractiveElementsWithRefs } from '../server/dom-fallback';
 import { movingScrollIntoView } from '../control/scroll-test-fixture';
 
@@ -345,7 +346,10 @@ const cancelSubmit = (e: Event): void => e.preventDefault();
 beforeAll(() => {
   // jsdom gaps, not kind facts: scrolling APIs it does not implement, and the
   // <dialog> methods (jsdom 23 reflects `open` but has no show/close).
-  const proto = Element.prototype as unknown as Record<string, unknown>;
+  // Installed through `Reflect`: the stubs fill members the DOM types already declare.
+  const proto = Element.prototype;
+  const missing = (target: object, api: string): boolean =>
+    typeof Reflect.get(target, api) !== 'function';
   // A scroll that moves nothing is a NO_SCROLL_EFFECT failure, so the stubs
   // model a movement (jsdom has no layout to produce a real one).
   const moveBy = (el: Element, dy: number): void => {
@@ -354,28 +358,28 @@ beforeAll(() => {
       value: (el.scrollTop || 0) + dy,
     });
   };
-  if (typeof proto.scrollBy !== 'function') {
-    proto.scrollBy = function scrollBy(this: Element, o?: ScrollToOptions): void {
+  if (missing(proto, 'scrollBy')) {
+    Reflect.set(proto, 'scrollBy', function scrollBy(this: Element, o?: ScrollToOptions): void {
       moveBy(this, o?.top || 1);
-    };
+    });
   }
-  if (typeof proto.scrollTo !== 'function') proto.scrollTo = function noop(): void {};
-  if (typeof proto.scrollIntoView !== 'function') {
-    proto.scrollIntoView = movingScrollIntoView;
+  if (missing(proto, 'scrollTo')) Reflect.set(proto, 'scrollTo', function noop(): void {});
+  if (missing(proto, 'scrollIntoView')) {
+    Reflect.set(proto, 'scrollIntoView', movingScrollIntoView);
   }
-  const dialog = HTMLDialogElement.prototype as unknown as Record<string, unknown>;
+  const dialog = HTMLDialogElement.prototype;
   for (const api of ['show', 'showModal']) {
-    if (typeof dialog[api] !== 'function') {
-      dialog[api] = function open(this: HTMLElement): void {
+    if (missing(dialog, api)) {
+      Reflect.set(dialog, api, function open(this: HTMLElement): void {
         this.setAttribute('open', '');
-      };
+      });
     }
   }
-  if (typeof dialog.close !== 'function') {
-    dialog.close = function close(this: HTMLElement): void {
+  if (missing(dialog, 'close')) {
+    Reflect.set(dialog, 'close', function close(this: HTMLElement): void {
       this.removeAttribute('open');
       this.dispatchEvent(new Event('close'));
-    };
+    });
   }
   suggestions = document.createElement('div');
   suggestions.setAttribute('role', 'listbox');
@@ -416,7 +420,7 @@ function viaRegisterElement(target: HTMLElement): Advertisement {
 /** The auto-register hook — what `AutoRegisterProvider` (and so the runner) runs. */
 async function viaAutoRegister(fixture: Fixture, target: HTMLElement): Promise<Advertisement> {
   const registry = new UIBridgeRegistry();
-  bridge = { registry } as unknown as UIBridgeContextValue;
+  bridge = makeUIBridgeContextValue({ registry });
   function Harness(): null {
     useAutoRegister({
       enabled: true,

@@ -371,7 +371,7 @@ describe('decode and currentSrc confirmation', () => {
     } finally {
       vi.unstubAllGlobals();
       if (saved) Object.defineProperty(HTMLImageElement.prototype, 'naturalWidth', saved);
-      else delete (HTMLImageElement.prototype as unknown as Record<string, unknown>).naturalWidth;
+      else Reflect.deleteProperty(HTMLImageElement.prototype, 'naturalWidth');
     }
   });
 

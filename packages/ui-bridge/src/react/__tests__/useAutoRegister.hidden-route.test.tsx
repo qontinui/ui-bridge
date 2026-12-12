@@ -28,6 +28,7 @@ import { useUIElement } from '../useUIElement';
 import { generateContentId, registerContentInRegistry } from '../content-discovery';
 import { isOffscreenHidden } from '../offscreen-hidden';
 import type { UIBridgeContextValue } from '../UIBridgeProvider';
+import { makeUIBridgeContextValue } from '../__fixtures__/bridge-context';
 import { waitForScan } from './scan-wait';
 
 let mockBridge: UIBridgeContextValue | null = null;
@@ -116,7 +117,7 @@ describe('useAutoRegister: an offscreen-hidden route does not keep a shared id',
 
   beforeEach(() => {
     registry = new UIBridgeRegistry();
-    mockBridge = { registry } as unknown as UIBridgeContextValue;
+    mockBridge = makeUIBridgeContextValue({ registry });
     onRegister.mockReset();
     onUnregister.mockReset();
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(
@@ -569,7 +570,7 @@ describe('useAutoRegister (default includeHidden): offscreen-hidden holders and 
 
   beforeEach(() => {
     registry = new UIBridgeRegistry();
-    mockBridge = { registry } as unknown as UIBridgeContextValue;
+    mockBridge = makeUIBridgeContextValue({ registry });
     onRegister.mockReset();
     onUnregister.mockReset();
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (

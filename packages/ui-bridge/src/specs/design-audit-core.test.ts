@@ -91,7 +91,20 @@ function guide(rules: StyleGuideConfig['rules']): StyleGuideConfig {
   return {
     version: '1.0.0',
     name: 'g',
-    tokens: { spacing: { md: '1rem' } } as unknown as StyleGuideConfig['tokens'],
+    tokens: {
+      colors: {},
+      typography: {
+        fontFamilies: {},
+        fontSizes: {},
+        fontWeights: {},
+        lineHeights: {},
+        letterSpacings: {},
+      },
+      spacing: { md: '1rem' },
+      borderRadius: {},
+      shadows: {},
+      breakpoints: {},
+    },
     rules,
   };
 }

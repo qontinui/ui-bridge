@@ -22,9 +22,22 @@ async function flush(): Promise<void> {
 }
 
 /** A stream that stays open and sends nothing. */
-function quietStream(): { getReader: () => ReadableStreamDefaultReader<Uint8Array> } {
-  const stream = new ReadableStream<Uint8Array>({ start() {} });
-  return { getReader: () => stream.getReader() };
+function quietStream(): ReadableStream<Uint8Array> {
+  return new ReadableStream<Uint8Array>({ start() {} });
+}
+
+/** A 200 whose JSON body arrives `bodyMs` after the headers (`null`: never). */
+function slowJsonResponse(value: unknown, bodyMs: number | null): Response {
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      if (bodyMs === null) return;
+      setTimeout(() => {
+        controller.enqueue(new TextEncoder().encode(JSON.stringify(value)));
+        controller.close();
+      }, bodyMs);
+    },
+  });
+  return new Response(body, { status: 200 });
 }
 
 type BeatBehaviour =
@@ -56,7 +69,7 @@ describe('relay client · heartbeat bounds and stop() (review round 1)', () => {
     vi.stubGlobal('fetch', (input: unknown, init?: { signal?: AbortSignal }) => {
       const url = String(input);
       if (url.includes('/commands/stream')) {
-        return Promise.resolve({ ok: true, body: quietStream() } as unknown as Response);
+        return Promise.resolve(new Response(quietStream()));
       }
       if (url.includes('/heartbeat')) {
         const n = beatTimes.length;
@@ -76,41 +89,23 @@ describe('relay client · heartbeat bounds and stop() (review round 1)', () => {
           return new Promise<Response>((resolve) =>
             setTimeout(
               () =>
-                resolve({
-                  ok: true,
-                  status: 200,
-                  json: () =>
-                    new Promise((resolveBody) => {
-                      if (bodyMs === null) return;
-                      setTimeout(
-                        () => resolveBody({ success: true, data: { tabRegistered: false } }),
-                        bodyMs
-                      );
-                    }),
-                } as unknown as Response),
+                resolve(
+                  slowJsonResponse({ success: true, data: { tabRegistered: false } }, bodyMs)
+                ),
               headersMs
             )
           );
         }
         if (b.kind === 'slow-refusal-body') {
-          return Promise.resolve({
-            ok: true,
-            status: 200,
-            json: () =>
-              new Promise((resolve) =>
-                setTimeout(
-                  () =>
-                    resolve({
-                      success: true,
-                      data: {
-                        ownershipAssigned: false,
-                        ownerChangeRejected: 'OWNER_CHANGE_UNVERIFIED',
-                      },
-                    }),
-                  b.bodyMs
-                )
-              ),
-          } as unknown as Response);
+          return Promise.resolve(
+            slowJsonResponse(
+              {
+                success: true,
+                data: { ownershipAssigned: false, ownerChangeRejected: 'OWNER_CHANGE_UNVERIFIED' },
+              },
+              b.bodyMs
+            )
+          );
         }
         return Promise.resolve(
           new Response(JSON.stringify({ success: true, data: { tabRegistered: true } }), {

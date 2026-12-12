@@ -47,7 +47,7 @@ function listen(relay: CommandRelay, tabId: string, into: QueuedCommand[]): void
  * which one command is notified to two tabs.
  */
 function demoteAll(relay: CommandRelay, tabIds: string[]): void {
-  const demoted = (relay as unknown as { demotedTabs: Set<string> }).demotedTabs;
+  const demoted = relay['demotedTabs'];
   for (const id of tabIds) demoted.add(id);
 }
 

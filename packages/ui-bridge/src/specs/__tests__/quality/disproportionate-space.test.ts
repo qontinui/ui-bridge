@@ -8,7 +8,15 @@ import { describe, expect, it } from 'vitest';
 import { informationDensity } from '../../quality-metrics';
 import type { ElementDesignData } from '../../../core/types';
 import type { ViewportDimensions } from '../../quality-types';
-import { DESKTOP, category, el, orderListPage, type Group } from './fixtures';
+import {
+  DESKTOP,
+  category,
+  categoryField,
+  disproportionHits,
+  el,
+  orderListPage,
+  type Group,
+} from './fixtures';
 import { shiftTable } from './table-shift';
 import { DISPROPORTION_PENALTIES } from '../../quality/disproportionate-space';
 import type { DisproportionHit } from '../../quality/disproportionate-space';
@@ -18,23 +26,21 @@ import { PRIMARY_BELOW_FOLD_BASE } from '../../quality/primary-content';
 type ReportedHit = DisproportionHit & { regionIds: string[] };
 type PrimaryHit = Extract<ReportedHit, { kind: 'primary-below-fold' }>;
 
-/** The category from a result's rawData; rawData is untyped, so the one cast is here. */
+/** The category from a result's rawData; rawData is untyped, so the hits are shape-checked. */
 const spaceOf = (rawData: Record<string, unknown> | undefined) => {
   const c = category(rawData, 'disproportionateSpace');
-  return { score: c.score, hits: c.hits as unknown as ReportedHit[] };
+  const hits: ReportedHit[] = disproportionHits(rawData);
+  return { score: c.score, hits };
 };
 const space = (elements: ElementDesignData[], viewport: ViewportDimensions = DESKTOP) =>
   spaceOf(informationDensity(elements, viewport).rawData);
-/** `disproportionateSpace.primaryContent` from rawData (untyped, so the one cast is here). */
+/** `disproportionateSpace.primaryContent` from rawData (untyped, read as `unknown`). */
 const primaryContentOf = (elements: ElementDesignData[], viewport: ViewportDimensions = DESKTOP) =>
-  (
-    category(
-      informationDensity(elements, viewport).rawData,
-      'disproportionateSpace'
-    ) as unknown as {
-      primaryContent: unknown;
-    }
-  ).primaryContent;
+  categoryField(
+    informationDensity(elements, viewport).rawData,
+    'disproportionateSpace',
+    'primaryContent'
+  );
 const primaryHit = (hits: ReportedHit[]) =>
   hits.find((h): h is PrimaryHit => h.kind === 'primary-below-fold');
 

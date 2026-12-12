@@ -169,6 +169,18 @@ at a point the bridge chose for that entity:
   Where the page could not answer that probe, the point is reported
   `dom: 'not-measured'`, never `clear`, and so is an `entity_unclickable`
   refusal at whose candidates it could not answer.
+- R3F must also hand the verb's events to the entity first there. R3F's own
+  raycast meets what the visibility rule passes through (a
+  [`gpuDriven`](#gpu-driven-geometry) entity's CPU geometry, a pane marked
+  `occludes: false`, an invisible mesh) and calls the handlers of each hit and
+  its ancestors, nearest first. So a candidate is skipped where, before the
+  ray meets an object of the entity's own that R3F calls a handler for (or
+  level with its surface), it meets another object whose first handler the verb fires (`onClick`,
+  `onPointerDown`, `onPointerUp` for a click; `onPointerOver`,
+  `onPointerEnter`, `onPointerMove` for a hover; `onDoubleClick` and
+  `onContextMenu` for their verbs) is not the entity's own, at the point or a
+  pixel a click there is read at. When every candidate is skipped this way and
+  none is found covered, the verb is refused `entity_intercepted`.
 
 When no point qualifies, the verb is refused and nothing is dispatched: the
 answer is `success: false` with the code at the top level and in
@@ -181,6 +193,7 @@ answer is `success: false` with the code at the top level and in
 | `entity_sub_pixel`   | its projection is too small to hold a point                                                                                   |
 | `entity_unmeasured`  | it has no world bounds (a `gpuDriven` child entity's geometry does not count), no ray meets it, or it is declared `gpuDriven` |
 | `entity_occluded`    | every candidate is covered; `by` names the occluder (an entity or a DOM panel)                                                |
+| `entity_intercepted` | nothing covers a candidate, but at each R3F calls another object's handlers first; `by` names it, `through` what it hit       |
 | `entity_unclickable` | no candidate is found covered, but at each a pixel a click is read at misses it                                               |
 
 A disabled entity (`state.enabled: false`) is refused as disabled (see
@@ -196,7 +209,9 @@ The dispatched events are synthetic (`isTrusted: false`). For a game that
 reads trusted input only, ask the scene's `pointerTarget` read action for the
 point and click there yourself (Playwright's `page.mouse.click(client.x,
 client.y)`): it answers the same `ScenePointerTarget` and the same refusals,
-plus `entity_not_found`, and dispatches nothing.
+plus `entity_not_found`, and dispatches nothing. Pass it the `verb` you will
+perform (`pointerTarget({ entityId, verb: 'click' })`) so only the R3F
+handlers that verb fires count; without one, a handler any verb fires does.
 
 ### Entity state and kind
 
@@ -439,17 +454,26 @@ registry (core's `registerSemanticContributor`). `GET /ai/snapshot` carries it
 under `contributions['scene:<sceneId>']`:
 
 - `summary`: visible and total entities per kind, how many are disabled when
-  any is, the camera, the tick and whether the scene is frozen;
+  any is, how many registration issues the scene has, per code, when it has
+  any (codes and counts only, never an id or a path:
+  `2 registration issues (duplicate_entity_id 1, shared_object 1)`), the
+  camera, the tick and whether the scene is frozen;
 - `digest`: a hash of the sorted `(id, visibility, occludedBy, position, kind,
 state)` tuples (position rounded to 1e-3; `state` is the entity's served
   `enabled` and `values`, or none), the camera's position, quaternion, fov
-  and zoom, and the world tick. So disabling an entity or changing its values
-  changes it. A bare frame advance does not, nor does an app that only
-  reorders its `values` keys (they are hashed sorted by key), nor an entity's
-  occluder changing to another that gives the same `occludedBy` (see
+  and zoom, the world tick, and the scene's `registrationIssues` (sorted, so
+  the order they are listed in does not move it). So disabling an entity or
+  changing its values changes it, and so does a registration issue
+  appearing, clearing or changing. A bare frame advance does not, nor does an
+  app that only reorders its `values` keys (they are hashed sorted by key),
+  nor an entity's occluder changing to another that gives the same
+  `occludedBy` (see
   [Glass, foliage and other see-through surfaces](#glass-foliage-and-other-see-through-surfaces));
 - `facts`: `sceneId`, `entities`, `disabled`, the count of each visibility,
-  `frozen`, `worldTick`, `camera`, and `kind:<kind>` as `visible/total`.
+  `frozen`, `worldTick`, `camera`, `kind:<kind>` as `visible/total`,
+  `registrationIssues` (the number of entries, `0` when there are none), and
+  `issue:<code>` (that code's number of entries; one `entity_cap_exceeded`
+  entry counts 1, whatever its `count`) for each code present.
 
 `GET /ai/diff` lists `contributionChanges: [{ name, before, after, changedFacts }]`
 when the digest changed between its two reads (on the in-process and
@@ -457,7 +481,19 @@ when the digest changed between its two reads (on the in-process and
 diff, so compare two relay snapshots' digests there). Both are built from the scene's
 snapshot entry, so inside a `data-bridge-redact` boundary kinds and state
 values read `[REDACTED]` (a change to a redacted value does not move the
-digest) and no label is ever read.
+digest), no label is ever read, and a refusal carries only its `code` and
+`count`, so the registration issues bring no refused node's `id` or `path`
+into the summary, the facts or the digest. That holds for the issues' own
+fields: a refused node is still in the scene, and when it blocks an entity,
+that entity's `occludedBy` names it as it names any occluder (see
+[Glass, foliage and other see-through surfaces](#glass-foliage-and-other-see-through-surfaces)).
+
+An issue can change without one being added or cleared: an
+`entity_cap_exceeded` entry's `count`, a `shared_object` issue's `ids`, or a
+refusal's `id` or `path` where the host serves them. That moves the digest and
+no issue fact, so `GET /ai/diff` lists `scene:<sceneId>` with the same issue
+clause in both summaries; the scene entry's `registrationIssues` says what
+changed.
 
 ### Expect and frame
 
@@ -741,6 +777,12 @@ one answers `entityId: null`. An entity behind a marked pane can therefore
 read `visible` while `pick` at its centre answers the pane. The two disagree by
 design.
 
+A marked pane that carries R3F pointer handlers, or sits under an ancestor
+that does, is not clicked through: R3F's own raycast still meets it and calls
+those handlers first, so a pointer verb skips a point behind it, and is
+refused `entity_intercepted` where no other point shows the entity (see
+[GPU-driven geometry](#gpu-driven-geometry) for the rule and the opt-out).
+
 [Readback](#readback) does not read the marker either: it draws the scene,
 panes and all, with and without the entity, so it answers what a pane lets
 through. Behind an unmarked pane with `transparent: true` and `opacity: 0.3`
@@ -781,14 +823,30 @@ re-registers the row. `registerEntity` takes the same `gpuDriven` option.
 
 Its CPU geometry is not a surface for any other ray either. It occludes no
 other entity, so an entity behind its CPU place reads by what else is in front
-of it, and a pointer verb on that entity can land there. One limit: R3F's own
-event raycast still meets that CPU geometry, and R3F bubbles the hit to the
-declared object and to every ancestor carrying R3F pointer handlers
-(`onClick`, `onPointerDown` …), with `e.object` the declared mesh. Any of them
-receives a click there first and may stop it before the entity behind sees it,
-while the pointer verb reports success. Keep pointer handlers off a `gpuDriven`
-object and its ancestors, or have such a handler ignore an `e.object` owned by
-a `gpuDriven` entity. `pick` and recorded clicks pass through it to the next
+of it, and a pointer verb on that entity can land there, unless R3F would hand
+the click to another object first. R3F's own event raycast still meets that CPU
+geometry, as it meets a pane marked `occludes: false` and an invisible mesh,
+and calls the handlers of the object hit and of each ancestor carrying them
+(`onClick`, `onPointerDown` …), nearest hit first, with `e.object` the object
+hit; any of them may stop the click before the entity behind sees it. So a
+pointer verb skips a point where, before R3F's ray meets an object of the
+entity's own that R3F calls a handler for, it meets another object whose first handler the verb fires is not
+the entity's own (an object level with the entity's surface counts too, since
+R3F's order at a tie is its own), and is refused
+`entity_intercepted` (`by` that object, `through` the object its hit met) when
+no point is left. A shared ancestor counts: a `<group onClick>` around the
+whole world is called first, with `e.object` a declared box in front of the
+entity, and a handler such as `e.stopPropagation(); select(e.object)` selects
+the box. The entity's own handler does not: its group's `onClick` around a
+nested declared child. Nor does a handler R3F calls through the entity's own
+object, such as its own invisible hit-area, since R3F then calls it with
+`e.object` the entity's own; an own object whose chain carries no handler the
+verb fires is passed over, since R3F calls nothing for it. To keep such geometry
+out of R3F's raycast, and so out of the check, give it `raycast={() => null}`,
+or put the handlers on the entities themselves. The check models R3F's default
+raycaster (layer 0, `near` 0, `far` Infinity); an app that sets
+`events.filter`, `events.priority` or its own `raycaster` may see R3F deliver
+otherwise. `pick` and recorded clicks pass through it to the next
 surface: the entity behind, the ground (`entityId: null` with a distance) or the
 sky (`entityId: null`). The rule
 follows the nearest registered entity owning a hit: an undeclared entity
@@ -989,10 +1047,10 @@ presents a frame first.
 A smoke skips when no Playwright Chromium is installed
 (`npx playwright install chromium`), unless `UI_BRIDGE_REQUIRE_CHROMIUM=1`,
 which makes the missing browser a failure. `npm run test:smoke` fails on any
-skipped test and below 144 passed (27 cases on each of the three legs, plus
+skipped test and below 150 passed (27 cases on each of the three legs, plus
 the freeze smoke's 11: T-1 to T-3 on each leg, T-4 on the two
 `WebGPURenderer` legs, plus the health smoke's 12: H-1 to H-4 on each leg,
-plus the pointer smoke's 30: P-1 to P-10 on each leg, plus the recording
+plus the pointer smoke's 36: P-1 to P-12 on each leg, plus the recording
 smoke's 6: R-1 and R-2 on each leg, plus the gpu-driven smoke's 4: G-1 and
 G-2 on the two `WebGPURenderer` legs),
 so a run that reached fewer legs or cases is never green. CI's `Scene Bridge`
@@ -1001,7 +1059,7 @@ that floor, and runs `scripts/mutation-check.mjs readback-ablation`, which
 shows they fail when the readback stops hiding the entity: a mutant counts as
 killed only when a test it names in `scripts/mutants.mjs` fails, never on
 another failure. ci.yml's `browser-smokes` job is the second place the smokes
-run, under the same variable and the same 144-passed floor and inside ci.yml's
+run, under the same variable and the same 150-passed floor and inside ci.yml's
 own verdict. It is routed: to the self-hosted pool only on a first attempt of
 a push, dispatch or same-repo PR run when `UIBRIDGE_CI_LINUX_LANE` (or its
 `auto` router) says so, else to the hosted floor.

@@ -81,11 +81,9 @@ it('the injected runtime registers every image with a DPR-aware observation', ()
   // Every image — the same-alt pair under distinct ids, the picture once.
   expect(media.map((e) => e.id).sort()).toEqual(['img-pic', 'img-x', 'img-x-2']);
   for (const row of media) {
-    const obs = row.mediaMetadata as unknown as {
-      status: string;
-      value: { devicePixelRatio?: number; effectiveResolution?: number };
-    };
-    expect(obs.status).toBe('measured');
+    const obs = row.mediaMetadata;
+    expect(obs?.status).toBe('measured');
+    if (obs?.status !== 'measured') throw new Error(`${row.id}: media not measured`);
     expect(obs.value.devicePixelRatio).toBe(2);
     expect(obs.value.effectiveResolution).toBe(1);
   }
@@ -116,11 +114,9 @@ it('the injected runtime reports a 2x srcset image at its file pixels, not the c
 
   const media = registry.getAllMediaElements();
   expect(media.map((e) => e.id)).toEqual(['img-hero']);
-  const obs = media[0].mediaMetadata as unknown as {
-    status: string;
-    value: { naturalWidth?: number; naturalHeight?: number; effectiveResolution?: number };
-  };
-  expect(obs.status).toBe('measured');
+  const obs = media[0].mediaMetadata;
+  expect(obs?.status).toBe('measured');
+  if (obs?.status !== 'measured') throw new Error('img-hero: media not measured');
   expect([obs.value.naturalWidth, obs.value.naturalHeight]).toEqual([800, 600]);
   expect(obs.value.effectiveResolution).toBe(1);
 });

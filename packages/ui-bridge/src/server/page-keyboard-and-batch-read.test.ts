@@ -22,22 +22,11 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { createHandlers, type RegistryLike } from './handlers';
+import { createHandlers } from './handlers';
+import { makeRegistryLike } from './__fixtures__/registry-like';
 import { createNextRouteHandlers } from './nextjs';
-import { getGlobalRegistry, resetGlobalRegistry, REDACTED_VALUE } from '../core/registry';
+import { resetGlobalRegistry, REDACTED_VALUE } from '../core/registry';
 import { executeCommand, type BridgeAccess } from '../react/commandHandlers';
-
-function makeRegistryLike(): RegistryLike {
-  const reg = getGlobalRegistry();
-  return {
-    getAllElements: () => reg.getAllElements(),
-    getElement: (id) => reg.getElement(id),
-    getAllComponents: () => reg.getAllComponents(),
-    getComponent: (id) => reg.getComponent(id),
-    getComponentState: (id) => reg.getComponentState?.(id) ?? null,
-    createSnapshot: () => reg.createSnapshot() as ReturnType<RegistryLike['createSnapshot']>,
-  };
-}
 
 function makeHandlers() {
   return createHandlers(
@@ -322,6 +311,8 @@ describe('handlers.readValue — D8 `all: true`', () => {
 
     const resp = await makeHandlers().readValue({
       selector: '[data-session-info-field]',
+      // type-boundary: the subject is a non-boolean `all`, which the request
+      // type forbids and the handler must reject at run time.
       all: 'yes' as unknown as boolean,
     });
 

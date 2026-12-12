@@ -17,6 +17,7 @@ import { createNextRouteHandlers } from './nextjs';
 import { createExpressApp } from './express';
 import { createStandaloneServer, type StandaloneServer } from './standalone';
 import { UI_BRIDGE_ROUTES, type UIBridgeServerHandlers } from './types';
+import { makeServerHandlers } from './__fixtures__/server-handlers';
 
 const BASE = '/api/ui-bridge';
 const BODY_ROUTES = UI_BRIDGE_ROUTES.filter((route) => route.bodyRequired);
@@ -24,15 +25,25 @@ const BODY_ROUTES = UI_BRIDGE_ROUTES.filter((route) => route.bodyRequired);
 /** route handler name -> the arguments its stub last received. */
 let received: Map<string, unknown[]>;
 
+/** `name` is a member of `handlers` (checked at run time, so the route table cannot drift silently). */
+function isHandlerName(
+  name: string,
+  handlers: UIBridgeServerHandlers
+): name is keyof UIBridgeServerHandlers {
+  return name in handlers;
+}
+
 function stubHandlers(): UIBridgeServerHandlers {
-  const stubs: Record<string, (...args: unknown[]) => Promise<unknown>> = {};
+  const handlers = makeServerHandlers();
   for (const route of BODY_ROUTES) {
-    stubs[route.handler] = async (...args: unknown[]) => {
-      received.set(route.handler, args);
-      return { success: true, data: null, timestamp: 0 };
+    const name = route.handler;
+    if (!isHandlerName(name, handlers)) throw new Error(`no handler named ${name}`);
+    handlers[name] = async (...args: unknown[]) => {
+      received.set(name, args);
+      return { success: true, timestamp: 0 };
     };
   }
-  return stubs as unknown as UIBridgeServerHandlers;
+  return handlers;
 }
 
 const concretePath = (path: string) => path.replace(/:[A-Za-z]+/g, 'p1');

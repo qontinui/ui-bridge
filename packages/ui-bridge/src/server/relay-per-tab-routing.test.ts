@@ -21,6 +21,8 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { CommandRelay, TabRoutingError } from './command-relay';
 import { createRelayHandlers } from './relay-handlers';
+import { routed } from './__fixtures__/routed-request';
+import { makeNextRequest } from './__fixtures__/next-request';
 import { createNextRouteHandlers } from './nextjs';
 import { NoLiveAnswer } from './live-answer';
 
@@ -178,10 +180,13 @@ describe('relay-handlers · Item #4 — relayCommand threads tabId through', () 
     // executeElementAction is the canonical /control/element/:id/action
     // dispatch. The Next.js adapter threads `tabId` into the body before
     // calling here; we simulate that directly.
-    await handlers.executeElementAction!('foo', {
-      action: 'click',
-      tabId: 'tab-a',
-    } as unknown as Parameters<typeof handlers.executeElementAction>[1]);
+    await handlers.executeElementAction!(
+      'foo',
+      routed({
+        action: 'click',
+        tabId: 'tab-a',
+      })
+    );
 
     expect(spy).toHaveBeenCalledTimes(1);
     const [action, payload, opts] = spy.mock.calls[0]!;
@@ -201,11 +206,14 @@ describe('relay-handlers · Item #4 — relayCommand threads tabId through', () 
     const spy = vi.spyOn(relay, 'queueCommand').mockResolvedValue({ id: 'foo' } as unknown);
     const handlers = createRelayHandlers(relay);
 
-    await handlers.executeElementAction!('foo', {
-      action: 'click',
-      tabId: 'tab-a',
-      windowLabel: 'term-2',
-    } as unknown as Parameters<typeof handlers.executeElementAction>[1]);
+    await handlers.executeElementAction!(
+      'foo',
+      routed({
+        action: 'click',
+        tabId: 'tab-a',
+        windowLabel: 'term-2',
+      })
+    );
 
     expect(spy).toHaveBeenCalledTimes(1);
     const [, payload, opts] = spy.mock.calls[0]!;
@@ -245,10 +253,13 @@ describe('relay-handlers · Item #4 — relayCommand threads tabId through', () 
     registerTab(relay, 'tab-a');
     const handlers = createRelayHandlers(relay);
 
-    const result = await handlers.executeElementAction!('foo', {
-      action: 'click',
-      tabId: 'tab-zombie',
-    } as unknown as Parameters<typeof handlers.executeElementAction>[1]);
+    const result = await handlers.executeElementAction!(
+      'foo',
+      routed({
+        action: 'click',
+        tabId: 'tab-zombie',
+      })
+    );
 
     expect(result.success).toBe(false);
     expect(result.code).toBe('TAB_NOT_FOUND');
@@ -261,10 +272,13 @@ describe('relay-handlers · Item #4 — relayCommand threads tabId through', () 
     registerTab(relay, 'tab-a');
     const handlers = createRelayHandlers(relay);
 
-    const result = await handlers.executeElementAction!('foo', {
-      action: 'click',
-      tabId: 'tab-zombie',
-    } as unknown as Parameters<typeof handlers.executeElementAction>[1]);
+    const result = await handlers.executeElementAction!(
+      'foo',
+      routed({
+        action: 'click',
+        tabId: 'tab-zombie',
+      })
+    );
 
     // The adapter (Express / Next.js) reads `httpStatus` off the envelope
     // and uses it as the HTTP response status, stripping it from the body.
@@ -292,19 +306,15 @@ describe('relay-handlers · Item #4 — relayCommand threads tabId through', () 
     const url = new URL(
       'http://localhost/api/ui-bridge/control/element/foo/action?tabId=tab-zombie'
     );
-    const req = new Request(url.toString(), {
+    const req = makeNextRequest(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action: 'click' }),
-    }) as unknown as Request & { nextUrl: URL };
-    req.nextUrl = url;
+    });
 
-    const response = await route.POST(
-      req as never,
-      {
-        params: { path: ['control', 'element', 'foo', 'action'] },
-      } as never
-    );
+    const response = await route.POST(req, {
+      params: { path: ['control', 'element', 'foo', 'action'] },
+    });
 
     expect(response.status).toBe(404);
     const body = await response.json();
@@ -324,19 +334,15 @@ describe('relay-handlers · Item #4 — relayCommand threads tabId through', () 
     const route = createNextRouteHandlers(handlers);
 
     const url = new URL('http://localhost/api/ui-bridge/control/element/foo/action?tabId=tab-a');
-    const req = new Request(url.toString(), {
+    const req = makeNextRequest(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action: 'click', params: { text: 'hi' } }),
-    }) as unknown as Request & { nextUrl: URL };
-    req.nextUrl = url;
+    });
 
-    const response = await route.POST(
-      req as never,
-      {
-        params: { path: ['control', 'element', 'foo', 'action'] },
-      } as never
-    );
+    const response = await route.POST(req, {
+      params: { path: ['control', 'element', 'foo', 'action'] },
+    });
 
     expect(response.status).toBe(200);
     const body = await response.json();
@@ -354,10 +360,13 @@ describe('relay-handlers · Item #4 — relayCommand threads tabId through', () 
       relay.receiveHeartbeat('tab-a');
       vi.setSystemTime(new Date('2026-01-01T00:01:00Z')); // +60s
 
-      const result = await handlers.executeElementAction!('foo', {
-        action: 'click',
-        tabId: 'tab-a',
-      } as unknown as Parameters<typeof handlers.executeElementAction>[1]);
+      const result = await handlers.executeElementAction!(
+        'foo',
+        routed({
+          action: 'click',
+          tabId: 'tab-a',
+        })
+      );
 
       expect(result.success).toBe(false);
       expect(result.code).toBe('TAB_STALE');
@@ -841,10 +850,10 @@ describe('relay · Phase 3 — selection prefers a live tab; a reopen keeps its 
    * `toBeInstanceOf` check instead of passing vacuously.
    */
   function relayState(relay: CommandRelay) {
-    return relay as unknown as {
-      listenerTombstones: Map<string, number>;
-      warmedUpTabs: Set<string>;
-      tabGenerations: Map<string, number>;
+    return {
+      listenerTombstones: relay['listenerTombstones'],
+      warmedUpTabs: relay['warmedUpTabs'],
+      tabGenerations: relay['tabGenerations'],
     };
   }
 

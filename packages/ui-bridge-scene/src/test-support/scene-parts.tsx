@@ -2,7 +2,7 @@
  * Small scene parts for the bespoke (non-fixture) test scenes.
  */
 import { useLayoutEffect, type ReactNode } from 'react';
-import { useThree } from '@react-three/fiber';
+import { useThree, type ThreeElements } from '@react-three/fiber';
 import type { Group, Mesh, PerspectiveCamera } from 'three';
 import { useSceneEntity } from '../react/useSceneEntity';
 import { useSceneRuntime } from '../react/SceneBridge';
@@ -36,6 +36,13 @@ export function Cam({
   return null;
 }
 
+/**
+ * Further R3F props for a part's mesh or group: its pointer handlers
+ * (`onClick` …), `layers`, `raycast`, `userData`. The part's own props win.
+ */
+export type MeshProps = Omit<ThreeElements['mesh'], 'ref'>;
+export type GroupProps = Omit<ThreeElements['group'], 'ref'>;
+
 /** A registered box entity. */
 export function Box({
   id,
@@ -45,6 +52,7 @@ export function Box({
   visible = true,
   actions,
   state,
+  meshProps,
 }: {
   id: string;
   position?: [number, number, number];
@@ -53,10 +61,11 @@ export function Box({
   visible?: boolean;
   actions?: SceneEntityAction[];
   state?: SceneEntityState;
+  meshProps?: MeshProps;
 }) {
   const ref = useSceneEntity<Mesh>({ id, kind: 'box', label: `Box ${id}`, actions, state });
   return (
-    <mesh ref={ref} position={position} rotation={rotation} visible={visible}>
+    <mesh {...meshProps} ref={ref} position={position} rotation={rotation} visible={visible}>
       <boxGeometry args={size} />
       <meshBasicMaterial />
     </mesh>
@@ -69,16 +78,18 @@ export function GroupEntity({
   position = [0, 0, 0],
   children,
   gpuDriven,
+  groupProps,
 }: {
   id: string;
   position?: [number, number, number];
   children?: ReactNode;
   /** The group's `gpuDriven` declaration. */
   gpuDriven?: boolean;
+  groupProps?: GroupProps;
 }) {
   const ref = useSceneEntity<Group>({ id, kind: 'group', label: `Group ${id}`, gpuDriven });
   return (
-    <group ref={ref} position={position}>
+    <group {...groupProps} ref={ref} position={position}>
       {children}
     </group>
   );
@@ -92,10 +103,12 @@ export function ShaderBox({
   gpuDriven = true,
   visible = true,
   position = [0, 0, 0],
+  meshProps,
 }: {
   gpuDriven?: boolean;
   visible?: boolean;
   position?: [number, number, number];
+  meshProps?: MeshProps;
 }) {
   const ref = useSceneEntity<Mesh>({
     id: 'shader-moved',
@@ -104,7 +117,7 @@ export function ShaderBox({
     gpuDriven,
   });
   return (
-    <mesh ref={ref} visible={visible} position={position}>
+    <mesh {...meshProps} ref={ref} visible={visible} position={position}>
       <boxGeometry args={[2, 2, 2]} />
       <meshBasicMaterial />
     </mesh>

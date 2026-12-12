@@ -66,7 +66,8 @@ function expectNoValueSurvives(out: string | null, params: RouteParamsInput): vo
 
 interface Case {
   name: string;
-  pathname: string;
+  /** What the router handed over; a missing one is `undefined`, which the API accepts. */
+  pathname: string | undefined;
   params: RouteParamsInput;
   matched: boolean;
   expected: string | null;
@@ -280,7 +281,7 @@ const cases: Case[] = [
   },
   {
     name: 'a missing pathname gives null',
-    pathname: undefined as unknown as string,
+    pathname: undefined,
     params: { term: 'abc' },
     matched: true,
     expected: null,

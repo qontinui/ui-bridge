@@ -16,12 +16,15 @@ import {
   useMarkRouteUnmatched,
   useRouteUnmatchedSignal,
 } from '../routeUnmatched';
-import type { UIBridgeContextValue } from '../UIBridgeProvider';
+import { makeUIBridgeContextValue } from '../__fixtures__/bridge-context';
+import { NavigationTracker } from '../../navigation';
 import type { RouteInfo } from '../../navigation/types';
 import { outsideAct } from './outside-act';
 
 const setRouteInfo = vi.fn<(info: RouteInfo | undefined) => void>();
-const bridge = { navigationTracker: { setRouteInfo } } as unknown as UIBridgeContextValue;
+const bridge = makeUIBridgeContextValue({
+  navigationTracker: Object.assign(new NavigationTracker(), { setRouteInfo }),
+});
 vi.mock('../UIBridgeProvider', () => ({
   useUIBridgeOptional: () => bridge,
 }));

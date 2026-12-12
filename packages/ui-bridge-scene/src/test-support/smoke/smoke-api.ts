@@ -63,7 +63,32 @@ export interface MountOptions {
    * refuses it.
    */
   gpuDrivenProbe?: boolean;
+  /**
+   * Add the pointer smoke's interceptor ({@link INTERCEPTOR}): a box declared
+   * `gpuDriven`, drawn with a plain material (so on every leg), in front of
+   * `plot-3` in pose A, whose R3F `onClick` records itself and stops the
+   * event. `centre-half` covers the half of `plot-3` that holds its centre,
+   * `whole` all of it.
+   */
+  interceptor?: 'centre-half' | 'whole';
 }
+
+/**
+ * The pointer smoke's interceptor (`app.tsx` `Interceptor`): a box 10 units
+ * from the pose-A camera, 2 units in front of `plot-3`, over x from `left` to
+ * 6.6 and y from 0 to 1.8. `plot-3`'s centre is at x 6 there; `centre-half`
+ * starts just left of it, so it covers the centre and the grid's right
+ * columns and leaves the two left ones clear, and `whole` starts left of all
+ * of `plot-3`. By three.js's projection of pose A on the 640 x 400 canvas,
+ * `centre-half`'s left edge falls at canvas x 317.6, `plot-3`'s centre at 320
+ * and the next grid column left at 311.7.
+ */
+export const INTERCEPTOR = {
+  id: 'interceptor',
+  left: { 'centre-half': 5.95, whole: 5.4 },
+  right: 6.6,
+  z: 2,
+} as const;
 
 /** What {@link SceneSmokeApi.gpuProbe} changes; an absent field is left as it is. */
 export interface GpuProbeChange {
@@ -154,10 +179,12 @@ export interface SceneSmokeApi {
   /**
    * Wait, up to `timeoutMs`, until the browser has reported a {@link loseGpu}
    * loss: on the WebGPU leg, until the device's `lost` promise settles, which
-   * it does on the content timeline after `destroy()` returns (`readback/gpu.ts`
-   * LOSS_SETTLE_MS); on the WebGL legs, until the canvas has fired
-   * `webglcontextlost`, which Chromium fires from a task queued by
-   * `loseContext()`. Answers whether it was reported.
+   * it does on the content timeline after `destroy()` returns; on the WebGL
+   * legs, until the canvas has fired `webglcontextlost`, which Chromium fires
+   * from a task queued by `loseContext()`. Answers, as soon as it is reported,
+   * whether it was. How fast that is depends on the host's load, so callers
+   * pass a deadline (`../loss-report-wait.ts` `lossReportBudgetMs`), not an
+   * expectation of how fast.
    */
   gpuLossReported(timeoutMs: number): Promise<boolean>;
   /**

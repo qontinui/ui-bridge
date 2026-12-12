@@ -154,6 +154,7 @@ describe('Phase 5 — component-action effect verification', () => {
     for (const verifyEffect of ['true', 1]) {
       const res = await executor.executeComponentAction('drawer', {
         action: 'open',
+        // type-boundary: the subject is a truthy non-boolean flag from an untyped caller, which `verifyEffect: boolean` forbids
         verifyEffect: verifyEffect as unknown as boolean,
       });
 

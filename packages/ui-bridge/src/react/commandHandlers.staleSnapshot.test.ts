@@ -59,7 +59,7 @@ describe('relay executeElementAction — stale-snapshot precondition', () => {
       'executeElementAction',
       { id: 'btn', request },
       emptyBridge
-    )) as unknown as ControlActionResponse;
+    )) as ControlActionResponse;
   }
 
   it('refuses a same-shape remount BEFORE dispatching anything', async () => {

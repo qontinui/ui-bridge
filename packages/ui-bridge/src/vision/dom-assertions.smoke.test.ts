@@ -37,10 +37,20 @@ const SRC = resolve(HERE, '..');
 let browser: Browser;
 let bundle: string;
 
+/** What the reads-on-the-hot-path probe records, per DOM accessor. */
+interface SeenReads {
+  children: number[];
+  nodes: number[];
+}
+
 declare global {
   interface Window {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    VA: any;
+    /** The bundle below, as its esbuild IIFE publishes it (`globalName: 'VA'`). */
+    VA: { run(request: unknown): VisionAssertResponse };
+    /** The DOM-read spy a page installs for the scaling test. */
+    __seen: SeenReads;
+    /** The calibration loop's result, kept live so the loop cannot be elided. */
+    __calibration: number;
   }
 }
 
@@ -2175,8 +2185,8 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
       // Precondition: the host really holds the children the row counts.
       expect(pre).toBe(n);
       await page.evaluate(() => {
-        const seen: { children: number[]; nodes: number[] } = { children: [], nodes: [] };
-        (window as unknown as { __seen: typeof seen }).__seen = seen;
+        const seen: SeenReads = { children: [], nodes: [] };
+        window.__seen = seen;
         const wrap = (proto: object, name: string, into: number[], tag: string): void => {
           const d = Object.getOwnPropertyDescriptor(proto, name) as PropertyDescriptor;
           Object.defineProperty(proto, name, {
@@ -2195,8 +2205,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
       // IS recorded, so the empty arrays below mean no such read, not a spy
       // that cannot see.
       const control = await page.evaluate(() => {
-        const seen = (window as unknown as { __seen: { children: number[]; nodes: number[] } })
-          .__seen;
+        const seen = window.__seen;
         const host = document.getElementById('host') as HTMLElement;
         const lineMayGrow = (): number => host.children.length;
         const flowEdge = (): number => host.childNodes.length;
@@ -2209,9 +2218,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
       });
       expect(control).toEqual({ children: [n], nodes: [n] });
       const r = await assertOn(page, [{ type: 'contrast_meets_wcag', element: 'badge' }]);
-      const seen = await page.evaluate(
-        () => (window as unknown as { __seen: { children: number[]; nodes: number[] } }).__seen
-      );
+      const seen = await page.evaluate(() => window.__seen);
       results.push({
         n,
         outcome: r.results[0].outcome,
@@ -3374,7 +3381,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
       page.evaluate(
         (request) => {
           const t0 = performance.now();
-          const res = window.VA.run(request) as VisionAssertResponse;
+          const res = window.VA.run(request);
           return { res, ms: performance.now() - t0 };
         },
         { assertions }
@@ -3438,12 +3445,12 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
             let h = 0;
             for (let i = 0; i < 20_000_000; i++) h = (h * 31 + i) | 0;
             // Kept live so the loop cannot be elided.
-            (window as unknown as { __calibration: number }).__calibration = h;
+            window.__calibration = h;
             return performance.now() - t0;
           };
           const before = calibrate();
           const t0 = performance.now();
-          const res = window.VA.run(request) as VisionAssertResponse;
+          const res = window.VA.run(request);
           const ms = performance.now() - t0;
           const after = calibrate();
           return { res, ms, calibrationMs: (before + after) / 2 };

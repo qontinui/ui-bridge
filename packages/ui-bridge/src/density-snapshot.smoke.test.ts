@@ -30,6 +30,7 @@ import { chromium, type Browser } from 'playwright';
 import { chromiumAvailable } from '../../../test-support/chromium-gate.mjs';
 import { captureDensityFromSnapshot } from './density';
 import type { DensityCapture, DensityItem } from './density';
+import type { BridgeAccess, executeCommand } from './react/commandHandlers';
 
 const PLAYWRIGHT_AVAILABLE = chromiumAvailable();
 
@@ -72,10 +73,16 @@ let origin: string;
 let browser: Browser;
 let bundle: string;
 
+/** The bundle below, as its esbuild IIFE publishes it (`globalName: 'UB'`). */
+interface DensitySnapshotBundle {
+  registerAll(): void;
+  bridge(): BridgeAccess;
+  executeCommand: typeof executeCommand;
+}
+
 declare global {
   interface Window {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    UB: any;
+    UB: DensitySnapshotBundle;
   }
 }
 

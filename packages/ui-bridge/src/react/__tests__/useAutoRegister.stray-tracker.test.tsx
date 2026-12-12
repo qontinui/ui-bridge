@@ -18,6 +18,7 @@ import { UIBridgeRegistry } from '../../core/registry';
 import { useAutoRegister } from '../useAutoRegister';
 import { useUIElement } from '../useUIElement';
 import type { UIBridgeContextValue } from '../UIBridgeProvider';
+import { makeUIBridgeContextValue } from '../__fixtures__/bridge-context';
 import { waitForScan } from './scan-wait';
 
 let mockBridge: UIBridgeContextValue | null = null;
@@ -205,7 +206,7 @@ describe('useAutoRegister: a forgotten node leaves no bbox tracker writing anoth
     vi.stubGlobal('ResizeObserver', FakeResizeObserver);
     resizeObservers.length = 0;
     registry = new UIBridgeRegistry();
-    mockBridge = { registry } as unknown as UIBridgeContextValue;
+    mockBridge = makeUIBridgeContextValue({ registry });
     trackedBboxes.length = 0;
     window.history.replaceState(null, '', '/');
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (

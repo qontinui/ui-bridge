@@ -12,6 +12,7 @@ import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest';
 import { executeCommand, type BridgeAccess } from './commandHandlers';
 import { getGlobalRegistry } from '../core/registry';
 import type { ComponentCapture } from '../control/component-capture';
+import { actEnvironment, setActEnvironment } from './__fixtures__/act-environment';
 
 const emptyBridge: BridgeAccess = {
   elements: [],
@@ -20,14 +21,13 @@ const emptyBridge: BridgeAccess = {
   workflows: [],
 };
 
-const g = globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean };
-let savedAct: boolean | undefined;
+let savedAct: unknown;
 beforeAll(() => {
-  savedAct = g.IS_REACT_ACT_ENVIRONMENT;
-  g.IS_REACT_ACT_ENVIRONMENT = true;
+  savedAct = actEnvironment();
+  setActEnvironment(true);
 });
 afterAll(() => {
-  g.IS_REACT_ACT_ENVIRONMENT = savedAct;
+  setActEnvironment(savedAct);
 });
 
 let root: Root | undefined;

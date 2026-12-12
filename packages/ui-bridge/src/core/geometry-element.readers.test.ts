@@ -37,6 +37,9 @@ import { generateContentId, registerContentInRegistry } from '../react/content-d
 import { trackElementBbox } from '../react/bbox-tracker';
 import { discoverForms } from '../ai/form-discovery';
 import { makeSceneHost, reading } from './__fixtures__/geometry-scene';
+import { makeRegisteredElement } from './__fixtures__/element-builders';
+import { makeDOMRectList } from '../server/__fixtures__/dom-rect-list';
+import type { RegisteredElement } from './types';
 
 describe('geometry-backed elements — the readers outside the registry and transports', () => {
   let registry: UIBridgeRegistry;
@@ -157,12 +160,11 @@ describe('geometry-backed elements — the readers outside the registry and tran
       host.classList.add('icon-close');
       const own = registry.registerElement('scene-canvas', host, {});
       const entity = registry.registerElement('plot-icon', host, { geometry: () => reading() });
-      const engine = createSearchEngine() as unknown as {
-        inferIconAliases(element: unknown): string[];
-      };
+      const engine = createSearchEngine();
 
-      expect(engine.inferIconAliases(own)).toContain('close');
-      expect(engine.inferIconAliases(entity)).toEqual([]);
+      // Element access reaches the private reader without widening the engine's type.
+      expect(engine['inferIconAliases'](own)).toContain('close');
+      expect(engine['inferIconAliases'](entity)).toEqual([]);
     });
   });
 
@@ -250,7 +252,7 @@ describe('geometry-backed elements — the readers outside the registry and tran
   describe('vision assertions in the tab', () => {
     it('measures no box for a geometry operand: its canvas box is not the entity', () => {
       // jsdom lays nothing out: give the canvas a client rect, as a browser would.
-      host.getClientRects = () => [host.getBoundingClientRect()] as unknown as DOMRectList;
+      host.getClientRects = () => makeDOMRectList([host.getBoundingClientRect()]);
       registry.registerElement('plot-va', host, { geometry: () => reading() });
       registry.registerElement('plot-vb', host, { geometry: () => reading() });
 
@@ -399,16 +401,14 @@ describe('geometry-backed elements — the readers outside the registry and tran
 
   describe('the bbox tracker', () => {
     it("never writes the canvas's rect onto a geometry row", () => {
-      const updateElementBbox = vi.fn((..._args: unknown[]) => true);
-      const rows: Record<string, unknown> = {
-        'plot-bb': { id: 'plot-bb', element: host, geometry: () => reading() },
-        'scene-canvas': { id: 'scene-canvas', element: host },
+      const rows: Record<string, RegisteredElement> = {
+        'plot-bb': makeRegisteredElement('plot-bb', host, { geometry: () => reading() }),
+        'scene-canvas': makeRegisteredElement('scene-canvas', host),
       };
       // A registry with no geometry guard of its own: the tracker must skip the row itself.
-      const bare = {
-        getElement: (id: string) => rows[id],
-        updateElementBbox,
-      } as unknown as UIBridgeRegistry;
+      const bare = new UIBridgeRegistry();
+      vi.spyOn(bare, 'getElement').mockImplementation((id) => rows[id]);
+      const updateElementBbox = vi.spyOn(bare, 'updateElementBbox').mockReturnValue(true);
 
       trackElementBbox(bare, 'plot-bb', host)();
       expect(updateElementBbox.mock.calls).toEqual([]);

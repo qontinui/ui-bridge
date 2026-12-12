@@ -19,6 +19,7 @@ import { render, cleanup } from '@testing-library/react';
 import { getGlobalRegistry, resetGlobalRegistry, type UIBridgeRegistry } from '../../core/registry';
 import { useAutoRegister } from '../useAutoRegister';
 import type { UIBridgeContextValue } from '../UIBridgeProvider';
+import { makeUIBridgeContextValue } from '../__fixtures__/bridge-context';
 import { createHandlers, type RegistryLike } from '../../server/handlers';
 import { createActionExecutor } from '../../control/action-executor';
 import { executeCommand, type BridgeAccess } from '../commandHandlers';
@@ -66,7 +67,7 @@ describe('a skip link hidden until focused', () => {
   beforeEach(() => {
     resetGlobalRegistry();
     registry = getGlobalRegistry();
-    mockBridge = { registry } as unknown as UIBridgeContextValue;
+    mockBridge = makeUIBridgeContextValue({ registry });
   });
 
   afterEach(() => {

@@ -125,6 +125,8 @@ describe('native timeoutMs is validated at the executor (review #1)', () => {
   it('refuses a numeric STRING without running the handler', async () => {
     const res = await executor.executeComponentAction('cmp', {
       action: 'go',
+      // type-boundary: the subject is a numeric string where the type says number — the
+      // executor must refuse it at runtime, as a JS caller can still send one.
       timeoutMs: '5000' as unknown as number,
     });
 

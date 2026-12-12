@@ -87,6 +87,7 @@ describe('BridgeSnapshot identity', () => {
     // identity too, or the two channels disagree about what a snapshot is.
     addButton('btn_save', 'Save');
     const canonical = registry.createSnapshot();
+    // type-boundary: the subject is a snapshot WITHOUT its identity (`snapshotId`, `signature`), which `BridgeSnapshot` requires; the funnel must add it
     const relayShape = {
       timestamp: Date.now(),
       snapshotTakenAtMs: Date.now(),

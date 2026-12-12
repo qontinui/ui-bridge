@@ -23,12 +23,30 @@
 import { it, expect, afterEach, beforeAll, beforeEach, vi } from 'vitest';
 import { setGlobalRegistry, UIBridgeRegistry } from '../core/registry';
 import type { BrowserEventCapture } from '../debug/browser-capture';
+import type { AnyCapturedEvent } from '../debug/browser-capture-types';
+import { bridgeGlobal, setBridgeGlobal } from '../core/__fixtures__/bridge-global';
 import { bootInjected, settleInjectedCase } from './injected-case-fence';
 
-type Realm = { browserCapture?: BrowserEventCapture; consoleCapture?: BrowserEventCapture };
+/** A `__UI_BRIDGE__` slot as the page holds it (unknown until narrowed). */
+function realmField(name: 'browserCapture' | 'consoleCapture'): unknown {
+  const root = bridgeGlobal();
+  return typeof root === 'object' && root !== null ? Reflect.get(root, name) : undefined;
+}
 
-function realm(): Realm | undefined {
-  return (window as unknown as { __UI_BRIDGE__?: Realm }).__UI_BRIDGE__;
+/**
+ * The realm's published capture, narrowed by `instanceof` against the module
+ * instance the bootstrap loaded (the dynamic import after `vi.resetModules()`
+ * resolves to the same one), or `undefined` when none is published.
+ */
+async function realmCapture(): Promise<BrowserEventCapture | undefined> {
+  const { BrowserEventCapture } = await import('../debug/browser-capture');
+  const value = realmField('browserCapture');
+  return value instanceof BrowserEventCapture ? value : undefined;
+}
+
+/** The message text of a captured event, when it carries one. */
+function messageOf(e: AnyCapturedEvent): string {
+  return String(e.type === 'console' ? e.message : undefined);
 }
 
 const realError = console.error;
@@ -51,21 +69,19 @@ beforeEach(() => {
   vi.resetModules();
   delete window.__uiBridgeInjected;
   delete window.__uiBridgeInjectedConfig;
-  delete (window as unknown as { __UI_BRIDGE__?: unknown }).__UI_BRIDGE__;
-  delete (globalThis as unknown as { __UI_BRIDGE_RELAY_TRAFFIC__?: unknown })
-    .__UI_BRIDGE_RELAY_TRAFFIC__;
+  setBridgeGlobal(undefined);
+  Reflect.deleteProperty(globalThis, '__UI_BRIDGE_RELAY_TRAFFIC__');
   console.error = () => undefined;
   console.warn = () => undefined;
 });
 
 afterEach(async () => {
   await settleInjectedCase();
-  realm()?.browserCapture?.uninstall();
-  delete (window as unknown as { __UI_BRIDGE__?: unknown }).__UI_BRIDGE__;
+  (await realmCapture())?.uninstall();
+  setBridgeGlobal(undefined);
   delete window.__uiBridgeInjected;
   delete window.__uiBridgeInjectedConfig;
-  delete (globalThis as unknown as { __UI_BRIDGE_RELAY_TRAFFIC__?: unknown })
-    .__UI_BRIDGE_RELAY_TRAFFIC__;
+  Reflect.deleteProperty(globalThis, '__UI_BRIDGE_RELAY_TRAFFIC__');
   setGlobalRegistry(new UIBridgeRegistry());
   console.error = realError;
   console.warn = realWarn;
@@ -92,29 +108,27 @@ it("a provider's pre-existing capture is kept — the same object, and no second
   const { BrowserEventCapture } = await import('../debug/browser-capture');
   const providerCapture = new BrowserEventCapture();
   providerCapture.install();
-  (window as unknown as { __UI_BRIDGE__: Realm }).__UI_BRIDGE__ = {
+  setBridgeGlobal({
     browserCapture: providerCapture,
     consoleCapture: providerCapture,
-  };
+  });
   const install = vi.spyOn(BrowserEventCapture.prototype, 'install');
 
   const { api } = await bootInjected(() => import('./bootstrap'));
   expect(api).toBeDefined();
 
-  expect(realm()?.browserCapture).toBe(providerCapture);
-  expect(realm()?.consoleCapture).toBe(providerCapture);
+  expect(realmField('browserCapture')).toBe(providerCapture);
+  expect(realmField('consoleCapture')).toBe(providerCapture);
   expect(install).not.toHaveBeenCalled();
 });
 
 it("the injected capture drops the SDK's own [UIBridge] / [ui-bridge] console diagnostics, and keeps the page's", async () => {
   const { api } = await bootInjected(() => import('./bootstrap'));
-  const cap = realm()!.browserCapture!;
+  const cap = (await realmCapture())!;
 
   console.warn('[ui-bridge] page enricher threw:', new Error('enricher'));
   console.warn('a page warning');
-  const consoleMessages = cap
-    .getByType('console')
-    .map((e) => String((e as unknown as { message?: string }).message));
+  const consoleMessages = cap.getByType('console').map(messageOf);
   expect(consoleMessages.some((m) => m.includes('a page warning'))).toBe(true);
   expect(consoleMessages.some((m) => m.includes('[ui-bridge]'))).toBe(false);
 
@@ -139,7 +153,7 @@ it("the injected capture does not record the relay base's own endpoints as page 
   window.__uiBridgeInjectedConfig = { uiBridgeBase: RELAY_BASE } as never;
 
   await bootInjected(() => import('./bootstrap'));
-  const cap = realm()!.browserCapture!;
+  const cap = (await realmCapture())!;
 
   await window.fetch(`${RELAY_BASE}/heartbeat`, { method: 'POST' });
   await window.fetch(`${RELAY_BASE}/commands`, { method: 'POST' });
@@ -147,7 +161,7 @@ it("the injected capture does not record the relay base's own endpoints as page 
 
   const urls = cap
     .getByType('network')
-    .map((e) => String((e as unknown as { requestUrl?: string }).requestUrl));
+    .map((e) => String(e.type === 'network' ? e.requestUrl : undefined));
   expect(urls.some((u) => u.includes('/api/page-data'))).toBe(true);
   expect(urls.some((u) => u.endsWith('/heartbeat'))).toBe(false);
   expect(urls.some((u) => u.endsWith('/commands'))).toBe(false);
@@ -172,12 +186,12 @@ function teardownProvider(internals: ProviderInternals | undefined): void {
 
 it('injection first, provider later: the provider retires the injected capture, so exactly one wrapper is active', async () => {
   const baseError = (..._args: unknown[]) => undefined;
-  const baseFetch = (() => Promise.resolve(new Response('{}'))) as unknown as typeof fetch;
+  const baseFetch: typeof fetch = () => Promise.resolve(new Response('{}'));
   console.error = baseError;
   window.fetch = baseFetch;
 
   await bootInjected(() => import('./bootstrap'));
-  const injected = realm()?.browserCapture;
+  const injected = await realmCapture();
   expect(injected).toBeDefined();
   expect(console.error).not.toBe(baseError); // the injected capture wraps it
 
@@ -210,13 +224,12 @@ it('a third party that wrapped console.error and fetch after injection keeps its
   const baseCalls: string[] = [];
   const baseError = (...args: unknown[]) => void baseCalls.push(String(args[0]));
   // A failing answer, so the fetch path of every capture in the chain is exercised.
-  const baseFetch = (() =>
-    Promise.resolve(new Response('{}', { status: 500 }))) as unknown as typeof fetch;
+  const baseFetch: typeof fetch = () => Promise.resolve(new Response('{}', { status: 500 }));
   console.error = baseError;
   window.fetch = baseFetch;
 
   await bootInjected(() => import('./bootstrap'));
-  const injected = realm()?.browserCapture;
+  const injected = await realmCapture();
   expect(injected).toBeDefined();
 
   // A third party (a dev overlay, an error reporter) wraps both AFTER injection.

@@ -55,11 +55,7 @@ it('arming: the relay handlers forward textVisibility to the tab and back', asyn
   vi.spyOn(relay, 'queueCommand').mockImplementation(async (action: string, payload: unknown) =>
     executeCommand(action, payload as Record<string, unknown>, emptyBridge)
   );
-  const handlers = createRelayHandlers(relay) as unknown as Record<
-    string,
-    ((request: unknown) => Promise<{ success: boolean; data?: unknown }>) | undefined
-  >;
-  const handler = handlers['textVisibility'];
+  const handler = createRelayHandlers(relay).textVisibility;
   expect(typeof handler).toBe('function');
   const res = await handler!({ hidden: true });
   expect(res).toMatchObject({ success: true, data: { hidden: true } });

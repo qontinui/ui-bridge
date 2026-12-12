@@ -67,7 +67,7 @@ describe('relay-handlers · a relay destroyed under a command', () => {
 
     const pending = handlers.executeElementAction!('foo', {
       action: 'click',
-    } as unknown as Parameters<typeof handlers.executeElementAction>[1]);
+    });
     await delivered;
     relay.destroy();
     const result = await pending;

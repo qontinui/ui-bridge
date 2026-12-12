@@ -7,15 +7,28 @@
  */
 import { useLayoutEffect, type ReactNode } from 'react';
 import { useThree, type RootState } from '@react-three/fiber';
-import { Raycaster, type Group, type Object3D } from 'three';
-import { afterEach, describe, expect, it } from 'vitest';
-import { createActionExecutor, type UIBridgeRegistry } from '@qontinui/ui-bridge';
+import { Layers, Raycaster, Vector2, type Group, type Mesh, type Object3D } from 'three';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  createActionExecutor,
+  type GeometryPointerTarget,
+  type GeometryPointerVerb,
+  type UIBridgeRegistry,
+} from '@qontinui/ui-bridge';
 import { POSE_A, TenBoxes, WALL_OVER_PLOT_5_CENTRE } from '../fixtures/ten-boxes';
 import { SceneBridge } from '../react/SceneBridge';
 import { useSceneEntity } from '../react/useSceneEntity';
 import type { SceneRuntime } from '../registry/scene-runtime';
 import { invoke, mount, rectAt, type Mounted } from '../test-support/mount';
-import { Box, Cam, CaptureRuntime, GroupEntity, ShaderBox } from '../test-support/scene-parts';
+import {
+  Box,
+  Cam,
+  CaptureRuntime,
+  GroupEntity,
+  Panel,
+  ShaderBox,
+  type MeshProps,
+} from '../test-support/scene-parts';
 import type { ScenePointerTarget } from './pointer-target';
 import { classifyPoint, gridPoints, type MeasureContext } from './visibility';
 
@@ -708,5 +721,646 @@ describe('a pointer verb through the registry', () => {
     });
     expect([res.success, res.code]).toEqual([false, 'entity_occluded']);
     expect(events).toEqual([]);
+  });
+});
+
+/** A handler that does nothing: only its presence on `__r3f.handlers` counts. */
+const noop = () => {};
+
+/** A layer mask holding layer `n` alone, for an R3F `layers` prop. */
+function layer(n: number): Layers {
+  const layers = new Layers();
+  layers.set(n);
+  return layers;
+}
+
+/** Sets the default camera's layers (`edit` is handed `camera.layers`). */
+function CameraLayers({ edit }: { edit: (layers: Layers) => void }) {
+  const camera = useThree((s) => s.camera);
+  useLayoutEffect(() => {
+    edit(camera.layers);
+  }, [camera, edit]);
+  return null;
+}
+
+/** A see-through pane 3 units from the camera, in front of `behind`, with R3F props of its own. */
+function Pane({
+  name,
+  occludes = false,
+  ...props
+}: { name: string; occludes?: boolean } & MeshProps) {
+  return (
+    <mesh
+      name={name}
+      position={[0, 0, 3]}
+      userData={occludes ? {} : { occludes: false }}
+      {...props}
+    >
+      <boxGeometry args={[4, 4, 0.1]} />
+      <meshBasicMaterial transparent opacity={0.3} />
+    </mesh>
+  );
+}
+
+interface Rigged {
+  m: Mounted;
+  runtime: SceneRuntime;
+  canvas: HTMLCanvasElement;
+}
+
+/** The bespoke rig over `children`, with its runtime and canvas (no layout: the page is not probed). */
+async function rigged(children: ReactNode): Promise<Rigged> {
+  const runtime: { current: SceneRuntime | null } = { current: null };
+  let canvas: HTMLCanvasElement | null = null;
+  mounted = await mount(
+    rig(
+      <>
+        {children}
+        <CaptureRuntime into={runtime} />
+      </>
+    ),
+    { ...RIG, beforeReturn: (c) => void (canvas = c) }
+  );
+  const rt = runtime.current as SceneRuntime | null;
+  if (!rt || !canvas) throw new Error('the rig did not mount');
+  return { m: mounted, runtime: rt, canvas };
+}
+
+/** What entity `id`'s pointer reader answers for `verb`: the door core dispatches a verb through. */
+function aim(r: Rigged, verb: GeometryPointerVerb = 'click', id = 'behind'): GeometryPointerTarget {
+  return r.runtime.pointerTarget(id, verb);
+}
+
+/** The reader's answer, reduced to what these cases compare: the point's sample, or the refusal. */
+function outcome(answer: GeometryPointerTarget) {
+  if (answer.ok) {
+    const detail = answer.detail as { sample?: string; index?: number };
+    return { ok: true, sample: detail.sample, index: detail.index };
+  }
+  return { ok: false, code: answer.code, by: answer.fields?.by, through: answer.fields?.through };
+}
+
+const CENTRE = { ok: true, sample: 'centre', index: 0 };
+
+/** A registered 2 x 2 x 2 box, written out here rather than taken from the scene parts. */
+function PlainEntity({ id, position }: { id: string; position: [number, number, number] }) {
+  const ref = useSceneEntity<Mesh>({ id, kind: 'box', label: `Box ${id}` });
+  return (
+    <mesh ref={ref} position={position}>
+      <boxGeometry args={[2, 2, 2]} />
+      <meshBasicMaterial />
+    </mesh>
+  );
+}
+
+/** `behind`: a 2 x 2 x 2 box at z = -4, from canvas x 355.6 to 444.4 (front face 9 units away). */
+const BEHIND = <Box id="behind" position={[0, 0, -4]} />;
+
+describe('pointerTargetFor — R3F would deliver the click elsewhere first', () => {
+  // R3F 9 raycasts every object carrying pointer handlers (and its subtree)
+  // with no surface filter, sorts the hits by distance, and calls each hit's
+  // handler-bearing chain in turn: a handler on anything the visibility rule
+  // passes through (gpuDriven geometry, a pane marked occludes: false, an
+  // invisible mesh) runs before the entity behind sees the event, and may
+  // stop it (plan
+  // 2026-12-11-ui-bridge-scene-pointer-verb-skips-points-r3f-delivers-elsewhere-first).
+
+  it('pin: the test renderer fills __r3f.handlers and eventCount from handler props, and leaves a mesh with none empty', async () => {
+    const objects: { with?: Object3D | null; without?: Object3D | null } = {};
+    mounted = await mount(
+      rig(
+        <>
+          <mesh ref={(o) => void (objects.with = o)} onClick={noop}>
+            <boxGeometry />
+            <meshBasicMaterial />
+          </mesh>
+          <mesh ref={(o) => void (objects.without = o)}>
+            <boxGeometry />
+            <meshBasicMaterial />
+          </mesh>
+        </>
+      ),
+      RIG
+    );
+    type R3fInstance = { __r3f?: { handlers: Record<string, unknown>; eventCount: number } };
+    const withR3f = (objects.with as R3fInstance | null | undefined)?.__r3f;
+    const withoutR3f = (objects.without as R3fInstance | null | undefined)?.__r3f;
+    expect(typeof withR3f?.handlers.onClick).toBe('function');
+    expect(withR3f?.eventCount).toBe(1);
+    expect(withoutR3f?.handlers).toEqual({});
+    expect(withoutR3f?.eventCount).toBe(0);
+  });
+
+  it('1: refuses entity_intercepted an entity a declared box carrying onClick covers, naming it by and through', async () => {
+    const r = await rigged(
+      <>
+        <ShaderBox meshProps={{ onClick: noop }} />
+        {BEHIND}
+      </>
+    );
+    expect(aim(r)).toEqual({
+      ok: false,
+      code: 'entity_intercepted',
+      message: expect.any(String),
+      fields: {
+        entityId: 'behind',
+        visibility: 'visible',
+        by: 'shader-moved',
+        through: 'shader-moved',
+      },
+    });
+  });
+
+  it('2: moves the target off the half a declared box carrying onClick covers, onto the first clear grid point', async () => {
+    // The box's left face, 3 to 5 units from the camera at x = -0.015, falls
+    // at canvas x 398 to 398.8: over the centre (400) and the grid's three
+    // right columns, clear of its two left ones (364.4 and 382.2).
+    const r = await rigged(
+      <>
+        <ShaderBox position={[0.985, 0, 2]} meshProps={{ onClick: noop }} />
+        {BEHIND}
+      </>
+    );
+    const answer = aim(r);
+    expect(outcome(answer)).toMatchObject({ ok: true, sample: 'grid' });
+    expect(answer.ok && answer.x).toBeLessThan(398);
+  });
+
+  it('3: refuses an entity behind a declared box whose undeclared ancestor carries onPointerDown, naming the ancestor', async () => {
+    const r = await rigged(
+      <>
+        <group name="selector" onPointerDown={noop}>
+          <ShaderBox />
+        </group>
+        {BEHIND}
+      </>
+    );
+    expect(outcome(aim(r))).toEqual({
+      ok: false,
+      code: 'entity_intercepted',
+      by: 'selector',
+      through: 'shader-moved',
+    });
+  });
+
+  it('4: refuses an entity behind an undeclared child mesh carrying onClick inside a declared group', async () => {
+    const r = await rigged(
+      <>
+        <GroupEntity id="crowd" gpuDriven>
+          <mesh name="crowd-body" onClick={noop}>
+            <boxGeometry args={[2, 2, 2]} />
+            <meshBasicMaterial />
+          </mesh>
+        </GroupEntity>
+        {BEHIND}
+      </>
+    );
+    expect(outcome(aim(r))).toEqual({
+      ok: false,
+      code: 'entity_intercepted',
+      by: 'crowd',
+      through: 'crowd',
+    });
+  });
+
+  it('5: refuses an entity behind a declared box when a root group around both carries onClick, naming the root group', async () => {
+    // R3F calls the shared ancestor first with e.object the declared box.
+    const r = await rigged(
+      <group name="world" onClick={noop}>
+        <ShaderBox />
+        {BEHIND}
+      </group>
+    );
+    expect(outcome(aim(r))).toEqual({
+      ok: false,
+      code: 'entity_intercepted',
+      by: 'world',
+      through: 'shader-moved',
+    });
+  });
+
+  it('6: refuses an entity behind a pane marked occludes: false that carries onClick, naming the pane', async () => {
+    const r = await rigged(
+      <>
+        <Pane name="glass" onClick={noop} />
+        {BEHIND}
+      </>
+    );
+    expect(outcome(aim(r))).toEqual({
+      ok: false,
+      code: 'entity_intercepted',
+      by: 'glass',
+      through: 'glass',
+    });
+  });
+
+  it('7: refuses an entity behind an invisible mesh that carries onClick', async () => {
+    const r = await rigged(
+      <>
+        <mesh name="hit-area" position={[0, 0, 3]} visible={false} onClick={noop}>
+          <boxGeometry args={[4, 4, 0.1]} />
+          <meshBasicMaterial />
+        </mesh>
+        {BEHIND}
+      </>
+    );
+    expect(outcome(aim(r))).toEqual({
+      ok: false,
+      code: 'entity_intercepted',
+      by: 'hit-area',
+      through: 'hit-area',
+    });
+  });
+
+  it('8 control: with no handler anywhere, takes the centre behind a declared box', async () => {
+    const r = await rigged(
+      <>
+        <ShaderBox />
+        {BEHIND}
+      </>
+    );
+    expect(outcome(aim(r))).toEqual(CENTRE);
+  });
+
+  it('9 control: takes the centre when the declared box carrying onClick is behind the entity', async () => {
+    const r = await rigged(
+      <>
+        <ShaderBox position={[0, 0, -8]} meshProps={{ onClick: noop }} />
+        {BEHIND}
+      </>
+    );
+    expect(outcome(aim(r))).toEqual(CENTRE);
+  });
+
+  it("10 control: takes the centre in front of which the entity's own invisible hit-area carries onClick", async () => {
+    const r = await rigged(
+      <GroupEntity id="behind" position={[0, 0, -4]}>
+        <mesh>
+          <boxGeometry args={[2, 2, 2]} />
+          <meshBasicMaterial />
+        </mesh>
+        <mesh name="own-hit-area" position={[0, 0, 3]} visible={false} onClick={noop}>
+          <boxGeometry args={[4, 4, 0.1]} />
+          <meshBasicMaterial />
+        </mesh>
+      </GroupEntity>
+    );
+    expect(outcome(aim(r))).toEqual(CENTRE);
+  });
+
+  it('11 control: takes the centre behind a declared box carrying onClick that opts out of the raycast', async () => {
+    const r = await rigged(
+      <>
+        <ShaderBox meshProps={{ onClick: noop, raycast: () => null }} />
+        {BEHIND}
+      </>
+    );
+    expect(outcome(aim(r))).toEqual(CENTRE);
+  });
+
+  it('12: refuses entity_occluded, not entity_intercepted, an entity covered at some candidates and intercepted at the rest', async () => {
+    // An opaque panel covers the grid's two left columns (to canvas x 395);
+    // the declared box of case 2, carrying onClick, the centre and the rest.
+    const r = await rigged(
+      <>
+        <Panel name="left-panel" position={[-1.525, 0, 2]} size={[2.95, 4, 0.1]} />
+        <ShaderBox position={[0.985, 0, 2]} meshProps={{ onClick: noop }} />
+        {BEHIND}
+      </>
+    );
+    expect(outcome(aim(r))).toEqual({
+      ok: false,
+      code: 'entity_occluded',
+      by: 'left-panel',
+      through: undefined,
+    });
+  });
+
+  it('13: an executor click refused entity_intercepted dispatches nothing on the canvas', async () => {
+    const r = await rigged(
+      <>
+        <ShaderBox meshProps={{ onClick: noop }} />
+        {BEHIND}
+      </>
+    );
+    const events: string[] = [];
+    for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
+      r.canvas.addEventListener(type, () => events.push(type));
+    }
+    const res = await createActionExecutor(r.m.registry).executeAction('scene:rig:behind', {
+      action: 'click',
+    });
+    expect([res.success, res.code]).toEqual([false, 'entity_intercepted']);
+    expect(events).toEqual([]);
+  });
+
+  it('13b: an executor click behind an invisible mesh carrying onClick is refused and dispatches nothing', async () => {
+    // The arming case: it enters through core's executor alone, over parts
+    // written out here, so it names no scene part this change touches.
+    const r = await rigged(
+      <>
+        <mesh name="hit-area" position={[0, 0, 3]} visible={false} onClick={noop}>
+          <boxGeometry args={[4, 4, 0.1]} />
+          <meshBasicMaterial />
+        </mesh>
+        <PlainEntity id="behind" position={[0, 0, -4]} />
+      </>
+    );
+    const events: string[] = [];
+    for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
+      r.canvas.addEventListener(type, () => events.push(type));
+    }
+    const res = await createActionExecutor(r.m.registry).executeAction('scene:rig:behind', {
+      action: 'click',
+    });
+    expect([res.success, res.code]).toEqual([false, 'entity_intercepted']);
+    expect(events).toEqual([]);
+  });
+
+  it('14: the pointerTarget read action answers the same refusal', async () => {
+    const r = await rigged(
+      <>
+        <ShaderBox meshProps={{ onClick: noop }} />
+        {BEHIND}
+      </>
+    );
+    const answer = await target(r.m, 'behind', 'rig');
+    const context = answer.failureDetails?.context;
+    expect([answer.success, answer.code, context?.by, context?.through]).toEqual([
+      false,
+      'entity_intercepted',
+      'shader-moved',
+      'shader-moved',
+    ]);
+  });
+
+  it('15 control: a click takes the centre behind a pane whose only handler is onPointerMissed', async () => {
+    const r = await rigged(
+      <>
+        <Pane name="glass" onPointerMissed={noop} />
+        {BEHIND}
+      </>
+    );
+    expect(outcome(aim(r))).toEqual(CENTRE);
+  });
+
+  it('16: behind a pane whose only handler is onPointerOver, a click takes the centre and a hover is refused', async () => {
+    const r = await rigged(
+      <>
+        <Pane name="glass" onPointerOver={noop} />
+        {BEHIND}
+      </>
+    );
+    expect(outcome(aim(r, 'click'))).toEqual(CENTRE);
+    expect(outcome(aim(r, 'hover'))).toEqual({
+      ok: false,
+      code: 'entity_intercepted',
+      by: 'glass',
+      through: 'glass',
+    });
+  });
+
+  it('17 control: a hover takes the centre behind a pane whose only handler is onClick', async () => {
+    const r = await rigged(
+      <>
+        <Pane name="glass" onClick={noop} />
+        {BEHIND}
+      </>
+    );
+    expect(outcome(aim(r, 'hover'))).toEqual(CENTRE);
+  });
+
+  it("18 control: takes the centre of a group carrying onClick around a nested declared entity in front of the group's own surface", async () => {
+    // R3F's first call is the group's own handler, with e.object the nested box.
+    const r = await rigged(
+      <GroupEntity id="behind" groupProps={{ onClick: noop }}>
+        <mesh position={[0, 0, -4]}>
+          <boxGeometry args={[2, 2, 2]} />
+          <meshBasicMaterial />
+        </mesh>
+        <ShaderBox />
+      </GroupEntity>
+    );
+    expect(outcome(aim(r))).toEqual(CENTRE);
+  });
+
+  it("19 control: takes the centre when the entity's own invisible hit-area carrying onClick is in front of a pane carrying onClick", async () => {
+    // From the camera: the own hit-area (7 units), the pane (8), the own surface (9).
+    const r = await rigged(
+      <>
+        <GroupEntity id="behind" position={[0, 0, -4]}>
+          <mesh>
+            <boxGeometry args={[2, 2, 2]} />
+            <meshBasicMaterial />
+          </mesh>
+          <mesh name="own-hit-area" position={[0, 0, 3]} visible={false} onClick={noop}>
+            <boxGeometry args={[4, 4, 0.1]} />
+            <meshBasicMaterial />
+          </mesh>
+        </GroupEntity>
+        <Pane name="glass" position={[0, 0, -2]} onClick={noop} />
+      </>
+    );
+    expect(outcome(aim(r))).toEqual(CENTRE);
+  });
+
+  it("20 control: takes the centre behind a pane carrying onClick on layer 1 alone, which the camera renders and R3F's raycaster does not read", async () => {
+    const r = await rigged(
+      <>
+        <CameraLayers edit={(layers) => layers.enable(1)} />
+        <Pane name="glass" layers={layer(1)} onClick={noop} />
+        {BEHIND}
+      </>
+    );
+    expect(outcome(aim(r))).toEqual(CENTRE);
+  });
+
+  it('21: refuses an entity on layer 1 behind a pane carrying onClick on layer 0, which the camera does not render and R3F raycasts', async () => {
+    const r = await rigged(
+      <>
+        <CameraLayers edit={(layers) => layers.set(1)} />
+        <Pane name="pane" occludes onClick={noop} />
+        <Box id="behind" position={[0, 0, -4]} meshProps={{ layers: layer(1) }} />
+      </>
+    );
+    expect(outcome(aim(r))).toEqual({
+      ok: false,
+      code: 'entity_intercepted',
+      by: 'pane',
+      through: 'pane',
+    });
+  });
+
+  it("22 control: takes the centre when the entity's own handler-less invisible hit-box is in front of its surface, under a root group carrying onClick", async () => {
+    // R3F's first call is the root group's either way, with e.object the
+    // entity's own hit-box here and its own surface without it.
+    const r = await rigged(
+      <group name="world" onClick={noop}>
+        <GroupEntity id="behind" position={[0, 0, -4]}>
+          <mesh>
+            <boxGeometry args={[2, 2, 2]} />
+            <meshBasicMaterial />
+          </mesh>
+          <mesh name="own-hit-box" position={[0, 0, 3]} visible={false}>
+            <boxGeometry args={[4, 4, 0.1]} />
+            <meshBasicMaterial />
+          </mesh>
+        </GroupEntity>
+      </group>
+    );
+    expect(outcome(aim(r))).toEqual(CENTRE);
+  });
+
+  it('23: refuses an entity whose nested declared child carrying onClick stands in front of its surface, naming the child', async () => {
+    // The child is drawn elsewhere: not the entity's surface, and its handler
+    // is not the entity's own.
+    const r = await rigged(
+      <GroupEntity id="behind">
+        <mesh position={[0, 0, -4]}>
+          <boxGeometry args={[2, 2, 2]} />
+          <meshBasicMaterial />
+        </mesh>
+        <ShaderBox meshProps={{ onClick: noop }} />
+      </GroupEntity>
+    );
+    expect(outcome(aim(r))).toEqual({
+      ok: false,
+      code: 'entity_intercepted',
+      by: 'shader-moved',
+      through: 'shader-moved',
+    });
+  });
+
+  it('24: refuses an entity level with an unregistered copy of it carrying onClick, which R3F may call first', async () => {
+    // A see-through shell with the entity's own geometry and place, after it
+    // in the scene: every ray meets the two at one distance, and R3F's
+    // distance sort leaves their order to its own bookkeeping.
+    const three: { current: RootState | null } = { current: null };
+    const r = await rigged(
+      <>
+        <CaptureThree into={three} />
+        {BEHIND}
+        <mesh name="shell" position={[0, 0, -4]} userData={{ occludes: false }} onClick={noop}>
+          <boxGeometry args={[2, 2, 2]} />
+          <meshBasicMaterial transparent opacity={0.3} />
+        </mesh>
+      </>
+    );
+    // The premise: at the centre the two are met at exactly one distance.
+    const state = three.current;
+    if (!state) throw new Error('no R3F state');
+    const ray = new Raycaster();
+    ray.setFromCamera(new Vector2(0, 0), state.camera);
+    const hits = ray.intersectObject(state.scene, true);
+    const first = (name: string) => hits.find((h) => h.object.name === name)?.distance;
+    expect(first('shell')).toBeDefined();
+    expect(first('shell')).toBe(first(''));
+    expect(outcome(aim(r))).toEqual({
+      ok: false,
+      code: 'entity_intercepted',
+      by: 'shell',
+      through: 'shell',
+    });
+  });
+
+  it('25: refuses an entity whose own handler-less invisible hit-box is nearest, in front of a pane carrying onClick, naming the pane', async () => {
+    // From the camera: the own hit-box (7 units), the pane (8), the own
+    // surface (9). R3F calls nothing for the hit-box, whose chain carries no
+    // handler, and calls the pane's onClick first.
+    const r = await rigged(
+      <>
+        <GroupEntity id="behind" position={[0, 0, -4]}>
+          <mesh>
+            <boxGeometry args={[2, 2, 2]} />
+            <meshBasicMaterial />
+          </mesh>
+          <mesh name="own-hit-box" position={[0, 0, 3]} visible={false}>
+            <boxGeometry args={[4, 4, 0.1]} />
+            <meshBasicMaterial />
+          </mesh>
+        </GroupEntity>
+        <Pane name="glass" position={[0, 0, -2]} onClick={noop} />
+      </>
+    );
+    expect(outcome(aim(r))).toEqual({
+      ok: false,
+      code: 'entity_intercepted',
+      by: 'glass',
+      through: 'glass',
+    });
+  });
+
+  it("the read action's verb names whose handlers count; with none, any verb's do; an unknown verb is refused", async () => {
+    const r = await rigged(
+      <>
+        <Pane name="glass" onPointerOver={noop} />
+        {BEHIND}
+      </>
+    );
+    const read = (params: Record<string, unknown>) =>
+      invoke(r.m, 'scene:rig', 'pointerTarget', { entityId: 'behind', ...params });
+    expect((await read({ verb: 'click' })).success).toBe(true);
+    const hover = await read({ verb: 'hover' });
+    const verbless = await read({});
+    const unknown = await read({ verb: 'tap' });
+    expect([hover.success, hover.code, verbless.success, verbless.code]).toEqual([
+      false,
+      'entity_intercepted',
+      false,
+      'entity_intercepted',
+    ]);
+    expect([unknown.success, unknown.code]).toEqual([false, 'invalid_params']);
+  });
+});
+
+describe('pointerTargetFor — the R3F check reuses the visibility rule’s own hit', () => {
+  /**
+   * The camera-layer casts (`castThrough`: `far` is the camera's, finite) a
+   * pointer read makes, and R3F's casts (a default raycaster: `far`
+   * Infinity), counted on `Raycaster.prototype.intersectObject`.
+   */
+  function countCasts(read: () => void): { camera: number; r3f: number } {
+    const counts = { camera: 0, r3f: 0 };
+    const original = Raycaster.prototype.intersectObject;
+    const spy = vi.spyOn(Raycaster.prototype, 'intersectObject').mockImplementation(function (
+      this: Raycaster,
+      ...args
+    ) {
+      if (this.far === Infinity) counts.r3f++;
+      else counts.camera++;
+      return original.apply(this, args);
+    });
+    try {
+      read();
+    } finally {
+      spy.mockRestore();
+    }
+    return counts;
+  }
+
+  it('casts no camera-layer ray more for a scene with an R3F handler than for the same scene without one (follow-up 9f3aabc0)', async () => {
+    // The same geometry twice: a declared box behind the entity, once bare and
+    // once carrying onClick. The handler adds R3F's cast at each read, and
+    // must add no second camera-layer cast for the entity's own hit there,
+    // which classifyPoint has already found at that read.
+    const bare = await rigged(
+      <>
+        <ShaderBox position={[0, 0, -8]} />
+        {BEHIND}
+      </>
+    );
+    const without = countCasts(() => expect(outcome(aim(bare))).toEqual(CENTRE));
+    await mounted?.renderer.unmount();
+    mounted = null;
+    const handled = await rigged(
+      <>
+        <ShaderBox position={[0, 0, -8]} meshProps={{ onClick: noop }} />
+        {BEHIND}
+      </>
+    );
+    const withHandler = countCasts(() => expect(outcome(aim(handled))).toEqual(CENTRE));
+    expect(without.r3f).toBe(0);
+    expect(withHandler.r3f).toBeGreaterThan(0);
+    expect(withHandler.camera).toBe(without.camera);
   });
 });

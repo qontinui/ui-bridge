@@ -191,9 +191,7 @@ describe('canonical wire shape · materializeElements fallback', () => {
     const btn = document.createElement('button');
     container.appendChild(btn);
     const registered = registry.registerElement('live-btn', btn, { type: 'button' });
-    const [el] = wire(materializeElements(registry.getAllElements())) as unknown as Array<
-      Record<string, unknown>
-    >;
+    const [el] = materializeElements(registry.getAllElements()).map(wire);
     expectCanonicalElement(el);
     expect(el.registeredAt).toBe(registered.registeredAt);
     expect(el.mounted).toBe(true);
@@ -219,7 +217,7 @@ describe('canonical wire shape · materializeElements fallback', () => {
         getIdentifier: () => ({ xpath: '/html/body/div', selector: 'div' }),
         actions: ['click'],
       },
-    ]) as unknown as Array<Record<string, unknown>>;
+    ]);
     expectCanonicalElement(wire(el));
     expect(el.registeredAt as number).toBeGreaterThanOrEqual(before);
     expect(el.mounted).toBe(true);

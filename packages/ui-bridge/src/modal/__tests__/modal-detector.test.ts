@@ -4,7 +4,7 @@
  * Tests for the modal/dialog stack detection system.
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { ModalDetector } from '../modal-detector';
 
 // ---------------------------------------------------------------------------
@@ -339,10 +339,8 @@ describe('ModalDetector', () => {
   // ========================================================================
 
   it('handles no document (SSR guard)', () => {
-    // Temporarily hide document
-    const origDocument = globalThis.document;
-    // @ts-expect-error — intentionally removing document for SSR test
-    delete globalThis.document;
+    // Simulate SSR: no `document` global
+    vi.stubGlobal('document', undefined);
 
     try {
       const stack = detector.detect();
@@ -350,7 +348,7 @@ describe('ModalDetector', () => {
       expect(stack.count).toBe(0);
       expect(stack.hasBlockingModal).toBe(false);
     } finally {
-      globalThis.document = origDocument;
+      vi.unstubAllGlobals();
     }
   });
 

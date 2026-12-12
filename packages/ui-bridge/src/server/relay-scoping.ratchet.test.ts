@@ -19,6 +19,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { CommandRelay } from './command-relay';
 import { createRelayHandlers } from './relay-handlers';
+import { addRenderLogEntry, pushChangeEvent } from './__fixtures__/relay-handler-seams';
 import { createNextRouteHandlers } from './nextjs';
 import { UI_BRIDGE_ROUTES, type RouteDefinition, type UIBridgeServerHandlers } from './types';
 
@@ -93,14 +94,13 @@ async function rig(): Promise<Rig> {
   await handlers.getControlSnapshot({}, { callerUserId: 'user-a' }); // user-a's own cache
   await handlers.getConsoleErrors({}, { callerUserId: 'user-a' });
   await handlers.getSemanticSnapshot({}, { callerUserId: 'user-a' });
-  const internals = handlers as unknown as Record<string, (arg: unknown) => void>;
-  internals.__addRenderLogEntry({
+  addRenderLogEntry(handlers, {
     id: 'MARKER-tab-a-server-log',
-    type: 'render',
+    type: 'custom',
     timestamp: Date.now(),
     data: 'MARKER-tab-a',
   });
-  internals.__pushChangeEvent({
+  pushChangeEvent(handlers, {
     type: 'subtreeChanged',
     timestamp: Date.now(),
     added: ['MARKER-tab-a'],
@@ -118,7 +118,7 @@ interface Case {
 /** Every route the relay handlers serve, with its URL params filled in. */
 function cases(handlers: UIBridgeServerHandlers): Case[] {
   const fromTable = UI_BRIDGE_ROUTES.filter(
-    (route) => typeof (handlers as unknown as Record<string, unknown>)[route.handler] === 'function'
+    (route) => typeof Reflect.get(handlers, route.handler) === 'function'
   ).map((route) => ({
     method: route.method,
     path: route.path.replace(/:[A-Za-z]+/g, 'p1') + (route.queryRequired ? '?recency=any' : ''),

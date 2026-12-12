@@ -154,9 +154,8 @@ describe('relay executeWithDiff · the action verdict is on the payload and the 
     expect(result.success).toBe(false);
     expect(result.code).toBe('TERMINAL_EXITED');
     expect(String(result.error)).toContain('terminal has exited');
-    const data = result.data as unknown as Record<string, unknown>;
-    expect(data.actionSuccess).toBe(false);
-    expect(data.diff).toBeDefined();
+    expect(result.data?.actionSuccess).toBe(false);
+    expect(result.data?.diff).toBeDefined();
   });
 
   it('through relayCommand, a successful action is an outer success', async () => {
@@ -167,7 +166,7 @@ describe('relay executeWithDiff · the action verdict is on the payload and the 
     });
 
     expect(result.success).toBe(true);
-    expect((result.data as unknown as Record<string, unknown>).actionSuccess).toBe(true);
+    expect(result.data?.actionSuccess).toBe(true);
   });
 });
 
@@ -548,7 +547,7 @@ describe('relay aiExecute withDiff · the shared tracker path', () => {
     makeVisible(list);
     // jsdom has no layout: model the movement (a scroll that moves nothing fails).
     const scrollBy = vi.fn(movingScrollBy);
-    (list as unknown as { scrollBy: typeof scrollBy }).scrollBy = scrollBy;
+    Object.assign(list, { scrollBy });
     document.body.appendChild(list);
     getGlobalRegistry().registerElement('results-list', list, {
       type: 'generic',
@@ -575,7 +574,7 @@ describe('relay aiExecute withDiff · the shared tracker path', () => {
     dl.textContent = 'Download';
     makeVisible(dl);
     const elementScroll = vi.fn();
-    (dl as unknown as { scrollBy: typeof elementScroll }).scrollBy = elementScroll;
+    Object.assign(dl, { scrollBy: elementScroll });
     document.body.appendChild(dl);
     getGlobalRegistry().registerElement('download-btn', dl, {
       type: 'button',
@@ -604,8 +603,7 @@ describe('relay aiExecute withDiff · the shared tracker path', () => {
     footer.textContent = 'Footer';
     makeVisible(footer);
     const scrollIntoView = vi.fn(movingScrollIntoView);
-    (footer as unknown as { scrollIntoView: typeof scrollIntoView }).scrollIntoView =
-      scrollIntoView;
+    Object.assign(footer, { scrollIntoView });
     document.body.appendChild(footer);
     getGlobalRegistry().registerElement('page-footer', footer, {
       type: 'generic',
@@ -803,9 +801,9 @@ describe('relay executeWithDiff · inputs: idle detector, network, one tracker, 
 
   it("the relay-created tracker passes the relay's own endpoints straight through: no entry, no clone", async () => {
     registerRelayTrafficBase('/ui-bridge');
-    const original = vi.fn(async () => new Response('stream', { status: 200 }));
+    const original = vi.fn<typeof fetch>(async () => new Response('stream', { status: 200 }));
     const saved = globalThis.fetch;
-    globalThis.fetch = original as unknown as typeof fetch;
+    globalThis.fetch = original;
     try {
       getGlobalRegistry().registerElement('sse', host, {
         type: 'custom',

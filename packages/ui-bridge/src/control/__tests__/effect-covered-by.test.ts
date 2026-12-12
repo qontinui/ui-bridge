@@ -15,7 +15,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { scrubContentRequired, verdictFromState } from '../../core/redaction';
 import { computeDiff } from '../../ai/semantic-diff';
 import { BackgroundObserver } from '../../ai/background-observer';
-import type { SemanticSnapshotManager } from '../../ai/semantic-snapshot';
+import { makeSemanticSnapshotManager } from '../../ai/__fixtures__/semantic-snapshot-manager';
 import type { AIDiscoveredElement, SemanticSnapshot } from '../../ai/types';
 import type { ElementState } from '../../core/types';
 import type { ControlSnapshot } from '../types';
@@ -82,7 +82,7 @@ function snapshot(specs: Spec[]): SemanticSnapshot {
     activeModals: [],
     summary: 's',
     elementCounts: {},
-  } as unknown as SemanticSnapshot;
+  };
 }
 
 const COUNT = 30;
@@ -373,7 +373,7 @@ describe('coveredBy — concurrent attribution', () => {
     captured = 0;
     observer = new BackgroundObserver(
       {
-        snapshotManager: { createSnapshot: () => next } as unknown as SemanticSnapshotManager,
+        snapshotManager: makeSemanticSnapshotManager(() => next),
         createControlSnapshot: () => ({}) as ControlSnapshot,
         onCapture: async () => {
           captured += 1;
@@ -412,7 +412,8 @@ describe('coveredBy — concurrent attribution', () => {
     };
     return verifier.verifyAction({ action: 'open-menu' }, signature, async () => {
       next = post;
-      await (observer as unknown as { tick(): Promise<void> }).tick();
+      // Element access reaches the private tick without widening the observer's type.
+      await observer['tick']();
       return 'opened';
     });
   }

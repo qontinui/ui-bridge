@@ -15,7 +15,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, beforeAll } from 'vitest';
-import { createHandlers, type ActionExecutorLike, type RegistryLike } from './handlers';
+import { createHandlers, type ActionExecutorLike } from './handlers';
 import { UIBridgeRegistry } from '../core/registry';
 import { DefaultActionExecutor } from '../control/action-executor';
 import type { ControlActionResponse } from '../control';
@@ -38,7 +38,7 @@ describe('direct executeElementAction · an executor failure is an OUTER failure
   beforeEach(() => {
     registry = new UIBridgeRegistry();
     executor = new DefaultActionExecutor(registry);
-    handlers = createHandlers(registry as unknown as RegistryLike, executor as never);
+    handlers = createHandlers(registry, executor as never);
     container = document.createElement('div');
     document.body.appendChild(container);
   });
@@ -218,11 +218,9 @@ describe('direct executeElementAction · an executor failure is an OUTER failure
 
     expect(result.success).toBe(false);
     expect(result.code).toBe('UB-UNSUPPORTED-ACTION');
-    const data = result.data as unknown as {
-      failureDetails: { errorCode: string; context?: Record<string, unknown> };
-    };
-    expect(data.failureDetails.errorCode).toBe('UB-UNSUPPORTED-ACTION');
-    expect(data.failureDetails.context).toEqual({
+    const details = result.data?.failureDetails;
+    expect(details?.errorCode).toBe('UB-UNSUPPORTED-ACTION');
+    expect(details?.context).toEqual({
       action: 'press',
       supportedActions: ['focus', 'type', 'sendKeys'],
       didYouMean: 'sendKeys',
@@ -238,9 +236,9 @@ describe('direct executeElementAction · an executor failure is an OUTER failure
     const result = await handlers.executeElementAction!('locked', { action: 'click' });
 
     expect(result.success).toBe(false);
-    const data = result.data as unknown as { failureDetails: { errorCode: string } };
-    expect(result.code).toBe(data.failureDetails.errorCode);
-    expect(data.failureDetails.errorCode).toBe('UB-ELEM-DISABLED');
+    const details = result.data?.failureDetails;
+    expect(result.code).toBe(details?.errorCode);
+    expect(details?.errorCode).toBe('UB-ELEM-DISABLED');
   });
 
   it('a genuinely successful action is untouched', async () => {

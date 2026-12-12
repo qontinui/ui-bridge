@@ -26,7 +26,8 @@ import { createExpressApp } from './express';
 import { StandaloneServer } from './standalone';
 import { createRelayHandlers } from './relay-handlers';
 import { NoLiveAnswer } from './live-answer';
-import { createAIHandlers, createHandlers, type RegistryLike } from './handlers';
+import { createAIHandlers, createHandlers } from './handlers';
+import { makeRegistryLike } from './__fixtures__/registry-like';
 import { useCommandRelay } from '../react/useCommandRelay';
 import { listener } from '../react/__tests__/relay-into-listener';
 import { getGlobalRegistry, resetGlobalRegistry } from '../core/registry';
@@ -117,17 +118,6 @@ function mountPage(): void {
   }
 }
 
-function registryLike(): RegistryLike {
-  const reg = getGlobalRegistry();
-  return {
-    getAllElements: () => reg.getAllElements(),
-    getElement: (id) => reg.getElement(id),
-    getAllComponents: () => reg.getAllComponents(),
-    getComponent: (id) => reg.getComponent(id),
-    createSnapshot: () => reg.createSnapshot() as ReturnType<RegistryLike['createSnapshot']>,
-  };
-}
-
 interface Mounted {
   /** The relay, on the relay transport — to observe what was queued. */
   relay?: CommandRelay;
@@ -138,7 +128,10 @@ const transports: Array<{ name: string; mount: () => Promise<Mounted> }> = [
     name: 'in-process',
     async mount() {
       mountPage();
-      const handlers = createHandlers(registryLike(), createActionExecutor(getGlobalRegistry()));
+      const handlers = createHandlers(
+        makeRegistryLike(),
+        createActionExecutor(getGlobalRegistry())
+      );
       vi.stubGlobal('fetch', routeFetch(createNextRouteHandlers(handlers)));
       return {};
     },
@@ -734,7 +727,7 @@ describe('a repeated query key on the adapters that serve no Next.js route', () 
 
   function inProcessHandlers() {
     mountPage();
-    return createHandlers(registryLike(), createActionExecutor(getGlobalRegistry()));
+    return createHandlers(makeRegistryLike(), createActionExecutor(getGlobalRegistry()));
   }
 
   it('the standalone server reads it as one list', async () => {
@@ -776,10 +769,12 @@ describe('createAIHandlers, the AI-only in-process factory', () => {
   // through `createHandlers`, so these arms are pinned here.
   it('answers an assertion that names nothing with UB-VALIDATION-ERROR, single and batch', async () => {
     mountPage();
-    const ai = createAIHandlers(registryLike(), createActionExecutor(getGlobalRegistry()));
+    const ai = createAIHandlers(makeRegistryLike(), createActionExecutor(getGlobalRegistry()));
     const single = await ai.aiAssert({} as Parameters<typeof ai.aiAssert>[0]);
     expect(single).toMatchObject({ success: false, code: 'UB-VALIDATION-ERROR' });
     expect(single.error).toContain('the assertion names nothing to check');
+    // type-boundary: the subject is a batch whose assertion names nothing,
+    // which the request type forbids (`target` and `type` are required).
     const batch = await ai.aiAssertBatch({
       assertions: [{}],
     } as unknown as Parameters<typeof ai.aiAssertBatch>[0]);
