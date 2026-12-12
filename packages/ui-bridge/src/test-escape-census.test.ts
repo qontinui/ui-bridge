@@ -74,11 +74,10 @@
  *   every package's discovered test roots, each holding its minimum population
  *   (and, for the largest, its named helper); a package with no TypeScript
  *   test file is listed by name;
- * - no comment in a test file carries a `type-boundary:` with an empty reason.
- *
- * Known limit: inside a walked root, a helper directory is test code only
- * under one of the four names above; a helper module in, say, `src/mocks/` is
- * walked only if it is itself named `*.test.*` or `*-test-fixture.*`.
+ * - no comment in a test file carries a `type-boundary:` with an empty reason;
+ * - inside a walked root, every module that imports `vitest` or
+ *   `@testing-library/*` is walked, so a test helper outside the four directory
+ *   names above (say `src/mocks/`) is a red test rather than an unread file.
  *
  * The census walks every workspace package (`packages/ui-bridge-wrapper/tests`
  * and the rest, not only this one). Keys are repo-relative
@@ -523,15 +522,19 @@ function censusOf(fileName: string, text: string, isTypeTest: boolean): FileCens
 }
 
 /** How many `.ts(x)` files (declarations aside) sit anywhere under `dir`. */
-function tsFilesUnder(dir: string): number {
-  let n = 0;
+function tsFilePaths(dir: string): string[] {
+  const out: string[] = [];
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     if (entry.name === 'node_modules') continue;
     const full = join(dir, entry.name);
-    if (entry.isDirectory()) n += tsFilesUnder(full);
-    else if (/\.tsx?$/.test(entry.name) && !entry.name.endsWith('.d.ts')) n += 1;
+    if (entry.isDirectory()) out.push(...tsFilePaths(full));
+    else if (/\.tsx?$/.test(entry.name) && !entry.name.endsWith('.d.ts')) out.push(full);
   }
-  return n;
+  return out;
+}
+
+function tsFilesUnder(dir: string): number {
+  return tsFilePaths(dir).length;
 }
 
 /**
@@ -869,6 +872,20 @@ describe('the test type-escape census', () => {
         .map((d) => `${pkg}/${d.name}`)
     );
     expect(outsideRoots).toEqual([]);
+    // Inside a walked root, a module importing the test runner is test code
+    // whatever its name or directory, so the walk must have reached it.
+    const walked = new Set(files);
+    const unwalkedTestCode = roots
+      .flatMap((root) => tsFilePaths(join(REPO_ROOT, root)))
+      .map((full) => relative(REPO_ROOT, full).replace(/\\/g, '/'))
+      .filter(
+        (f) =>
+          !walked.has(f) &&
+          /from ['"](?:vitest|@testing-library\/[\w-]+)['"]/.test(
+            readFileSync(join(REPO_ROOT, f), 'utf8')
+          )
+      );
+    expect(unwalkedTestCode, 'test code the census does not walk').toEqual([]);
     for (const helper of [
       'packages/ui-bridge/src/react/__tests__/scan-wait.ts',
       'packages/ui-bridge/src/test-setup.ts',
