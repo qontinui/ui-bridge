@@ -19,6 +19,10 @@
  *     cannot honour the field refuses them rather than guess they mean nothing;
  *   - a `flag` field asks only when it is `true`, as both doors read it
  *     (`=== true`); `false`, or anything else, asks for nothing;
+ *   - a `window` field (`windowLabel`) asks only for a window other than the
+ *     default: `''` and {@link DEFAULT_WINDOW_LABEL} (`'main'`) ask for no
+ *     particular window, as the runner reads them, so a `'main'` window scope
+ *     stays the bare call it promises to be (`../server/window-scope.ts`);
  *   - a `modifier` never asks on its own: `waitAfterTimeout` and
  *     `waitAfterMinStable` only shape the `waitAfter` wait, so without a
  *     `waitAfter` that asks they change nothing on either door, and with one
@@ -27,11 +31,12 @@
  * Plan: 2026-12-08-ui-bridge-element-action-door-parity-follow-ups, Phase 1 item 5.
  */
 
+import { DEFAULT_WINDOW_LABEL } from '../core/registry';
 import type { ControlActionRequest } from './types';
 
 export type ElementActionDoor = 'executor' | 'relay';
 
-type FieldAsks = 'value' | 'flag' | 'modifier';
+type FieldAsks = 'value' | 'flag' | 'window' | 'modifier';
 
 /**
  * `read`: the door applies the field. `read-with-idle-detector`: it applies it
@@ -51,7 +56,7 @@ const READ_ON_BOTH: RequestFieldRule = { asks: 'value', executor: 'read', relay:
 /** Both doors' reason for refusing a window label. */
 const WINDOW_LABEL_REFUSED = {
   refused:
-    "it names a runner window, which only the runner's control route resolves (it reads it off the ?windowLabel= query and does not forward it)",
+    "this door serves one window; send a window label to the runner's control route, which resolves the window",
 };
 
 export const REQUEST_FIELD_HANDLING: Readonly<
@@ -63,7 +68,7 @@ export const REQUEST_FIELD_HANDLING: Readonly<
   fromSnapshotId: READ_ON_BOTH,
   // Echoed on every answer, on both doors.
   requestId: READ_ON_BOTH,
-  windowLabel: { asks: 'value', executor: WINDOW_LABEL_REFUSED, relay: WINDOW_LABEL_REFUSED },
+  windowLabel: { asks: 'window', executor: WINDOW_LABEL_REFUSED, relay: WINDOW_LABEL_REFUSED },
   captureAfter: {
     asks: 'flag',
     executor: {
@@ -108,6 +113,10 @@ export function requestFieldAsks(asks: FieldAsks, value: unknown): boolean {
       return value !== undefined && value !== null;
     case 'flag':
       return value === true;
+    case 'window':
+      return (
+        value !== undefined && value !== null && value !== '' && value !== DEFAULT_WINDOW_LABEL
+      );
     case 'modifier':
       return false;
   }
@@ -129,6 +138,15 @@ export function unhonouredRequestFields(
   door: ElementActionDoor,
   options: { idleDetector: boolean }
 ): UnhonouredRequestFields | undefined {
+  // A `waitAfter` that asks is checked for a shape any door could wait on
+  // before whether this door can: a shape no wait reads is refused by name on
+  // every door, rather than run with a wait that waits for nothing.
+  if (requestFieldAsks('value', request.waitAfter) && !isWaitAfterShape(request.waitAfter)) {
+    return {
+      fields: ['waitAfter'],
+      message: `The request field 'waitAfter' must be 'idle', a signal name, a non-empty array of signal names, or { indicator: '<CSS selector>' } (found ${describeKind(request.waitAfter)}). Send it in one of those shapes, or without it.`,
+    };
+  }
   const refused: Array<[string, string]> = [];
   for (const [field, rule] of Object.entries(REQUEST_FIELD_HANDLING) as Array<
     [string, RequestFieldRule]
@@ -151,4 +169,32 @@ export function unhonouredRequestFields(
     fields: refused.map(([field]) => field),
     message: `This element-action door cannot honour the request field${plural ? 's' : ''} ${named}. Send the request without ${plural ? 'them' : 'it'}.`,
   };
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0;
+}
+
+/**
+ * Whether `value` is a shape `waitAfter` waits on: `'idle'` or another signal
+ * name, a non-empty array of signal names, or `{ indicator }`, a CSS selector
+ * to wait to disappear. The executor's idle wait reads exactly these.
+ */
+export function isWaitAfterShape(
+  value: unknown
+): value is NonNullable<ControlActionRequest['waitAfter']> {
+  if (isNonEmptyString(value)) return true;
+  if (Array.isArray(value)) return value.length > 0 && value.every(isNonEmptyString);
+  if (value !== null && typeof value === 'object') {
+    return isNonEmptyString((value as { indicator?: unknown }).indicator);
+  }
+  return false;
+}
+
+/** The kind of a value, as a refusal names it: never its content. */
+function describeKind(value: unknown): string {
+  if (Array.isArray(value)) return value.length === 0 ? 'an empty array' : 'an array';
+  if (typeof value === 'string') return value.length === 0 ? 'an empty string' : 'a string';
+  if (value !== null && typeof value === 'object') return 'an object';
+  return typeof value;
 }
