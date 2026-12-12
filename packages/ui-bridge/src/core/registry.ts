@@ -122,6 +122,17 @@ import {
 const BRIDGE_INVISIBLE_ATTR = 'data-bridge-invisible';
 
 /**
+ * Default window label. Single-window hosts (web, mobile, the runner's
+ * main window) and any caller that omits `windowLabel` register under this
+ * bucket, so every merged accessor returns the exact pre-window-aware
+ * result. See plan `2026-06-03-runner-popout-terminal-windows.md` Phase 0.
+ * An element action's `windowLabel` of this value, like an empty one, asks
+ * for no particular window, as the runner reads it
+ * (`control/request-field-handling.ts`).
+ */
+export const DEFAULT_WINDOW_LABEL = 'main';
+
+/**
  * Walk from `el` up until we find `data-bridge-invisible="true"`. Returns
  * true when present. Auto-register checks this BEFORE registering an
  * element — invisible elements never enter the registry, so they don't
@@ -537,13 +548,8 @@ export class UIBridgeRegistry {
    */
   public readonly __instanceTag: string;
 
-  /**
-   * Default window label. Single-window hosts (web, mobile, the runner's
-   * main window) and any caller that omits `windowLabel` register under this
-   * bucket, so every merged accessor returns the exact pre-window-aware
-   * result. See plan `2026-06-03-runner-popout-terminal-windows.md` Phase 0.
-   */
-  private static readonly DEFAULT_WINDOW_LABEL = 'main';
+  /** The default window label ({@link DEFAULT_WINDOW_LABEL}). */
+  private static readonly DEFAULT_WINDOW_LABEL = DEFAULT_WINDOW_LABEL;
 
   // Element store partitioned by window label: windowLabel -> (id -> element).
   // A single-window host only ever populates the `"main"` bucket, so the
