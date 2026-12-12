@@ -91,6 +91,17 @@ describe('ContractExecutor', () => {
       timestamp: Date.now(),
     });
     executor = new ContractExecutor();
+    // Every contract this suite runs must answer the outcome its own counts
+    // fold to — checked on every return path, not only where a test names it.
+    const execute = executor.execute.bind(executor);
+    executor.execute = async (...args: Parameters<ContractExecutor['execute']>) => {
+      const result = await execute(...args);
+      const { passed, failed, unknown } = result.outcomeCounts;
+      const folded: AssertionOutcome =
+        failed > 0 ? 'failed' : unknown > 0 || passed === 0 ? 'unknown' : 'passed';
+      expect(result.outcome, 'outcome must equal the fold of outcomeCounts').toBe(folded);
+      return result;
+    };
   });
 
   afterEach(() => {

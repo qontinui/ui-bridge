@@ -135,26 +135,73 @@ describe('MemoryArtifactStore', () => {
       ]);
     });
 
-    it('the IPC store re-applies outcome to what a runner that ignores it returns', async () => {
-      // The runner's query_artifacts knows only the retired passedOnly/failedOnly
-      // and returns every artifact for a query it does not understand.
-      const all = [
-        makeArtifact({ artifactId: 'pass', result: runResult('passed') }),
-        makeArtifact({ artifactId: 'fail', result: runResult('failed') }),
-        makeArtifact({ artifactId: 'unknown', result: runResult('unknown') }),
-      ];
-      const invoke = vi.fn(async () => all);
-      vi.stubGlobal('__TAURI__', { core: { invoke } });
-      try {
-        const ipc = new IpcArtifactStore();
-        expect((await ipc.query({ outcome: 'passed' })).map((a) => a.artifactId)).toEqual(['pass']);
-        expect(invoke).toHaveBeenCalledWith('plugin:ui-bridge|query_artifacts', {
-          query: { outcome: 'passed' },
+    describe('IpcArtifactStore against a runner-shaped backend', () => {
+      // Behaves like the runner's ui-bridge plugin: rows in its own shape
+      // (payloads as JSON strings), query_artifacts filtering only spec/date,
+      // newest first, and LIMIT 100 when no limit is sent.
+      type Row = Record<string, unknown>;
+      const runner = () => {
+        const rows: Row[] = [];
+        const invoke = vi.fn(async (cmd: string, args?: Record<string, unknown>) => {
+          if (cmd === 'plugin:ui-bridge|save_artifact') {
+            const a = args?.artifact as Row;
+            for (const k of ['sourceJson', 'resultJson', 'environmentJson', 'createdAt']) {
+              if (typeof a[k] !== 'string') throw new Error(`missing field \`${k}\``);
+            }
+            rows.push(a);
+            return null;
+          }
+          if (cmd === 'plugin:ui-bridge|get_artifact') {
+            return rows.find((r) => r.artifactId === args?.artifactId) ?? null;
+          }
+          if (cmd === 'plugin:ui-bridge|query_artifacts') {
+            const q = (args?.query ?? {}) as { specId?: string; limit?: number; offset?: number };
+            const off = q.offset ?? 0;
+            return rows
+              .filter((r) => !q.specId || JSON.parse(r.sourceJson as string).specId === q.specId)
+              .slice()
+              .reverse()
+              .slice(off, off + (q.limit ?? 100));
+          }
+          throw new Error(`unexpected ${cmd}`);
         });
-        expect((await ipc.query({})).map((a) => a.artifactId)).toEqual(['pass', 'fail', 'unknown']);
-      } finally {
-        vi.unstubAllGlobals();
-      }
+        vi.stubGlobal('__TAURI__', { core: { invoke } });
+        return { rows, invoke };
+      };
+
+      it('saves in the runner row shape and reads it back as a ResultArtifact', async () => {
+        try {
+          const { rows } = runner();
+          const ipc = new IpcArtifactStore();
+          const a = makeArtifact({ artifactId: 'u', result: runResult('unknown') });
+          await ipc.save(a);
+          expect(rows[0]).toMatchObject({ artifactId: 'u', passed: null });
+          expect(await ipc.get('u')).toEqual(a);
+        } finally {
+          vi.unstubAllGlobals();
+        }
+      });
+
+      it('an outcome query finds a match older than the runner default page, and pages the matches', async () => {
+        try {
+          runner();
+          const ipc = new IpcArtifactStore();
+          // Oldest first: two failed, then 600 passed — more than one runner page.
+          await ipc.save(makeArtifact({ artifactId: 'f-old', result: runResult('failed') }));
+          await ipc.save(makeArtifact({ artifactId: 'f-older', result: runResult('failed') }));
+          for (let i = 0; i < 600; i++) {
+            await ipc.save(makeArtifact({ artifactId: `p${i}`, result: runResult('passed') }));
+          }
+          const ids = async (q: Parameters<IpcArtifactStore['query']>[0]) =>
+            (await ipc.query(q)).map((x) => x.artifactId);
+          expect(await ids({ outcome: 'failed' })).toEqual(['f-older', 'f-old']);
+          expect(await ids({ outcome: 'failed', limit: 1, offset: 1 })).toEqual(['f-old']);
+          expect(await ids({ outcome: 'unknown' })).toEqual([]);
+          expect(await ids({ outcome: 'passed', limit: 2 })).toEqual(['p599', 'p598']);
+        } finally {
+          vi.unstubAllGlobals();
+        }
+      });
     });
 
     it('should filter by dateRange', async () => {
