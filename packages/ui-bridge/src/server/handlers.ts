@@ -2205,7 +2205,9 @@ export function createHandlers(
      * executor did the default thing, and the response came back
      * `success: true` as if the option had been honoured. A dropped opt-in
      * that reports success is worse than an unimplemented one, because it is
-     * believed. Do not reintroduce a field list.
+     * believed. Do not reintroduce a field list. The one field it keeps back
+     * is `captureAfter`, which this handler honours itself (the executor
+     * refuses it, `control/request-field-handling.ts`).
      */
     executeElementAction: async (id: string, request: ControlActionRequest) => {
       const startTime = Date.now();
@@ -2266,10 +2268,20 @@ export function createHandlers(
           element = registry.getElement(id);
         }
 
+        // `captureAfter` is this route's to honour, not the executor's: the
+        // diff is taken here, around the executor, which refuses the field.
+        // It asks only when `true`, as every door reads it
+        // (`control/request-field-handling.ts`).
+        // A request without the key is forwarded as the very object it is; one
+        // with it, as a copy of every other field (the rest spread keeps them all).
+        const { captureAfter, ...withoutCapture } = request;
+        const forwarded: ControlActionRequest =
+          'captureAfter' in request ? withoutCapture : request;
+        const wantCapture = captureAfter === true;
         // Capture pre-action element states for diffing if captureAfter is requested
         type ElementStateSnapshot = { id: string; state: Record<string, unknown> };
         let preActionStates: Map<string, ElementStateSnapshot> | undefined;
-        if (request.captureAfter) {
+        if (wantCapture) {
           preActionStates = new Map();
           for (const rawEl of registry.getAllElements()) {
             const el = rawEl as { id: string; getState?: () => unknown };
@@ -2284,8 +2296,8 @@ export function createHandlers(
           }
         }
 
-        // Forwarded whole — see the doc comment on this handler.
-        const result = await actionExecutor.executeAction(id, request);
+        // Forwarded whole but for `captureAfter` — see the doc comment on this handler.
+        const result = await actionExecutor.executeAction(id, forwarded);
 
         // Record successful action for undo correlation
         if (
@@ -2374,7 +2386,7 @@ export function createHandlers(
         }
 
         // Compute changes diff when captureAfter was requested
-        if (request.captureAfter && preActionStates && result && typeof result === 'object') {
+        if (wantCapture && preActionStates && result && typeof result === 'object') {
           const postElements = registry.getAllElements() as Array<{
             id: string;
             getState?: () => unknown;
