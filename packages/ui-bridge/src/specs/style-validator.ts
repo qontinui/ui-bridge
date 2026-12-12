@@ -79,7 +79,7 @@ function readStyleValue(
 ): string | null {
   const raw: unknown = property.startsWith('--')
     ? customProperties?.[property]
-    : (styles as unknown as Record<string, unknown>)[property];
+    : (Reflect.get(styles, property) as unknown);
   if (raw === undefined || raw === null) return null;
   // A host may hand over a non-string (React Native's numeric font weight).
   const value = typeof raw === 'string' ? raw : String(raw);
