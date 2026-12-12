@@ -170,8 +170,8 @@ describe('design-audit-core under Node', () => {
       element('bad', { styles: { paddingTop: '4px' } }),
     ];
     const report = styleGuide(auditDesign(els, { guide: padRule }, null, adapter));
-    expect(report.passedCount).toBe(1);
-    expect(report.failedCount).toBe(1);
+    expect(report.outcome).toBe('failed');
+    expect(report.outcomeCounts).toEqual({ passed: 1, failed: 1, unknown: 0 });
     expect(report.results.map((r) => r.elementId)).toEqual(['bad']);
     expect(report.summary).toEqual({ errors: 1, warnings: 0, info: 0 });
     expect(report.includePassed).toBe(false);
@@ -189,7 +189,36 @@ describe('design-audit-core under Node', () => {
     expect(auditDesign(els, {}, padRule, adapter).mode).toBe('style-guide');
     const permissive = guide([]);
     const report = styleGuide(auditDesign(els, { guide: permissive }, padRule, adapter));
-    expect(report.failedCount).toBe(0);
+    // The permissive request guide (no rules) won: nothing was checked, so the
+    // audit is unknown(no_results) — where the loaded padRule would have failed.
+    expect(report.outcome).toBe('unknown');
+    expect(report.unknownCodes).toEqual(['no_results']);
+  });
+
+  it('lists an unknown result as a finding and counts it apart from failures', () => {
+    const els = [
+      element('good', { styles: { paddingTop: '8px' } }),
+      element('bad', { styles: { paddingTop: '4px' } }),
+      // The engine computed no paddingTop: an unread value, never compared as ''.
+      element('unset', { styles: { paddingTop: '' } }),
+    ];
+    const report = styleGuide(auditDesign(els, { guide: padRule }, null, adapter));
+    expect(report.outcome).toBe('failed');
+    expect(report.outcomeCounts).toEqual({ passed: 1, failed: 1, unknown: 1 });
+    expect(report.unknownCodes).toEqual(['input_missing']);
+    expect(report.results.map((r) => [r.elementId, r.outcome])).toEqual([
+      ['bad', 'failed'],
+      ['unset', 'unknown'],
+    ]);
+    expect(report.listableResults).toBe(2);
+    expect(report.summary).toEqual({ errors: 2, warnings: 0, info: 0 });
+
+    const onlyUnknown = styleGuide(
+      auditDesign([els[0], els[2]], { guide: padRule }, null, adapter)
+    );
+    // One passed, one unread: never a pass.
+    expect(onlyUnknown.outcome).toBe('unknown');
+    expect(onlyUnknown.results.map((r) => r.elementId)).toEqual(['unset']);
   });
 
   it('resolves rem against the request root, else the adapter default', () => {
@@ -201,12 +230,12 @@ describe('design-audit-core under Node', () => {
     ]);
     const els = [element('box', { styles: { paddingTop: '20px' } })];
     roots.length = 0;
-    expect(styleGuide(auditDesign(els, { guide: remGuide }, null, adapter)).failedCount).toBe(1);
+    expect(styleGuide(auditDesign(els, { guide: remGuide }, null, adapter)).outcome).toBe('failed');
     expect(roots).toEqual([16]);
     const at20 = styleGuide(
       auditDesign(els, { guide: remGuide, rootFontSizePx: 20 }, null, adapter)
     );
-    expect(at20.failedCount).toBe(0);
+    expect(at20.outcome).toBe('passed');
     expect(roots).toEqual([16]);
   });
 
@@ -243,7 +272,11 @@ describe('design-audit-core under Node', () => {
     const failing = [element('a', bad), element('b', bad), element('c', bad)];
     const s = styleGuide(auditDesign(failing, { guide: padRule, maxResults: 2 }, null, adapter));
     expect(s.results).toHaveLength(2);
-    expect(s).toMatchObject({ listableResults: 3, resultsTruncated: true, failedCount: 3 });
+    expect(s).toMatchObject({
+      listableResults: 3,
+      resultsTruncated: true,
+      outcomeCounts: { passed: 0, failed: 3, unknown: 0 },
+    });
   });
 
   it('echoes missing and unreadable ids, and checks only readable elements', () => {
