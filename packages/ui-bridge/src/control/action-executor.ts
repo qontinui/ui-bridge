@@ -182,6 +182,7 @@ import { elementActionParams } from './element-action-params';
 import { typeTextRequiredMessage } from './type-text-message';
 import { readTypeDelay } from './type-delay';
 import { unhonouredRequestFields } from './request-field-handling';
+import { waitAfterTargetRefusal } from './wait-after-targets';
 import { readLiveValue, resetValueTracker, setNativeValue } from './value-mutation';
 import {
   describeUnknownAction,
@@ -1330,6 +1331,28 @@ export class DefaultActionExecutor implements ActionExecutor {
       };
     }
 
+    // A well-shaped `waitAfter` this executor's detector cannot wait on (an
+    // unknown signal, an unparseable indicator) is refused by name now: the
+    // wait after the action treats a failure as a non-fatal timeout.
+    if (request?.waitAfter != null && this.idleDetector) {
+      const detector = this.idleDetector;
+      const message = waitAfterTargetRefusal(request.waitAfter, () => detector.getSignalNames());
+      if (message) {
+        return {
+          success: false,
+          error: message,
+          failureDetails: buildActionFailureDetails('UB-VALIDATION-ERROR', message, {
+            elementId,
+            context: { action: actionName, fields: ['waitAfter'] },
+            durationMs: performance.now() - startTime,
+          }),
+          durationMs: performance.now() - startTime,
+          timestamp: Date.now(),
+          requestId,
+        };
+      }
+    }
+
     // `waitOptions` may come from any caller: its shape and sign are checked
     // here, with the relay's rules, so the wait gets a typed value. The
     // timeout cap is the wire doors' (the relay, `server/handlers.ts`): an
@@ -1729,7 +1752,9 @@ export class DefaultActionExecutor implements ActionExecutor {
         try {
           await this.waitAfterAction(waitAfter, waitTimeout, waitMinStable);
         } catch {
-          // Idle wait timeout is non-fatal — the action itself succeeded
+          // Idle wait timeout is non-fatal — the action itself succeeded and
+          // the wait ran. A target the detector cannot wait on never gets
+          // here: it was refused before the action (`./wait-after-targets`).
         }
         idleWaitMs = performance.now() - idleWaitStart;
       }
