@@ -30,6 +30,8 @@ import { createRelayHandlers } from '../server/relay-handlers';
 import { createHandlers } from '../server/handlers';
 import { createNLActionExecutor } from '../ai/nl-action-executor';
 import { DefaultActionExecutor } from './action-executor';
+import { CompositeIdleDetector } from '../idle/composite-idle';
+import type { IdleSignal } from '../idle/signal';
 import { typeArm } from './element-arms';
 import { CONTROL_ACTION_REQUEST_FIELDS } from './request-fields';
 import {
@@ -679,6 +681,73 @@ describe('item 5 (251b65f8): both doors read or refuse every request field', () 
 
     expect(result.success, String(result.error)).toBe(true);
     expect(waitForIdle).toHaveBeenCalledWith({ timeout: 1234, minStableMs: 56 });
+  });
+
+  /** A real composite detector holding one signal, `network`, busy or idle. */
+  function detectorWithNetwork(idle: boolean): {
+    detector: CompositeIdleDetector;
+    waited: ReturnType<typeof vi.fn>;
+  } {
+    const waited = vi.fn(async () =>
+      idle
+        ? { idle: true, timestamp: Date.now() }
+        : Promise.reject(new Error('network still busy after the timeout'))
+    );
+    const network: IdleSignal = {
+      name: 'network',
+      weight: 1,
+      isIdle: () => idle,
+      getStatus: () => ({ idle, timestamp: Date.now() }),
+      waitForIdle: waited,
+      onTransition: () => () => undefined,
+      install: () => undefined,
+      destroy: () => undefined,
+    };
+    const detector = new CompositeIdleDetector();
+    detector.addSignal(network);
+    return { detector, waited };
+  }
+
+  it.each([
+    ['an unknown signal name', 'netwrok', "'netwrok'"],
+    ['an array with an unknown signal name', ['network', 'netwrok'], "'netwrok'"],
+    ['an indicator that is not a valid CSS selector', { indicator: 'div[' }, '"div["'],
+  ])(
+    'a waitAfter of %s, which the idle detector cannot wait on, is refused by name before the action runs',
+    async (_case, waitAfter, named) => {
+      const field = textField();
+      const focused: string[] = [];
+      field.addEventListener('focus', () => focused.push('focus'));
+      const { detector, waited } = detectorWithNetwork(true);
+      const executor = new DefaultActionExecutor(getGlobalRegistry());
+      executor.setIdleDetector(detector);
+
+      const result: Outcome = {
+        ...(await executor.executeAction('field', { action: 'focus', waitAfter })),
+      };
+
+      expect(result.success).toBe(false);
+      expect(codesOf(result).errorCode).toBe('UB-VALIDATION-ERROR');
+      expect(String(result.error)).toContain(named);
+      expect(focused).toEqual([]);
+      expect(waited).not.toHaveBeenCalled();
+    }
+  );
+
+  it('a waitAfter the detector can wait on stays non-fatal when the wait itself times out', async () => {
+    textField();
+    const { detector, waited } = detectorWithNetwork(false);
+    const executor = new DefaultActionExecutor(getGlobalRegistry());
+    executor.setIdleDetector(detector);
+
+    const result = await executor.executeAction('field', {
+      action: 'focus',
+      waitAfter: 'network',
+      waitAfterTimeout: 5,
+    });
+
+    expect(result.success, String(result.error)).toBe(true);
+    expect(waited).toHaveBeenCalledTimes(1);
   });
 
   it('the HTTP route honours captureAfter itself and does not hand it to the executor', async () => {

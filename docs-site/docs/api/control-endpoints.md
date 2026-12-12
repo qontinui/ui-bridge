@@ -243,6 +243,11 @@ which ask only when `true`, and `windowLabel`, where `''` and `'main'` ask for n
 particular window. A `waitAfter` is `'idle'` or another signal name, a non-empty
 array of signal names, or `{ "indicator": "<CSS selector>" }`; any other shape
 (`0`, `true`, `{}`) is refused by name on both doors before the action runs.
+An executor with an idle detector also refuses, by name and before the action
+runs, a well-shaped `waitAfter` its detector cannot wait on: a signal name the
+detector does not have (alone or in an array), or an indicator that is not a
+valid CSS selector (`UB-VALIDATION-ERROR`). A wait that runs and times out stays
+non-fatal: the action succeeded and the wait ran.
 
 Both doors check a request in one order, and answer the first defect: its
 `params`, then its request fields, then `waitOptions`, then its verb, then the
