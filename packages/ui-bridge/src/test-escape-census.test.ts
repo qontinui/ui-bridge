@@ -137,6 +137,7 @@ const BOUNDARY_PINS: Record<string, Counts> = {
   'packages/ui-bridge/src/control/element-action-params.doors.test.ts': { asNever: 3 },
   'packages/ui-bridge/src/control/failure-details.phase1.test.ts': { doubleCast: 1 },
   'packages/ui-bridge/src/core/composed-tree.effective-opacity.test.ts': { directive: 1 },
+  'packages/ui-bridge/src/core/find-filter.entity-kind-pruning.test.ts': { asNever: 1 },
   'packages/ui-bridge/src/core/find-filter.null-text.test.ts': { doubleCast: 2 },
   'packages/ui-bridge/src/core/geometry-element.readers.test.ts': { doubleCast: 1 },
   'packages/ui-bridge/src/core/geometry-element.test.ts': { asNever: 1 },

@@ -787,6 +787,26 @@ function mediaFactsVerdict(
 }
 
 /**
+ * True exactly when `criteria` names an `entityKind` — any string, `''`
+ * included, which is exactly when the filter applies one. Then only a geometry
+ * row can be kept: no DOM row carries a kind, and the registry stores one on a
+ * geometry registration only. A call site may then skip BUILDING every other
+ * row (its DOM scan, its fallback scan, its registered content and media rows)
+ * rather than build each one for the filter to discard — but not a media row
+ * when the request asks a media fact: the filter refuses a media row whose fact
+ * it cannot evaluate, kept or not, so skipping one could turn that refusal into
+ * an empty answer.
+ *
+ * Never a refusal: `null`, an absent key, no request and a non-string are all
+ * `false`, so those rows are built as usual and
+ * {@link applyCanonicalFindFilter} still decides every row, and still refuses a
+ * non-string naming the call site's own transport.
+ */
+export function canMatchOnlyGeometryRows(criteria?: CanonicalFindCriteria | null): boolean {
+  return typeof criteria?.entityKind === 'string';
+}
+
+/**
  * Apply the canonical find/discover filter. Pure with respect to its inputs
  * (returns a new array, never mutates) apart from asking a registry media row
  * to re-capture its observation. `criteria` may be undefined/empty, in which

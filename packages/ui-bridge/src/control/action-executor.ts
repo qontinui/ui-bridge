@@ -222,7 +222,11 @@ import type {
   ControlBatchStep,
   ControlBatchResponse,
 } from './types';
-import { applyCanonicalFindFilter, type CanonicalFindContext } from '../core/find-filter';
+import {
+  applyCanonicalFindFilter,
+  canMatchOnlyGeometryRows,
+  type CanonicalFindContext,
+} from '../core/find-filter';
 import { projectElement } from '../core/element-projection';
 import { resolvePageSentinel } from '../core/page-sentinel';
 import { mediaFactsOf } from '../core/media-observation';
@@ -932,8 +936,8 @@ export class DefaultActionExecutor implements ActionExecutor {
    * Cache of DOM elements found during discover/find that aren't in the
    * registry.  Keyed by the deterministic ID returned to the caller so that
    * a subsequent executeAction(id, …) can resolve the same element.
-   * Cleared at the start of each find() call so stale references don't
-   * accumulate.
+   * Cleared only by a find that runs the DOM scan, the only thing that
+   * refills it; bounded by `maxDiscoveryCacheSize`.
    */
   private discoveryCache = new Map<string, HTMLElement | SVGElement>();
   private maxDiscoveryCacheSize: number;
@@ -1163,7 +1167,7 @@ export class DefaultActionExecutor implements ActionExecutor {
 
   /**
    * The shared resolution chain behind {@link executeAction} (acting: the CTR
-   * self-heals and a stale discovery-cache entry is dropped) and
+   * self-heals) and
    * {@link probeActionTarget} (`probe: true`: nothing is mutated or emitted).
    * `onHit` is called for each strategy that produced a node (the first is the
    * one returned); with `wantAlternates` every later arm is probed too, for the
@@ -1237,16 +1241,15 @@ export class DefaultActionExecutor implements ActionExecutor {
     }
 
     // If still not found, check the discovery cache (elements found via
-    // find()/discover() that weren't in the registry)
+    // find()/discover() that weren't in the registry). A detached entry stays:
+    // `executeAction` reads it to report the id stale on every action, and
+    // the next find that scans clears the cache.
     const cached = this.discoveryCache.get(elementId);
     if (cached && cached.isConnected) {
       if (element === null || wantAlternates) {
         element = element ?? cached;
         recordHit('discovery-cache');
       }
-    } else if (cached && element === null && !probe) {
-      // Clean up stale entry (an acting resolution only; a probe mutates nothing)
-      this.discoveryCache.delete(elementId);
     }
 
     // Resolve page-level sentinel IDs for scroll actions: "document", "body"
@@ -2550,10 +2553,6 @@ export class DefaultActionExecutor implements ActionExecutor {
    *   carries the typed `code` every error-to-response mapper reads.
    */
   async find(options?: FindRequest): Promise<FindResponse> {
-    // Clear the discovery cache so IDs are re-generated deterministically
-    // from the current DOM state and stale element references are dropped.
-    this.discoveryCache.clear();
-
     const startTime = performance.now();
     const criteria = options ?? {};
 
@@ -2571,13 +2570,25 @@ export class DefaultActionExecutor implements ActionExecutor {
     const mediaOnly = criteria.mediaOnly === true || mediaFacts;
     const contentOnly = criteria.contentOnly === true || criteria.contentRole != null;
     const interactiveOnly = (criteria.interactive_only ?? criteria.interactiveOnly) === true;
-    const scanDom = !mediaOnly && !contentOnly;
+    // A find by `entityKind` can only keep geometry rows, so it builds no
+    // other row: no DOM scan, and no registered non-geometry row but the media
+    // rows a media fact must see (below).
+    const geometryOnly = canMatchOnlyGeometryRows(criteria);
+    const keepInteractive = !mediaOnly && !contentOnly;
+    const scanDom = keepInteractive && !geometryOnly;
     const keepContent = !interactiveOnly && !mediaOnly && criteria.includeContent !== false;
     const keepMedia = !interactiveOnly && !contentOnly && criteria.includeMedia !== false;
 
     const candidates: ExecutorFindCandidate[] = [];
     const scanned = new Set<Element>();
     if (scanDom) {
+      // Clear the discovery cache so IDs are re-generated deterministically
+      // from the current DOM state and stale element references are dropped.
+      // Only here, where the scan refills it: a find that skips the scan (by
+      // kind, media or content) leaves every id an earlier find handed out in
+      // the cache, resolvable while its node is connected and reported stale
+      // once it is not.
+      this.discoveryCache.clear();
       for (const el of this.scanFindCandidates(criteria.root, criteria.selector)) {
         const registered = this.registry.findByDOMElement(el);
         // Registered content / media elements are projected by their own
@@ -2597,10 +2608,14 @@ export class DefaultActionExecutor implements ActionExecutor {
             ? keepContent
             : registered.category === 'media'
               ? keepMedia
-              : scanDom;
+              : keepInteractive;
         if (keep) candidates.push(this.geometryFindRow(registered));
         continue;
       }
+      // Only a geometry registration carries an `entityKind`. A media fact
+      // still sees every media row: the canonical filter refuses one it cannot
+      // evaluate, kept or not, as it does on the server door.
+      if (geometryOnly && !mediaFacts) continue;
       if (scanned.has(registered.element)) continue;
       if (registered.category === 'content') {
         if (keepContent) candidates.push(this.contentFindRow(registered));

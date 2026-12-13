@@ -120,7 +120,7 @@ describe('executor find id stability', () => {
     expect(ids).toEqual(PINNED.map(([id]) => id));
   });
 
-  it('returns the same ids on a second find() (the discovery cache is reset per call)', async () => {
+  it('returns the same ids on a second find() (every find that scans resets the discovery cache)', async () => {
     await findRows();
     const ids = (await findRows()).map((row) => row.id);
     expect(ids).toEqual(PINNED.map(([id]) => id));

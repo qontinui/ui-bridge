@@ -52,6 +52,7 @@ import type {
 } from '../control';
 import {
   applyCanonicalFindFilter,
+  canMatchOnlyGeometryRows,
   isFindRefusalError,
   reportedState,
   type CanonicalFindContext,
@@ -1941,7 +1942,9 @@ export function createHandlers(
       // `selector` still evaluate against it. `include_hidden: false` reads
       // each row's own `state.visible` (the canonical verdict the scan already
       // computed), so the filter and the returned `state.visible` agree.
-      if (elements.length === 0) {
+      // A find by `entityKind` skips it: no DOM row carries a kind, so every
+      // row it built would be discarded.
+      if (elements.length === 0 && !canMatchOnlyGeometryRows(findRequest)) {
         const domElements = scanDOMForInteractiveElementsWithRefs();
         if (domElements.length > 0) {
           const fallbackCtx: CanonicalFindContext = { transport: 'server' };
@@ -7095,9 +7098,10 @@ export function createHandlers(
             // The node the executor's click would act on: its own resolution
             // chain (a connected registry node, else by identifier, CTR or its
             // discovery cache) run as a read-only PROBE, since this wait polls
-            // and must not self-heal the CTR or prune the cache as an acting
-            // resolution does. A detached registry node whose id now resolves
-            // to a replacement is judged on the replacement. A host executor
+            // and must not self-heal the CTR as an acting resolution does
+            // (neither one prunes the discovery cache). A detached registry
+            // node whose id now resolves to a replacement is judged on the
+            // replacement. A host executor
             // without `probeActionTarget` falls back to the registry node
             // while it is connected. Not clickable only when nothing resolves.
             // A geometry element is clicked through its own `click` custom
