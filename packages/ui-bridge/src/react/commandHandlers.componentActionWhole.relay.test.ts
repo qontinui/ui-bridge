@@ -179,6 +179,7 @@ describe('the listener hands the executor the wire request whole', () => {
 
     const answer = await listener(
       'executeComponentAction',
+      // type-boundary: the subject is a null payload off the wire, which the payload type forbids.
       null as unknown as Record<string, unknown>
     );
 

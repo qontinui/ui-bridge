@@ -149,7 +149,7 @@ const BOUNDARY_PINS: Record<string, Counts> = {
   'packages/ui-bridge/src/observation/observation.test.ts': { asNever: 6 },
   'packages/ui-bridge/src/react/commandHandlers.assert.relay.test.ts': { asNever: 3 },
   'packages/ui-bridge/src/react/commandHandlers.componentActionWhole.relay.test.ts': {
-    doubleCast: 1,
+    doubleCast: 2,
   },
   'packages/ui-bridge/src/react/commandHandlers.customActionPrecedence.test.ts': { asNever: 1 },
   'packages/ui-bridge/src/react/commandHandlers.designEvaluate.test.ts': { doubleCast: 1 },
