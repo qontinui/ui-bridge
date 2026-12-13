@@ -649,7 +649,8 @@ export interface SemanticSnapshot {
    * (`UIBridgeRegistry.registerSemanticContributor`) says about a part of the
    * page the element list cannot describe (a 3D scene, say), keyed by the
    * contributor's name. Absent when no contributor is registered, or none
-   * answered; a contributor that threw is left out.
+   * answered; a contributor that threw, or answered a malformed contribution
+   * (one fact that is not a scalar is enough), is left out whole.
    */
   contributions?: Record<string, SemanticContribution>;
 }
@@ -667,7 +668,11 @@ export interface SemanticContribution {
    * the diff reports a change only when the digest differs.
    */
   digest: string;
-  /** Named scalar facts; the diff names the ones that changed. */
+  /**
+   * Named scalar facts; the diff names the ones that changed. A numeric fact
+   * is finite. A contribution with any other fact (`NaN`, a bigint, an array,
+   * an object, `undefined`) is left out whole.
+   */
   facts: Record<string, string | number | boolean | null>;
 }
 
