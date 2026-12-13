@@ -17,7 +17,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getGlobalRegistry, resetGlobalRegistry } from '../core/registry';
-import { __resetRelayForTest } from '../react/commandHandlers';
+import { __resetRelayForTest, executeCommand, type BridgeAccess } from '../react/commandHandlers';
 import { overTheWire, relayIntoListener } from '../react/__tests__/relay-into-listener';
 import { createHandlers } from '../server/handlers';
 import { UIBridgeWSHandler } from '../server/websocket-handler';
@@ -138,6 +138,14 @@ function executorWithDetector(): DefaultActionExecutor {
   executor.setIdleDetector(detector);
   return executor;
 }
+
+/** The tab a relayed command lands in. The component is in the global registry. */
+const emptyBridge: BridgeAccess = {
+  elements: [],
+  getElement: () => undefined,
+  components: [],
+  workflows: [],
+};
 
 /** The server's handlers over the global registry, with their own idle detector. */
 function serverHandlers(): ReturnType<typeof createHandlers> {
@@ -265,6 +273,26 @@ describe('a component action waits after itself on every door', () => {
       expect(calls).toBe(1);
     }
   );
+
+  // The runner's own spelling of `POST /control/component/:id/action/:actionId`:
+  // its SDK route hands the route's body to the tab's `executeCommand` inside
+  // `{ componentId, actionId, body }`, which the table's relay row (the relay
+  // handlers' `{ id, request }`) never sends. Named plainly, so a runner (and
+  // this change's arming record) can select it by name.
+  it('the runner relay answers once the scene it moved has settled, with idleWaitMs', async () => {
+    const answer = overTheWire(
+      await executeCommand(
+        'executeComponentAction',
+        overTheWire({ componentId: 'scene', actionId: 'camera.set', body: { waitAfter: SIGNAL } }),
+        emptyBridge
+      )
+    ) as Answer;
+
+    expect(answer.success, String(answer.error)).toBe(true);
+    expect(signal.isIdle()).toBe(true);
+    expect(answer.idleWaitMs).toBeGreaterThanOrEqual(150);
+    expect(calls).toBe(1);
+  });
 });
 
 describe('a wait the door cannot run is refused by name before the action runs', () => {
