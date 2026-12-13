@@ -43,6 +43,7 @@ import type {
 } from './types';
 import type { EffectSignature } from '../control/effect-types';
 import type { SemanticContribution, SemanticContributor } from '../ai/types';
+import { contributionDefect } from '../ai/semantic-contribution-shape';
 import type { SnapshotModalContext } from '../modal/types';
 import type { ElementEventLog } from '../debug/element-event-log';
 import type {
@@ -806,21 +807,26 @@ export class UIBridgeRegistry {
    * Every registered contributor's answer now, keyed by name, or `undefined`
    * when none answered. A contributor that throws, or answers something that
    * is not a contribution, is left out: a misbehaving contributor degrades its
-   * own key, never the snapshot.
+   * own key, never the snapshot. Not a contribution (`contributionDefect`):
+   * anything but an object whose `summary` and `digest` are strings and whose
+   * `facts` is a plain object holding only scalar facts (a string, a finite
+   * number, a boolean or `null`). One malformed fact leaves the whole answer
+   * out, as a throw does, since its digest covers the state that fact shows.
    */
   getSemanticContributions(): Record<string, SemanticContribution> | undefined {
     let out: Record<string, SemanticContribution> | undefined;
     for (const [name, fn] of this.semanticContributors) {
       try {
         const c = fn();
-        if (
-          c &&
-          typeof c.summary === 'string' &&
-          typeof c.digest === 'string' &&
-          c.facts !== null &&
-          typeof c.facts === 'object'
-        ) {
+        if (c === null || c === undefined) continue;
+        const defect = contributionDefect(c);
+        if (defect === null) {
           (out ??= {})[name] = c;
+        } else if (this.options.verbose) {
+          console.warn(
+            `[ui-bridge] semantic contributor "${name}" answered a malformed contribution:`,
+            defect
+          );
         }
       } catch (error) {
         if (this.options.verbose) {
@@ -870,10 +876,13 @@ export class UIBridgeRegistry {
   /**
    * Answer, for a pointer event inside `host`, which geometry row is drawn at
    * the event's client point: `resolve(clientX, clientY)` returns that row's
-   * id, or `null` for "no entity here". The row must be drawn in `host` (its
-   * `element` is `host` or an ancestor of it); a click on a registered DOM
-   * control inside `host` keeps that control's attribution. So register on
-   * the drawing surface itself (the canvas), not on a wrapper that also holds
+   * id, or `null` for "no entity here". The row must be drawn in `host`: its
+   * `element` must be the innermost geometry host holding `host`, which is
+   * `host` itself when a geometry row is registered on it and otherwise the
+   * nearest ancestor one is registered on (the wrapper an app passed as a
+   * scene's host), never an outer host. A click on a registered DOM control
+   * inside `host` keeps that control's attribution. So register on the
+   * drawing surface itself (the canvas), not on a wrapper that also holds
    * the canvas as a registered row. The interaction recorder asks it for a
    * click whose target sits inside `host`, so a human's click on a canvas is
    * recorded against the entity under the pointer rather than the canvas.

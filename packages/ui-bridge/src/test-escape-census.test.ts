@@ -126,6 +126,7 @@ const BOUNDARY_PINS: Record<string, Counts> = {
   'packages/ui-bridge/src/ai/__tests__/design-inspector.contrast-oklch.test.ts': { doubleCast: 2 },
   'packages/ui-bridge/src/ai/assertion-failure-code.phase1.test.ts': { asNever: 1 },
   'packages/ui-bridge/src/ai/assertions.test.ts': { asNever: 1 },
+  'packages/ui-bridge/src/ai/semantic-contributions.facts.test.ts': { partialCast: 1 },
   'packages/ui-bridge/src/control/action-executor.unknown-action-hint.test.ts': { asNever: 1 },
   'packages/ui-bridge/src/control/action-invocation.remediation.test.ts': { doubleCast: 7 },
   'packages/ui-bridge/src/control/component-effect-verification.phase5.test.ts': { doubleCast: 1 },
