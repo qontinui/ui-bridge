@@ -461,19 +461,44 @@ under `contributions['scene:<sceneId>']`:
   any (codes and counts only, never an id or a path:
   `2 registration issues (duplicate_entity_id 1, shared_object 1)`), the
   camera, the tick and whether the scene is frozen;
-- `digest`: a hash of the sorted `(id, visibility, occludedBy, position, kind,
-state)` tuples (position rounded to 1e-3; `state` is the entity's served
+- `digest`: a hash of the sorted `(id, visibility, occludedBy, position,
+  quaternion, scale, kind, state)` tuples (position, quaternion and scale
+  rounded to 1e-3; `state` is the entity's served
   `enabled` and `values`, or none), the camera's position, quaternion, fov
   and zoom, the world tick, and the scene's `registrationIssues` (sorted, so
-  the order they are listed in does not move it). So disabling an entity or
-  changing its values changes it, and so does a registration issue
+  the order they are listed in does not move it). Each quaternion is hashed
+  with a canonical sign, since q and −q are one rotation: the sign that makes
+  `w` positive or, when `w` is 0, makes the first non-zero of x, y and z
+  positive. The camera's keeps the snapshot's 1e-6 grid. So disabling an
+  entity or changing its values changes it, and so does a registration issue
   appearing, clearing or changing. A bare frame advance does not, nor does an
   app that only reorders its `values` keys (they are hashed sorted by key),
+  nor a turn or a mirror made while the entity, or an ancestor its world
+  matrix is derived from, is scaled to 0 on some axis, or while its world
+  matrix's determinant computes to exactly 0 (as for an entity smaller than
+  about 1e-108 on every axis), when it leaves the entity where it was, each
+  of its local axes as long in the world as it was, its visibility and
+  `occludedBy` as they were, and every other entity's tuple as it was (the
+  snapshot serves the identity rotation and those lengths then; no ancestor
+  above an object whose world matrix the app sets itself, with a
+  `matrixWorldAutoUpdate` other than true, counts, nor one above such a
+  flag on an object from an older second copy of three that derives the
+  world matrix whatever the flag; beyond a size or a stretch of
+  about 1e12, rounding noise in those lengths can move it, and near 1e-108,
+  or in a matrix made singular by hand, a turn can itself move the
+  determinant onto or off exactly 0, which changes whether the rotation is
+  served; rounding noise can also move it with no change of pose
+  for an entity served as three.js's `decompose` reads it, under an
+  ancestor scaled close to 0, but not to 0, on some axis with a turn below
+  that scale that tilts the axis, from a scale of about 1e-13, or in a
+  matrix made singular some other way, such as by hand),
   nor an entity's occluder changing to another that gives the same
   `occludedBy` (see
   [Glass, foliage and other see-through surfaces](#glass-foliage-and-other-see-through-surfaces));
 - `facts`: `sceneId`, `entities`, `disabled`, the count of each visibility,
-  `frozen`, `worldTick`, `camera`, `kind:<kind>` as `visible/total`,
+  `frozen`, `worldTick`, `camera` (its position and quaternion; the
+  quaternion's sign is canonical, so it can be the negation of
+  `provenance.camera.quaternion`), `kind:<kind>` as `visible/total`,
   `registrationIssues` (the number of entries, `0` when there are none), and
   `issue:<code>` (that code's number of entries; one `entity_cap_exceeded`
   entry counts 1, whatever its `count`) for each code present.
