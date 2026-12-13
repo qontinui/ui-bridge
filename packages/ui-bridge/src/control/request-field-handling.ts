@@ -143,10 +143,7 @@ export function unhonouredRequestFields(
   // before whether this door can: a shape no wait reads is refused by name on
   // every door, rather than run with a wait that waits for nothing.
   if (requestFieldAsks('value', waitAfter) && !isWaitAfterShape(waitAfter)) {
-    return {
-      fields: ['waitAfter'],
-      message: `The request field 'waitAfter' must be 'idle', a signal name, a non-empty array of signal names, or { indicator: '<CSS selector>' } (found ${describeKind(waitAfter)}). Send it in one of those shapes, or without it.`,
-    };
+    return { fields: ['waitAfter'], message: waitAfterShapeRefusal(waitAfter) };
   }
   const refused: Array<[string, string]> = [];
   for (const [field, rule] of Object.entries(REQUEST_FIELD_HANDLING) as Array<
@@ -199,6 +196,14 @@ export function isWaitAfterShape(
     return isNonEmptyString((value as { indicator?: unknown }).indicator);
   }
   return false;
+}
+
+/**
+ * The refusal of a `waitAfter` that asks for a wait in a shape no wait reads
+ * ({@link isWaitAfterShape}), on every door that refuses one.
+ */
+export function waitAfterShapeRefusal(value: unknown): string {
+  return `The request field 'waitAfter' must be 'idle', a signal name, a non-empty array of signal names, or { indicator: '<CSS selector>' } (found ${describeKind(value)}). Send it in one of those shapes, or without it.`;
 }
 
 /** The kind of a value, as a refusal names it: never its content. */

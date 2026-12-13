@@ -513,6 +513,31 @@ function error<T = unknown>(message: string, code?: string): APIResponse<T> {
   };
 }
 
+/** The request fields that shape a wait after an action. */
+const WAIT_AFTER_FIELDS = ['waitAfter', 'waitAfterTimeout', 'waitAfterMinStable'] as const;
+
+/**
+ * The refusal of a request that asks for a wait after its action, naming the
+ * wait fields it sent; `undefined` when it asks for none.
+ *
+ * `@qontinui/ui-bridge` waits after an element or component action when the
+ * request sends `waitAfter`, and a door with no idle detector refuses it by
+ * name (`control/wait-after.ts` there). This package has no idle detector, so
+ * it refuses every `waitAfter` that asks: anything but `undefined` or `null`.
+ * `waitAfterTimeout` and `waitAfterMinStable` only shape that wait, so they
+ * ask for nothing on their own and are named only beside such a `waitAfter`.
+ */
+function unhonouredWaitAfter(request: unknown): string | undefined {
+  if (request === null || typeof request !== 'object') return undefined;
+  const fields = request as Record<string, unknown>;
+  if (fields.waitAfter === undefined || fields.waitAfter === null) return undefined;
+  const sent = WAIT_AFTER_FIELDS.filter(
+    (field) => fields[field] !== undefined && fields[field] !== null
+  );
+  const plural = sent.length > 1;
+  return `This React Native bridge cannot honour the request field${plural ? 's' : ''} ${sent.map((field) => `'${field}'`).join(', ')}: it has no idle detector to wait with after an action. Send the request without ${plural ? 'them' : 'it'}.`;
+}
+
 /**
  * Create server handlers
  */
@@ -695,6 +720,13 @@ export function createServerHandlers(
         return error('Action is required', 'INVALID_REQUEST');
       }
 
+      // A wait after the action this bridge cannot run is refused by name
+      // before the action runs, never forwarded for the executor to drop.
+      const waitAfterRefused = unhonouredWaitAfter(envelope);
+      if (waitAfterRefused) {
+        return error(waitAfterRefused, 'NOT_SUPPORTED');
+      }
+
       // Forwarded WHOLE, not field-by-field. Re-listing the fields is how the
       // web seam silently dropped every request option added after the list
       // was written — the caller opted in, the executor never heard about it,
@@ -779,6 +811,13 @@ export function createServerHandlers(
         timeoutMs?: number;
         requestId?: unknown;
       };
+
+      // A wait after the action this bridge cannot run is refused by name
+      // before the action runs, not dropped with the other unread fields.
+      const waitAfterRefused = unhonouredWaitAfter(body);
+      if (waitAfterRefused) {
+        return error(waitAfterRefused, 'NOT_SUPPORTED');
+      }
 
       const response = await executor.executeComponentAction(id, {
         action: actionId,

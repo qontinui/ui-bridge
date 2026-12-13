@@ -104,6 +104,9 @@ describe('COMPONENT_ACTION_REQUEST_FIELDS', () => {
       'requestId',
       'timeoutMs',
       'verifyEffect',
+      'waitAfter',
+      'waitAfterMinStable',
+      'waitAfterTimeout',
     ]);
   });
 

@@ -455,8 +455,10 @@ result:
   The body of `POST /control/component/:id/action/:actionId`, with the two ids
   beside it instead of in the URL: `params`, or the flat keys the action's
   `paramSchema` advertises (an explicit `params` wins), and the request fields
-  `requestId`, `timeoutMs` and `verifyEffect`, which reach the executor as they
-  do over the route. `__callerUserId` never becomes a param, and neither do
+  `requestId`, `timeoutMs`, `verifyEffect`, `waitAfter`, `waitAfterTimeout` and
+  `waitAfterMinStable`, which reach the executor as they do over the route. A
+  step's `waitAfterTimeout` (10 s when its `waitAfter` sends none) counts toward
+  the batch's planned wait, as an `action` step's waits do. `__callerUserId` never becomes a param, and neither do
   `tabId` or `targetTabId` inside `params`. A batch runs in one tab (on the
   relay, the one its request names with a top-level `tabId` or `targetTabId`, or
   `?tabId=` / `X-UI-Bridge-Tab-Id`; in-process and in `--exec` there is no tab

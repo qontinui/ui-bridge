@@ -147,6 +147,7 @@ import {
 import { performDragSequence } from '../control/drag-sequence';
 import { elementActionParams } from '../control/element-action-params';
 import { unhonouredRequestFields } from '../control/request-field-handling';
+import { componentWaitAfterRefusalResponse, waitAfterRefusal } from '../control/wait-after';
 import {
   findScrollContainer,
   pageScrollContainer,
@@ -1125,13 +1126,27 @@ function ipcActionExecutor(registry: ReturnType<typeof getGlobalRegistry>): Defa
  * next field added to `ComponentActionResponse` the same way. The direct
  * server route already returns the executor's response unchanged, so the two
  * channels now answer alike.
+ *
+ * The executor waits after the action with the relay's own idle detector
+ * ({@link getIdleDetector}, which follows the registry's signals, a scene's
+ * `scene:<sceneId>` among them). It is read on every call: a detector that
+ * fails to load clears the executor's, so `waitAfter` is refused by name
+ * rather than run on a detector that was torn down. A wait this door cannot
+ * run as sent is refused before the executor runs anything, bound to what the
+ * runner's command budget leaves a wait (`control/wait-after.ts`).
  */
 async function runComponentActionViaExecutor(
   registry: ReturnType<typeof getGlobalRegistry>,
   componentId: string,
   request: ComponentActionRequest
 ): Promise<ComponentActionResponse> {
-  return ipcActionExecutor(registry).executeComponentAction(componentId, request);
+  const startTime = performance.now();
+  const detector = await getIdleDetector();
+  const executor = ipcActionExecutor(registry);
+  executor.setIdleDetector(detector ?? null);
+  const refusal = waitAfterRefusal(request, detector, { maxTimeoutMs: MAX_ACTION_WAIT_TIMEOUT_MS });
+  if (refusal) return componentWaitAfterRefusalResponse(componentId, request, refusal, startTime);
+  return executor.executeComponentAction(componentId, request);
 }
 
 /**

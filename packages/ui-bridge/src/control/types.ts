@@ -224,6 +224,20 @@ export interface ComponentActionRequest {
    * predicted for an action nobody described.
    */
   verifyEffect?: boolean;
+  /**
+   * Wait for idle after the action succeeds, as an element action does
+   * ({@link ControlActionRequest.waitAfter}, the same shapes): `'idle'`, a
+   * signal name such as a scene's `'scene:<sceneId>'`, several signal names,
+   * or `{ indicator: '<CSS selector>' }`. The response then carries
+   * `idleWaitMs`. A door with no idle detector refuses it by name, before the
+   * action runs, as it refuses a signal its detector does not have
+   * (`control/wait-after.ts`).
+   */
+  waitAfter?: ControlActionRequest['waitAfter'];
+  /** Timeout for waitAfter in ms (default: 10000) */
+  waitAfterTimeout?: ControlActionRequest['waitAfterTimeout'];
+  /** Minimum stable time for waitAfter in ms (default: 300) */
+  waitAfterMinStable?: ControlActionRequest['waitAfterMinStable'];
 }
 
 /**
@@ -294,6 +308,8 @@ export interface ComponentActionResponse {
    * declared.
    */
   effectVerification?: EffectVerification;
+  /** Time spent waiting for idle after action (ms), when the request sent `waitAfter` */
+  idleWaitMs?: number;
   /** Duration of the action */
   durationMs: number;
   /** Timestamp when completed */

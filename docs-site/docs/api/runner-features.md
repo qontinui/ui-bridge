@@ -1314,9 +1314,11 @@ the loop renders by itself: a frozen scene marks none, and a mark on a hidden
 page expires), for 100 ms after the scene's entity set changes, and while the
 app holds it busy with `useSceneBusy`. An entity action takes `waitAfter` like
 any element action. `camera.set`, `camera.frame` and `time.resume` are
-component actions, which take no `waitAfter`: wait after them with
-`POST /control/wait-for-idle/scene:<sceneId>`. The package README ("Waiting for
-the scene to settle") has the detail.
+component actions, and a component action takes `waitAfter` too: send
+`{"waitAfter": "scene:<sceneId>"}` in the action's body, and it answers once the
+frame it asked for has rendered, with `idleWaitMs`. For a change the client did
+not cause, wait with `POST /control/wait-for-idle/scene:<sceneId>`. The package
+README ("Waiting for the scene to settle") has the detail.
 
 A registered signal lives in the SDK app's registry, so the runner reaches it
 through its `/ui-bridge/sdk/*` proxy, which passes the signal name on to the

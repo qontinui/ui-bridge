@@ -555,13 +555,20 @@ it in its idle status and waits on it through `waitForSignalIdle` and
 `waitForIdle`. Its weight is `0.8`, which makes it critical: while it is busy
 the composite is not idle, whatever its score.
 
-**A component action takes no `waitAfter`.** `camera.set` and `time.resume`
+**A component action takes `waitAfter` too.** `camera.set` and `time.resume`
 are actions on the scene's component, and core's component-action request
-carries no wait. After one, wait explicitly:
+carries the same `waitAfter`, `waitAfterTimeout` and `waitAfterMinStable` as an
+element action's. Send `{"waitAfter": "scene:<sceneId>"}` with the action, and
+it answers once the frame it asked for has rendered, with `idleWaitMs`. Core's
+server routes, its WebSocket handler and the relay all read the three fields.
+A door with no idle detector refuses `waitAfter` by name rather than run
+without the wait, and so does `@qontinui/ui-bridge-native`, which has none.
+For a change the client did not cause, wait explicitly:
 `POST /control/wait-for-idle/scene:<sceneId>` (relay: `waitForSignalIdle`),
 or the composite `POST /control/wait-for-idle`. A wait on the scene's signal
 that is still running when the scene unmounts fails at once, saying the signal
-was disposed.
+was disposed. Under `waitAfter` that failure ends the wait, not the action: the
+action still answers success, and `idleWaitMs` says how long it waited.
 
 It is busy while any of these holds:
 

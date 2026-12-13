@@ -33,6 +33,9 @@ export const COMPONENT_ACTION_REQUEST_FIELDS: Readonly<Record<keyof ComponentAct
     requestId: true,
     timeoutMs: true,
     verifyEffect: true,
+    waitAfter: true,
+    waitAfterTimeout: true,
+    waitAfterMinStable: true,
   };
 
 /**

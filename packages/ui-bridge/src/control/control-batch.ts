@@ -121,6 +121,7 @@ import {
 } from '../react/element-command-payload';
 import type { ComponentActionRequest } from './types';
 import { MAX_ACTION_WAIT_TIMEOUT_MS, readWaitOptions, resolveWaitOptions } from './action-wait';
+import { readWaitAfter } from './wait-after';
 
 // ============================================================================
 // Types
@@ -315,14 +316,17 @@ export const MAX_BATCH_WAIT_MS = 60_000;
 
 /**
  * The most a whole batch may plan to wait, in milliseconds, summed over its
- * `wait` steps' `ms` and its `action` steps' `waitOptions.timeout` — the
- * resolved one, so an action step with `waitOptions` but no `timeout` counts
- * the default (`DEFAULT_WAIT_OPTIONS`, `./action-wait.ts`); one without
- * `waitOptions` (`null` included), or with one the wire doors refuse — malformed
- * or past `MAX_ACTION_WAIT_TIMEOUT_MS` (refused as that step when it runs) — counts
- * nothing. An action wait counts at its full timeout, the most it may take,
- * even where it ends sooner or does not run (a page-sentinel scroll). A batch
- * holds its tab for its whole run, and a relayed batch answers inside ONE relay
+ * `wait` steps' `ms`, its `action` steps' `waitOptions.timeout`, and the
+ * `waitAfterTimeout` of every `action` and `componentAction` step whose
+ * `waitAfter` asks for a wait (`./wait-after.ts`). Each counts the resolved
+ * timeout, so an action step with `waitOptions` but no `timeout` counts the
+ * default (`DEFAULT_WAIT_OPTIONS`, `./action-wait.ts`), and a `waitAfter` with
+ * no `waitAfterTimeout` counts its default of 10 s. A step without one
+ * (`null` included), or with a value the wire doors refuse (malformed, or past
+ * `MAX_ACTION_WAIT_TIMEOUT_MS`, refused as that step when it runs) counts
+ * nothing for it. A wait counts at its full timeout, the most it may take, even
+ * where it ends sooner or does not run (a page-sentinel scroll). A batch holds
+ * its tab for its whole run, and a relayed batch answers inside ONE relay
  * command; per-step capping alone lets a batch of many capped waits sleep
  * without bound. The planned total is checked before any step runs.
  *
@@ -332,10 +336,10 @@ export const MAX_BATCH_WAIT_MS = 60_000;
  * `maxTotalWaitMs`: the runner's relayed-command budget less a second for the
  * rest of the command (qontinui-runner `src-tauri/src/mcp/command_relay.rs`).
  *
- * A `componentAction`
- * step adds nothing to it: its own `timeoutMs` is bounded only by the
- * executor's clamp (`MAX_ACTION_TIMEOUT_MS`, `core/abortable.ts`) or left out,
- * so a batch of such steps can still hold its tab for as long as they run.
+ * A `componentAction` step's own `timeoutMs` adds nothing to it: it is bounded
+ * only by the executor's clamp (`MAX_ACTION_TIMEOUT_MS`, `core/abortable.ts`)
+ * or left out, so a batch of such steps can still hold its tab for as long as
+ * their handlers run.
  */
 export const MAX_BATCH_TOTAL_WAIT_MS = 60_000;
 
@@ -572,12 +576,20 @@ function readStep(raw: unknown, index: number): ControlBatchParsedStep {
 /** What one step adds to the batch's planned wait — see {@link MAX_BATCH_TOTAL_WAIT_MS}. */
 function plannedStepWaitMs(step: ControlBatchParsedStep): number {
   if (step.kind === 'wait') return step.ms;
+  if (step.kind === 'componentAction') return plannedWaitAfterMs(step.payload.request);
   if (step.kind !== 'action') return 0;
+  const waitAfterMs = plannedWaitAfterMs(step.payload.request);
   const reading = readWaitOptions(step.payload.request.waitOptions, {
     maxTimeoutMs: MAX_ACTION_WAIT_TIMEOUT_MS,
   });
-  if (!reading.ok || reading.waitOptions === undefined) return 0;
-  return resolveWaitOptions(reading.waitOptions).timeout;
+  if (!reading.ok || reading.waitOptions === undefined) return waitAfterMs;
+  return resolveWaitOptions(reading.waitOptions).timeout + waitAfterMs;
+}
+
+/** The wait after the action a step's request asks for, as the wire doors read it. */
+function plannedWaitAfterMs(request: unknown): number {
+  const reading = readWaitAfter(request, { maxTimeoutMs: MAX_ACTION_WAIT_TIMEOUT_MS });
+  return reading.ok && reading.wait !== undefined ? reading.wait.timeoutMs : 0;
 }
 
 /**
@@ -618,7 +630,7 @@ export function readControlBatchRequest(
   if (plannedWaitMs > maxTotalWaitMs) {
     return {
       ok: false,
-      message: `controlBatch request refused: its waits (wait steps and action steps' waitOptions timeouts) total ${plannedWaitMs} ms, more than the ${maxTotalWaitMs} ms one batch may wait. Expected ${CONTROL_BATCH_REQUEST_SHAPE}.`,
+      message: `controlBatch request refused: its waits (wait steps, action steps' waitOptions timeouts, and action and componentAction steps' waitAfter timeouts) total ${plannedWaitMs} ms, more than the ${maxTotalWaitMs} ms one batch may wait. Expected ${CONTROL_BATCH_REQUEST_SHAPE}.`,
     };
   }
   return {
