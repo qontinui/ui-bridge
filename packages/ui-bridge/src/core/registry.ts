@@ -812,6 +812,7 @@ export class UIBridgeRegistry {
    * `facts` is a plain object holding only scalar facts (a string, a finite
    * number, a boolean or `null`). One malformed fact leaves the whole answer
    * out, as a throw does, since its digest covers the state that fact shows.
+   * Only the three declared fields of an answer are served.
    */
   getSemanticContributions(): Record<string, SemanticContribution> | undefined {
     let out: Record<string, SemanticContribution> | undefined;
@@ -821,7 +822,7 @@ export class UIBridgeRegistry {
         if (c === null || c === undefined) continue;
         const defect = contributionDefect(c);
         if (defect === null) {
-          (out ??= {})[name] = c;
+          (out ??= {})[name] = { summary: c.summary, digest: c.digest, facts: c.facts };
         } else if (this.options.verbose) {
           console.warn(
             `[ui-bridge] semantic contributor "${name}" answered a malformed contribution:`,

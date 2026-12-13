@@ -76,8 +76,9 @@ const dispose = registry.registerSemanticContributor(
 `GET /ai/snapshot` and `GET /ai/diff` read the registry's contributors. A
 manager you build yourself reads them only when given a `contributionSource`:
 `createSnapshotManager({ contributionSource: () => registry.getSemanticContributions() })`.
-The key is absent when no contributor answered; a contributor that throws is
-left out. The diff lists `contributionChanges: [{ name, before, after, changedFacts }]`
+The key is absent when no contributor answered. A contributor that throws, or
+answers a fact that is not a string, a finite number, a boolean or `null`, is
+left out whole, and only `summary`, `digest` and `facts` are served. The diff lists `contributionChanges: [{ name, before, after, changedFacts }]`
 for each contributor whose `digest` changed (or that appeared or disappeared),
 and `hasSignificantChanges` counts them unless called with
 `{ contributions: false }`. The change tracker (action settle, `waitForChange`,
