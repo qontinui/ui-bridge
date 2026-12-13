@@ -418,6 +418,17 @@ jobs:
         # recognises turns it QUIET, not red.
         run: npm run dist:check-import-hints:test
 
+      - name: Declarations below imports check self-test
+        # Pins the source check run after "Dynamic import hint check" against
+        # fixtures: a const between two imports and a `declare const` above the
+        # first are refused; vi.hoisted / vi.mock above a test file's imports,
+        # an `export … from` or `export { … }` between imports, and a
+        # 'use client' directive are allowed; a tree with nothing to read is
+        # UNKNOWN rather than a pass. It runs BEFORE the check for the reason
+        # the self-tests above do: a regression in what the check recognises
+        # turns it QUIET, not red.
+        run: npm run src:check-declarations-below-imports:test
+
       - name: Lint
         run: npm run lint
 
@@ -450,6 +461,15 @@ jobs:
         # relay bus never started in production. Runs after the builds because
         # it reads packages/*/dist; with nothing built it exits 2, not 0.
         run: npm run dist:check-import-hints
+
+      - name: Declarations below imports check
+        # Refuses a top-level statement above or between the imports of a
+        # non-test packages/*/src file; only an import, an export declaration
+        # or the directive prologue may stand there. ES imports are hoisted, so
+        # such a statement never runs before the imports it sits above, and the
+        # file's source order misstates its run order. It reads source, not
+        # dist, so it needs no build; with nothing read it exits 2, not 0.
+        run: npm run src:check-declarations-below-imports
 
       - name: Type check
         run: npm run typecheck

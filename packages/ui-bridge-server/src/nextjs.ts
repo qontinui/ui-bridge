@@ -4,10 +4,6 @@
  * Next.js API route handlers for UI Bridge server.
  */
 
-// Define NextRequest interface locally to avoid requiring next as a dependency
-interface NextRequest extends Request {
-  nextUrl: URL;
-}
 import type {
   UIBridgeServerConfig,
   UIBridgeServerHandlers,
@@ -24,6 +20,11 @@ import type {
 } from '@qontinui/ui-bridge/control';
 import { createHandlers, type RegistryLike, type ActionExecutorLike } from './handlers';
 import { readJsonBody } from './request-body';
+
+// Define NextRequest interface locally to avoid requiring next as a dependency
+interface NextRequest extends Request {
+  nextUrl: URL;
+}
 
 /**
  * Next.js specific configuration

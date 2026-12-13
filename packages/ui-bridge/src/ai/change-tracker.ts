@@ -38,13 +38,6 @@ import type {
 } from './types';
 import type { ControlSnapshot } from '../control/types';
 import { computeDiff, hasSignificantChanges } from './semantic-diff';
-
-/**
- * Semantic contribution changes do not count here: a running scene's digest
- * moves on every tick, and counting it would keep an action from settling.
- * `GET /ai/diff` reports them.
- */
-const ELEMENTS_ONLY = { contributions: false } as const;
 import { truncateCodePoints } from '../core/text';
 import { answersToNamedType } from '../core/element-kind';
 import type { SemanticDiffConfig } from './semantic-diff';
@@ -61,6 +54,13 @@ import {
   type TimelineStateSource,
 } from './timeline-recorder';
 import { buildTimelineSummary } from './timeline-summary';
+
+/**
+ * Semantic contribution changes do not count here: a running scene's digest
+ * moves on every tick, and counting it would keep an action from settling.
+ * `GET /ai/diff` reports them.
+ */
+const ELEMENTS_ONLY = { contributions: false } as const;
 
 // ============================================================================
 // Configuration

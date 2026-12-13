@@ -48,6 +48,8 @@
     "browser-tests:check-placement:test": "node scripts/check-browser-test-placement.test.mjs",
     "dist:check-import-hints": "node scripts/check-dynamic-import-hints.cjs",
     "dist:check-import-hints:test": "node scripts/check-dynamic-import-hints.test.cjs",
+    "src:check-declarations-below-imports": "node scripts/check-declarations-below-imports.cjs",
+    "src:check-declarations-below-imports:test": "node scripts/check-declarations-below-imports.test.cjs",
     "contract:runner": "node scripts/check-runner-contract.mjs",
     "smoke-test:runner": "bash scripts/smoke-test-runner.sh",
     "prepare": "node -e \"try { require('husky').install() } catch (e) { if (e.code !== 'MODULE_NOT_FOUND') throw e }\""
