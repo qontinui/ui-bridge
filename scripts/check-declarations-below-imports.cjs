@@ -17,7 +17,8 @@
 // In every packages/*/src/**/*.{ts,tsx} file (the source glob of the root
 // `lint` script), no top-level statement may come before the file's LAST import
 // declaration, except:
-//   - an import: `import … from '…'`, `import '…'` or `import x = require('…')`;
+//   - an import: `import … from '…'`, `import '…'` or `import x = require('…')`
+//     (an alias `import x = A.B` runs where it is written, so it is not one);
 //   - an export declaration: `export … from '…'`, `export * from '…'`, or a
 //     local `export { a, b }` list. None of them binds a name in module scope,
 //     and modules here deliberately group a re-export with the import of the
@@ -26,6 +27,11 @@
 // Any other statement before the last import is refused and named by path:line.
 // That includes a `const`, a function, a class, an interface, a type alias, a
 // `declare const`, an `export default` and an expression statement.
+//
+// Only an `import` sets that boundary. An `export … from` is a module request
+// too, evaluated before the module body like an import, but it never moves the
+// boundary: re-exports often close a file here (barrels, type-only
+// re-exports), so a statement above a trailing re-export passes, deliberately.
 //
 // Files are PARSED with the TypeScript compiler (which the root `npm ci`
 // already installs), not grepped. An import or a declaration spans lines, a

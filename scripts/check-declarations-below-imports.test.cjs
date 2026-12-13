@@ -268,6 +268,19 @@ test('import x = require(…) is an import: a const above it is refused', () => 
   assert.match(r.stderr, /read\.ts:1 {2}const encoding = 'utf8'; {2}\(the last import is at :2\)/);
 });
 
+test('import x = A.B is an alias, not an import: between imports it is refused', () => {
+  const r = runOn({
+    'packages/sdk/src/alias.ts': lines(
+      "import { a } from './a';",
+      'import x = Foo.bar;',
+      "import { b } from './b';",
+      'export const t = [a, b, x];'
+    ),
+  });
+  assert.equal(r.status, 1, r.out);
+  assert.match(r.stderr, /alias\.ts:2 {2}import x = Foo\.bar; {2}\(the last import is at :3\)/);
+});
+
 test('a .tsx file is parsed as TSX: JSX between imports is refused, not unreadable', () => {
   const r = runOn({
     'packages/sdk/src/view.tsx': lines(
@@ -339,6 +352,8 @@ test('only packages/*/src is read: a package root, scripts/, examples/ and node_
   });
   assert.equal(r.status, 0, r.out);
   assert.match(r.stdout, /1 file\(s\) read/);
+  // The walk itself skips node_modules/: ESLint's own default ignore must not be what excludes it.
+  assert.match(r.stdout, /0 file\(s\) the ESLint config ignores excluded/);
 });
 
 test('an empty tree is UNKNOWN (exit 2), never a pass', () => {
