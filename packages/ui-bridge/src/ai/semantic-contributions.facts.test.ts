@@ -88,6 +88,16 @@ describe('GET /ai/snapshot leaves out a contribution the type forbids, whole', (
     expect(JSON.parse(JSON.stringify(response))).toEqual(response);
   });
 
+  it('serves only the fields a contribution declares: a key the type does not declare (a bigint) is not served, and the snapshot survives a JSON round trip', async () => {
+    const answer = { ...SIBLING, extra: 1n };
+
+    const response = await snapshotOf({ 'scene:city': () => answer });
+
+    expect(response.success).toBe(true);
+    expect(response.data?.contributions).toEqual({ 'scene:city': SIBLING });
+    expect(JSON.parse(JSON.stringify(response))).toEqual(response);
+  });
+
   it('with verbose on, the warning names the contributor left out and what is wrong with its answer', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
 
