@@ -101,6 +101,91 @@ describe('the listener hands the executor the wire request whole', () => {
     expect(spy.mock.calls[0][1]).toEqual({ action: 'go', futureOptIn: 'x' });
   });
 
+  // The runner's SDK route (`sdk_client.rs` `handle_component_action`) sends the
+  // wrapper vocabulary's `{componentId, actionId, body}` under this same action
+  // name; before this arm read it, the arm destructured `request` from it and
+  // threw "Cannot destructure property 'id' of 'source'" (temp-runner probe,
+  // plan 2026-12-06-scene-actions-have-no-batch-step-mcp-tool-or-runner-door).
+  it('executeComponentAction (runner vocabulary spelling) reads body as the HTTP route reads it', async () => {
+    const spy = vi.spyOn(DefaultActionExecutor.prototype, 'executeComponentAction');
+
+    const answer = await listener('executeComponentAction', {
+      componentId: 'plain',
+      actionId: 'go',
+      body: {
+        params: { size: 2, flat: 9 },
+        flat: 1,
+        other: 3,
+        timeoutMs: 500,
+        requestId: 'r-1',
+        verifyEffect: true,
+        tabId: 't1',
+        __callerUserId: 'u1',
+      },
+    });
+
+    expect(answer).not.toHaveProperty('success', false);
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy.mock.calls[0][0]).toBe('plain');
+    // Explicit params win over a flat key of the same name; the three request
+    // fields are hoisted; routing keys stay behind.
+    expect(spy.mock.calls[0][1]).toEqual({
+      action: 'go',
+      params: { flat: 9, other: 3, size: 2 },
+      timeoutMs: 500,
+      requestId: 'r-1',
+      verifyEffect: true,
+    });
+  });
+
+  it('executeComponentAction with both request and componentId takes the relay shape', async () => {
+    const spy = vi.spyOn(DefaultActionExecutor.prototype, 'executeComponentAction');
+
+    await listener('executeComponentAction', {
+      id: 'plain',
+      componentId: 'elsewhere',
+      request: { action: 'go', params: { size: 2 } },
+    });
+
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy.mock.calls[0][0]).toBe('plain');
+    expect(spy.mock.calls[0][1]).toEqual({ action: 'go', params: { size: 2 } });
+  });
+
+  it('executeComponentAction (runner vocabulary spelling) with a non-object body runs with empty params', async () => {
+    const spy = vi.spyOn(DefaultActionExecutor.prototype, 'executeComponentAction');
+
+    await listener('executeComponentAction', {
+      componentId: 'plain',
+      actionId: 'go',
+      body: [1, 2],
+    });
+
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy.mock.calls[0][1]).toEqual({ action: 'go', params: {} });
+  });
+
+  it('executeComponentAction (runner vocabulary spelling) with no body runs the action with empty params', async () => {
+    const spy = vi.spyOn(DefaultActionExecutor.prototype, 'executeComponentAction');
+
+    await listener('executeComponentAction', { componentId: 'plain', actionId: 'go' });
+
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy.mock.calls[0][1]).toEqual({ action: 'go', params: {} });
+  });
+
+  it('executeComponentAction with a null payload answers an error instead of throwing', async () => {
+    const spy = vi.spyOn(DefaultActionExecutor.prototype, 'executeComponentAction');
+
+    const answer = await listener(
+      'executeComponentAction',
+      null as unknown as Record<string, unknown>
+    );
+
+    expect(spy).not.toHaveBeenCalled();
+    expect(answer).toHaveProperty('success', false);
+  });
+
   it('execute_component_action (IPC spelling) passes on a field it has never heard of, and leaves its routing keys behind', async () => {
     const spy = vi.spyOn(DefaultActionExecutor.prototype, 'executeComponentAction');
 

@@ -167,7 +167,10 @@ import type { StableElementRef } from '../core/stable-ref';
 import type { WaitTarget } from '../idle/types';
 import type { AnyCapturedEvent } from '../debug/browser-capture-types';
 import { buildComponentNotFoundError } from '../server/component-not-found';
-import { componentActionRequestFromWire } from '../server/component-action-invocation';
+import {
+  componentActionInvocation,
+  componentActionRequestFromWire,
+} from '../server/component-action-invocation';
 import { selectorTypeMatches } from '../server/selector-match';
 import { materializeSelectorMatch } from '../server/materialize-elements';
 import { diagnoseSnapshotPageHealth } from '../server/page-health';
@@ -1943,6 +1946,39 @@ function withRunFields(answer: unknown, run: ElementActionRun, requestId: unknow
   };
 }
 
+/**
+ * The component id and the request a `executeComponentAction` payload carries,
+ * in either of its two shapes: the relay's `{ id, request }`, or the wrapper
+ * vocabulary's `{ componentId, actionId, body }` that the runner's SDK route
+ * sends over its WebSocket. The second is read with `componentActionInvocation`,
+ * the reader of the HTTP route whose body `body` is, so flat keys fold into
+ * `params` and `requestId`, `timeoutMs` and `verifyEffect` are hoisted onto the
+ * request exactly as `POST /control/component/:id/action/:actionId` does.
+ * Routing keys (`tabId`, `targetTabId`, `__callerUserId`) are dropped: this
+ * page is already the routed-to tab, and on the relay path `extractTabRouting`
+ * lifts the same keys off the request before it reaches the page.
+ */
+export function componentActionPayloadParts(raw: Record<string, unknown> | null | undefined): {
+  id: string;
+  wire: object;
+} {
+  const payload = raw ?? {};
+  if (payload.request === undefined && typeof payload.componentId === 'string') {
+    const actionId = typeof payload.actionId === 'string' ? payload.actionId : '';
+    const body =
+      payload.body !== null && typeof payload.body === 'object' && !Array.isArray(payload.body)
+        ? (payload.body as Record<string, unknown>)
+        : undefined;
+    const { request } = componentActionInvocation(actionId, body);
+    return { id: payload.componentId, wire: request };
+  }
+  const wire = payload.request;
+  return {
+    id: payload.id as string,
+    wire: wire !== null && typeof wire === 'object' ? wire : {},
+  };
+}
+
 export async function executeCommand(
   action: string,
   payload: P,
@@ -3701,12 +3737,16 @@ export async function executeCommand(
       );
 
     case 'executeComponentAction': {
-      // The relay forwards the whole `ComponentActionRequest`, and this arm
-      // hands it on whole. `actionId` is the IPC spelling of `action`.
-      const { id, request: wire } = payload as {
-        id: string;
-        request: ComponentActionRequest & { actionId?: string };
-      };
+      // Two senders use this action name, each with its own payload:
+      // - the relay (`relay-handlers.ts`) forwards `{ id, request }`, the whole
+      //   `ComponentActionRequest`, and this arm hands it on whole (`actionId`
+      //   is the IPC spelling of `action`);
+      // - the runner's SDK route (`sdk_client.rs` `handle_component_action`)
+      //   sends the wrapper vocabulary's `{ componentId, actionId, body }`,
+      //   where `body` is the HTTP route's body. That body is read here with
+      //   the route's own reader, exactly as the relay's
+      //   `invokeComponentAction` reads it, so there is no second field list.
+      const { id, wire } = componentActionPayloadParts(payload);
       const request = componentActionRequestFromWire(wire);
       const actionId = request.action;
       const comp = registry.getComponent(id);
