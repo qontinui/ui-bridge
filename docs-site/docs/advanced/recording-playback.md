@@ -124,6 +124,18 @@ The response `data` is the session result:
   "duration": 48213,
   "interactionCount": 17,
   "captureCount": 34,
+  "pointResolverErrors": 0,
+  "interactions": [
+    {
+      "id": "…",
+      "timestamp": 1730000000000,
+      "actionType": "click",
+      "targetFingerprint": "…",
+      "targetElementId": "submit-button",
+      "beforeCaptureId": "…",
+      "afterCaptureId": "…"
+    }
+  ],
   "variables": [
     {
       "fingerprint": "…",
@@ -153,6 +165,15 @@ names the element, the value that was typed, its label, and a camelCase
 `suggestedParamName` to use when turning the flow into a parameterised workflow.
 Values and labels are scrubbed before they leave the session.
 
+`interactions` lists each recorded interaction in order, with the registry id
+it was recorded against; a click attributed to an entity drawn in a canvas also
+carries `point`. `pointResolverErrors` counts how many times a point resolver
+threw while this session attributed a click, one per throw, so one click can
+count more than once. A resolver that itself dispatches a click while it is
+asked can also make one throw count more than once. Apart from being counted, a
+throw is handled as the resolver answering that no entity is under the pointer,
+and it never reaches the page.
+
 ### `recording:status`
 
 Polls the session without disturbing it:
@@ -168,12 +189,22 @@ const status: WSRecordingStatusMessage = {
 The response `data` is:
 
 ```json
-{ "active": true, "sessionId": "…", "duration": 12040, "interactionCount": 5, "captureCount": 9 }
+{
+  "active": true,
+  "sessionId": "…",
+  "duration": 12040,
+  "interactionCount": 5,
+  "captureCount": 9,
+  "pointResolverErrors": 0
+}
 ```
 
-Status is the one recording message that answers even when recording was never
-configured — in that case it reports `{ active: false, duration: 0,
-interactionCount: 0, captureCount: 0 }` rather than erroring, so a client can
+`pointResolverErrors` is the session's count so far. A status with no active
+session has no such key.
+
+Status answers even when recording was never configured — in that case it
+reports `{ active: false, duration: 0, interactionCount: 0, captureCount: 0 }`,
+with no `pointResolverErrors`, rather than erroring, so a client can
 feature-detect with it.
 
 ### `recording:autosave` and `recording:recover`

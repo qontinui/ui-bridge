@@ -178,9 +178,10 @@ export class RecordingSessionManager {
       throw new Error('No active recording session');
     }
 
-    // Stop interceptor
+    // Stop interceptor. It is dropped only once the result is built, so a stop()
+    // that throws below leaves its count readable to getStatus() and a retry.
     this.interceptor?.stop();
-    this.interceptor = null;
+    const pointResolverErrors = this.interceptor?.pointResolverErrors ?? 0;
 
     // Clear auto-save interval
     if (this.autoSaveTimer !== null) {
@@ -210,9 +211,11 @@ export class RecordingSessionManager {
       variables: this.variables,
       interactionCount: this.interactions.length,
       captureCount: this.captures.length,
+      pointResolverErrors,
     };
 
     // Reset
+    this.interceptor = null;
     this.active = false;
     this.sessionId = null;
 
@@ -226,6 +229,7 @@ export class RecordingSessionManager {
       duration: this.active ? Date.now() - this.startTime : 0,
       interactionCount: this.interactions.length,
       captureCount: this.captures.length,
+      ...(this.active ? { pointResolverErrors: this.interceptor?.pointResolverErrors ?? 0 } : {}),
     };
   }
 

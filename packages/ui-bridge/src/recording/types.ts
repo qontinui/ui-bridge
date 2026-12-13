@@ -47,6 +47,15 @@ export interface RecordingSessionResult {
   variables: VariableCandidate[];
   interactionCount: number;
   captureCount: number;
+  /**
+   * How many times a point resolver threw while this session's interceptor
+   * attributed a click: one per throw, so one click can count more than once.
+   * A resolver that itself dispatches a click while it is asked can also make
+   * one throw count more than once.
+   * Apart from being counted, a throw is handled as the resolver answering
+   * `null`, no entity under the pointer, and it never reaches the page.
+   */
+  pointResolverErrors: number;
 }
 
 export interface VariableCandidate {
@@ -172,4 +181,10 @@ export interface RecordingStatus {
   duration: number;
   interactionCount: number;
   captureCount: number;
+  /**
+   * The active session's point-resolver throws so far
+   * ({@link RecordingSessionResult.pointResolverErrors}). Absent when no
+   * session is active.
+   */
+  pointResolverErrors?: number;
 }
