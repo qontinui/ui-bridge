@@ -186,6 +186,10 @@ export const INTERNAL_CODE_TO_CANONICAL: Readonly<Record<string, UiBridgeErrorCo
   // request's parameter names nothing, which is a validation failure the
   // caller fixes, not a missing element to wait or scroll for.
   SIGNAL_NOT_FOUND: 'UB-VALIDATION-ERROR',
+  // `GET /ai/diff?since=` naming no snapshot the door retains (an id it never
+  // issued, an instant older than its history, a seconds value): the caller
+  // changes `since` (`../ai/semantic-diff-door.ts`).
+  SEMANTIC_DIFF_BASELINE_UNAVAILABLE: 'UB-VALIDATION-ERROR',
   INVALID_REQUEST: 'UB-VALIDATION-ERROR',
   VALIDATION_ERROR: 'UB-VALIDATION-ERROR',
   // The navigation URL gate's refusals (`../core/navigation-url.ts`): a

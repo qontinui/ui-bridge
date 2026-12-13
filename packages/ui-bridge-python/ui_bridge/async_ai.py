@@ -495,17 +495,26 @@ class AsyncAIClient:
         data = await self._client._request("GET", "/ai/snapshot")
         return SemanticSnapshot.model_validate(data)
 
-    async def diff(self, since: int | None = None) -> SemanticDiff | None:
+    async def diff(self, since: int | str | None = None) -> SemanticDiff | None:
         """
         Get changes since a previous snapshot.
 
         Args:
-            since: Timestamp of the previous snapshot (optional)
+            since: The snapshot to diff from (optional). Either a timestamp in
+                milliseconds, which names the newest retained snapshot taken at
+                or before it, or a ``snapshotId`` read from ``snapshot()``
+                (``snapshot_id``) or ``diff()`` (``from_snapshot_id``,
+                ``to_snapshot_id``). Without it, the diff is from the newest
+                snapshot the bridge holds, which ``snapshot()`` also takes.
 
         Returns:
             SemanticDiff describing changes, or None if no previous snapshot
+
+        Raises:
+            UIBridgeError: with ``code`` ``"UB-VALIDATION-ERROR"`` when ``since``
+                names no snapshot the bridge still holds (it keeps the last 10).
         """
-        params = {"since": since} if since else None
+        params = {"since": since} if since is not None else None
         data = await self._client._request("GET", "/ai/diff", params=params)
         if data is None:
             return None

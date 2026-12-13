@@ -222,7 +222,8 @@ import {
   NLActionExecutor,
   AssertionExecutor,
   SemanticSnapshotManager,
-  SemanticDiffManager,
+  createSemanticDiffDoor,
+  semanticDiffErrorCode,
   ChangeTracker,
   ChangeTrackerRequestError,
   mergeNLActionWithDiff,
@@ -1308,7 +1309,12 @@ export function createHandlers(
   const nlExecutor = new NLActionExecutor();
   const assertionExecutor = new AssertionExecutor();
   const snapshotManager = new SemanticSnapshotManager(contributionsOf(registry));
-  const diffManager = new SemanticDiffManager();
+  // The `/ai/diff` door: `/ai/diff`, `/ai/snapshot` and the no-bookmark scoped
+  // and structured diffs read its uncapped history (`../ai/semantic-diff-door.ts`).
+  const diffDoor = createSemanticDiffDoor({
+    takeControlSnapshot: () => registry.createSnapshot(),
+    ...contributionsOf(registry),
+  });
 
   // Intent registry (in-memory store for registered intents)
   const intentRegistry = new Map<string, Intent>();
@@ -3609,6 +3615,12 @@ export function createHandlers(
           ? discoverForms(registry.getAllElements() as FormDiscoveryElement[])
           : undefined;
         const snapshot = snapshotManager.createSnapshot(controlSnapshot, undefined, formsResponse);
+        // The `/ai/diff` door records the same control snapshot, uncapped, and
+        // this capped view answers under its id and timestamp, so a `since`
+        // read from this answer names a snapshot the door holds.
+        const recorded = diffDoor.recordSnapshot(controlSnapshot);
+        snapshot.snapshotId = recorded.snapshotId;
+        snapshot.timestamp = recorded.timestamp;
 
         // Enrich with network activity if network monitoring is enabled
         if (networkTracker) {
@@ -3640,19 +3652,14 @@ export function createHandlers(
       }
     },
 
-    getSemanticDiff: async (_query?: {
+    getSemanticDiff: async (query?: {
       since?: string | number;
     }): Promise<APIResponse<SemanticDiff | null>> => {
       try {
-        // Create current snapshot
-        const controlSnapshot = registry.createSnapshot();
-        const currentSnapshot = snapshotManager.createSnapshot(controlSnapshot);
-
-        // Update the diff manager and get the diff from previous state
-        const diff = diffManager.update(currentSnapshot);
-        return success(diff);
+        // `since` reaches the door unchanged: only the door parses it.
+        return success(diffDoor.diff(query?.since));
       } catch (err) {
-        return error((err as Error).message, 'SEMANTIC_DIFF_ERROR');
+        return error((err as Error).message, semanticDiffErrorCode(err));
       }
     },
 
@@ -3935,11 +3942,11 @@ export function createHandlers(
           return success(diff);
         }
 
-        // Scoped diff from last state (use diffManager's last snapshot)
+        // Scoped diff from the `/ai/diff` door's newest snapshot to an uncapped
+        // capture, which does not move that door's baseline
         refreshElements();
-        const controlSnapshot = registry.createSnapshot();
-        const currentSnapshot = snapshotManager.createSnapshot(controlSnapshot);
-        const lastSnapshot = diffManager.getLastSnapshot();
+        const currentSnapshot = diffDoor.capture();
+        const lastSnapshot = diffDoor.latest();
         if (!lastSnapshot) {
           return success(null);
         }
@@ -4002,8 +4009,9 @@ export function createHandlers(
           const controlSnapshot = registry.createSnapshot();
           afterSnapshot = snapshotManager.createSnapshot(controlSnapshot);
         } else {
-          // Use diffManager's last snapshot as "before" and current as "after"
-          const lastSnapshot = diffManager.getLastSnapshot();
+          // The `/ai/diff` door's newest snapshot as "before", an uncapped
+          // capture (which does not move that door's baseline) as "after"
+          const lastSnapshot = diffDoor.latest();
           if (!lastSnapshot) {
             return error(
               'No previous snapshot available. Save a bookmark or take a snapshot first.',
@@ -4013,8 +4021,7 @@ export function createHandlers(
           beforeSnapshot = lastSnapshot;
 
           refreshElements();
-          const controlSnapshot = registry.createSnapshot();
-          afterSnapshot = snapshotManager.createSnapshot(controlSnapshot);
+          afterSnapshot = diffDoor.capture();
         }
 
         const result = analyzeStructuredChanges(beforeSnapshot, afterSnapshot);
@@ -6258,7 +6265,8 @@ export function createHandlers(
                 {
                   method: 'GET',
                   path: '/ai/diff',
-                  description: 'Get semantic diff since last snapshot',
+                  description:
+                    'Get semantic diff since last snapshot, or since `?since=`: a snapshotId, or a timestamp in ms (the newest retained snapshot at or before it); a since naming none of the 10 retained snapshots is refused UB-VALIDATION-ERROR',
                 },
                 {
                   method: 'GET',
@@ -7736,7 +7744,11 @@ export function createAIHandlers(
   const nlExecutor = new NLActionExecutor();
   const assertionExecutor = new AssertionExecutor();
   const snapshotManager = new SemanticSnapshotManager(contributionsOf(registry));
-  const diffManager = new SemanticDiffManager();
+  // As `createHandlers`: the `/ai/diff` door (`../ai/semantic-diff-door.ts`).
+  const diffDoor = createSemanticDiffDoor({
+    takeControlSnapshot: () => registry.createSnapshot(),
+    ...contributionsOf(registry),
+  });
 
   // B0 — Match the registry-then-DOM-fallback composition the snapshot
   // endpoint uses, so the SearchEngine and friends never see a strictly
@@ -7875,6 +7887,10 @@ export function createAIHandlers(
           ? discoverForms(registry.getAllElements() as FormDiscoveryElement[])
           : undefined;
         const snapshot = snapshotManager.createSnapshot(controlSnapshot, undefined, formsResponse);
+        // Recorded into the `/ai/diff` door, answered under its id and timestamp.
+        const recorded = diffDoor.recordSnapshot(controlSnapshot);
+        snapshot.snapshotId = recorded.snapshotId;
+        snapshot.timestamp = recorded.timestamp;
         return { success: true, data: snapshot, timestamp: Date.now() };
       } catch (err) {
         return {
@@ -7886,19 +7902,16 @@ export function createAIHandlers(
       }
     },
 
-    getSemanticDiff: async (_query?: {
+    getSemanticDiff: async (query?: {
       since?: string | number;
     }): Promise<APIResponse<SemanticDiff | null>> => {
       try {
-        const controlSnapshot = registry.createSnapshot();
-        const currentSnapshot = snapshotManager.createSnapshot(controlSnapshot);
-        const diff = diffManager.update(currentSnapshot);
-        return { success: true, data: diff, timestamp: Date.now() };
+        return { success: true, data: diffDoor.diff(query?.since), timestamp: Date.now() };
       } catch (err) {
         return {
           success: false,
           error: (err as Error).message,
-          code: mapInternalErrorCode('SEMANTIC_DIFF_ERROR', (err as Error).message),
+          code: mapInternalErrorCode(semanticDiffErrorCode(err), (err as Error).message),
           timestamp: Date.now(),
         };
       }
