@@ -6,16 +6,40 @@
  * - a summary: visible and total entities per kind, how many are disabled
  *   when any is, how many registration issues the scene has, per code, when
  *   it has any, the camera, the tick and whether the scene is frozen;
- * - a digest over the sorted `(id, visibility, occludedBy, position rounded to
- *   1e-3, kind, state)` tuples, the camera's position, quaternion, fov and
- *   zoom, the world tick and the scene's `registrationIssues` (sorted, so the
- *   order the runtime lists them in does not move it), so the diff reports a
- *   change when one of those changes: an entity comes or goes, or its rounded
- *   position, visibility, `occludedBy`, kind or served state (its `enabled`
- *   and the values it serves) changes, the camera's position, quaternion, fov
- *   or zoom changes (the snapshot rounds them to 1e-6), the tick advances, or
- *   a registration issue appears, clears or changes, and never on a bare
- *   frame. The kind and state come from the redacted entry, so a redacting
+ * - a digest over the sorted `(id, visibility, occludedBy, position,
+ *   quaternion, scale, kind, state)` tuples (position, quaternion and scale
+ *   rounded to 1e-3; the quaternion's sign is canonical (q and −q are one
+ *   rotation)), the camera's position, quaternion (its sign canonical too, on
+ *   the snapshot's 1e-6 grid), fov and zoom, the world tick and the scene's
+ *   `registrationIssues` (sorted, so the order the runtime lists them in does
+ *   not move it), so the diff reports a change when one of those changes: an
+ *   entity comes or goes, turns or scales, or its rounded position,
+ *   visibility, `occludedBy`, kind or served state (its `enabled` and the
+ *   values it serves) changes, the camera's position, quaternion, fov or zoom
+ *   changes (the snapshot rounds them to 1e-6), the tick advances, or a
+ *   registration issue appears, clears or changes, and never on a bare
+ *   frame. While an entity, or an ancestor its world matrix is derived from,
+ *   is scaled to 0 on some axis, or its world matrix's determinant computes
+ *   to exactly 0 (as for an entity smaller than about 1e-108 on every axis),
+ *   the snapshot serves the identity rotation and the length in the world of
+ *   each of its local axes (`worldTransform`; no ancestor above an object
+ *   whose world matrix the app sets itself, with a `matrixWorldAutoUpdate`
+ *   other than true, counts, nor one above such a flag on an object from an
+ *   older second copy of three that derives the world matrix whatever the
+ *   flag). So a turn or a mirror made then leaves that entity's
+ *   tuple as it was unless it changes one of those lengths or the entity's
+ *   position, visibility or `occludedBy`; or, beyond a size or a stretch of
+ *   about 1e12, rounding noise in those lengths reaches the 1e-3 grid; or,
+ *   near 1e-108, or in a matrix made singular by hand, the turn itself
+ *   moves the determinant onto or off exactly 0, which changes whether the
+ *   rotation is served. The turn still moves the digest through every
+ *   other entity's tuple it changes, such as that of an entity it carries.
+ *   Rounding noise can also move the digest with no change of pose for an
+ *   entity served as `decompose` reads it: one under an ancestor scaled close
+ *   to 0, but not to 0, on some axis, with a turn below that scale that tilts
+ *   the axis (from a scale of about 1e-13), and one in a matrix made singular
+ *   some other way, such as by hand.
+ *   The kind and state come from the redacted entry, so a redacting
  *   host's values reach the digest only as `[REDACTED]`, and a change to them
  *   is not reported (Phase 7, D12). `occludedBy` is a name, and two occluders
  *   can give the same one (the README's glass section says how), so an entity
@@ -59,9 +83,28 @@ export function sceneContributionName(sceneId: string): string {
   return `scene:${sceneId}`;
 }
 
+/**
+ * `n` rounded to 1e-3, symmetrically about zero: `round3(-n)` is `-round3(n)`,
+ * so a value and its negation round to negations of each other. Half-up
+ * `Math.round` would take 0.0025 to 0.003 but -0.0025 to -0.002.
+ */
 function round3(n: number): number {
-  const r = Math.round(n * 1000) / 1000;
+  const r = (Math.sign(n) * Math.round(Math.abs(n) * 1000)) / 1000;
   return Object.is(r, -0) ? 0 : r;
+}
+
+/**
+ * Quaternion `q`, already on its grid, with the sign that makes q and −q, one
+ * rotation, read alike: all four signs flip when `w` is negative, or when `w`
+ * is 0 and the first non-zero of x, y and z is negative. An all-zero
+ * quaternion, which reads the same either way, is never flipped, and neither
+ * is one whose deciding component is NaN, which this does not canonicalise.
+ * The sign is chosen on the grid, so noise below it cannot flip it.
+ */
+function canonicalQuaternion(q: readonly number[]): readonly number[] {
+  const [x, y, z, w] = q;
+  const lead = [w, x, y, z].find((c) => c !== 0) ?? 0;
+  return lead < 0 ? q.map((c) => -c) : q;
 }
 
 /**
@@ -132,16 +175,21 @@ export function sceneContribution(entry: SceneEntry): SemanticContribution {
           e.visibility,
           e.occludedBy ?? null,
           e.transform.position.map(round3),
+          canonicalQuaternion(e.transform.quaternion.map(round3)),
+          e.transform.scale.map(round3),
           e.kind,
           e.state ? [e.state.enabled, sortedValues(e.state.values)] : null,
         ] as const
     )
     .sort((a, b) => byText(a[0], b[0]));
+  // As served, on the snapshot's 1e-6 grid: only the sign is made canonical,
+  // so a camera turn under 1e-3 still moves the digest.
+  const cameraQuaternion = canonicalQuaternion(p.camera.quaternion);
   const digest = hash64(
     JSON.stringify([
       tuples,
       p.camera.position,
-      p.camera.quaternion,
+      cameraQuaternion,
       p.camera.fov ?? null,
       p.camera.zoom,
       p.worldTick,
@@ -187,7 +235,7 @@ export function sceneContribution(entry: SceneEntry): SemanticContribution {
     disabled,
     frozen: p.frozen,
     worldTick: p.worldTick,
-    camera: JSON.stringify([p.camera.position, p.camera.quaternion]),
+    camera: JSON.stringify([p.camera.position, cameraQuaternion]),
     registrationIssues: issueCount,
   };
   for (const v of VISIBILITIES) facts[v] = byVisibility.get(v) ?? 0;

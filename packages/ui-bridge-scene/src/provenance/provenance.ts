@@ -3,7 +3,7 @@
  * camera, the frame, and the app's world clock. A value that cannot be read is
  * `null` with a reason, never a default.
  */
-import { Quaternion, Vector3, type Camera } from 'three';
+import { Quaternion, Vector3, type Camera, type Matrix4, type Object3D } from 'three';
 import { round, isPerspective } from '../geometry/scene-graph';
 import type { SceneCameraProvenance, SceneProvenance, SceneWorldClock } from '../types';
 
@@ -139,10 +139,88 @@ export function cameraProvenance(camera: Camera): SceneCameraProvenance {
   return out;
 }
 
-/** The world transform of an object, rounded to 1e-6. */
-export function worldTransform(object: {
-  matrixWorld: { decompose(p: Vector3, q: Quaternion, s: Vector3): unknown };
-}): {
+/**
+ * The determinant of the 3x3 part of `m`, computed as three.js's
+ * `Matrix4.determinantAffine` computes it, term for term, so it is exactly 0
+ * where that is, and `decompose` answers [1, 1, 1] and the identity. It is
+ * read from `elements` because an entity may come from a second copy of
+ * three (`geometry/scene-graph.ts`), whose `Matrix4` may have no
+ * `determinantAffine`.
+ */
+function affineDeterminant(m: Matrix4): number {
+  const e = m.elements;
+  return (
+    e[0] * (e[5] * e[10] - e[9] * e[6]) -
+    e[4] * (e[1] * e[10] - e[9] * e[2]) +
+    e[8] * (e[1] * e[6] - e[5] * e[2])
+  );
+}
+
+/** Whether the 3x3 part of `m` has a column of exact zeros. */
+function hasZeroColumn(m: Matrix4): boolean {
+  const e = m.elements;
+  return (
+    (e[0] === 0 && e[1] === 0 && e[2] === 0) ||
+    (e[4] === 0 && e[5] === 0 && e[6] === 0) ||
+    (e[8] === 0 && e[9] === 0 && e[10] === 0)
+  );
+}
+
+/**
+ * Whether `object`, or an ancestor, is scaled to 0 on some axis: whether its
+ * world matrix, or that of an ancestor it is derived from, has a column of
+ * zeros. three.js composes a scale of 0 as a column of exact zeros, and they
+ * stay exact in the world matrix of the object so scaled. Below it, the turns
+ * and stretches around the squash leave rounding noise in their place, of a
+ * size no tolerance bounds, so they are looked for where they are exact. The
+ * walk stops at an object whose world matrix the app sets itself, since its
+ * ancestors' do not feed it: one whose `matrixWorldAutoUpdate` holds any
+ * value but true, `undefined` among them, since three.js 0.187, the version
+ * this package is built and tested against, derives a world matrix only
+ * where it is true. It walks past an object with no such property, as from a
+ * second copy of three that predates it, since that copy derives every world
+ * matrix. An older second copy whose `updateMatrixWorld(true)` derives a
+ * world matrix whatever its flag is read as this one is: the walk stops at
+ * its flag, though the world matrix there is derived, and an object below it
+ * under a squash is served as `decompose` reads it.
+ */
+function squashedOnSomeAxis(object: Object3D): boolean {
+  for (let o: Object3D | null = object; o; o = o.parent) {
+    if (hasZeroColumn(o.matrixWorld)) return true;
+    if (!('matrixWorldAutoUpdate' in o)) continue;
+    if (o.matrixWorldAutoUpdate !== true) return false;
+  }
+  return false;
+}
+
+/**
+ * The world transform of an object, rounded to 1e-6: its world matrix as
+ * three.js's `decompose` reads it, except for an object whose world matrix's
+ * determinant computes to exactly 0, or which is scaled to 0 on some axis or
+ * under an ancestor that is (`squashedOnSomeAxis`). That object is served
+ * with the identity rotation and its world matrix's column lengths, the
+ * length in the world of each of its local axes, as the scale, so a squash or
+ * a pop to zero shows in it. For its matrix `decompose` answers [1, 1, 1] and
+ * the identity when the determinant computes to exactly 0, and otherwise a
+ * sheared reading whose quaternion is not of unit length.
+ *
+ * Any other world matrix is served as `decompose` reads it. That includes one
+ * made singular some other way, such as by hand, whose determinant computes
+ * to noise, and one under an ancestor scaled close to 0, but not to 0, on
+ * some axis, with a turn below that scale that tilts the axis: its reading
+ * carries rounding noise grown by the inverse of that scale, which reaches
+ * the 1e-6 grid from a scale of about 1e-11. An object's own axis scaled
+ * close to 0, and turns about that axis, add none, down to a scale of about
+ * 1e-158. The lengths served for a squash carry rounding noise too, which
+ * reaches that grid beyond a size or a stretch of about 1e9. Below about
+ * 1e-158 the length of a column loses precision, so a column that short,
+ * when not served as the identity, serves a rotation that drifts, more as it
+ * shrinks, and one that is not finite (null in JSON) from about 2e-162. A
+ * matrix holding NaN or Infinity, or an entry above about 1e154 in
+ * magnitude, can serve values that are not finite too, and wrong values
+ * beside them.
+ */
+export function worldTransform(object: Object3D): {
   position: [number, number, number];
   quaternion: [number, number, number, number];
   scale: [number, number, number];
@@ -150,7 +228,12 @@ export function worldTransform(object: {
   const position = new Vector3();
   const quaternion = new Quaternion();
   const scale = new Vector3();
-  object.matrixWorld.decompose(position, quaternion, scale);
+  const m = object.matrixWorld;
+  m.decompose(position, quaternion, scale);
+  if (affineDeterminant(m) === 0 || squashedOnSomeAxis(object)) {
+    quaternion.identity();
+    scale.setFromMatrixScale(m);
+  }
   return { position: vec(position), quaternion: quat(quaternion), scale: vec(scale) };
 }
 

@@ -126,7 +126,31 @@ export interface SceneEntityEntry {
   elementId: string;
   kind: string;
   label: string;
-  /** World transform, rounded to 1e-6. */
+  /**
+   * World transform, rounded to 1e-6. For an object scaled to 0 on some axis,
+   * or under an ancestor that is (its world matrix, or that of an ancestor
+   * it is derived from, has a column of zeros; the walk up the ancestors
+   * stops at a `matrixWorldAutoUpdate` other than true, even on an object
+   * from an older second copy of three that derives the world matrix
+   * whatever the flag), or whose world matrix's
+   * determinant computes to exactly 0, `quaternion` is the identity and
+   * `scale` is the world matrix's column lengths: the length in the world of
+   * each of the object's local axes. Beyond a size or a stretch of about
+   * 1e9, rounding noise in those lengths can reach the 1e-6 grid. Any other
+   * world matrix is served as three.js's `decompose` reads it, including one
+   * made singular some other way, such as by hand, whose determinant
+   * computes to noise, so its reading carries that noise. Under an
+   * ancestor scaled close to 0, but not to 0, on some axis, a turn below that
+   * scale that tilts the axis leaves rounding noise in that reading, which
+   * reaches the 1e-6 grid from a scale of about 1e-11; an object's own axis
+   * scaled close to 0, and turns about that axis, leave none, down to a
+   * scale of about 1e-158. Below that, the length of a column loses
+   * precision, so (when not served as the identity) the rotation read from a
+   * column that short drifts, more as it shrinks, and from about 2e-162 is
+   * not finite (null in JSON). A matrix holding NaN or Infinity, or an entry
+   * above about 1e154 in magnitude, can serve values that are not finite
+   * too, and wrong values beside them.
+   */
   transform: {
     position: [number, number, number];
     quaternion: [number, number, number, number];
