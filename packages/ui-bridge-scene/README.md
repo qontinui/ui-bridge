@@ -479,9 +479,10 @@ state)` tuples (position rounded to 1e-3; `state` is the entity's served
   entry counts 1, whatever its `count`) for each code present.
 
 `GET /ai/diff` lists `contributionChanges: [{ name, before, after, changedFacts }]`
-when the digest changed between its two reads (on the in-process and
-`@qontinui/ui-bridge-server` routes; the relay's `getSemanticDiff` computes no
-diff, so compare two relay snapshots' digests there). Both are built from the scene's
+when the digest changed since the route's newest snapshot (its last
+`GET /ai/diff` or `GET /ai/snapshot`), or since the one `?since=` names (a
+`snapshotId`, or a timestamp in ms). Every route computes it, the relay's
+included, so a relay client reads `/ai/diff` like any other client. Both are built from the scene's
 snapshot entry, so inside a `data-bridge-redact` boundary kinds and state
 values read `[REDACTED]` (a change to a redacted value does not move the
 digest), no label is ever read, and a refusal carries only its `code` and

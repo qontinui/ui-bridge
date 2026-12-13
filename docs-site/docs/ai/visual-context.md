@@ -97,11 +97,11 @@ digest moves every tick, and counting it would keep an action from settling.
 Core redacts nothing a contributor
 answers: redacting its own content is the contributor's job.
 
-Transports: the in-process server (`createHandlers`, `createAIHandlers`) and
-`@qontinui/ui-bridge-server` carry contributions on both routes. The relay
-transport carries them on `getSemanticSnapshot` only — its `getSemanticDiff`
-computes no diff at all and answers `{ changes: [] }`, so read a contribution
-change from two relay snapshots' `contributions[name].digest`.
+Transports: the in-process server (`createHandlers`, `createAIHandlers`),
+`@qontinui/ui-bridge-server` and the relay carry contributions on both
+routes, and every one of them computes `GET /ai/diff` through the same door
+(`createSemanticDiffDoor`), so a relay client reads a contribution change from
+`/ai/diff` like any other client.
 
 ### Snapshot History
 
@@ -174,8 +174,12 @@ if (hasSignificantChanges(diff)) {
 }
 ```
 
-Over HTTP: `GET /ai/diff` (diff since the previous call),
-`POST /ai/scoped-diff`, `POST /ai/summarize-diff`, and
+Over HTTP: `GET /ai/diff` (diff since the route's newest snapshot — its
+last `GET /ai/diff` or `GET /ai/snapshot` — or, with `?since=`, since the
+snapshot that names: a `snapshotId`, or a timestamp in milliseconds picking
+the newest retained snapshot at or before it; the route keeps its last 10,
+and a `since` naming none of them is refused `UB-VALIDATION-ERROR`, naming
+the oldest it keeps), `POST /ai/scoped-diff`, `POST /ai/summarize-diff`, and
 `POST /ai/execute-with-diff` to perform an action and get its diff in one
 round trip.
 

@@ -62,6 +62,7 @@ import type {
   SemanticSearchCriteria,
   SemanticSnapshot,
 } from '../ai/types';
+import type { SemanticDiffDoor } from '../ai/semantic-diff-door';
 import { stateSourceFromRegistry, type StateRegistryLike } from '../ai/timeline-recorder';
 import { computeFingerprint, extractSourceLocation } from '../debug/error-fingerprint';
 import { hasNestedQuantifiers, getDefaultParamValidationMode } from '../core/param-schema';
@@ -1095,6 +1096,27 @@ function elementToSnapshot(e: RegisteredElement) {
 }
 
 /**
+ * The relay's control snapshot of `elements`, every one of them: what the
+ * `getSemanticSnapshot` case and the relay's `/ai/diff` door build semantic
+ * snapshots from.
+ */
+function relayControlSnapshot(
+  elements: RegisteredElement[]
+): import('../control/types').ControlSnapshot {
+  const snap = {
+    timestamp: Date.now(),
+    elements: elements.map(elementToSnapshot),
+    components: [],
+    workflows: [],
+    activeRuns: [],
+  };
+  // The semantic-snapshot manager only reads id/type/label/state off the
+  // elements; the minimal shape here intentionally omits the canonical
+  // lifecycle fields the full ControlSnapshot type now requires.
+  return snap as unknown as import('../control/types').ControlSnapshot;
+}
+
+/**
  * The ONE `DefaultActionExecutor` behind the Tauri IPC channel.
  *
  * Plan `2026-08-20-ui-bridge-action-declaration-shape`. The two
@@ -1388,6 +1410,28 @@ async function loadIdleDetector(
     console.warn('[ui-bridge] the relay could not load its idle detector:', error);
     return { detector: null, failure: error instanceof Error ? error.message : String(error) };
   }
+}
+
+// The relay's `/ai/diff` door (lazy): one per registry, cached the way the
+// idle detector is. `getSemanticDiff` and `getSemanticSnapshot` record into its
+// one history, so a `since` names a snapshot this page holds
+// (`../ai/semantic-diff-door.ts`). `__resetRelayForTest` drops it.
+let relayDiffDoor: SemanticDiffDoor | null = null;
+let relayDiffDoorRegistry: ReturnType<typeof getGlobalRegistry> | null = null;
+
+async function getRelayDiffDoor(): Promise<SemanticDiffDoor> {
+  const registry = getGlobalRegistry();
+  if (relayDiffDoor && relayDiffDoorRegistry === registry) return relayDiffDoor;
+  const { createSemanticDiffDoor } = await import('../ai');
+  if (relayDiffDoor && relayDiffDoorRegistry === registry) return relayDiffDoor;
+  relayDiffDoor = createSemanticDiffDoor({
+    // Built as the `getSemanticSnapshot` case builds one, but uncapped.
+    takeControlSnapshot: () => relayControlSnapshot(getGlobalRegistry().getAllElements()),
+    // The same registry contributors the in-process route reads.
+    contributionSource: () => getGlobalRegistry().getSemanticContributions(),
+  });
+  relayDiffDoorRegistry = registry;
+  return relayDiffDoor;
 }
 
 /**
@@ -1729,6 +1773,7 @@ const LABEL_REFRESH_ACTIONS: ReadonlySet<string> = new Set([
   'aiExecute',
   'aiSemanticSearch',
   'getSemanticSnapshot',
+  'getSemanticDiff',
   'getPageSummary',
 ]);
 
@@ -1882,9 +1927,12 @@ export function __peekRelayChangeTrackerForTest(): import('../ai').ChangeTracker
 /**
  * Test-only: tear the relay's network plumbing down — uninstall the tracker
  * the relay created (restoring fetch/XHR), destroy the idle detector, drop the
- * relay ChangeTracker, and forget every registered relay base.
+ * relay ChangeTracker and the relay's `/ai/diff` door (and its history), and
+ * forget every registered relay base.
  */
 export function __resetRelayForTest(): void {
+  relayDiffDoor = null;
+  relayDiffDoorRegistry = null;
   relayNetworkTracker?.destroy();
   relayNetworkTracker = null;
   try {
@@ -4316,21 +4364,21 @@ export async function executeCommand(
         // The same registry contributors the in-process route reads.
         contributionSource: () => getGlobalRegistry().getSemanticContributions(),
       });
-      const snap = {
-        timestamp: Date.now(),
-        elements: elements.map(elementToSnapshot),
-        components: [],
-        workflows: [],
-        activeRuns: [],
-      };
-      // The semantic-snapshot manager only reads id/type/label/state off the
-      // elements; the minimal shape here intentionally omits the canonical
-      // lifecycle fields the full ControlSnapshot type now requires.
-      return mgr.createSnapshot(snap as unknown as import('../control/types').ControlSnapshot);
+      const control = relayControlSnapshot(elements);
+      const snapshot = mgr.createSnapshot(control);
+      // The relay's `/ai/diff` door records the same control snapshot,
+      // uncapped, and this view answers under its id and timestamp.
+      const recorded = (await getRelayDiffDoor()).recordSnapshot(control);
+      snapshot.snapshotId = recorded.snapshotId;
+      snapshot.timestamp = recorded.timestamp;
+      return snapshot;
     }
 
     case 'getSemanticDiff':
-      return { changes: [], since: payload.since, timestamp: Date.now() };
+      // A `SemanticDiff`, or `null` while the door holds no snapshot. A `since`
+      // it holds none for THROWS `SEMANTIC_DIFF_BASELINE_UNAVAILABLE`, which
+      // the relay client's thrown-error arm answers as `UB-VALIDATION-ERROR`.
+      return (await getRelayDiffDoor()).diff(payload.since);
 
     case 'getPageSummary': {
       const { generatePageSummary } = await import('../ai');

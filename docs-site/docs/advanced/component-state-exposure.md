@@ -188,7 +188,11 @@ mechanism:
   A `ChangePredicate` can be `elementAppeared`, `elementDisappeared`,
   `propertyChanged`, `textContains`, `category` or `anySignificantChange`.
 
-- **`GET /ai/diff`** — the semantic diff since the previous call.
+- **`GET /ai/diff`** — the semantic diff since the route's newest snapshot
+  (its last `GET /ai/diff` or `GET /ai/snapshot`), or, with `?since=`, since
+  the snapshot that names: a `snapshotId`, or a timestamp in milliseconds. A
+  `since` naming no snapshot the route keeps (it keeps the last 10) is refused
+  `UB-VALIDATION-ERROR`, naming the oldest it keeps.
 
 - **`GET /control/changes/since`** — the push-based change log.
 

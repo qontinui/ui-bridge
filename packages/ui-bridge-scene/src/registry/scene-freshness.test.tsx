@@ -349,16 +349,18 @@ describe('the scene digest', () => {
     await change();
 
     // A second declared entity on plot-3's mesh, registered as useSceneEntity does.
+    // Each diff reads before the snapshot beside it: a GET /ai/snapshot is a
+    // snapshot the next GET /ai/diff starts from.
     scene.registerEntity({ id: 'twin', kind: 'plot', label: 'Twin', object: plot3.object });
+    expect((await change())?.changedFacts).toEqual(expect.arrayContaining(issueFacts));
     const shared = await contribution(m);
     expect(shared.facts).toMatchObject({ registrationIssues: 1, 'issue:shared_object': 1 });
-    expect((await change())?.changedFacts).toEqual(expect.arrayContaining(issueFacts));
 
     scene.unregisterEntity('twin');
+    expect((await change())?.changedFacts).toEqual(expect.arrayContaining(issueFacts));
     const alone = await contribution(m);
     expect(alone.facts.registrationIssues).toBe(0);
     expect(Object.keys(alone.facts).filter((k) => k.startsWith('issue:'))).toEqual([]);
-    expect((await change())?.changedFacts).toEqual(expect.arrayContaining(issueFacts));
   });
 
   it('digests the same registration issues alike: listed in any order, with their ids or keys in any order, and with an optional field undefined or absent', async () => {

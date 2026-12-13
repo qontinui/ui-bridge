@@ -102,7 +102,7 @@ Error responses:
 | POST   | `/ai/assert-batch`    | Batch assertions                |
 | GET    | `/ai/snapshot`        | Get semantic snapshot           |
 | GET    | `/ai/summary`         | Get page summary                |
-| POST   | `/ai/diff`            | Get semantic diff               |
+| GET    | `/ai/diff`            | Get semantic diff               |
 | POST   | `/ai/intent/execute`  | Execute an intent               |
 | POST   | `/ai/intent/find`     | Find matching intents           |
 | GET    | `/ai/intents`         | List available intents          |

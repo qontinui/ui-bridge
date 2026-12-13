@@ -69,7 +69,8 @@ import {
   NLActionExecutor,
   AssertionExecutor,
   SemanticSnapshotManager,
-  SemanticDiffManager,
+  createSemanticDiffDoor,
+  semanticDiffErrorCode,
   assertSemanticSearchCriteria,
   isSemanticSearchRequestError,
 } from '@qontinui/ui-bridge/ai';
@@ -523,7 +524,12 @@ export function createHandlers(
   const searchSnapshotManager = new SemanticSnapshotManager({
     maxElements: Number.POSITIVE_INFINITY,
   });
-  const diffManager = new SemanticDiffManager();
+  // The `/ai/diff` door (`@qontinui/ui-bridge/ai` `createSemanticDiffDoor`):
+  // `/ai/diff` and `/ai/snapshot` read and record its uncapped history.
+  const diffDoor = createSemanticDiffDoor({
+    takeControlSnapshot: () => registry.createSnapshot(),
+    ...contributionsOf(registry),
+  });
 
   // Helper to get fresh elements and update AI modules
   function refreshElements(): void {
@@ -1108,23 +1114,25 @@ export function createHandlers(
       try {
         const controlSnapshot = registry.createSnapshot();
         const snapshot = snapshotManager.createSnapshot(controlSnapshot);
+        // Recorded into the `/ai/diff` door, uncapped; this capped view
+        // answers under its id and timestamp, so `since` can name it.
+        const recorded = diffDoor.recordSnapshot(controlSnapshot);
+        snapshot.snapshotId = recorded.snapshotId;
+        snapshot.timestamp = recorded.timestamp;
         return success(snapshot);
       } catch (err) {
         return error((err as Error).message, 'SEMANTIC_SNAPSHOT_ERROR');
       }
     },
 
-    getSemanticDiff: async (_since?: number): Promise<APIResponse<SemanticDiff | null>> => {
+    getSemanticDiff: async (query?: {
+      since?: string | number;
+    }): Promise<APIResponse<SemanticDiff | null>> => {
       try {
-        // Create current snapshot
-        const controlSnapshot = registry.createSnapshot();
-        const currentSnapshot = snapshotManager.createSnapshot(controlSnapshot);
-
-        // Update the diff manager and get the diff from previous state
-        const diff = diffManager.update(currentSnapshot);
-        return success(diff);
+        // `since` reaches the door unchanged: only the door parses it.
+        return success(diffDoor.diff(query?.since));
       } catch (err) {
-        return error((err as Error).message, 'SEMANTIC_DIFF_ERROR');
+        return error((err as Error).message, semanticDiffErrorCode(err));
       }
     },
 
@@ -1559,7 +1567,11 @@ export function createAIHandlers(
   const nlExecutor = new NLActionExecutor();
   const assertionExecutor = new AssertionExecutor();
   const snapshotManager = new SemanticSnapshotManager(contributionsOf(registry));
-  const diffManager = new SemanticDiffManager();
+  // As `createHandlers`: the `/ai/diff` door.
+  const diffDoor = createSemanticDiffDoor({
+    takeControlSnapshot: () => registry.createSnapshot(),
+    ...contributionsOf(registry),
+  });
 
   function refreshElements(): void {
     const elements = registry.getAllElements();
@@ -1636,6 +1648,10 @@ export function createAIHandlers(
       try {
         const controlSnapshot = registry.createSnapshot();
         const snapshot = snapshotManager.createSnapshot(controlSnapshot);
+        // Recorded into the `/ai/diff` door, answered under its id and timestamp.
+        const recorded = diffDoor.recordSnapshot(controlSnapshot);
+        snapshot.snapshotId = recorded.snapshotId;
+        snapshot.timestamp = recorded.timestamp;
         return { success: true, data: snapshot, timestamp: Date.now() };
       } catch (err) {
         return {
@@ -1647,17 +1663,16 @@ export function createAIHandlers(
       }
     },
 
-    getSemanticDiff: async (_since?: number): Promise<APIResponse<SemanticDiff | null>> => {
+    getSemanticDiff: async (query?: {
+      since?: string | number;
+    }): Promise<APIResponse<SemanticDiff | null>> => {
       try {
-        const controlSnapshot = registry.createSnapshot();
-        const currentSnapshot = snapshotManager.createSnapshot(controlSnapshot);
-        const diff = diffManager.update(currentSnapshot);
-        return { success: true, data: diff, timestamp: Date.now() };
+        return { success: true, data: diffDoor.diff(query?.since), timestamp: Date.now() };
       } catch (err) {
         return {
           success: false,
           error: (err as Error).message,
-          code: mapInternalErrorCode('SEMANTIC_DIFF_ERROR', (err as Error).message),
+          code: mapInternalErrorCode(semanticDiffErrorCode(err), (err as Error).message),
           timestamp: Date.now(),
         };
       }

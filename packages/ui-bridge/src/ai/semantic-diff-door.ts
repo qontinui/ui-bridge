@@ -1,0 +1,170 @@
+/**
+ * The semantic-diff door: the ONE module behind every `/ai/diff` door
+ * (in-process `createHandlers` / `createAIHandlers`, the relay command, and
+ * `@qontinui/ui-bridge-server`'s two handler sets), so each door reads `since`
+ * the same way and computes the same diff (plan
+ * `2026-12-13-game-bridge-followups-residue`, Phase 1, D1 and D3).
+ *
+ * A door holds its own snapshot history: every `/ai/diff` and `/ai/snapshot`
+ * read on that door records into it, uncapped, so a diff never compares
+ * truncated element lists and a `snapshotId` read from either route names a
+ * snapshot the door holds. Retention is the snapshot manager's own: the 10
+ * newest snapshots.
+ *
+ * `since` is parsed HERE only — every forwarder passes it through unchanged:
+ * - absent: diff from the newest snapshot the door holds (taken by an earlier
+ *   `/ai/diff` or `/ai/snapshot`); with none held, the answer is `null`;
+ * - a finite number, or a string that parses as one: a timestamp in
+ *   milliseconds, naming the newest retained snapshot taken at or before it;
+ * - any other string: a `snapshotId` (`snapshot-<n>-<ms>`).
+ *
+ * A `since` the door holds no snapshot for — older than the retained ones, an
+ * id it never issued (or no longer retains), a seconds-valued timestamp (an
+ * instant in 1970), or a value that is neither a string nor a number — is
+ * refused with `SEMANTIC_DIFF_BASELINE_UNAVAILABLE`, naming the oldest retained
+ * snapshot. It is never answered with an empty diff.
+ */
+
+import type { ControlSnapshot } from '../control/types';
+import type { SemanticContribution, SemanticDiff, SemanticSnapshot } from './types';
+import { SemanticSnapshotManager } from './semantic-snapshot';
+import { computeDiff } from './semantic-diff';
+
+/** The internal code a door refuses an unheld `since` with (`UB-VALIDATION-ERROR`). */
+export const SEMANTIC_DIFF_BASELINE_UNAVAILABLE = 'SEMANTIC_DIFF_BASELINE_UNAVAILABLE';
+
+/**
+ * Thrown by {@link SemanticDiffDoor.diff} when `since` names no snapshot the
+ * door holds. Carries its `code` the way the SDK's other thrown errors do, so
+ * `codeOfThrown` (the relay client's thrown-error arm) and every in-process
+ * door answer it as `UB-VALIDATION-ERROR`.
+ */
+export class SemanticDiffBaselineUnavailableError extends Error {
+  readonly code = SEMANTIC_DIFF_BASELINE_UNAVAILABLE;
+
+  constructor(message: string) {
+    super(message);
+    this.name = 'SemanticDiffBaselineUnavailableError';
+  }
+}
+
+/**
+ * The internal code a door answers a thrown `err` under: the refusal's own
+ * code for an unheld baseline, `SEMANTIC_DIFF_ERROR` for anything else.
+ */
+export function semanticDiffErrorCode(err: unknown): string {
+  return err instanceof SemanticDiffBaselineUnavailableError ? err.code : 'SEMANTIC_DIFF_ERROR';
+}
+
+/** What a door is built from. */
+export interface SemanticDiffDoorOptions {
+  /** Takes the page's current control snapshot (every registered element). */
+  takeControlSnapshot: () => ControlSnapshot;
+  /** The registry's semantic contributors, as `SemanticSnapshotConfig.contributionSource`. */
+  contributionSource?: () => Record<string, SemanticContribution> | undefined;
+}
+
+/** One door's diff, snapshot history and captures. */
+export interface SemanticDiffDoor {
+  /**
+   * Take one snapshot into the history and diff it from the baseline `since`
+   * names (a `snapshotId`, or a timestamp in milliseconds), or from the newest
+   * snapshot held when `since` is absent. `null` when no `since` is given and
+   * the door held no snapshot yet. Throws
+   * {@link SemanticDiffBaselineUnavailableError} for a `since` the door holds
+   * no snapshot for, before taking any snapshot.
+   */
+  diff(since?: unknown): SemanticDiff | null;
+  /**
+   * Record the control snapshot an `/ai/snapshot` handler already took into
+   * the history, uncapped, and answer it. The handler answers its own (capped)
+   * view under this snapshot's `snapshotId` and `timestamp`.
+   */
+  recordSnapshot(control: ControlSnapshot): SemanticSnapshot;
+  /** The newest retained snapshot, or `null` when the door holds none. */
+  latest(): SemanticSnapshot | null;
+  /**
+   * An uncapped snapshot of the current page that does NOT enter the history,
+   * so a scoped or structured diff never moves `/ai/diff`'s baseline. Its id
+   * reads `capture-<n>-<ms>`, which no `since` can name.
+   */
+  capture(): SemanticSnapshot;
+}
+
+/** Build a door. Each `/ai/diff` door holds exactly one. */
+export function createSemanticDiffDoor(options: SemanticDiffDoorOptions): SemanticDiffDoor {
+  const config = { maxElements: Infinity, contributionSource: options.contributionSource };
+  // The history every `since` is looked up in (10 snapshots, uncapped).
+  const history = new SemanticSnapshotManager(config);
+  // Captures are built the same way, but never kept.
+  const captures = new SemanticSnapshotManager(config);
+
+  function refuse(since: unknown, why: string): never {
+    const held = history.getHistory();
+    const oldest = held[0];
+    const retained = oldest
+      ? `the oldest of the ${held.length} retained snapshot(s) is ${oldest.snapshotId}, taken at ${oldest.timestamp} (${new Date(oldest.timestamp).toISOString()})`
+      : 'this door holds no snapshot yet: read GET /ai/snapshot or GET /ai/diff first';
+    throw new SemanticDiffBaselineUnavailableError(
+      `No retained snapshot for since=${describeSince(since)}: ${why}; ${retained}. ` +
+        '`since` is a snapshotId or a timestamp in milliseconds.'
+    );
+  }
+
+  function baselineFor(since: unknown): SemanticSnapshot | null {
+    if (since === undefined || since === null) return history.getLastSnapshot();
+    const instant = timestampOf(since);
+    if (instant !== undefined) {
+      const held = history.getHistory();
+      for (let i = held.length - 1; i >= 0; i--) {
+        if (held[i].timestamp <= instant) return held[i];
+      }
+      return refuse(since, 'no retained snapshot was taken at or before that instant');
+    }
+    if (typeof since === 'string') {
+      return history.getSnapshot(since) ?? refuse(since, 'no retained snapshot has that id');
+    }
+    return refuse(since, 'it is neither a snapshotId nor a timestamp');
+  }
+
+  return {
+    diff(since) {
+      const baseline = baselineFor(since);
+      const current = history.createSnapshot(options.takeControlSnapshot());
+      return baseline ? computeDiff(baseline, current) : null;
+    },
+    recordSnapshot(control) {
+      return history.createSnapshot(control);
+    },
+    latest() {
+      return history.getLastSnapshot();
+    },
+    capture() {
+      const snapshot = captures.createSnapshot(options.takeControlSnapshot());
+      captures.clearHistory();
+      snapshot.snapshotId = snapshot.snapshotId.replace(/^snapshot-/, 'capture-');
+      return snapshot;
+    },
+  };
+}
+
+/** A `since` read as a timestamp in milliseconds, or `undefined` when it is not one. */
+function timestampOf(since: unknown): number | undefined {
+  if (typeof since === 'number') return Number.isFinite(since) ? since : undefined;
+  if (typeof since === 'string' && since.trim() !== '') {
+    const n = Number(since);
+    return Number.isFinite(n) ? n : undefined;
+  }
+  return undefined;
+}
+
+/** A `since` as the refusal names it. */
+function describeSince(since: unknown): string {
+  if (typeof since === 'string') return JSON.stringify(since);
+  if (typeof since === 'number') return String(since);
+  try {
+    return JSON.stringify(since) ?? String(since);
+  } catch {
+    return String(since);
+  }
+}
