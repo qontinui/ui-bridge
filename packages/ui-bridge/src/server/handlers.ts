@@ -141,6 +141,7 @@ import {
   getClickVisibilityReason,
   readWaitOptions,
 } from '../control/action-wait';
+import { componentWaitAfterRefusalResponse, waitAfterRefusal } from '../control/wait-after';
 import {
   geometryNoNodeMessage,
   isGeometryElement,
@@ -1616,6 +1617,25 @@ export function createHandlers(
     actionExecutorWithIdle.setIdleDetector(idleDetector);
   }
 
+  /**
+   * The answer to a component action whose wait this server cannot run as
+   * sent, or `undefined` to run it (`control/wait-after.ts`). Checked before
+   * the executor runs anything, and bound, as `waitOptions` is, to what the
+   * runner's command budget leaves a wait. The executor checks the wait again,
+   * unbound, for in-process callers.
+   */
+  function componentWaitAfterRefused(
+    id: string,
+    request: unknown
+  ): APIResponse<ComponentActionResponse> | undefined {
+    const startTime = performance.now();
+    const refusal = waitAfterRefusal(request, idleDetector, {
+      maxTimeoutMs: MAX_ACTION_WAIT_TIMEOUT_MS,
+    });
+    if (!refusal) return undefined;
+    return success(componentWaitAfterRefusalResponse(id, request, refusal, startTime));
+  }
+
   async function awaitDOMSettled(timeout = 500): Promise<void> {
     if (!idleDetector) return;
     const domSignal = idleDetector.getSignal('dom');
@@ -2215,8 +2235,39 @@ export function createHandlers(
      */
     executeElementAction: async (id: string, request: ControlActionRequest) => {
       const startTime = Date.now();
+      // `waitAfter` from the wire, checked as the executor checks it and bound
+      // as `waitOptions` is (`control/wait-after.ts`). It is a request field, so
+      // it is answered before `waitOptions`, in the executor's own order.
+      const waitAfterRefused = waitAfterRefusal(request, idleDetector, {
+        maxTimeoutMs: MAX_ACTION_WAIT_TIMEOUT_MS,
+      });
+      if (waitAfterRefused) {
+        const message = waitAfterRefused.message;
+        const refusal: ControlActionResponse = {
+          success: false,
+          error: message,
+          failureDetails: {
+            ...createFailureDetails('UB-VALIDATION-ERROR', message, {
+              elementId: id,
+              durationMs: Date.now() - startTime,
+            }),
+            context: { action: request?.action, fields: [waitAfterRefused.field] },
+          },
+          durationMs: Date.now() - startTime,
+          timestamp: Date.now(),
+          requestId: typeof request?.requestId === 'string' ? request.requestId : undefined,
+        };
+        const response: APIResponse<ControlActionResponse> = {
+          success: false,
+          error: message,
+          code: 'UB-VALIDATION-ERROR',
+          data: refusal,
+          timestamp: Date.now(),
+        };
+        return response;
+      }
       // `waitOptions` from the wire, checked as the relay checks it — bound to
-      // what the runner's command budget leaves a wait — before anything else
+      // what the runner's command budget leaves a wait — before the executor
       // runs. The executor checks its shape again, uncapped, for in-process
       // callers.
       const waitOptionsReading = readWaitOptions(request?.waitOptions, {
@@ -2614,6 +2665,8 @@ export function createHandlers(
       ),
 
     executeComponentAction: async (id: string, request: ComponentActionRequest) => {
+      const refused = componentWaitAfterRefused(id, request);
+      if (refused) return refused;
       try {
         // The request whole. See `ActionExecutorLike` above.
         const result = await actionExecutor.executeComponentAction(id, request);
@@ -2633,6 +2686,8 @@ export function createHandlers(
       body?: Record<string, unknown>
     ): Promise<APIResponse<ComponentActionResponse>> => {
       const { request } = componentActionInvocation(actionId, body);
+      const refused = componentWaitAfterRefused(id, request);
+      if (refused) return refused;
       try {
         const result = await actionExecutor.executeComponentAction(id, request);
         return success(result) as APIResponse<ComponentActionResponse>;

@@ -15,9 +15,18 @@ describe('control entry request-field exports', () => {
     expect(typeof control.componentActionRequestFields).toBe('function');
   });
 
-  it('COMPONENT_ACTION_REQUEST_FIELDS lists exactly the five fields', () => {
+  it('COMPONENT_ACTION_REQUEST_FIELDS lists exactly the eight fields', () => {
     expect(Object.keys(control.COMPONENT_ACTION_REQUEST_FIELDS).sort()).toEqual(
-      ['action', 'params', 'requestId', 'timeoutMs', 'verifyEffect'].sort()
+      [
+        'action',
+        'params',
+        'requestId',
+        'timeoutMs',
+        'verifyEffect',
+        'waitAfter',
+        'waitAfterTimeout',
+        'waitAfterMinStable',
+      ].sort()
     );
     expect(control.COMPONENT_ACTION_REQUEST_FIELDS).toBe(ENGINE_COMPONENT_FIELDS);
   });

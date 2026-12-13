@@ -246,8 +246,11 @@ array of signal names, or `{ "indicator": "<CSS selector>" }`; any other shape
 An executor with an idle detector also refuses, by name and before the action
 runs, a well-shaped `waitAfter` its detector cannot wait on: a signal name the
 detector does not have (alone or in an array), or an indicator that is not a
-valid CSS selector (`UB-VALIDATION-ERROR`). A wait that runs and times out stays
-non-fatal: the action succeeded and the wait ran.
+valid CSS selector (`UB-VALIDATION-ERROR`). Beside such a `waitAfter`, it
+refuses a `waitAfterTimeout` or `waitAfterMinStable` that is not a finite number
+at or above 0, and this HTTP route also refuses a `waitAfterTimeout` above
+29000 ms, which would outlast the runner's command. A wait that runs and times
+out stays non-fatal: the action succeeded and the wait ran.
 
 Both doors check a request in one order, and answer the first defect: its
 `params`, then its request fields, then `waitOptions`, then its verb, then the
@@ -566,6 +569,14 @@ POST /control/component/:id/action/:actionId
   }
 }
 ```
+
+The body may also carry `waitAfter`, `waitAfterTimeout` and
+`waitAfterMinStable`, read as an element action reads them: once the action
+succeeds, the route waits until the signal, signals or indicator `waitAfter`
+names is idle, and the answer carries `idleWaitMs`. A wait the route cannot run
+is refused by name with `UB-VALIDATION-ERROR` before the action runs: an unknown
+signal, an indicator that is not a CSS selector, a modifier that is not a finite
+number at or above 0, or a `waitAfterTimeout` above 29000 ms.
 
 **Response:**
 
