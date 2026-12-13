@@ -26,10 +26,6 @@
  * preserves the legacy primary-tab fallback (backward compatible).
  */
 
-// Define NextRequest interface locally to avoid requiring next as a dependency
-interface NextRequest extends Request {
-  nextUrl: URL;
-}
 import type {
   UIBridgeServerConfig,
   UIBridgeServerHandlers,
@@ -52,6 +48,11 @@ import { queryAndContextArgs, withoutReservedCaller } from './reserved-caller';
 import { scopedCallerRefusal } from './scoped-refusal';
 import { readJsonBody } from './request-body';
 import { routeQueryOf } from './request-query';
+
+// Define NextRequest interface locally to avoid requiring next as a dependency
+interface NextRequest extends Request {
+  nextUrl: URL;
+}
 
 /**
  * Next.js specific configuration

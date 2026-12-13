@@ -19,6 +19,9 @@
  * Cross-link: plans/2026-05-28-production-safe-ui-bridge-design.md §4.6.
  */
 
+import type { ElementState, MediaFacts, MediaObservation } from './types';
+import { truncateCodePoints } from './text';
+
 // The single canonical redaction sentinel. It lives HERE, in the choke-point
 // module, rather than in `core/registry.ts`, so this module is a true leaf:
 // `registry.ts` imports the predicates/minters from here, so the sentinel
@@ -27,8 +30,6 @@
 // public through `@qontinui/ui-bridge/core` and the package root, which
 // re-export it from this module (`core/index.ts`).
 export const REDACTED_VALUE = '[REDACTED]';
-import type { ElementState, MediaFacts, MediaObservation } from './types';
-import { truncateCodePoints } from './text';
 
 /**
  * The attribute that marks an element (and its subtree) as sensitive. Honored

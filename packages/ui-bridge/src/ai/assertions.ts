@@ -32,6 +32,9 @@ import { readPlaceholderAttr } from '../core/a11y';
 import { isGeometryRow } from '../core/geometry-element';
 import { resolvePageSentinel } from '../core/page-sentinel';
 import { trustDeveloperContent, verdictFromState, verdictOf } from '../core/redaction';
+import { SearchEngine } from './search-engine';
+import { find } from './find';
+import { SELECTING_CRITERIA } from './nl-assertion-parser';
 
 /**
  * Stable `UB-ASSERT-*` diagnostic code for a FAILED assertion — one that
@@ -117,9 +120,6 @@ export function resolveAssertionFailureCode(
       return 'UB-ASSERT-ELEMENT-MISSING';
   }
 }
-import { SearchEngine } from './search-engine';
-import { find } from './find';
-import { SELECTING_CRITERIA } from './nl-assertion-parser';
 
 /**
  * Configuration for assertions

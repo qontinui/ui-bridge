@@ -400,6 +400,16 @@ name = "dynamic-import-hints-self-test"
 command = ["npm", "run", "dist:check-import-hints:test"]
 
 [[steps]]
+name = "declarations-below-imports-self-test"
+# parity: ci.yml lint-and-test "Declarations below imports check self-test"
+# ci.yml "Declarations below imports check self-test" →
+# `src:check-declarations-below-imports:test` =
+# `node scripts/check-declarations-below-imports.test.cjs`. Pins the source
+# check below against fixtures, and runs BEFORE it: a regression in what that
+# check recognises turns it QUIET rather than red.
+command = ["npm", "run", "src:check-declarations-below-imports:test"]
+
+[[steps]]
 name = "lint"
 # parity: ci.yml lint-and-test "Lint"
 # ci.yml "Lint" → `lint` = `eslint "packages/*/src/**/*.{ts,tsx}"
@@ -445,6 +455,16 @@ name = "dynamic-import-hints"
 # defect that kept the SDK's Redis relay bus from ever starting). Reads
 # packages/*/dist, so it follows the two builds; with nothing built it exits 2.
 command = ["npm", "run", "dist:check-import-hints"]
+
+[[steps]]
+name = "declarations-below-imports"
+# parity: ci.yml lint-and-test "Declarations below imports check"
+# ci.yml "Declarations below imports check" → `src:check-declarations-below-imports`
+# = `node scripts/check-declarations-below-imports.cjs`. Refuses a top-level
+# statement above or between the imports of a non-test packages/*/src file
+# (only an import, an export declaration or the directive prologue may stand
+# there). Reads source, so it needs no build; with nothing read it exits 2.
+command = ["npm", "run", "src:check-declarations-below-imports"]
 
 [[steps]]
 name = "typecheck"

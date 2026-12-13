@@ -5,30 +5,7 @@
  * Adapted from ui-bridge for React Native environments.
  */
 
-// We use a generic type for native element refs to avoid dependency on specific
-// react-native versions. In practice, these will be View, TextInput, etc.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type AnyNativeElement = any;
-
 import type { RouteInfo } from '../../navigation/types';
-
-// Re-export common types from the web version that don't need adaptation
-// Note: In a real implementation, these would be imported from ui-bridge/core
-// For now, we define WaitOptions locally to avoid the dependency
-export interface WaitOptions {
-  /** Wait for element to be visible */
-  visible?: boolean;
-  /** Wait for element to be enabled */
-  enabled?: boolean;
-  /** Wait for element to have focus */
-  focused?: boolean;
-  /** Wait for element state to match */
-  state?: Record<string, unknown>;
-  /** Timeout in milliseconds */
-  timeout?: number;
-  /** Polling interval in milliseconds */
-  interval?: number;
-}
 
 // COLLAPSED 2026-08-22 (plan 2026-08-20-ui-bridge-action-declaration-shape,
 // Phase 3). These four were byte-identical redeclarations of the canonical
@@ -39,7 +16,7 @@ export interface WaitOptions {
 // core, and nothing DOM-shaped is pulled in (the shapes reference only
 // `AbortSignal`, which React Native provides).
 //
-// `WaitOptions` above stays a local declaration deliberately — see its own
+// `WaitOptions` below stays a local declaration deliberately — see its own
 // comment.
 //
 // `IREffect` joins them in Phase 4: the safety annotation must mean the same
@@ -58,6 +35,29 @@ export type {
 // Local bindings for the `NativeComponentAction` / `NativeCustomAction`
 // aliases below (a re-export does not put the name in this module's scope).
 import type { ComponentAction, CustomAction, SerializedElementAction } from '../../core/types';
+
+// We use a generic type for native element refs to avoid dependency on specific
+// react-native versions. In practice, these will be View, TextInput, etc.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type AnyNativeElement = any;
+
+// Re-export common types from the web version that don't need adaptation
+// Note: In a real implementation, these would be imported from ui-bridge/core
+// For now, we define WaitOptions locally to avoid the dependency
+export interface WaitOptions {
+  /** Wait for element to be visible */
+  visible?: boolean;
+  /** Wait for element to be enabled */
+  enabled?: boolean;
+  /** Wait for element to have focus */
+  focused?: boolean;
+  /** Wait for element state to match */
+  state?: Record<string, unknown>;
+  /** Timeout in milliseconds */
+  timeout?: number;
+  /** Polling interval in milliseconds */
+  interval?: number;
+}
 
 export type WorkflowStepType =
   | 'element-action'
