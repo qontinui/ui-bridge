@@ -514,7 +514,8 @@ class AsyncAIClient:
                 can be named only while it is among them, so a loop that passes
                 the same ``since`` is refused once ten newer ones exist. To
                 poll, pass each answer's ``to_snapshot_id`` as the next
-                ``since``.
+                ``since``. An empty ``since`` is not read as absent: it is
+                refused like an id the bridge never issued.
 
         Returns:
             SemanticDiff describing changes, or None if no previous snapshot

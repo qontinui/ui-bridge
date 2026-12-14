@@ -69,24 +69,30 @@ class TestSyncDiffSince:
 
 
 class TestAsyncDiffSince:
+    # The httpx client is patched, as in the sync tests, so the client's own
+    # ``_request`` runs: dropping or rewriting a falsy ``since`` there is caught.
     @pytest.mark.asyncio
     @pytest.mark.parametrize("since", SINCE_VALUES)
     async def test_sends_since_as_given(self, since: int | str) -> None:
         client = AsyncUIBridgeClient(base_url=BASE_URL)
-        client._request = AsyncMock(return_value=None)  # type: ignore[method-assign]
+        answer = _response({"success": True, "data": None})
 
-        assert await client.ai.diff(since=since) is None
+        with patch.object(client._client, "request", AsyncMock(return_value=answer)) as request:
+            assert await client.ai.diff(since=since) is None
 
-        client._request.assert_called_once_with("GET", "/ai/diff", params={"since": since})
+        assert request.call_args.args[0] == "GET"
+        assert request.call_args.args[1].endswith("/ai/diff")
+        assert request.call_args.kwargs["params"] == {"since": since}
 
     @pytest.mark.asyncio
     async def test_without_since_sends_no_params(self) -> None:
         client = AsyncUIBridgeClient(base_url=BASE_URL)
-        client._request = AsyncMock(return_value=None)  # type: ignore[method-assign]
+        answer = _response({"success": True, "data": None})
 
-        await client.ai.diff()
+        with patch.object(client._client, "request", AsyncMock(return_value=answer)) as request:
+            await client.ai.diff()
 
-        client._request.assert_called_once_with("GET", "/ai/diff", params=None)
+        assert request.call_args.kwargs["params"] is None
 
     @pytest.mark.asyncio
     async def test_a_refused_since_raises_with_the_validation_code(self) -> None:
