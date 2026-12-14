@@ -174,11 +174,11 @@ describe('RecordingSessionManager — pointResolverErrors', () => {
     clickAt(canvas, THROWS);
     await vi.advanceTimersByTimeAsync(1000);
 
-    const capture = vi
-      .spyOn(session as unknown as { takeCapture(triggeredBy: string): string }, 'takeCapture')
-      .mockImplementationOnce(() => {
-        throw new Error('final capture failed');
-      });
+    // stop()'s final capture is its first registry read after the interceptor
+    // has stopped, so failing that one read fails stop() at that point.
+    const capture = vi.spyOn(registry, 'getAllElements').mockImplementationOnce(() => {
+      throw new Error('final capture failed');
+    });
     expect(() => session.stop()).toThrow('final capture failed');
     capture.mockRestore();
 
