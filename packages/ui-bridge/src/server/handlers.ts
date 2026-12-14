@@ -141,7 +141,12 @@ import {
   getClickVisibilityReason,
   readWaitOptions,
 } from '../control/action-wait';
-import { componentWaitAfterRefusalResponse, waitAfterRefusal } from '../control/wait-after';
+import {
+  componentWaitAfterRefusalResponse,
+  readWaitAfter,
+  waitAfterRefusal,
+  type WaitAfterRefusal,
+} from '../control/wait-after';
 import {
   geometryNoNodeMessage,
   isGeometryElement,
@@ -480,7 +485,8 @@ export interface ActionExecutorLike {
    * copy of the request's fields, which the handlers below forwarded one by
    * one. That is how `timeoutMs`, and later `verifyEffect` and `requestId`,
    * went missing for every HTTP and WebSocket caller. The executor validates
-   * each field it reads (`timeoutMs`, `verifyEffect`, `requestId`).
+   * each request field it reads, the wait fields among them
+   * (`control/wait-after.ts`).
    */
   executeComponentAction(componentId: string, request: ComponentActionRequest): Promise<unknown>;
   /**
@@ -1618,20 +1624,32 @@ export function createHandlers(
   }
 
   /**
+   * Why a wire request's wait cannot run as sent, or `undefined` to run it
+   * (`control/wait-after.ts`). Checked before the executor runs anything, and
+   * bound, as `waitOptions` is, to what the runner's command budget leaves a
+   * wait. A server built without an idle detector (`idleDetection: false`)
+   * reads only the request and its bound here: its executor may still hold a
+   * detector of its own (`setIdleDetector`), so the executor answers for the
+   * detector. The executor checks the wait again, unbound, for in-process
+   * callers.
+   */
+  function wireWaitAfterRefusal(request: unknown): WaitAfterRefusal | undefined {
+    const limits = { maxTimeoutMs: MAX_ACTION_WAIT_TIMEOUT_MS };
+    if (idleDetector) return waitAfterRefusal(request, idleDetector, limits);
+    const reading = readWaitAfter(request, limits);
+    return reading.ok ? undefined : reading.refusal;
+  }
+
+  /**
    * The answer to a component action whose wait this server cannot run as
-   * sent, or `undefined` to run it (`control/wait-after.ts`). Checked before
-   * the executor runs anything, and bound, as `waitOptions` is, to what the
-   * runner's command budget leaves a wait. The executor checks the wait again,
-   * unbound, for in-process callers.
+   * sent ({@link wireWaitAfterRefusal}), or `undefined` to run it.
    */
   function componentWaitAfterRefused(
     id: string,
     request: unknown
   ): APIResponse<ComponentActionResponse> | undefined {
     const startTime = performance.now();
-    const refusal = waitAfterRefusal(request, idleDetector, {
-      maxTimeoutMs: MAX_ACTION_WAIT_TIMEOUT_MS,
-    });
+    const refusal = wireWaitAfterRefusal(request);
     if (!refusal) return undefined;
     return success(componentWaitAfterRefusalResponse(id, request, refusal, startTime));
   }
@@ -2236,11 +2254,12 @@ export function createHandlers(
     executeElementAction: async (id: string, request: ControlActionRequest) => {
       const startTime = Date.now();
       // `waitAfter` from the wire, checked as the executor checks it and bound
-      // as `waitOptions` is (`control/wait-after.ts`). It is a request field, so
-      // it is answered before `waitOptions`, in the executor's own order.
-      const waitAfterRefused = waitAfterRefusal(request, idleDetector, {
-        maxTimeoutMs: MAX_ACTION_WAIT_TIMEOUT_MS,
-      });
+      // as `waitOptions` is (`wireWaitAfterRefusal`). Between the two wire
+      // checks this keeps the executor's order: `waitAfter` is a request field,
+      // so it is answered before `waitOptions`. Both run before the executor's
+      // own checks (`params`, then the request-field table), so a request with
+      // a defect in each is answered here for its wait first.
+      const waitAfterRefused = wireWaitAfterRefusal(request);
       if (waitAfterRefused) {
         const message = waitAfterRefused.message;
         const refusal: ControlActionResponse = {

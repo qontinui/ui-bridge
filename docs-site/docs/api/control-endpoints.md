@@ -249,12 +249,19 @@ detector does not have (alone or in an array), or an indicator that is not a
 valid CSS selector (`UB-VALIDATION-ERROR`). Beside such a `waitAfter`, it
 refuses a `waitAfterTimeout` or `waitAfterMinStable` that is not a finite number
 at or above 0, and this HTTP route also refuses a `waitAfterTimeout` above
-29000 ms, which would outlast the runner's command. A wait that runs and times
-out stays non-fatal: the action succeeded and the wait ran.
+29000 ms. That bound is per wait, like the one on `waitOptions.timeout`, not per
+request: a request that spends both waits in full, or a slow action followed by
+a long wait, can still outlast the runner's 30 s command. A wait that runs and
+times out stays non-fatal: the action succeeded and the wait ran, and the answer
+is the same success as a wait that settled, so compare `idleWaitMs` with the
+timeout to tell them apart.
 
 Both doors check a request in one order, and answer the first defect: its
 `params`, then its request fields, then `waitOptions`, then its verb, then the
-freshness of a snapshot it cites, all before the element is resolved.
+freshness of a snapshot it cites, all before the element is resolved. This HTTP
+route checks `waitAfter` and then `waitOptions` before it hands the request to
+the executor, so a request with a defect there and another in its `params` is
+answered here for its wait first.
 
 **Response:**
 
@@ -573,10 +580,13 @@ POST /control/component/:id/action/:actionId
 The body may also carry `waitAfter`, `waitAfterTimeout` and
 `waitAfterMinStable`, read as an element action reads them: once the action
 succeeds, the route waits until the signal, signals or indicator `waitAfter`
-names is idle, and the answer carries `idleWaitMs`. A wait the route cannot run
+names is idle, and the answer carries `idleWaitMs`. As on the element path, a
+wait that times out is not a failure: the answer is the same success, so compare
+`idleWaitMs` with the timeout to tell the two apart. A wait the route cannot run
 is refused by name with `UB-VALIDATION-ERROR` before the action runs: an unknown
 signal, an indicator that is not a CSS selector, a modifier that is not a finite
-number at or above 0, or a `waitAfterTimeout` above 29000 ms.
+number at or above 0, or a `waitAfterTimeout` above 29000 ms (a bound on the
+wait, not on the request: the action's own time comes on top of it).
 
 **Response:**
 
