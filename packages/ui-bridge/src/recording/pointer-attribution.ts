@@ -143,7 +143,9 @@ function holdsPoint(el: HTMLElement, x: number, y: number): boolean {
  * `hostsOf` answers the registry's geometry hosts (`geometryHosts`). It is
  * called only once the resolver has named a geometry row, so any other answer
  * (nothing, a throw, an id no geometry row is registered under) costs no pass
- * over the registry's rows.
+ * over the registry's rows. On the wrapper path it answers the set read to
+ * recognise the wrapper, before any resolver was asked, so a geometry row a
+ * resolver registers while it is asked counts on the resolver-host path only.
  */
 function attribute(
   event: MouseEvent,

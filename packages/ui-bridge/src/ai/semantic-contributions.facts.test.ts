@@ -11,18 +11,22 @@
  * answer differently on a later read, or a facts object its contributor edits
  * after the snapshot was taken, changes neither that snapshot nor the
  * `GET /ai/diff` that compares it, and a `-0` fact is carried as `0`. The
- * verbose warning names the defect that same read found, and a contributor
- * registered as `__proto__` is served under that name. `GET /ai/diff` reads
- * each snapshot by its own keys, so a contributor named like an
- * `Object.prototype` member that appears or disappears is `null` on the side
- * where it was absent. With nothing to serve, the registry answers
- * `undefined`, not an empty record.
+ * verbose warning names the defect that same read found; an answer that
+ * throws while it is read (a revoked Proxy as the answer or as `facts`, a
+ * getter that throws) is left out and warned about as a throw. A contributor registered as `__proto__` is
+ * served under that name. `GET /ai/diff` reads each snapshot by its own keys,
+ * so a contributor named like an `Object.prototype` member that appears or
+ * disappears is `null` on the side where it was absent, and `computeDiff`
+ * reads a snapshot whose `contributions` is `null`, as JSON another serializer
+ * wrote may carry, as holding none. With nothing to serve, the registry
+ * answers `undefined`, not an empty record.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { UIBridgeRegistry } from '../core/registry';
 import { createActionExecutor } from '../control/action-executor';
 import { createHandlers } from '../server/handlers';
-import type { SemanticContribution } from './types';
+import { computeDiff } from './semantic-diff';
+import type { SemanticContribution, SemanticSnapshot } from './types';
 
 /** The well-formed sibling registered beside every malformed contributor. */
 const SIBLING: SemanticContribution = {
@@ -161,6 +165,47 @@ describe('GET /ai/snapshot leaves out a contribution the type forbids, whole', (
     ]);
     expect(reads).toBe(1);
   });
+
+  it('with verbose on, an answer that throws while it is read is left out and warned about as a throw, and the sibling is still served', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const { proxy: revoked, revoke } = Proxy.revocable({ ...SIBLING }, {});
+    revoke();
+    const { proxy: revokedFacts, revoke: revokeFacts } = Proxy.revocable({}, {});
+    revokeFacts();
+    const withRevokedFacts: SemanticContribution = {
+      summary: 'A scene whose facts are revoked.',
+      digest: 'revoked-d1',
+      facts: revokedFacts,
+    };
+    const unreadable: SemanticContribution = {
+      summary: 'An unreadable scene.',
+      digest: 'unreadable-d1',
+      get facts(): SemanticContribution['facts'] {
+        throw new Error('facts unreadable');
+      },
+    };
+
+    const response = await snapshotOf(
+      {
+        'scene:revoked': () => revoked,
+        'scene:revoked-facts': () => withRevokedFacts,
+        'scene:unreadable': () => unreadable,
+        'scene:city': () => SIBLING,
+      },
+      true
+    );
+
+    expect(response.success).toBe(true);
+    expect(response.data?.contributions).toEqual({ 'scene:city': SIBLING });
+    const lines = warn.mock.calls.map((args) => args.map(String).join(' '));
+    for (const name of ['scene:revoked', 'scene:revoked-facts', 'scene:unreadable']) {
+      expect(
+        lines.filter((line) => line.includes(`"${name}"`)),
+        name
+      ).toEqual([expect.stringContaining('threw:')]);
+    }
+    expect(lines.some((line) => line.includes('facts unreadable'))).toBe(true);
+  });
 });
 
 describe('a snapshot carries the copy the check read', () => {
@@ -237,7 +282,7 @@ describe('a snapshot carries the copy the check read', () => {
     expect(response.data?.contributionChanges).toEqual([
       {
         name: 'scene:bad',
-        before: malformed({ visible: 3 }),
+        before: { summary: 'A malformed scene.', digest: 'bad-d1', facts: { visible: 3 } },
         after: null,
         changedFacts: ['visible'],
       },
@@ -327,5 +372,26 @@ describe("a contributor's name", () => {
       ]);
       expect(JSON.parse(JSON.stringify(disappeared)), name).toEqual(disappeared);
     }
+  });
+});
+
+describe('computeDiff over snapshots read back from JSON', () => {
+  it('reads a snapshot whose contributions is null, as another serializer may write an absent record, as holding none', async () => {
+    const registry = new UIBridgeRegistry();
+    const handlers = createHandlers(registry, createActionExecutor(registry));
+    registry.registerSemanticContributor('scene:city', () => SIBLING);
+    const response = await handlers.getSemanticSnapshot();
+    const held: SemanticSnapshot = JSON.parse(JSON.stringify(response.data));
+    const none: SemanticSnapshot = JSON.parse(
+      JSON.stringify({ ...response.data, contributions: null })
+    );
+    const changedFacts = Object.keys(SIBLING.facts).sort();
+
+    expect(computeDiff(none, held).contributionChanges).toEqual([
+      { name: 'scene:city', before: null, after: SIBLING, changedFacts },
+    ]);
+    expect(computeDiff(held, none).contributionChanges).toEqual([
+      { name: 'scene:city', before: SIBLING, after: null, changedFacts },
+    ]);
   });
 });
