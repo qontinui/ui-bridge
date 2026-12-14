@@ -146,7 +146,7 @@ import {
 } from '../core/geometry-element';
 import { performDragSequence } from '../control/drag-sequence';
 import { elementActionParams } from '../control/element-action-params';
-import { unhonouredRequestFields } from '../control/request-field-handling';
+import { requestFieldAsks, unhonouredRequestFields } from '../control/request-field-handling';
 import { componentWaitAfterRefusalResponse, waitAfterRefusal } from '../control/wait-after';
 import {
   findScrollContainer,
@@ -1129,11 +1129,14 @@ function ipcActionExecutor(registry: ReturnType<typeof getGlobalRegistry>): Defa
  *
  * The executor waits after the action with the relay's own idle detector
  * ({@link getIdleDetector}, which follows the registry's signals, a scene's
- * `scene:<sceneId>` among them). It is read on every call: a detector that
- * fails to load clears the executor's, so `waitAfter` is refused by name
- * rather than run on a detector that was torn down. A wait this door cannot
- * run as sent is refused before the executor runs anything, bound to what the
- * runner's command budget leaves a wait (`control/wait-after.ts`).
+ * `scene:<sceneId>` among them). The detector is resolved only for a request
+ * whose `waitAfter` asks, so an action that asks for no wait installs no
+ * network tracker. A wait this door cannot run as sent is refused before the
+ * executor runs anything, bound to what the runner's command budget leaves a
+ * wait (`control/wait-after.ts`). That pre-check is what refuses `waitAfter`
+ * when the detector fails to load. The shared executor is then given the
+ * detector the pre-check read, or `null`, so its wait runs on what was checked
+ * and it never keeps a detector from an earlier call.
  */
 async function runComponentActionViaExecutor(
   registry: ReturnType<typeof getGlobalRegistry>,
@@ -1141,7 +1144,7 @@ async function runComponentActionViaExecutor(
   request: ComponentActionRequest
 ): Promise<ComponentActionResponse> {
   const startTime = performance.now();
-  const detector = await getIdleDetector();
+  const detector = requestFieldAsks('value', request.waitAfter) ? await getIdleDetector() : null;
   const executor = ipcActionExecutor(registry);
   executor.setIdleDetector(detector ?? null);
   const refusal = waitAfterRefusal(request, detector, { maxTimeoutMs: MAX_ACTION_WAIT_TIMEOUT_MS });
@@ -1341,6 +1344,11 @@ async function getIdleDetector(source: RelayNetworkSource = resolveRelayNetworkT
       } catch {
         // A failing teardown must not block the replacement.
       }
+      // Forgotten before the replacement is built: if building it throws, a
+      // later lookup over the old source must not get back the detector torn
+      // down here, whose own signals are destroyed with it.
+      idleDetector = null;
+      idleDetectorSource = null;
       idleDetectorRegistryDetach = null;
       idleDetectorRegistry = null;
     }
@@ -1967,8 +1975,9 @@ function withRunFields(answer: unknown, run: ElementActionRun, requestId: unknow
  * vocabulary's `{ componentId, actionId, body }` that the runner's SDK route
  * sends over its WebSocket. The second is read with `componentActionInvocation`,
  * the reader of the HTTP route whose body `body` is, so flat keys fold into
- * `params` and `requestId`, `timeoutMs` and `verifyEffect` are hoisted onto the
- * request exactly as `POST /control/component/:id/action/:actionId` does.
+ * `params` and the request fields (the keys of `COMPONENT_ACTION_REQUEST_FIELDS`
+ * other than `action` and `params`) are hoisted onto the request exactly as
+ * `POST /control/component/:id/action/:actionId` does.
  * Routing keys (`tabId`, `targetTabId`, `__callerUserId`) are dropped: this
  * page is already the routed-to tab, and on the relay path `extractTabRouting`
  * lifts the same keys off the request before it reaches the page.

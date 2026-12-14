@@ -14,19 +14,28 @@
  *   - {@link readWaitAfter} reads the fields without a detector. The batch
  *     reader sizes a batch's planned wait with it (`./control-batch.ts`).
  *   - {@link waitAfterRefusal} is what a door calls before the action runs. It
- *     refuses, naming the field, a wait the door cannot run as sent: the door
- *     has no idle detector; the shape is one no wait reads; a signal is one the
- *     detector does not have; an indicator is not a CSS selector; a modifier is
- *     not a finite number at or above 0; or, at a wire door, `waitAfterTimeout`
- *     is past the wire's bound.
+ *     refuses, naming the field, a wait the door cannot run as sent: the shape
+ *     is one no wait reads (checked first, as the element path's table checks
+ *     it, so every door answers a malformed `waitAfter` alike); the door has no
+ *     idle detector; a signal is one the detector does not have; an indicator
+ *     is not a CSS selector; a modifier is not a finite number at or above 0;
+ *     or, at a wire door, `waitAfterTimeout` is past the wire's bound.
  *   - {@link waitAfterAction} is the wait itself. A wait that times out is not
- *     a failure: the action succeeded, and the wait ran.
+ *     a failure: the action succeeded, and the wait ran. Its answer is the same
+ *     success as a wait that settled, so only `idleWaitMs` tells them apart.
  *
  * The wire doors (the server's routes and the React relay) pass
- * `{ maxTimeoutMs: MAX_ACTION_WAIT_TIMEOUT_MS }` (`./action-wait.ts`), so a wait
- * that runs to its timeout still answers inside the runner's command budget.
- * The executor passes no bound: an in-process caller keeps any finite timeout,
- * as it does for `waitOptions`.
+ * `{ maxTimeoutMs: MAX_ACTION_WAIT_TIMEOUT_MS }` (`./action-wait.ts`), so no
+ * one wait runs past the runner's command budget. The bound is per wait, not
+ * per request: an element action may also wait up to the same bound for its
+ * target (`waitOptions`), and this wait starts only once the action has run,
+ * so a request that spends both waits in full, or a slow action followed by a
+ * long wait, can still outlast the runner's command. A batch adds its steps'
+ * waits up (`./control-batch.ts`). The executor passes no bound: an in-process
+ * caller keeps any finite timeout, as it does for `waitOptions`.
+ * `@qontinui/ui-bridge-server`'s routes pass none either: they hand the fields
+ * to the host's executor, the same recorded gap as their `waitOptions`
+ * (`./action-wait.ts`).
  *
  * `waitAfter` asks for a wait when it is anything but `undefined` or `null`.
  * The two modifiers never ask on their own (`./request-field-handling.ts`), so
@@ -156,15 +165,15 @@ export function waitAfterRefusal(
 ): WaitAfterRefusal | undefined {
   const waitAfter = requestField(request, 'waitAfter');
   if (!requestFieldAsks('value', waitAfter)) return undefined;
+  if (!isWaitAfterShape(waitAfter)) {
+    return { field: 'waitAfter', message: waitAfterShapeRefusal(waitAfter) };
+  }
   if (detector == null) {
     return {
       field: 'waitAfter',
       message:
         "This door cannot honour the request field 'waitAfter' (it has no idle detector to wait with). Send the request without it.",
     };
-  }
-  if (!isWaitAfterShape(waitAfter)) {
-    return { field: 'waitAfter', message: waitAfterShapeRefusal(waitAfter) };
   }
   const target = waitAfterTargetRefusal(waitAfter, () => detector.getSignalNames());
   if (target !== undefined) return { field: 'waitAfter', message: target };

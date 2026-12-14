@@ -59,8 +59,8 @@ beforeEach(() => {
 });
 
 describe.each([
-  ['the element route (executeAction)', elementAction],
-  ['the component route (executeComponentAction)', componentAction],
+  ['the element route, executeAction', elementAction],
+  ['the component route, executeComponentAction', componentAction],
 ])('%s', (_route, send) => {
   it("refuses { waitAfter: 'idle' } with NOT_SUPPORTED, naming the field, before the action runs", async () => {
     const response = await send({ waitAfter: 'idle' });

@@ -11,8 +11,10 @@
  * relay, and a `componentAction` step of the HTTP batch and the relayed batch.
  *
  * Like `./element-action-door-parity.doors.test.ts`, it observes the doors. The
- * component under test has one action, which keeps a registered idle signal
- * busy for 200 ms, as a scene's frame stays busy after its camera moves.
+ * component under test has one action, which holds a registered idle signal
+ * busy, as a scene's frame stays busy after its camera moves. The signal goes
+ * idle 200 ms after a wait on it begins, so no assertion depends on how long a
+ * door takes to answer.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -34,7 +36,8 @@ import type { ComponentActionRequest } from './types';
 
 /** The registered signal the action keeps busy, named as a scene names its own. */
 const SIGNAL = 'scene:city';
-const BUSY_MS = 200;
+/** How long the held signal stays busy once a wait on it has begun. */
+const HOLD_MS = 200;
 
 /** The wait fields a case sends beside the action. */
 type WaitFields = Pick<
@@ -49,18 +52,27 @@ type WaitFields = Pick<
 // type-boundary: a wire value the request type excludes ('5000') is the input under test.
 const QUOTED_TIMEOUT = '5000' as never;
 
-/** A registered idle signal the action keeps busy for a while, as a scene's frame does. */
+/**
+ * A registered idle signal the action holds busy, as a scene's frame does. A
+ * held signal goes idle {@link HOLD_MS} after the first wait on it begins. So a
+ * door that waits answers no sooner than that after its wait began, and a door
+ * that never waits answers while the signal is still held, however slow the
+ * door is.
+ */
 class BusySignal implements IdleSignal {
   readonly name = SIGNAL;
   readonly weight = 0.8;
-  private busyUntil = 0;
+  private held = false;
+  /** When a held signal goes idle; set by the first wait on it. */
+  private idleAt: number | undefined;
 
-  busyFor(ms: number): void {
-    this.busyUntil = Date.now() + ms;
+  hold(): void {
+    this.held = true;
+    this.idleAt = undefined;
   }
 
   isIdle(): boolean {
-    return Date.now() >= this.busyUntil;
+    return !this.held || (this.idleAt !== undefined && Date.now() >= this.idleAt);
   }
 
   getStatus(): SignalStatus {
@@ -68,6 +80,7 @@ class BusySignal implements IdleSignal {
   }
 
   async waitForIdle(options: SignalWaitOptions = {}): Promise<SignalStatus> {
+    if (this.held && this.idleAt === undefined) this.idleAt = Date.now() + HOLD_MS;
     const deadline = Date.now() + (options.timeout ?? 10000);
     while (!this.isIdle()) {
       if (Date.now() >= deadline) throw new Error(`${SIGNAL} is still busy`);
@@ -104,7 +117,7 @@ beforeEach(() => {
         id: 'camera.set',
         handler: () => {
           calls += 1;
-          signal.busyFor(BUSY_MS);
+          signal.hold();
           return { framed: true };
         },
       },
@@ -400,6 +413,35 @@ describe('a door with no idle detector refuses waitAfter by name', () => {
     expect(calls).toBe(0);
   });
 
+  it('a waitAfter of no shape a wait reads is refused for its shape, with a detector or without', async () => {
+    // An empty signal name: a string the request type allows, and no wait reads.
+    const request: ComponentActionRequest = { action: 'camera.set', waitAfter: '' };
+
+    const without: Answer = {
+      ...(await new DefaultActionExecutor(getGlobalRegistry()).executeComponentAction(
+        'scene',
+        request
+      )),
+    };
+    const withDetector: Answer = {
+      ...(await executorWithDetector().executeComponentAction('scene', request)),
+    };
+
+    expect(handlingOf(without, 'waitAfter')).toBe('refused');
+    expect(String(without.error)).toContain("'waitAfter' must be 'idle'");
+    expect(without.error).toBe(withDetector.error);
+    expect(calls).toBe(0);
+  });
+
+  it('the relay builds no idle detector for an action that asks for no wait', async () => {
+    const create = vi.spyOn(CompositeIdleDetector, 'create');
+
+    const answer = await DOORS.relay({});
+
+    expect(answer.success, String(answer.error)).toBe(true);
+    expect(create).not.toHaveBeenCalled();
+  });
+
   it('an executor whose detector was cleared with null, on both paths', async () => {
     textField();
     const executor = executorWithDetector();
@@ -453,6 +495,15 @@ describe('a door with no idle detector refuses waitAfter by name', () => {
 
     expect(handlingOf(answer, 'waitAfter')).toBe('refused');
     expect(String(answer.error)).toContain('no idle detector');
+    expect(calls).toBe(1);
+
+    // Back on the earlier network source, the relay must not find the
+    // detector the failed rebuild tore down: it still has none to wait with.
+    delete (globalThis as { __UI_BRIDGE__?: unknown }).__UI_BRIDGE__;
+
+    const again = await DOORS.relay({ waitAfter: 'idle', waitAfterTimeout: 50 });
+
+    expect(handlingOf(again, 'waitAfter')).toBe('refused');
     expect(calls).toBe(1);
   });
 
@@ -614,5 +665,55 @@ describe("a batch counts each step's waitAfter in its planned wait", () => {
     expect(plain.ok).toBe(false);
     expect(pastTheBound.ok).toBe(true);
     expect(negative.ok).toBe(true);
+  });
+});
+
+// A server built with `idleDetection: false` has no detector of its own, but
+// the executor it was handed may hold one (`setIdleDetector`). The server's
+// wire check then reads only the request and its bound, and the executor
+// answers for the detector.
+describe('a server built without idle detection defers to its executor', () => {
+  function handlersOver(executor: DefaultActionExecutor): ReturnType<typeof createHandlers> {
+    return createHandlers(getGlobalRegistry(), executor, { idleDetection: false });
+  }
+
+  it("waits with the executor's own detector", async () => {
+    const answer = overTheWire(
+      await handlersOver(executorWithDetector()).executeComponentAction('scene', {
+        action: 'camera.set',
+        waitAfter: SIGNAL,
+      })
+    ).data as Answer;
+
+    expect(answer.success, String(answer.error)).toBe(true);
+    expect(signal.isIdle()).toBe(true);
+    expect(answer.idleWaitMs).toBeGreaterThanOrEqual(150);
+    expect(calls).toBe(1);
+  });
+
+  it(`still refuses a waitAfterTimeout of ${MAX_ACTION_WAIT_TIMEOUT_MS + 1}`, async () => {
+    const answer = overTheWire(
+      await handlersOver(executorWithDetector()).executeComponentAction('scene', {
+        action: 'camera.set',
+        waitAfter: SIGNAL,
+        waitAfterTimeout: MAX_ACTION_WAIT_TIMEOUT_MS + 1,
+      })
+    ).data as Answer;
+
+    expect(handlingOf(answer, 'waitAfterTimeout')).toBe('refused');
+    expect(calls).toBe(0);
+  });
+
+  it('refuses waitAfter by name when the executor has no detector either', async () => {
+    const answer = overTheWire(
+      await handlersOver(new DefaultActionExecutor(getGlobalRegistry())).executeComponentAction(
+        'scene',
+        { action: 'camera.set', waitAfter: SIGNAL }
+      )
+    ).data as Answer;
+
+    expect(handlingOf(answer, 'waitAfter')).toBe('refused');
+    expect(String(answer.error)).toContain('no idle detector');
+    expect(calls).toBe(0);
   });
 });

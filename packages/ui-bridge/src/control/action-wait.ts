@@ -601,11 +601,13 @@ export function buildActionWaitTimeoutFailure(
  * A second recorded gap: the standalone server package
  * (`packages/ui-bridge-server`, `src/handlers.ts` `executeElementAction`)
  * forwards `waitOptions` to the executor unread. Nothing caps it there and no
- * wire check runs. That package imports `@qontinui/ui-bridge` only through its
- * built subpath exports, under a `>=0.81.0 <1` dependency range, and no
- * published `@qontinui/ui-bridge/control` exports {@link readWaitOptions}. So
- * applying it there takes three steps: export it, release it, and raise that
- * package's dependency floor to the release.
+ * wire check runs. Its element and component routes forward `waitAfterTimeout`
+ * the same way (`./wait-after.ts`), so the executor reads it unbound there too.
+ * That package imports `@qontinui/ui-bridge` only through its built subpath
+ * exports, under the dependency range in its `package.json`, and no published
+ * `@qontinui/ui-bridge/control` exports {@link readWaitOptions} or the
+ * wait-after readers. So applying them there takes three steps: export them,
+ * release them, and raise that package's dependency floor to the release.
  */
 export const MAX_ACTION_WAIT_TIMEOUT_MS = 29000;
 

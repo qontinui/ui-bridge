@@ -38,7 +38,7 @@ beforeEach(() => {
 });
 
 describe('the three waitAfter fields reach the executor unchanged', () => {
-  it('through the direct handler (handlers.ts executeComponentAction)', async () => {
+  it('through the direct handler, handlers.ts executeComponentAction', async () => {
     await makeHandlers().executeComponentAction('scene', {
       action: 'camera.set',
       params: { zoom: 2 },
@@ -79,7 +79,7 @@ describe('the three waitAfter fields reach the executor unchanged', () => {
     ]);
   });
 
-  it('through the Next.js route (nextjs.ts), from the POST body', async () => {
+  it('through the Next.js route in nextjs.ts, from the POST body', async () => {
     const control = createControlHandlers(makeHandlers());
 
     const request = makeNextRequest(
@@ -110,7 +110,7 @@ describe('the three waitAfter fields reach the executor unchanged', () => {
     ]);
   });
 
-  it('through the WebSocket handler (websocket-handler.ts), from the payload', async () => {
+  it('through the WebSocket handler in websocket-handler.ts, from the payload', async () => {
     const ws = new UIBridgeWSHandler(makeHandlers());
     const socket = {
       send: () => {},

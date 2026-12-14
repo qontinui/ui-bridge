@@ -4,9 +4,9 @@
  * `@qontinui/ui-bridge` does the same for its own server
  * (`src/server/component-action-invocation.ts`, re-exported from
  * `@qontinui/ui-bridge/control`). This package keeps its own copy for the
- * behaviour below. It resolves `@qontinui/ui-bridge` by range
- * (`>=0.70.0 <1`), so the installed engine may be older or newer than this
- * package, and both differences follow from that:
+ * behaviour below. It resolves `@qontinui/ui-bridge` by a range (this
+ * package's `package.json`), so the installed engine may be older or newer
+ * than this package, and both differences follow from that:
  *   - The whole-request hops (the direct handler and the WebSocket handler)
  *     hand the request on minus their own keys, not by the field list. So a
  *     field that a later `@qontinui/ui-bridge` adds is carried, even though this
