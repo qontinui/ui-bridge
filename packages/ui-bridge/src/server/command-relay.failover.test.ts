@@ -182,6 +182,16 @@ async function readElement(relay: CommandRelay, context: { callerUserId: string 
   return answer;
 }
 
+/** Read the semantic snapshot through `handlers`, settling every timer the read arms. */
+async function readSemanticSnapshot(
+  handlers: ReturnType<typeof createRelayHandlers>,
+  context: { callerUserId: string } | undefined
+) {
+  const answer = handlers.getSemanticSnapshot(undefined, context);
+  await vi.advanceTimersByTimeAsync(20_000);
+  return answer;
+}
+
 /** The diagnostics options that scope a read to `ownerCheck`'s owner, if any. */
 function scoped(ownerCheck: { userId: string } | undefined) {
   return ownerCheck ? { ownerCheck } : undefined;
@@ -349,6 +359,51 @@ describe.each(ARMS)('the failover, $arm', ({ context, ownerCheck }) => {
     const next = await sendClick(relay, ownerCheck);
     expect(deliveries).toEqual(['tab-a click', 'tab-b click']);
     await expect(next.outcome).resolves.toEqual({ success: true, answeredBy: 'tab-b' });
+  });
+
+  // getSemanticSnapshot records into the page's `/ai/diff` door, so it is not a
+  // declared read: a silent tab may have recorded it, and a second tab must not.
+  it('6c · A is silent on getSemanticSnapshot: B does NOT receive it, and the answer is the timeout', async () => {
+    const relay = freshRelay();
+    const { deliveries } = openTabs(relay, [
+      ['tab-b', 'answer'],
+      ['tab-a', 'silent'],
+    ]);
+
+    const answer = await readSemanticSnapshot(createRelayHandlers(relay), context);
+
+    expect(deliveries).toEqual(['tab-a getSemanticSnapshot']);
+    expect(answer).toMatchObject({
+      success: false,
+      code: 'UB-ACTION-TIMEOUT',
+      error: expect.stringContaining('Command getSemanticSnapshot timed out after 8000ms'),
+      suggestions: expect.arrayContaining([
+        'The tab may have run the command: read the page state before retrying an action that changes it',
+      ]),
+    });
+  });
+
+  it('6d · A is silent on getSemanticSnapshot after a live answer: B does NOT receive it, and the cache answers, marked', async () => {
+    const relay = freshRelay();
+    const { deliveries, tab } = openTabs(relay, [
+      ['tab-b', 'answer'],
+      ['tab-a', 'answer'],
+    ]);
+    const handlers = createRelayHandlers(relay);
+    await readSemanticSnapshot(handlers, context);
+    tab['tab-a'].behavior = 'silent';
+
+    const answer = await readSemanticSnapshot(handlers, context);
+
+    expect(deliveries).toEqual(['tab-a getSemanticSnapshot', 'tab-a getSemanticSnapshot']);
+    expect(answer).toMatchObject({
+      success: true,
+      data: { answeredBy: 'tab-a' },
+      _meta: {
+        fallback: true,
+        reason: expect.stringContaining('answered from the last semantic snapshot'),
+      },
+    });
   });
 });
 

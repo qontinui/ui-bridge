@@ -281,6 +281,15 @@ export {
 } from './semantic-diff';
 export type { SemanticDiffConfig } from './semantic-diff';
 
+// Semantic Diff Door — the one module behind every `/ai/diff` door
+export {
+  createSemanticDiffDoor,
+  semanticDiffErrorCode,
+  SemanticDiffBaselineUnavailableError,
+  SEMANTIC_DIFF_BASELINE_UNAVAILABLE,
+} from './semantic-diff-door';
+export type { SemanticDiffDoor, SemanticDiffDoorOptions } from './semantic-diff-door';
+
 // Change Tracker
 export {
   ChangeTracker,

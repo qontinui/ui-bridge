@@ -224,6 +224,20 @@ export interface ComponentActionRequest {
    * predicted for an action nobody described.
    */
   verifyEffect?: boolean;
+  /**
+   * Wait for idle after the action succeeds, as an element action does
+   * ({@link ControlActionRequest.waitAfter}, the same shapes): `'idle'`, a
+   * signal name such as a scene's `'scene:<sceneId>'`, several signal names,
+   * or `{ indicator: '<CSS selector>' }`. The response then carries
+   * `idleWaitMs`. A door with no idle detector refuses it by name, before the
+   * action runs, as it refuses a signal its detector does not have
+   * (`control/wait-after.ts`).
+   */
+  waitAfter?: ControlActionRequest['waitAfter'];
+  /** Timeout for waitAfter in ms (default: 10000) */
+  waitAfterTimeout?: ControlActionRequest['waitAfterTimeout'];
+  /** Minimum stable time for waitAfter in ms (default: 300) */
+  waitAfterMinStable?: ControlActionRequest['waitAfterMinStable'];
 }
 
 /**
@@ -236,6 +250,11 @@ export interface ComponentActionInvokeOptions {
   /**
    * Cancellation signal owned by the caller. Aborting it abandons the
    * invocation whether or not the handler observes the signal it is given.
+   * It abandons the wait after the action (`waitAfter`) too: the answer is the
+   * same cancellation, and it carries the handler's `result`, since the action
+   * ran: a caller that retries on the failure details' advice runs it again.
+   * The wait is abandoned, not stopped: its detector polls on until the target
+   * settles or `waitAfterTimeout` runs out.
    */
   signal?: AbortSignal;
   /**
@@ -294,6 +313,13 @@ export interface ComponentActionResponse {
    * declared.
    */
   effectVerification?: EffectVerification;
+  /**
+   * Time spent waiting for idle after the action (ms), when the wait ran to its
+   * end: it settled, timed out, or lost its target. Absent when the request
+   * asked for no wait, when the wait was refused or the action failed, and
+   * when the caller's abort signal abandoned the wait.
+   */
+  idleWaitMs?: number;
   /** Duration of the action */
   durationMs: number;
   /** Timestamp when completed */

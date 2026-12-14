@@ -171,7 +171,9 @@ export function computeDiff(
  * The contributions whose digest differs between two snapshots, including one
  * present on one side only, in name order. Equal digests are no change,
  * whatever the facts or summary say: the digest is the contributor's own
- * statement of what is meaningful.
+ * statement of what is meaningful. A side is read by its own keys only, so a
+ * contributor named like an `Object.prototype` member (`constructor`,
+ * `__proto__`) is `null` on the side where it is absent.
  */
 export function diffContributions(
   from: Record<string, SemanticContribution> | undefined,
@@ -180,8 +182,8 @@ export function diffContributions(
   const names = [...new Set([...Object.keys(from ?? {}), ...Object.keys(to ?? {})])].sort();
   const changes: ContributionChange[] = [];
   for (const name of names) {
-    const before = from?.[name] ?? null;
-    const after = to?.[name] ?? null;
+    const before = ownContribution(from, name);
+    const after = ownContribution(to, name);
     if (before && after && before.digest === after.digest) continue;
     const keys = [
       ...new Set([...Object.keys(before?.facts ?? {}), ...Object.keys(after?.facts ?? {})]),
@@ -194,6 +196,21 @@ export function diffContributions(
     changes.push({ name, before, after, changedFacts });
   }
   return changes;
+}
+
+/**
+ * The contribution `record` holds under `name` as its own key, or `null`.
+ * `record[name]` alone would answer an inherited member for a name such as
+ * `constructor`, and the record's prototype for `__proto__`. A `null` record
+ * holds nothing, as `diffContributions` reads it when it gathers names: a
+ * snapshot another serializer wrote may carry `contributions: null`.
+ */
+function ownContribution(
+  record: Record<string, SemanticContribution> | null | undefined,
+  name: string
+): SemanticContribution | null {
+  if (record == null || !Object.prototype.hasOwnProperty.call(record, name)) return null;
+  return record[name] ?? null;
 }
 
 /**

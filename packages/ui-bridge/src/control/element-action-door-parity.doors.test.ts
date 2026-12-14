@@ -491,7 +491,7 @@ describe('item 5 (251b65f8): both doors read or refuse every request field', () 
    * Per request field: a value that asks for something, and what each door
    * does with it. Written out here, not read from the doors' table, so the
    * test states the contract. The executor is a bare one, with no idle
-   * detector, so it cannot honour `waitAfter`.
+   * detector, so it cannot honour `waitAfter`; the relay loads its own.
    */
   const EXPECTED: Record<string, { sample: unknown; executor: Handling; relay: Handling }> = {
     action: { sample: 'focus', executor: 'read', relay: 'read' },
@@ -511,7 +511,8 @@ describe('item 5 (251b65f8): both doors read or refuse every request field', () 
       executor: 'refused',
       relay: 'refused',
     },
-    waitAfter: { sample: 'idle', executor: 'refused', relay: 'refused' },
+    // The relay waits with its own idle detector; the bare executor has none.
+    waitAfter: { sample: 'idle', executor: 'refused', relay: 'read' },
     // Modifiers of `waitAfter`: with no `waitAfter` they change nothing on either door.
     waitAfterTimeout: { sample: 500, executor: 'read', relay: 'read' },
     waitAfterMinStable: { sample: 50, executor: 'read', relay: 'read' },

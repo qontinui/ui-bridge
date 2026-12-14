@@ -188,7 +188,22 @@ mechanism:
   A `ChangePredicate` can be `elementAppeared`, `elementDisappeared`,
   `propertyChanged`, `textContains`, `category` or `anySignificantChange`.
 
-- **`GET /ai/diff`** — the semantic diff since the previous call.
+- **`GET /ai/diff`** — the semantic diff since the route's newest snapshot
+  (its last `GET /ai/diff` or `GET /ai/snapshot`), or, with `?since=`, since
+  the snapshot that names: a `snapshotId`, or a timestamp in milliseconds. A
+  `since` naming no snapshot the route keeps (it keeps the last 10) is refused
+  `UB-VALIDATION-ERROR`, naming the oldest it keeps. Every `GET /ai/diff` and
+  `GET /ai/snapshot` records one snapshot, a `since` read included, so a loop
+  that passes the same `since` is refused once ten newer snapshots exist: to
+  poll, pass each answer's `toSnapshotId` as the next `since`. A timestamp
+  names the newest snapshot taken at or before it, so two taken in the same
+  millisecond resolve to the later one; pass a `snapshotId` for an exact
+  baseline. An empty `since` is not read as absent: it is refused like an id
+  the route never issued. Over the relay, each tab's page keeps its own
+  `/ai/diff` history. An unpinned read goes to one tab the relay picks,
+  normally the primary, so it need not reach the tab an earlier read reached. Two cases instead reach several tabs, each of which can record a snapshot: while every connected tab is demoted after an unanswered command, an unscoped read reaches every open SSE tab on its relay instance (a connected WebSocket tab takes it alone); and with a relay bus, an unscoped read served by an instance holding no tab reaches every tab on the other instances. A caller scoped by
+  `X-Caller-User-Id` reaches only its own tabs. So pin `?tabId=` on a polling diff, on a diff
+  that passes `since`, and on the `GET /ai/snapshot` whose id you pass.
 
 - **`GET /control/changes/since`** — the push-based change log.
 

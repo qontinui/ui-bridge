@@ -2541,8 +2541,9 @@ export function createRelayHandlers(
     },
 
     async getSemanticDiff(query, context) {
-      const since = Number(query?.since) || undefined;
-      return relayCommand('getSemanticDiff', { since }, ctxOpts(context));
+      // Unchanged: the page's diff door is the only reader of `since`
+      // (`../ai/semantic-diff-door.ts`).
+      return relayCommand('getSemanticDiff', { since: query?.since }, ctxOpts(context));
     },
 
     async getPageSummary(context) {

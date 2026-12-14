@@ -62,6 +62,7 @@ import type {
   SemanticSearchCriteria,
   SemanticSnapshot,
 } from '../ai/types';
+import type { SemanticDiffDoor } from '../ai/semantic-diff-door';
 import { stateSourceFromRegistry, type StateRegistryLike } from '../ai/timeline-recorder';
 import { computeFingerprint, extractSourceLocation } from '../debug/error-fingerprint';
 import { hasNestedQuantifiers, getDefaultParamValidationMode } from '../core/param-schema';
@@ -146,7 +147,14 @@ import {
 } from '../core/geometry-element';
 import { performDragSequence } from '../control/drag-sequence';
 import { elementActionParams } from '../control/element-action-params';
-import { unhonouredRequestFields } from '../control/request-field-handling';
+import { requestFieldAsks, unhonouredRequestFields } from '../control/request-field-handling';
+import {
+  componentWaitAfterRefusalResponse,
+  readWaitAfter,
+  waitAfterAction,
+  waitAfterRefusal,
+  type WaitAfterSpec,
+} from '../control/wait-after';
 import {
   findScrollContainer,
   pageScrollContainer,
@@ -165,6 +173,7 @@ import { getEventStack } from '../debug/shared-utils';
 import { createStableRef, resolveStableRef } from '../core/stable-ref';
 import type { StableElementRef } from '../core/stable-ref';
 import type { WaitTarget } from '../idle/types';
+import type { CompositeIdleDetector } from '../idle/composite-idle';
 import type { AnyCapturedEvent } from '../debug/browser-capture-types';
 import { buildComponentNotFoundError } from '../server/component-not-found';
 import {
@@ -1125,13 +1134,37 @@ function ipcActionExecutor(registry: ReturnType<typeof getGlobalRegistry>): Defa
  * next field added to `ComponentActionResponse` the same way. The direct
  * server route already returns the executor's response unchanged, so the two
  * channels now answer alike.
+ *
+ * The executor waits after the action with the relay's own idle detector
+ * ({@link loadIdleDetector}, which follows the registry's signals, a scene's
+ * `scene:<sceneId>` among them). The detector is resolved only for a request
+ * whose `waitAfter` asks, so an action that asks for no wait installs no
+ * network tracker. A wait this door cannot run as sent is refused before the
+ * executor runs anything, bound to what the runner's command budget leaves a
+ * wait (`control/wait-after.ts`). That pre-check is what refuses `waitAfter`
+ * when the detector fails to load, and its refusal names why. The shared
+ * executor is then given the detector the pre-check read, or `null`, so its
+ * wait runs on what was checked and it never keeps a detector from an earlier
+ * call.
  */
 async function runComponentActionViaExecutor(
   registry: ReturnType<typeof getGlobalRegistry>,
   componentId: string,
   request: ComponentActionRequest
 ): Promise<ComponentActionResponse> {
-  return ipcActionExecutor(registry).executeComponentAction(componentId, request);
+  const startTime = performance.now();
+  const load = requestFieldAsks('value', request.waitAfter) ? await loadIdleDetector() : undefined;
+  const detector = load?.detector ?? null;
+  const executor = ipcActionExecutor(registry);
+  executor.setIdleDetector(detector);
+  const refusal = waitAfterRefusal(
+    request,
+    detector,
+    { maxTimeoutMs: MAX_ACTION_WAIT_TIMEOUT_MS },
+    load?.failure
+  );
+  if (refusal) return componentWaitAfterRefusalResponse(componentId, request, refusal, startTime);
+  return executor.executeComponentAction(componentId, request);
 }
 
 /**
@@ -1285,9 +1318,11 @@ function withoutRelayTraffic(source: RelayNetworkSource): RelayNetworkSource {
 }
 
 // Idle detector (lazy), always over the currently resolved network tracker:
-// rebuilt when that tracker changes, so idle and timeline never disagree.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-let idleDetector: any = null;
+// rebuilt when that tracker changes, so idle and timeline never disagree. A
+// rebuild destroys the detector a concurrent call may be waiting with: a
+// single-signal wait runs on, on the signal itself, but an 'idle' or array wait
+// then finds no signals and ends as a success once its stable window passes.
+let idleDetector: CompositeIdleDetector | null = null;
 let idleDetectorSource: RelayNetworkSource | null = null;
 // The registry whose registered idle signals the detector follows, and the
 // detachment from it. The relay serves the global registry, which can be
@@ -1308,16 +1343,25 @@ function followRegistrySignals(detector: {
   }
 }
 
-async function getIdleDetector(source: RelayNetworkSource = resolveRelayNetworkTracker()) {
+async function getIdleDetector(
+  source: RelayNetworkSource = resolveRelayNetworkTracker()
+): Promise<CompositeIdleDetector | null> {
+  return (await loadIdleDetector(source)).detector;
+}
+
+/** The relay's idle detector, or `null` and why it failed to load. */
+async function loadIdleDetector(
+  source: RelayNetworkSource = resolveRelayNetworkTracker()
+): Promise<{ detector: CompositeIdleDetector | null; failure?: string }> {
   if (idleDetector && idleDetectorSource === source) {
     followRegistrySignals(idleDetector);
-    return idleDetector;
+    return { detector: idleDetector };
   }
   try {
     const { CompositeIdleDetector } = await import('../idle');
     if (idleDetector && idleDetectorSource === source) {
       followRegistrySignals(idleDetector);
-      return idleDetector;
+      return { detector: idleDetector };
     }
     if (idleDetector) {
       try {
@@ -1326,6 +1370,11 @@ async function getIdleDetector(source: RelayNetworkSource = resolveRelayNetworkT
       } catch {
         // A failing teardown must not block the replacement.
       }
+      // Forgotten before the replacement is built: if building it throws, a
+      // later lookup over the old source must not get back the detector torn
+      // down here, whose own signals are destroyed with it.
+      idleDetector = null;
+      idleDetectorSource = null;
       idleDetectorRegistryDetach = null;
       idleDetectorRegistry = null;
     }
@@ -1335,10 +1384,36 @@ async function getIdleDetector(source: RelayNetworkSource = resolveRelayNetworkT
     idleDetector = detector;
     idleDetectorSource = source;
     followRegistrySignals(detector);
-    return detector;
-  } catch {
-    return null;
+    return { detector };
+  } catch (error) {
+    console.warn('[ui-bridge] the relay could not load its idle detector:', error);
+    return { detector: null, failure: error instanceof Error ? error.message : String(error) };
   }
+}
+
+// The relay's `/ai/diff` door (lazy): one per registry, cached the way the
+// idle detector is. `getSemanticDiff` and `getSemanticSnapshot` record into its
+// one history, so a `since` names a snapshot this page holds
+// (`../ai/semantic-diff-door.ts`). `__resetRelayForTest` drops it.
+let relayDiffDoor: SemanticDiffDoor | null = null;
+let relayDiffDoorRegistry: ReturnType<typeof getGlobalRegistry> | null = null;
+
+async function getRelayDiffDoor(): Promise<SemanticDiffDoor> {
+  const registry = getGlobalRegistry();
+  if (relayDiffDoor && relayDiffDoorRegistry === registry) return relayDiffDoor;
+  const { createSemanticDiffDoor } = await import('../ai');
+  if (relayDiffDoor && relayDiffDoorRegistry === registry) return relayDiffDoor;
+  relayDiffDoor = createSemanticDiffDoor({
+    // The registry's own snapshot, which every in-process door takes too: each
+    // element as `serializeRegisteredElement` writes it (category,
+    // contentMetadata, role and custom actions included), scraped labels
+    // refreshed. So the relay diffs exactly what those doors diff.
+    takeControlSnapshot: () => getGlobalRegistry().createSnapshot(),
+    // The same registry contributors the in-process route reads.
+    contributionSource: () => getGlobalRegistry().getSemanticContributions(),
+  });
+  relayDiffDoorRegistry = registry;
+  return relayDiffDoor;
 }
 
 /**
@@ -1665,6 +1740,8 @@ const SETTLE_BEFORE_READ_ACTIONS: ReadonlySet<string> = new Set([
  * `registry.createSnapshot()`, which refreshes on its own. `getElement` is NOT
  * here: it answers one element, so its case re-derives that element's own
  * scraped text (`registry.refreshScrapedTextOf`) instead of the whole page's.
+ * Nor are `getSemanticSnapshot` and `getSemanticDiff`: both build from
+ * `registry.createSnapshot()`.
  */
 const LABEL_REFRESH_ACTIONS: ReadonlySet<string> = new Set([
   'getControlSnapshot',
@@ -1679,7 +1756,6 @@ const LABEL_REFRESH_ACTIONS: ReadonlySet<string> = new Set([
   'aiSearch',
   'aiExecute',
   'aiSemanticSearch',
-  'getSemanticSnapshot',
   'getPageSummary',
 ]);
 
@@ -1833,9 +1909,12 @@ export function __peekRelayChangeTrackerForTest(): import('../ai').ChangeTracker
 /**
  * Test-only: tear the relay's network plumbing down — uninstall the tracker
  * the relay created (restoring fetch/XHR), destroy the idle detector, drop the
- * relay ChangeTracker, and forget every registered relay base.
+ * relay ChangeTracker and the relay's `/ai/diff` door (and its history), and
+ * forget every registered relay base.
  */
 export function __resetRelayForTest(): void {
+  relayDiffDoor = null;
+  relayDiffDoorRegistry = null;
   relayNetworkTracker?.destroy();
   relayNetworkTracker = null;
   try {
@@ -1924,26 +2003,61 @@ async function relayExecuteWithDiff(payload: P, bridge: BridgeAccess): Promise<A
 /**
  * Marks the inner `executeCommand` call {@link withElementActionEvents} makes,
  * so the action it records is dispatched once — not exported, and checked with
- * `instanceof`, so no caller can skip the events — and carries back what the
- * inner call measured for the answer: how long its `waitOptions` wait took.
+ * `instanceof`, so no caller can skip the events — and carries what the inner
+ * call measured and checked back to the wrapper: how long its `waitOptions`
+ * wait took, and the wait after the action it checked (the detector its
+ * `waitAfterRefusal` read, and the wait it asks for).
  */
 class ElementActionRun {
   waitDurationMs: number | undefined;
+  /** The wait after the action the inner call checked, run by the wrapper once the action succeeds. */
+  idleWait: { detector: CompositeIdleDetector; spec: WaitAfterSpec } | undefined;
+  /** How long that wait took, once it has run. */
+  idleWaitMs: number | undefined;
 }
 
 /**
  * `answer` with what the executor reports on every answer: the run's wait
- * duration, and the request's `requestId` when it is a string.
+ * duration, the wait after the action when one ran, and the request's
+ * `requestId` when it is a string. The inner call stamped `durationMs` and
+ * `timestamp` before the wait after the action ran, so when one ran they are
+ * moved past it, as the executor stamps them after its wait.
  */
 function withRunFields(answer: unknown, run: ElementActionRun, requestId: unknown): unknown {
   if (answer === null || typeof answer !== 'object') return answer;
   const echoed = typeof requestId === 'string';
-  if (run.waitDurationMs === undefined && !echoed) return answer;
+  if (run.waitDurationMs === undefined && run.idleWaitMs === undefined && !echoed) return answer;
+  const durationMs = Reflect.get(answer, 'durationMs');
+  const waited =
+    run.idleWaitMs !== undefined
+      ? {
+          idleWaitMs: run.idleWaitMs,
+          ...(typeof durationMs === 'number' ? { durationMs: durationMs + run.idleWaitMs } : {}),
+          ...(typeof Reflect.get(answer, 'timestamp') === 'number'
+            ? { timestamp: Date.now() }
+            : {}),
+        }
+      : {};
   return {
     ...answer,
     ...(run.waitDurationMs !== undefined ? { waitDurationMs: run.waitDurationMs } : {}),
+    ...waited,
     ...(echoed ? { requestId } : {}),
   };
+}
+
+/**
+ * Run the wait after the action the inner call checked, when the action
+ * succeeded. A failed action does not wait, and a wait that times out is still
+ * a success, as on the executor (`../control/action-executor.ts`). Every answer
+ * the element arm gives passes through here, so no arm can skip the wait.
+ */
+async function runIdleWait(answer: unknown, run: ElementActionRun): Promise<void> {
+  if (run.idleWait === undefined) return;
+  if (answer === null || typeof answer !== 'object') return;
+  if (Reflect.get(answer, 'success') !== true) return;
+  const { detector, spec } = run.idleWait;
+  run.idleWaitMs = await waitAfterAction(detector, spec.target, spec.timeoutMs, spec.minStableMs);
 }
 
 /**
@@ -1952,8 +2066,9 @@ function withRunFields(answer: unknown, run: ElementActionRun, requestId: unknow
  * vocabulary's `{ componentId, actionId, body }` that the runner's SDK route
  * sends over its WebSocket. The second is read with `componentActionInvocation`,
  * the reader of the HTTP route whose body `body` is, so flat keys fold into
- * `params` and `requestId`, `timeoutMs` and `verifyEffect` are hoisted onto the
- * request exactly as `POST /control/component/:id/action/:actionId` does.
+ * `params` and the request fields (the keys of `COMPONENT_ACTION_REQUEST_FIELDS`
+ * other than `action` and `params`) are hoisted onto the request exactly as
+ * `POST /control/component/:id/action/:actionId` does.
  * Routing keys (`tabId`, `targetTabId`, `__callerUserId`) are dropped: this
  * page is already the routed-to tab, and on the relay path `extractTabRouting`
  * lifts the same keys off the request before it reaches the page.
@@ -1998,12 +2113,11 @@ export async function executeCommand(
         getGlobalRegistry(),
         parsed.id,
         parsed.request.action,
-        async () =>
-          withRunFields(
-            await executeCommand(action, payload, bridge, run),
-            run,
-            parsed.request.requestId
-          )
+        async () => {
+          const answer = await executeCommand(action, payload, bridge, run);
+          await runIdleWait(answer, run);
+          return withRunFields(answer, run, parsed.request.requestId);
+        }
       );
     }
   }
@@ -2410,10 +2524,13 @@ export async function executeCommand(
       // A request field this door cannot honour is refused by name, never
       // dropped: the one table both doors read
       // (`../control/request-field-handling`). The request is checked in the
-      // executor's order: params, then request fields, then `waitOptions`,
-      // then (in the dispatch below) the verb.
+      // executor's order: params, then request fields, then the wait after
+      // the action, then `waitOptions`, then (in the dispatch below) the verb.
+      // The relay reads `waitAfter` with its own idle detector, so the table
+      // is told it has one, and a detector that failed to load is refused by
+      // `waitAfterRefusal` below, naming why.
       const unhonoured = unhonouredRequestFields(parsed.request, 'relay', {
-        idleDetector: false,
+        idleDetector: true,
       });
       if (unhonoured) {
         const failure = createActionFailure(
@@ -2430,6 +2547,42 @@ export async function executeCommand(
           },
         };
       }
+      // The wait after the action, checked before the action runs, as on the
+      // executor and the relay's component path. The detector is loaded only
+      // for a `waitAfter` that asks, so an action that asks for no wait builds
+      // none; the wait then runs on the detector this check read, never on one
+      // fetched again after the action. The relay is a wire door, so the wait
+      // is bounded to what the runner's command budget leaves it.
+      const waitAfterLimits = { maxTimeoutMs: MAX_ACTION_WAIT_TIMEOUT_MS };
+      const idleLoad = requestFieldAsks('value', parsed.request.waitAfter)
+        ? await loadIdleDetector()
+        : undefined;
+      const idleRefusal = waitAfterRefusal(
+        parsed.request,
+        idleLoad?.detector ?? null,
+        waitAfterLimits,
+        idleLoad?.failure
+      );
+      if (idleRefusal) {
+        const failure = createActionFailure(
+          id,
+          'UB-VALIDATION-ERROR',
+          idleRefusal.message,
+          startTime
+        );
+        return {
+          ...failure,
+          failureDetails: {
+            ...failure.failureDetails,
+            context: { action: parsed.request.action, fields: [idleRefusal.field] },
+          },
+        };
+      }
+      const idleReading = readWaitAfter(parsed.request, waitAfterLimits);
+      if (elementActionRun && idleLoad?.detector && idleReading.ok && idleReading.wait) {
+        elementActionRun.idleWait = { detector: idleLoad.detector, spec: idleReading.wait };
+      }
+
       // `waitOptions` is checked here, before anything reads it: the request's
       // fields reach this case as sent, and the shared wait takes a typed value.
       const waitOptionsReading = readWaitOptions(parsed.request.waitOptions, {
@@ -4193,21 +4346,27 @@ export async function executeCommand(
         // The same registry contributors the in-process route reads.
         contributionSource: () => getGlobalRegistry().getSemanticContributions(),
       });
-      const snap = {
-        timestamp: Date.now(),
-        elements: elements.map(elementToSnapshot),
-        components: [],
-        workflows: [],
-        activeRuns: [],
-      };
-      // The semantic-snapshot manager only reads id/type/label/state off the
-      // elements; the minimal shape here intentionally omits the canonical
-      // lifecycle fields the full ControlSnapshot type now requires.
-      return mgr.createSnapshot(snap as unknown as import('../control/types').ControlSnapshot);
+      // The door is taken first, so no await sits between taking the control
+      // snapshot and recording it: a command the relay client starts meanwhile
+      // cannot record a newer snapshot in between.
+      const door = await getRelayDiffDoor();
+      // The registry's own snapshot, as the door and the in-process route take it.
+      const control = getGlobalRegistry().createSnapshot();
+      const snapshot = mgr.createSnapshot(control);
+      // The relay's `/ai/diff` door records the same control snapshot,
+      // uncapped, with this view's contributions (the contributors are read
+      // once), and this view answers under its id and timestamp.
+      const recorded = door.recordSnapshot(control, snapshot.contributions);
+      snapshot.snapshotId = recorded.snapshotId;
+      snapshot.timestamp = recorded.timestamp;
+      return snapshot;
     }
 
     case 'getSemanticDiff':
-      return { changes: [], since: payload.since, timestamp: Date.now() };
+      // A `SemanticDiff`, or `null` while the door holds no snapshot. A `since`
+      // it holds none for THROWS `SEMANTIC_DIFF_BASELINE_UNAVAILABLE`, which
+      // the relay client's thrown-error arm answers as `UB-VALIDATION-ERROR`.
+      return (await getRelayDiffDoor()).diff(payload.since);
 
     case 'getPageSummary': {
       const { generatePageSummary } = await import('../ai');

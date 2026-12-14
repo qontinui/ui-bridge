@@ -137,7 +137,7 @@ describe('InteractionInterceptor pointer attribution (a click on a canvas entity
       }),
     });
 
-  /** A canvas at (10, 20), 800 x 600, registered as the DOM row `scene-host`. */
+  /** A canvas at (10, 20), 800 x 600, in the document, registered as nothing. */
   const hostCanvas = (): HTMLCanvasElement => {
     const el = document.createElement('canvas');
     el.getBoundingClientRect = () => new DOMRect(10, 20, 800, 600);
@@ -257,17 +257,39 @@ describe('InteractionInterceptor pointer attribution (a click on a canvas entity
     return wrapper;
   };
 
-  it("attributes an event dispatched on a row's own wrapper host to the entity the canvas inside it resolves, with the point from the wrapper", () => {
+  it("attributes an event dispatched on a row's own wrapper host to the entity the row-less canvas inside it resolves, with the point from the wrapper", () => {
     // Where the SDK's pointer verbs land: on the row's element, the wrapper.
-    const wrapper = wrapperAround(canvas);
+    // The canvas inside carries no row of its own, as a scene hosted on a
+    // wrapper registers it (`scene-runtime.ts`): its entity rows on the
+    // wrapper, its resolver on the canvas.
+    const surface = hostCanvas();
+    const wrapper = wrapperAround(surface);
     entity('scene:wrapped:plot-3', wrapper);
-    withResolver(canvas, () => 'scene:wrapped:plot-3');
+    withResolver(surface, () => 'scene:wrapped:plot-3');
     clickAt(wrapper, 130, 85);
 
     expect(recorded()).toEqual([
       { actionType: 'click', targetElementId: 'scene:wrapped:plot-3', point: { x: 125, y: 79 } },
     ]);
     expect(events[0].targetElement).toBe(wrapper);
+  });
+
+  it('does not attribute an event on a wrapper host to its entity when the canvas inside it carries rows of its own, recording what the DOM walk records', () => {
+    // Geometry rows on both: the canvas carries `scene:city:plot-3`, so the
+    // innermost geometry host holding the resolver's host is the canvas, and
+    // its resolver may name only the canvas's rows. The wrapper's own DOM row
+    // is what the DOM walk records for an event on it.
+    const wrapper = wrapperAround(canvas);
+    entity('scene:wrapped:plot-3', wrapper);
+    registry.registerElement('wrapper-row', wrapper);
+    const dispose = withResolver(canvas, () => 'scene:wrapped:plot-3');
+    clickAt(wrapper, 130, 85);
+    dispose();
+    clickAt(wrapper, 130, 85);
+
+    const [withTheResolver, domWalk] = recorded();
+    expect(domWalk).toEqual({ actionType: 'click', targetElementId: 'wrapper-row' });
+    expect(withTheResolver).toEqual(domWalk);
   });
 
   it('does not attribute an event on a node holding the resolver host to a row drawn on another node', () => {
@@ -321,5 +343,64 @@ describe('InteractionInterceptor pointer attribution (a click on a canvas entity
     clickAt(canvas, 130, 85);
 
     expect(recorded().map((e) => e.targetElementId)).toEqual(['scene:city:plot-3']);
+  });
+
+  it("does not attribute a click on a canvas with rows of its own to an outer host's entity its resolver names, recording what the DOM walk records", () => {
+    // Nested hosts, geometry rows on both: the canvas carries
+    // `scene:city:plot-3`, the outer host another scene's entity.
+    const outer = document.createElement('div');
+    document.body.append(outer);
+    outer.append(canvas);
+    entity('scene:outer:ground', outer);
+    const dispose = withResolver(canvas, () => 'scene:outer:ground');
+    clickAt(canvas, 130, 85);
+    dispose();
+    clickAt(canvas, 130, 85);
+
+    const [withTheResolver, domWalk] = recorded();
+    expect(domWalk).toEqual({ actionType: 'click', targetElementId: 'scene-host' });
+    expect(withTheResolver).toEqual(domWalk);
+  });
+
+  it("control: attributes a click on a row-less canvas inside a wrapper host to the wrapper's entity its resolver names, with the point from the wrapper", () => {
+    // `scene-recording.test.tsx`'s wrapper-hosted scene, in core: the entity
+    // rows on the wrapper, the resolver on a canvas that carries no row.
+    const surface = hostCanvas();
+    const wrapper = wrapperAround(surface);
+    entity('scene:wrapped:plot-3', wrapper);
+    registry.registerElement('wrapper-row', wrapper);
+    withResolver(surface, () => 'scene:wrapped:plot-3');
+    clickAt(surface, 130, 85);
+
+    expect(recorded()).toEqual([
+      { actionType: 'click', targetElementId: 'scene:wrapped:plot-3', point: { x: 125, y: 79 } },
+    ]);
+    expect(events[0].targetElement).toBe(wrapper);
+  });
+
+  it("does not let a row-less canvas inside a nested wrapper name the outer wrapper's entity, on a click or on an event on the outer wrapper, recording what the DOM walk records", () => {
+    // Two wrappers carrying rows, the inner one around a canvas that carries
+    // none: the innermost geometry host holding the canvas is the inner
+    // wrapper, so the canvas's resolver may name only the inner wrapper's rows.
+    const surface = hostCanvas();
+    const inner = wrapperAround(surface);
+    const outer = wrapperAround(inner);
+    entity('scene:outer:ground', outer);
+    registry.registerElement('outer-row', outer);
+    entity('scene:inner:plot-1', inner);
+    registry.registerElement('inner-row', inner);
+    const dispose = withResolver(surface, () => 'scene:outer:ground');
+    clickAt(surface, 130, 85);
+    clickAt(outer, 130, 85);
+    dispose();
+    clickAt(surface, 130, 85);
+    clickAt(outer, 130, 85);
+
+    const [canvasClick, outerEvent, canvasDomWalk, outerDomWalk] = recorded();
+    expect([canvasDomWalk, outerDomWalk]).toEqual([
+      { actionType: 'click', targetElementId: 'inner-row' },
+      { actionType: 'click', targetElementId: 'outer-row' },
+    ]);
+    expect([canvasClick, outerEvent]).toEqual([canvasDomWalk, outerDomWalk]);
   });
 });

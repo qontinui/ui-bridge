@@ -12,12 +12,11 @@
  * and that case was READ and found to change nothing on the page.
  *
  * What "changes nothing" admits: none of these actions runs a settle
- * (`SETTLE_BEFORE_READ_ACTIONS` lists none of them). `getControlSnapshot`,
- * `find` and `getSemanticSnapshot` are in `LABEL_REFRESH_ACTIONS`, and
- * `getElement` re-derives its own element's label
- * (`registry.refreshScrapedTextOf`): each re-reads DOM-scraped labels into the
- * registry, a cache of what the page already shows, and no page state moves.
- * Running one twice answers the same thing twice.
+ * (`SETTLE_BEFORE_READ_ACTIONS` lists none of them). `getControlSnapshot` and
+ * `find` are in `LABEL_REFRESH_ACTIONS`, and `getElement` re-derives its own
+ * element's label (`registry.refreshScrapedTextOf`): each re-reads DOM-scraped
+ * labels into the registry, a cache of what the page already shows, and no
+ * page state moves. Running one twice answers the same thing twice.
  */
 export const RELAY_READ_ACTIONS: ReadonlySet<string> = new Set([
   // `case 'getControlSnapshot':` serializes the registry's elements,
@@ -40,9 +39,6 @@ export const RELAY_READ_ACTIONS: ReadonlySet<string> = new Set([
   // `getConsoleSince` / `getRecent` / `getSince`) and groups in a local map.
   // It clears nothing: `clearConsoleErrors` is a separate action, absent here.
   'getConsoleErrors',
-  // `case 'getSemanticSnapshot':` builds a throwaway snapshot manager and
-  // returns `mgr.createSnapshot(...)` over the captured elements.
-  'getSemanticSnapshot',
   // `case 'getRenderLog':` reads `renderLog.getEntries()` /
   // `getRenderLogEntries()` and filters a copy. It clears nothing:
   // `clearRenderLog` is a separate action, absent here.
