@@ -670,8 +670,9 @@ export interface SemanticContribution {
   digest: string;
   /**
    * Named scalar facts; the diff names the ones that changed. A numeric fact
-   * is finite. A contribution with any other fact (`NaN`, a bigint, an array,
-   * an object, `undefined`) is left out whole.
+   * is finite, and a `-0` is served as `0`, the number JSON carries. A
+   * contribution with any other fact (`NaN`, a bigint, an array, an object,
+   * `undefined`) is left out whole.
    */
   facts: Record<string, string | number | boolean | null>;
 }

@@ -43,7 +43,7 @@ import type {
 } from './types';
 import type { EffectSignature } from '../control/effect-types';
 import type { SemanticContribution, SemanticContributor } from '../ai/types';
-import { contributionDefect } from '../ai/semantic-contribution-shape';
+import { contributionDefect, readContribution } from '../ai/semantic-contribution-shape';
 import type { SnapshotModalContext } from '../modal/types';
 import type { ElementEventLog } from '../debug/element-event-log';
 import type {
@@ -812,7 +812,11 @@ export class UIBridgeRegistry {
    * `facts` is a plain object holding only scalar facts (a string, a finite
    * number, a boolean or `null`). One malformed fact leaves the whole answer
    * out, as a throw does, since its digest covers the state that fact shows.
-   * Only the three declared fields of an answer are served.
+   * What is served is a copy of the answer's `summary`, `digest` and `facts`
+   * made by the read that checked it (`readContribution`), so neither a getter
+   * that answers differently on a later read nor a contributor that edits the
+   * object it answered changes a snapshot already taken; a `-0` fact is served
+   * as `0`, the number JSON carries.
    */
   getSemanticContributions(): Record<string, SemanticContribution> | undefined {
     let out: Record<string, SemanticContribution> | undefined;
@@ -820,13 +824,14 @@ export class UIBridgeRegistry {
       try {
         const c = fn();
         if (c === null || c === undefined) continue;
-        const defect = contributionDefect(c);
-        if (defect === null) {
-          (out ??= {})[name] = { summary: c.summary, digest: c.digest, facts: c.facts };
+        const contribution = readContribution(c);
+        if (contribution !== null) {
+          (out ??= {})[name] = contribution;
         } else if (this.options.verbose) {
+          // Naming the defect reads the answer again; only this warning does.
           console.warn(
             `[ui-bridge] semantic contributor "${name}" answered a malformed contribution:`,
-            defect
+            contributionDefect(c)
           );
         }
       } catch (error) {

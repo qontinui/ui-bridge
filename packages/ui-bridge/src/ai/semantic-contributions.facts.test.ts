@@ -6,6 +6,11 @@
  * serialization throw, or a non-finite number, which comes back as `null`).
  * `GET /ai/snapshot` leaves that contributor out, keeps its well-formed
  * sibling, and answers what survives the JSON round trip a wire door makes.
+ *
+ * What a snapshot carries is the copy the check read: an answer whose getters
+ * answer differently on a later read, or a facts object its contributor edits
+ * after the snapshot was taken, changes neither that snapshot nor the
+ * `GET /ai/diff` that compares it, and a `-0` fact is carried as `0`.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { UIBridgeRegistry } from '../core/registry';
@@ -112,5 +117,112 @@ describe('GET /ai/snapshot leaves out a contribution the type forbids, whole', (
       expect.stringContaining('fact "nested"'),
     ]);
     expect(lines.some((line) => line.includes('"scene:city"'))).toBe(false);
+  });
+});
+
+describe('a snapshot carries the copy the check read', () => {
+  it('serves what one read of the answer gave, though its getters answer otherwise on a later read', async () => {
+    const reads = { summary: 0, visible: 0 };
+    const answer: SemanticContribution = {
+      get summary() {
+        reads.summary += 1;
+        return reads.summary === 1
+          ? 'The city scene, as first read.'
+          : 'The city scene, read again.';
+      },
+      digest: 'city-d1',
+      facts: {
+        get visible() {
+          reads.visible += 1;
+          return reads.visible === 1 ? 3 : NaN;
+        },
+      },
+    };
+
+    const response = await snapshotOf({ 'scene:city': () => answer });
+
+    expect(response.data?.contributions).toEqual({
+      'scene:city': {
+        summary: 'The city scene, as first read.',
+        digest: 'city-d1',
+        facts: { visible: 3 },
+      },
+    });
+    expect(reads).toEqual({ summary: 1, visible: 1 });
+    expect(JSON.parse(JSON.stringify(response))).toEqual(response);
+  });
+
+  it('GET /ai/diff compares the facts each snapshot was taken with, though the contributor edits the facts object it answered', async () => {
+    const registry = new UIBridgeRegistry();
+    const handlers = createHandlers(registry, createActionExecutor(registry));
+    const facts: SemanticContribution['facts'] = { visible: 3 };
+    let digest = 'city-d1';
+    registry.registerSemanticContributor('scene:city', () => ({
+      summary: 'The city scene.',
+      digest,
+      facts,
+    }));
+
+    await handlers.getSemanticDiff();
+    facts.visible = 4;
+    digest = 'city-d2';
+    const response = await handlers.getSemanticDiff();
+
+    expect(response.data?.contributionChanges).toEqual([
+      {
+        name: 'scene:city',
+        before: { summary: 'The city scene.', digest: 'city-d1', facts: { visible: 3 } },
+        after: { summary: 'The city scene.', digest: 'city-d2', facts: { visible: 4 } },
+        changedFacts: ['visible'],
+      },
+    ]);
+    expect(JSON.parse(JSON.stringify(response))).toEqual(response);
+  });
+
+  it('a bigint the contributor puts into its facts object after a snapshot was taken reaches neither that snapshot nor the GET /ai/diff that compares it', async () => {
+    const registry = new UIBridgeRegistry();
+    const handlers = createHandlers(registry, createActionExecutor(registry));
+    const facts: Record<string, unknown> = { visible: 3 };
+    registry.registerSemanticContributor('scene:bad', () => malformed(facts));
+
+    await handlers.getSemanticDiff();
+    facts.visible = 4;
+    facts.big = 1n;
+    const response = await handlers.getSemanticDiff();
+
+    expect(response.success).toBe(true);
+    expect(response.data?.contributionChanges).toEqual([
+      {
+        name: 'scene:bad',
+        before: malformed({ visible: 3 }),
+        after: null,
+        changedFacts: ['visible'],
+      },
+    ]);
+    expect(JSON.parse(JSON.stringify(response))).toEqual(response);
+  });
+
+  it('carries a -0 fact as 0, the number JSON carries, so GET /ai/diff does not name a fact that moved between 0 and -0', async () => {
+    const registry = new UIBridgeRegistry();
+    const handlers = createHandlers(registry, createActionExecutor(registry));
+    let yaw = 0;
+    let turns = 1;
+    let digest = 'city-d1';
+    registry.registerSemanticContributor('scene:city', () => ({
+      summary: 'The city scene.',
+      digest,
+      facts: { yaw, turns },
+    }));
+
+    await handlers.getSemanticDiff();
+    yaw = -0;
+    turns = 2;
+    digest = 'city-d2';
+    const response = await handlers.getSemanticDiff();
+
+    const changes = response.data?.contributionChanges ?? [];
+    expect(changes.map((change) => change.changedFacts)).toEqual([['turns']]);
+    expect(Object.is(changes[0]?.after?.facts.yaw, 0)).toBe(true);
+    expect(JSON.parse(JSON.stringify(response))).toEqual(response);
   });
 });
