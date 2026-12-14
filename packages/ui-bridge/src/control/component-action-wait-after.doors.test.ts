@@ -275,6 +275,22 @@ describe('a component action waits after itself on every door', () => {
   );
 
   it.each(DOOR_NAMES)(
+    '%s: the wait gets the waitAfterTimeout and waitAfterMinStable the request sent',
+    async (door) => {
+      const waitForIdle = vi.spyOn(signal, 'waitForIdle');
+
+      const answer = await DOORS[door]({
+        waitAfter: SIGNAL,
+        waitAfterTimeout: 1234,
+        waitAfterMinStable: 56,
+      });
+
+      expect(answer.success, String(answer.error)).toBe(true);
+      expect(waitForIdle.mock.calls).toEqual([[{ timeout: 1234, minStableMs: 56 }]]);
+    }
+  );
+
+  it.each(DOOR_NAMES)(
     '%s: without waitAfter, it answers before the signal settles',
     async (door) => {
       const answer = await DOORS[door]({});
@@ -501,7 +517,9 @@ describe('a door with no idle detector refuses waitAfter by name', () => {
     const answer = await DOORS.relay({ waitAfter: 'idle' });
 
     expect(handlingOf(answer, 'waitAfter')).toBe('refused');
-    expect(String(answer.error)).toContain('no idle detector');
+    expect(String(answer.error)).toContain(
+      'idle detector failed to load (no idle detection on this page)'
+    );
     expect(calls).toBe(0);
     // The refusal names no cause, so the relay logs why it has no detector.
     expect(warn).toHaveBeenCalledWith(
@@ -527,7 +545,9 @@ describe('a door with no idle detector refuses waitAfter by name', () => {
     const answer = await DOORS.relay({ waitAfter: 'idle' });
 
     expect(handlingOf(answer, 'waitAfter')).toBe('refused');
-    expect(String(answer.error)).toContain('no idle detector');
+    expect(String(answer.error)).toContain(
+      'idle detector failed to load (no idle detection on this page)'
+    );
     expect(calls).toBe(1);
 
     // Back on the earlier network source, the relay must not find the
