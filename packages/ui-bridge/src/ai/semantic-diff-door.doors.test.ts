@@ -19,6 +19,7 @@ import { createRelayHandlers } from '../server/relay-handlers';
 import { CommandRelay } from '../server/command-relay';
 import type { APIResponse } from '../server/types';
 import { executeCommand, __resetRelayForTest, type BridgeAccess } from '../react/commandHandlers';
+import { overTheWire } from '../react/__tests__/relay-into-listener';
 import { codeOfThrown } from '../diagnostics';
 import type { SemanticContribution, SemanticDiff, SemanticSnapshot } from './types';
 
@@ -70,12 +71,13 @@ function inProcessDoor(handlers: AIRoutes = inProcessHandlers()): Door {
 /**
  * The relay command a relay client runs for `GET /ai/diff`. `since` is
  * `unknown` because the relay payload is not typed: the page reads whatever
- * value the request carried.
+ * value the request carried. The payload crosses the relay's JSON hop first,
+ * so the command reads `since` as the page would, not as the caller wrote it.
  */
 async function relayDiff(since?: unknown): Promise<SemanticDiff | null> {
   const result = await executeCommand(
     'getSemanticDiff',
-    since === undefined ? {} : { since },
+    overTheWire(since === undefined ? {} : { since }),
     bridge
   );
   return result as SemanticDiff | null;
@@ -493,6 +495,8 @@ describe('a since the door does not hold is refused, naming the oldest retained 
     };
   }
 
+  const NON_FINITE_LABEL = 'a non-finite number';
+
   /**
    * A row's `since` is `unknown` because an HTTP adapter hands the parsed query
    * on: a repeated `?since=` reaches the door as an array on the Express
@@ -504,7 +508,7 @@ describe('a since the door does not hold is refused, naming the oldest retained 
     ['an id the door no longer retains', (ids) => ids.evicted],
     ['a seconds-valued timestamp', () => Math.floor((T0 + 10_000) / 1000)],
     ['an empty since', () => ''],
-    ['a non-finite number', () => Infinity],
+    [NON_FINITE_LABEL, () => Infinity],
     // Read as a number, it would name the newest snapshot (taken at T0 + 10 s).
     ['a one-element array, neither a string nor a number', () => [String(T0 + 10_000)]],
   ];
@@ -525,9 +529,13 @@ describe('a since the door does not hold is refused, naming the oldest retained 
     expect(next?.fromSnapshotId).toBe(ids.newest);
   });
 
-  // A relay command crosses a JSON hop, which carries a non-finite number as
-  // `null`; the relay row for it is the test below this one.
-  const UNHELD_OVER_JSON = UNHELD.filter(([label]) => label !== 'a non-finite number');
+  // The relay's JSON hop carries a non-finite number as `null`, which diffs
+  // from the newest snapshot rather than being refused: see the relay case
+  // "a non-finite number arrives as null after the JSON hop". `relayDiff` sends
+  // its payload over that hop, so every row in the table below is tested on the
+  // value the relay receives; a row the hop turns into `null` (NaN, ±Infinity)
+  // fails there instead of passing.
+  const UNHELD_OVER_JSON = UNHELD.filter(([label]) => label !== NON_FINITE_LABEL);
 
   it.each(UNHELD_OVER_JSON)(
     'relay, %s: thrown, so the relay client reads UB-VALIDATION-ERROR',
@@ -555,11 +563,9 @@ describe('a since the door does not hold is refused, naming the oldest retained 
   it('relay, a non-finite number arrives as null after the JSON hop, and diffs from the newest snapshot', async () => {
     button('save', 'Save');
     const ids = await fill(DOORS.relay());
-    const { since } = JSON.parse(JSON.stringify({ since: Infinity })) as { since: unknown };
 
-    const diff = await relayDiff(since);
+    const diff = await relayDiff(Infinity);
 
-    expect(since).toBeNull();
     expect(diff?.fromSnapshotId).toBe(ids.newest);
   });
 
