@@ -499,9 +499,13 @@ class AsyncAIClient:
         """
         Get changes since a previous snapshot.
 
-        Over a relay with several tabs, the snapshot history is per tab, and
-        this client sends no tab pin, so the diff is computed from whichever
-        tab is primary when the request arrives.
+        Over a relay with several tabs, each tab's page keeps its own
+        snapshot history, and this client sends no tab pin. The relay sends
+        each read to one tab it picks, normally the primary, so a diff can
+        come from a different tab's history than an earlier read. While no
+        tab qualifies, a read not scoped to its caller's own tabs (this
+        client sends no ``X-Caller-User-Id``) can instead reach every open
+        tab, and each can record a snapshot.
 
         Args:
             since: The snapshot to diff from (optional). Either a timestamp in

@@ -482,11 +482,15 @@ state)` tuples (position rounded to 1e-3; `state` is the entity's served
 when the digest changed since the route's newest snapshot (its last
 `GET /ai/diff` or `GET /ai/snapshot`), or since the one `?since=` names (a
 `snapshotId`, or a timestamp in ms). Every route computes it, the relay's
-included, so a relay client reads `/ai/diff` like any other client, except that
-over the relay the `/ai/diff` history is the page's own, one per tab: an
-unpinned diff goes to whichever tab is primary when it arrives, so a polling
-diff, or one that passes `since`, should pin `?tabId=`. Both are built from the scene's
-snapshot entry, so inside a `data-bridge-redact` boundary kinds and state
+included, so a relay client reads `/ai/diff` like any other client. Over the
+relay, each tab's page keeps its own `/ai/diff` history. An unpinned read goes
+to one tab the relay picks, normally the primary, so it need not reach the tab
+an earlier read reached. While no tab qualifies, an unscoped read can instead
+reach every open tab, and each can record a snapshot; a caller scoped by
+`X-Caller-User-Id` reaches only its own tabs. So pin `?tabId=` on a polling
+diff, on a diff that passes `since`, and on the `GET /ai/snapshot` whose id
+you pass. The snapshot contribution and its `contributionChanges` are both
+built from the scene's snapshot entry, so inside a `data-bridge-redact` boundary kinds and state
 values read `[REDACTED]` (a change to a redacted value does not move the
 digest), no label is ever read, and a refusal carries only its `code` and
 `count`, so the registration issues bring no refused node's `id` or `path`
