@@ -147,7 +147,13 @@ import {
 import { performDragSequence } from '../control/drag-sequence';
 import { elementActionParams } from '../control/element-action-params';
 import { requestFieldAsks, unhonouredRequestFields } from '../control/request-field-handling';
-import { componentWaitAfterRefusalResponse, waitAfterRefusal } from '../control/wait-after';
+import {
+  componentWaitAfterRefusalResponse,
+  readWaitAfter,
+  waitAfterAction,
+  waitAfterRefusal,
+  type WaitAfterSpec,
+} from '../control/wait-after';
 import {
   findScrollContainer,
   pageScrollContainer,
@@ -1967,26 +1973,48 @@ async function relayExecuteWithDiff(payload: P, bridge: BridgeAccess): Promise<A
 /**
  * Marks the inner `executeCommand` call {@link withElementActionEvents} makes,
  * so the action it records is dispatched once — not exported, and checked with
- * `instanceof`, so no caller can skip the events — and carries back what the
- * inner call measured for the answer: how long its `waitOptions` wait took.
+ * `instanceof`, so no caller can skip the events — and carries what the inner
+ * call measured and checked back to the wrapper: how long its `waitOptions`
+ * wait took, and the wait after the action it checked (the detector its
+ * `waitAfterRefusal` read, and the wait it asks for).
  */
 class ElementActionRun {
   waitDurationMs: number | undefined;
+  /** The wait after the action the inner call checked, run by the wrapper once the action succeeds. */
+  idleWait: { detector: CompositeIdleDetector; spec: WaitAfterSpec } | undefined;
+  /** How long that wait took, once it has run. */
+  idleWaitMs: number | undefined;
 }
 
 /**
  * `answer` with what the executor reports on every answer: the run's wait
- * duration, and the request's `requestId` when it is a string.
+ * duration, the wait after the action when one ran, and the request's
+ * `requestId` when it is a string.
  */
 function withRunFields(answer: unknown, run: ElementActionRun, requestId: unknown): unknown {
   if (answer === null || typeof answer !== 'object') return answer;
   const echoed = typeof requestId === 'string';
-  if (run.waitDurationMs === undefined && !echoed) return answer;
+  if (run.waitDurationMs === undefined && run.idleWaitMs === undefined && !echoed) return answer;
   return {
     ...answer,
     ...(run.waitDurationMs !== undefined ? { waitDurationMs: run.waitDurationMs } : {}),
+    ...(run.idleWaitMs !== undefined ? { idleWaitMs: run.idleWaitMs } : {}),
     ...(echoed ? { requestId } : {}),
   };
+}
+
+/**
+ * Run the wait after the action the inner call checked, when the action
+ * succeeded. A failed action does not wait, and a wait that times out is still
+ * a success, as on the executor (`../control/action-executor.ts`). Every answer
+ * the element arm gives passes through here, so no arm can skip the wait.
+ */
+async function runIdleWait(answer: unknown, run: ElementActionRun): Promise<void> {
+  if (run.idleWait === undefined) return;
+  if (answer === null || typeof answer !== 'object') return;
+  if (Reflect.get(answer, 'success') !== true) return;
+  const { detector, spec } = run.idleWait;
+  run.idleWaitMs = await waitAfterAction(detector, spec.target, spec.timeoutMs, spec.minStableMs);
 }
 
 /**
@@ -2042,12 +2070,11 @@ export async function executeCommand(
         getGlobalRegistry(),
         parsed.id,
         parsed.request.action,
-        async () =>
-          withRunFields(
-            await executeCommand(action, payload, bridge, run),
-            run,
-            parsed.request.requestId
-          )
+        async () => {
+          const answer = await executeCommand(action, payload, bridge, run);
+          await runIdleWait(answer, run);
+          return withRunFields(answer, run, parsed.request.requestId);
+        }
       );
     }
   }
@@ -2454,10 +2481,13 @@ export async function executeCommand(
       // A request field this door cannot honour is refused by name, never
       // dropped: the one table both doors read
       // (`../control/request-field-handling`). The request is checked in the
-      // executor's order: params, then request fields, then `waitOptions`,
-      // then (in the dispatch below) the verb.
+      // executor's order: params, then request fields, then the wait after
+      // the action, then `waitOptions`, then (in the dispatch below) the verb.
+      // The relay reads `waitAfter` with its own idle detector, so the table
+      // is told it has one, and a detector that failed to load is refused by
+      // `waitAfterRefusal` below, naming why.
       const unhonoured = unhonouredRequestFields(parsed.request, 'relay', {
-        idleDetector: false,
+        idleDetector: true,
       });
       if (unhonoured) {
         const failure = createActionFailure(
@@ -2474,6 +2504,42 @@ export async function executeCommand(
           },
         };
       }
+      // The wait after the action, checked before the action runs, as on the
+      // executor and the relay's component path. The detector is loaded only
+      // for a `waitAfter` that asks, so an action that asks for no wait builds
+      // none; the wait then runs on the detector this check read, never on one
+      // fetched again after the action. The relay is a wire door, so the wait
+      // is bounded to what the runner's command budget leaves it.
+      const waitAfterLimits = { maxTimeoutMs: MAX_ACTION_WAIT_TIMEOUT_MS };
+      const idleLoad = requestFieldAsks('value', parsed.request.waitAfter)
+        ? await loadIdleDetector()
+        : undefined;
+      const idleRefusal = waitAfterRefusal(
+        parsed.request,
+        idleLoad?.detector ?? null,
+        waitAfterLimits,
+        idleLoad?.failure
+      );
+      if (idleRefusal) {
+        const failure = createActionFailure(
+          id,
+          'UB-VALIDATION-ERROR',
+          idleRefusal.message,
+          startTime
+        );
+        return {
+          ...failure,
+          failureDetails: {
+            ...failure.failureDetails,
+            context: { action: parsed.request.action, fields: [idleRefusal.field] },
+          },
+        };
+      }
+      const idleReading = readWaitAfter(parsed.request, waitAfterLimits);
+      if (elementActionRun && idleLoad?.detector && idleReading.ok && idleReading.wait) {
+        elementActionRun.idleWait = { detector: idleLoad.detector, spec: idleReading.wait };
+      }
+
       // `waitOptions` is checked here, before anything reads it: the request's
       // fields reach this case as sent, and the shared wait takes a typed value.
       const waitOptionsReading = readWaitOptions(parsed.request.waitOptions, {
