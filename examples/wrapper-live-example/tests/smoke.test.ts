@@ -17,6 +17,13 @@
  * pass. Spawn happens with `rebuild: false` to keep the smoke fast.
  *
  * Skipped automatically in environments without a supervisor at SUPERVISOR_URL.
+ *
+ * Under CI (`CI` set) the suite is also skipped unless `UI_BRIDGE_LIVE_SMOKE=1`
+ * opts in. A CI job provisions no supervisor, so one answering on loopback
+ * there belongs to the HOST (a self-hosted pool runner on a dev box), and the
+ * suite would be driving that box's own dev supervisor: its verdict then
+ * follows the box's state, not the change under test (dossier
+ * ui-bridge-wrapper-live-smoke-runner-unhealthy). Outside CI nothing changes.
  */
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
@@ -43,7 +50,9 @@ interface SpawnResponse {
 // Top-level await is supported under vitest + ESM. probeSupervisor is hoisted
 // (`async function` declaration), so this resolves before the describe block
 // is registered, letting describe.skipIf gate the entire suite.
-const SUPERVISOR_AVAILABLE = await probeSupervisor();
+const IN_CI = !!process.env.CI && process.env.CI !== 'false';
+const LIVE_SMOKE_OPTED_IN = process.env.UI_BRIDGE_LIVE_SMOKE === '1';
+const SUPERVISOR_AVAILABLE = IN_CI && !LIVE_SMOKE_OPTED_IN ? false : await probeSupervisor();
 
 let runnerId: string | null = null;
 let runnerPort: number | null = null;
