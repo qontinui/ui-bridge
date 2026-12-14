@@ -692,6 +692,21 @@ describe('a door with no idle detector refuses waitAfter by name', () => {
         expect(answer.idleWaitMs).toBeGreaterThanOrEqual(150);
       });
 
+      it('the tab entry the relay dispatches to waits after the action, with idleWaitMs', async () => {
+        textField();
+        signal.hold();
+
+        const answer = (await executeCommand(
+          'executeElementAction',
+          { id: 'field', request: { action: 'focus', waitAfter: SIGNAL } },
+          emptyBridge
+        )) as Answer;
+
+        expect(answer.success, String(answer.error)).toBe(true);
+        expect(focuses).toBe(1);
+        expect(answer.idleWaitMs).toBeGreaterThanOrEqual(150);
+      });
+
       it('without waitAfter, it does not wait', async () => {
         textField();
         signal.hold();
