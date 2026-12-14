@@ -607,7 +607,9 @@ describe('worldTransform', () => {
     const turn = new Matrix4().makeRotationX((40 * Math.PI) / 180);
     for (const flag of [false, 0, null, undefined]) {
       const appSet = new Object3D();
+      // type-boundary: the subject is a flag plain JavaScript may set to 0, null or undefined, which `matrixWorldAutoUpdate: boolean` forbids
       appSet.matrixWorldAutoUpdate = flag as unknown as boolean;
+      expect(appSet.matrixWorldAutoUpdate, String(flag)).toBe(flag);
       appSet.matrixWorld.copy(turn);
       const squash = group([0, 0, 0], [1, 0, 1]);
       const transform = servedAtEnd(squash, appSet, new Object3D());
@@ -641,8 +643,10 @@ describe('worldTransform', () => {
       for (const object of objects) {
         const own = object.matrixWorld.clone();
         const foreign = { elements: own.elements, decompose: own.decompose.bind(own) };
+        // type-boundary: the subject is a world matrix from another copy of three, with no determinantAffine, which `matrixWorld: Matrix4` forbids
         object.matrixWorld = foreign as unknown as Matrix4;
         Reflect.deleteProperty(object, 'matrixWorldAutoUpdate');
+        expect(object.matrixWorld).toBe(foreign);
         expect('determinantAffine' in object.matrixWorld).toBe(false);
         expect(object.matrixWorldAutoUpdate).toBeUndefined();
       }

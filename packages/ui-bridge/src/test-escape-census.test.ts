@@ -117,6 +117,7 @@ const BOUNDARY_PINS: Record<string, Counts> = {
   'packages/ui-bridge-native/src/server/__tests__/control-tap.test.ts': { partialCast: 1 },
   'packages/ui-bridge-native/src/server/__tests__/pairing.test.ts': { doubleCast: 3 },
   'packages/ui-bridge-scene/src/loaders/gltf-entities.test.tsx': { doubleCast: 2 },
+  'packages/ui-bridge-scene/src/registry/scene-digest-transform.test.tsx': { doubleCast: 2 },
   'packages/ui-bridge-server/src/__fixtures__/registry-like.ts': { doubleCast: 1 },
   'packages/ui-bridge-server/src/component-action-request.test.ts': { asNever: 1 },
   'packages/ui-bridge-server/src/page-health.observation.test.ts': { doubleCast: 1 },
