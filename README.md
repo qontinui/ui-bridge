@@ -504,7 +504,7 @@ checks, e.g. `npm run typecheck -w @qontinui/ui-bridge-wrapper` and
 
 ## Contributing
 
-Contributions are welcome! Please read our contributing guidelines before submitting a pull request.
+Outside pull requests are not accepted at present; see [CONTRIBUTING.md](CONTRIBUTING.md) for the terms that would apply if outside contributions open.
 
 ## License
 
