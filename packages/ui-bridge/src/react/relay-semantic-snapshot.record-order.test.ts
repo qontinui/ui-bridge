@@ -15,7 +15,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SemanticDiffDoor } from '../ai/semantic-diff-door';
-import type { SemanticDiff } from '../ai/types';
+import type { SemanticDiff, SemanticSnapshot } from '../ai/types';
 import { getGlobalRegistry, resetGlobalRegistry } from '../core/registry';
 import { __resetRelayForTest, executeCommand, type BridgeAccess } from './commandHandlers';
 
@@ -54,6 +54,11 @@ async function relayDiff(): Promise<SemanticDiff | null> {
   return (await executeCommand('getSemanticDiff', {}, page)) as SemanticDiff | null;
 }
 
+/** The relay command a relay client sends for `GET /ai/snapshot`. */
+async function relaySnapshot(): Promise<SemanticSnapshot> {
+  return (await executeCommand('getSemanticSnapshot', {}, page)) as SemanticSnapshot;
+}
+
 function appearedIds(diff: SemanticDiff | null | undefined): string[] | undefined {
   return diff?.changes.appeared.map((e) => e.elementId);
 }
@@ -72,6 +77,12 @@ afterEach(() => {
 
 describe('the relay getSemanticSnapshot command', () => {
   it('records its control snapshot before a relay command started meanwhile records a newer one', async () => {
+    // Every clock read a millisecond after the one before, so no two snapshots
+    // share an id: an id the command answered without recording its snapshot
+    // names none the door holds.
+    const now = Date.now.bind(Date);
+    let reads = 0;
+    vi.spyOn(Date, 'now').mockImplementation(() => now() + ++reads);
     addButton('first');
     // Builds the relay's door, which then holds one snapshot.
     expect(await relayDiff()).toBeNull();
@@ -91,11 +102,14 @@ describe('the relay getSemanticSnapshot command', () => {
       return control;
     });
 
-    const snap = await executeCommand('getSemanticSnapshot', {}, page);
+    const snap = await relaySnapshot();
     const next = await relayDiff();
 
     expect(snap).toMatchObject({ snapshotId: expect.stringMatching(/^snapshot-/) });
     expect(interleaved).toHaveLength(1);
+    // The later command diffs from the snapshot this command recorded, so the
+    // command recorded one, and before it.
+    expect(interleaved[0]?.fromSnapshotId).toBe(snap.snapshotId);
     expect(appearedIds(interleaved[0])).toEqual(['second']);
     // The newest snapshot is the one the later command recorded, so the next
     // read diffs from the page that command saw and reports nothing new.

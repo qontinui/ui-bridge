@@ -414,7 +414,10 @@ export interface RegistryLike {
    * The registry's semantic contributions
    * (`UIBridgeRegistry.getSemanticContributions`), which `GET /ai/snapshot`
    * carries and `GET /ai/diff` compares. Optional: a registry without them
-   * contributes nothing.
+   * contributes nothing. It must answer a fresh record on each call (each
+   * contribution and its `facts` included), never one it keeps and hands out
+   * again, because the `/ai/diff` door records what it returns
+   * (`createSemanticDiffDoor`'s `contributionSource`).
    */
   getSemanticContributions?(): Record<string, SemanticContribution> | undefined;
   getRenderLog?(): RenderLogEntry[];
