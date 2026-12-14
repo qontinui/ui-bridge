@@ -463,6 +463,53 @@ describe.each(DOOR_NAMES)('%s: since names the baseline', (name) => {
     expect(diff?.contributionChanges).toBeUndefined();
   });
 
+  it('editing the contributions a GET /ai/diff answer compares does not change the snapshots later diffs read', async () => {
+    // A change's `after` is the contribution of the snapshot the door just
+    // recorded as its newest baseline, and its `before` one the door still
+    // holds. A caller in the page's own process holds the answer itself, so
+    // the diff answers copies: an edit to them is not a change of the page.
+    let digest = 'd1';
+    getGlobalRegistry().registerSemanticContributor('scene:city', () => contribution(digest));
+    const door = DOORS[name]();
+
+    await door.diff();
+    digest = 'd2';
+    vi.setSystemTime(T0 + 1000);
+    const changed = await door.diff();
+    const change = changed?.contributionChanges?.[0];
+    expect(change?.name).toBe('scene:city');
+    expect(change?.before?.digest).toBe('d1');
+    expect(change?.after?.digest).toBe('d2');
+    for (const side of [change?.before, change?.after]) {
+      if (!side) continue;
+      side.summary = 'edited';
+      side.digest = 'edited';
+      side.facts.digest = 'edited';
+      side.facts.extra = 1;
+    }
+
+    vi.setSystemTime(T0 + 2000);
+    const next = await door.diff();
+    vi.setSystemTime(T0 + 3000);
+    const named = await door.diff(changed?.toSnapshotId ?? '');
+    vi.setSystemTime(T0 + 4000);
+    const again = await door.diff(changed?.fromSnapshotId ?? '');
+
+    expect(next?.fromSnapshotId).toBe(changed?.toSnapshotId);
+    expect(next?.contributionChanges).toBeUndefined();
+    expect(named?.fromSnapshotId).toBe(changed?.toSnapshotId);
+    expect(named?.contributionChanges).toBeUndefined();
+    // The snapshot the edited `before` came from still reads as it was taken.
+    expect(again?.contributionChanges).toEqual([
+      {
+        name: 'scene:city',
+        before: contribution('d1'),
+        after: contribution('d2'),
+        changedFacts: ['digest'],
+      },
+    ]);
+  });
+
   it('with no since, a /ai/diff after a /ai/snapshot diffs from that snapshot', async () => {
     const door = DOORS[name]();
     button('save', 'Save');

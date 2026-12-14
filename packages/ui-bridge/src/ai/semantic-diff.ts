@@ -174,6 +174,11 @@ export function computeDiff(
  * statement of what is meaningful. A side is read by its own keys only, so a
  * contributor named like an `Object.prototype` member (`constructor`,
  * `__proto__`) is `null` on the side where it is absent.
+ *
+ * A change carries copies of the two contributions ({@link copyContribution}),
+ * never the snapshots' own: the `to` snapshot of an `/ai/diff` is the one its
+ * door just recorded as the next baseline, so a caller in the same process
+ * that edited the answer would otherwise rewrite the door's history.
  */
 export function diffContributions(
   from: Record<string, SemanticContribution> | undefined,
@@ -193,9 +198,42 @@ export function diffContributions(
       const inAfter = after !== null && Object.prototype.hasOwnProperty.call(after.facts, k);
       return inBefore !== inAfter || !Object.is(before?.facts[k], after?.facts[k]);
     });
-    changes.push({ name, before, after, changedFacts });
+    changes.push({
+      name,
+      before: before ? copyContribution(before) : null,
+      after: after ? copyContribution(after) : null,
+      changedFacts,
+    });
   }
   return changes;
+}
+
+/**
+ * A copy of `contribution` that shares no object with it. Facts are scalar,
+ * so a copy of the contribution and of its `facts` is copy enough. The spread
+ * defines each fact as an own data property, so a `__proto__` fact stays a
+ * fact of the copy.
+ */
+export function copyContribution(contribution: SemanticContribution): SemanticContribution {
+  return { ...contribution, facts: { ...contribution.facts } };
+}
+
+/**
+ * A copy of a snapshot's `contributions` record that shares no object with
+ * it: each contribution copied by {@link copyContribution}. `Object.fromEntries`
+ * defines each name as an own data property, so a contributor registered as
+ * `__proto__` keeps its own name.
+ */
+export function copyContributions(
+  contributions: Record<string, SemanticContribution> | undefined
+): Record<string, SemanticContribution> | undefined {
+  if (!contributions) return undefined;
+  return Object.fromEntries(
+    Object.entries(contributions).map(([name, contribution]) => [
+      name,
+      copyContribution(contribution),
+    ])
+  );
 }
 
 /**
