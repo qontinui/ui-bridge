@@ -539,7 +539,7 @@ describe('a since the door does not hold is refused, naming the oldest retained 
     expect(first).toBeNull();
   });
 
-  it('relay, a since sent before the door holds a snapshot: thrown as UB-VALIDATION-ERROR, and no snapshot is taken', async () => {
+  it('relay, a timestamp sent before the door holds a snapshot: thrown as UB-VALIDATION-ERROR, and no snapshot is taken', async () => {
     button('save', 'Save');
 
     let thrown: unknown;

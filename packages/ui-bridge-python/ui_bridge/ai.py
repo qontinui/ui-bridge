@@ -589,8 +589,8 @@ class AIClient:
         every connected tab is demoted after an unanswered command, a read
         not scoped to its caller's own tabs (this client sends no
         ``X-Caller-User-Id``) can instead reach every open SSE tab (a
-        connected WebSocket tab takes it alone), and each can record a
-        snapshot.
+        connected WebSocket tab takes it alone; on one relay instance),
+        and each can record a snapshot.
 
         Args:
             since: The snapshot to diff from (optional). Either a timestamp in

@@ -204,7 +204,7 @@ mechanism:
   normally the primary, so it need not reach the tab an earlier read reached.
   While every connected tab is demoted after an unanswered command, an
   unscoped read can instead reach every open SSE tab (a connected WebSocket tab
-  takes it alone), and each can record a snapshot; a caller scoped by
+  takes it alone; on one relay instance), and each can record a snapshot; a caller scoped by
   `X-Caller-User-Id` reaches only its own tabs. So pin `?tabId=` on a polling diff, on a diff
   that passes `since`, and on the `GET /ai/snapshot` whose id you pass.
 
