@@ -16,7 +16,8 @@
  * The check and the copy are one read of the answer, so what is served is
  * what was checked: a getter that answers differently on a later read, or a
  * contributor that edits the object it answered, cannot change a snapshot
- * already taken.
+ * already taken. The defect a malformed answer is named by is worded from
+ * that same read: naming a refused value reads nothing more of it.
  */
 
 import type { SemanticContribution } from './types';
@@ -34,28 +35,19 @@ export function isScalarFact(value: unknown): value is ScalarFact {
   );
 }
 
-/**
- * `null` when `value` is a well-formed contribution; otherwise what is wrong
- * with it, naming the first bad fact's key: the defect {@link readContribution}
- * reports. Well formed: an object whose `summary` and `digest` are strings and
- * whose `facts` is a plain object (not an array, a `Map` or a class instance)
- * holding only values that pass {@link isScalarFact}.
- */
-export function contributionDefect(value: unknown): string | null {
-  const read = readContribution(value);
-  return 'defect' in read ? read.defect : null;
-}
-
 /** What one read of a contributor's answer gave: the copy a snapshot carries, or what is wrong with it. */
 export type ContributionRead = { contribution: SemanticContribution } | { defect: string };
 
 /**
- * One read of a contributor's answer: `summary`, `digest`, `facts` and each
- * fact are read once. A well-formed answer comes back as the copy those reads
- * make (`contribution`): a fresh `summary`, `digest` and `facts`, without any
- * key the type does not declare, and with a `-0` fact copied as `0`. A
- * malformed one comes back as the first thing wrong with it (`defect`, worded
- * as {@link contributionDefect} answers it).
+ * One read of a contributor's answer: `summary`, `digest`, `facts`, the
+ * prototype of `facts` and each fact are read once. Well formed: an object
+ * whose `summary` and `digest` are strings and whose `facts` is a plain
+ * object (its prototype is this realm's `Object.prototype`, or `null`)
+ * holding only values that pass {@link isScalarFact}. A well-formed answer
+ * comes back as the copy those reads make (`contribution`): a fresh
+ * `summary`, `digest` and `facts`, without any key the type does not declare,
+ * and with a `-0` fact copied as `0`. A malformed one comes back as the first
+ * thing wrong with it (`defect`), naming the first bad fact's key.
  */
 export function readContribution(value: unknown): ContributionRead {
   if (typeof value !== 'object' || value === null) {
@@ -70,11 +62,16 @@ export function readContribution(value: unknown): ContributionRead {
     return { defect: `digest is ${describeValue(digest)}, not a string` };
   }
   const facts = 'facts' in value ? value.facts : undefined;
-  if (!isPlainObject(facts)) {
+  if (typeof facts !== 'object' || facts === null || Array.isArray(facts)) {
     return { defect: `facts is ${describeValue(facts)}, not a plain object` };
   }
+  const proto: unknown = Object.getPrototypeOf(facts);
+  if (proto !== Object.prototype && proto !== null) {
+    return { defect: `facts is ${describeInstance(proto)}, not a plain object` };
+  }
+  const entries: Array<[string, unknown]> = Object.entries(facts);
   const copied: Array<[string, ScalarFact]> = [];
-  for (const [key, fact] of Object.entries(facts)) {
+  for (const [key, fact] of entries) {
     if (!isScalarFact(fact)) {
       return {
         defect: `fact "${key}" is ${describeValue(fact)}, not a string, a finite number, a boolean or null`,
@@ -87,19 +84,32 @@ export function readContribution(value: unknown): ContributionRead {
   return { contribution: { summary, digest, facts: Object.fromEntries(copied) } };
 }
 
-/** Whether `value` is a plain object: its prototype is `Object.prototype` or `null`. */
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (typeof value !== 'object' || value === null) return false;
-  const proto: unknown = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+/** The prototypes a defect names an instance of, compared by identity. */
+const NAMED_PROTOTYPES: ReadonlyMap<unknown, string> = new Map<unknown, string>([
+  [Map.prototype, 'an instance of Map'],
+  [Set.prototype, 'an instance of Set'],
+  [Date.prototype, 'an instance of Date'],
+]);
+
+/**
+ * How a defect names an object, not an array, whose prototype `proto` (as
+ * the check read it) is neither `Object.prototype` nor `null`.
+ */
+function describeInstance(proto: unknown): string {
+  return NAMED_PROTOTYPES.get(proto) ?? 'a class instance or an object from another realm';
 }
 
-/** How a defect names the value it refuses: `undefined`, `NaN`, `a bigint`, `an array`. */
+/**
+ * How a defect names a value it refuses: `undefined`, `NaN`, `a bigint`,
+ * `an array`, `an object`. It reads nothing of the value: `Array.isArray`
+ * asks nothing a Proxy can answer, and throws only for a revoked one.
+ */
 function describeValue(value: unknown): string {
   if (value === null || value === undefined || typeof value === 'number') return String(value);
-  if (Array.isArray(value)) return 'an array';
   if (typeof value !== 'object') return `a ${typeof value}`;
-  if (isPlainObject(value)) return 'an object';
-  const tag = Object.prototype.toString.call(value).slice('[object '.length, -1);
-  return tag === 'Object' ? 'a class instance' : `an instance of ${tag}`;
+  try {
+    return Array.isArray(value) ? 'an array' : 'an object';
+  } catch {
+    return 'a revoked Proxy';
+  }
 }

@@ -12,7 +12,11 @@
  * after the snapshot was taken, changes neither that snapshot nor the
  * `GET /ai/diff` that compares it, and a `-0` fact is carried as `0`. The
  * verbose warning names the defect that same read found, and a contributor
- * registered as `__proto__` is served under that name.
+ * registered as `__proto__` is served under that name. `GET /ai/diff` reads
+ * each snapshot by its own keys, so a contributor named like an
+ * `Object.prototype` member that appears or disappears is `null` on the side
+ * where it was absent. With nothing to serve, the registry answers
+ * `undefined`, not an empty record.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { UIBridgeRegistry } from '../core/registry';
@@ -119,6 +123,17 @@ describe('GET /ai/snapshot leaves out a contribution the type forbids, whole', (
       expect.stringContaining('fact "nested"'),
     ]);
     expect(lines.some((line) => line.includes('"scene:city"'))).toBe(false);
+  });
+
+  it('answers undefined, not an empty record, when no contributor is registered, none answers, or every answer is malformed', () => {
+    const registry = new UIBridgeRegistry();
+    expect(registry.getSemanticContributions()).toBeUndefined();
+
+    registry.registerSemanticContributor('scene:quiet', () => null);
+    expect(registry.getSemanticContributions()).toBeUndefined();
+
+    registry.registerSemanticContributor('scene:bad', () => malformed({ a: 1n }));
+    expect(registry.getSemanticContributions()).toBeUndefined();
   });
 
   it('with verbose on, the warning names the defect the one read found, though the answer reads otherwise on a later read', async () => {
@@ -288,5 +303,29 @@ describe("a contributor's name", () => {
     const response = await handlers.getSemanticDiff();
 
     expect(response.data?.contributionChanges?.map((change) => change.name)).toEqual(['__proto__']);
+  });
+
+  it('GET /ai/diff names a contributor registered as __proto__, constructor or toString when it appears beside a sibling and when it is disposed, null on the side where it was absent', async () => {
+    for (const name of ['__proto__', 'constructor', 'toString']) {
+      const registry = new UIBridgeRegistry();
+      const handlers = createHandlers(registry, createActionExecutor(registry));
+      registry.registerSemanticContributor('scene:city', () => SIBLING);
+
+      await handlers.getSemanticDiff();
+      const dispose = registry.registerSemanticContributor(name, () => GROUND);
+      const appeared = await handlers.getSemanticDiff();
+      dispose();
+      const disappeared = await handlers.getSemanticDiff();
+
+      expect(appeared.success, name).toBe(true);
+      expect(appeared.data?.contributionChanges, name).toEqual([
+        { name, before: null, after: GROUND, changedFacts: ['tiles'] },
+      ]);
+      expect(disappeared.success, name).toBe(true);
+      expect(disappeared.data?.contributionChanges, name).toEqual([
+        { name, before: GROUND, after: null, changedFacts: ['tiles'] },
+      ]);
+      expect(JSON.parse(JSON.stringify(disappeared)), name).toEqual(disappeared);
+    }
   });
 });

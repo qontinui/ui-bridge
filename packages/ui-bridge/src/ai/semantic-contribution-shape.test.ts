@@ -1,17 +1,23 @@
 /**
- * `isScalarFact`, `contributionDefect` and `readContribution`, read directly
- * (plan 2026-12-13-game-bridge-followups-residue Phase 8, D4): which values
- * pass, the defect each malformed answer is named by, and what one read of an
- * answer gives: the copy a well-formed one is served as, or the defect. What
- * reaches them through `GET /ai/snapshot` is pinned in
- * `semantic-contributions.facts.test.ts`.
+ * `isScalarFact` and `readContribution`, read directly (plan
+ * 2026-12-13-game-bridge-followups-residue Phase 8, D4): which values pass,
+ * the defect each malformed answer is named by, and what one read of an
+ * answer gives: the copy a well-formed one is served as, or the defect,
+ * worded from that read alone. What reaches them through `GET /ai/snapshot`
+ * is pinned in `semantic-contributions.facts.test.ts`.
  */
+import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
-import { contributionDefect, isScalarFact, readContribution } from './semantic-contribution-shape';
+import { isScalarFact, readContribution } from './semantic-contribution-shape';
+
+/** The defect `readContribution` answers for `value`, or `null` when it answers a copy. */
+const defectOf = (value: unknown) => {
+  const read = readContribution(value);
+  return 'defect' in read ? read.defect : null;
+};
 
 /** The defect of a contribution whose one fact `a` is `fact`. */
-const factDefect = (fact: unknown) =>
-  contributionDefect({ summary: 's', digest: 'd', facts: { a: fact } });
+const factDefect = (fact: unknown) => defectOf({ summary: 's', digest: 'd', facts: { a: fact } });
 
 /** The copy `readContribution` answers for `value`, or `null` when it answers a defect. */
 const copyOf = (value: unknown) => {
@@ -35,25 +41,23 @@ describe('isScalarFact', () => {
   });
 });
 
-describe('contributionDefect', () => {
+describe('readContribution names the defect', () => {
   it('answers null for a well-formed contribution, whatever its scalar facts', () => {
-    expect(contributionDefect({ summary: 's', digest: 'd', facts: {} })).toBeNull();
+    expect(defectOf({ summary: 's', digest: 'd', facts: {} })).toBeNull();
     expect(
-      contributionDefect({
+      defectOf({
         summary: 's',
         digest: 'd',
         facts: { n: -2.5, s: '', b: false, z: null },
       })
     ).toBeNull();
-    expect(
-      contributionDefect({ summary: 's', digest: 'd', facts: Object.create(null) })
-    ).toBeNull();
+    expect(defectOf({ summary: 's', digest: 'd', facts: Object.create(null) })).toBeNull();
   });
 
   it('names the first bad fact key', () => {
-    expect(
-      contributionDefect({ summary: 's', digest: 'd', facts: { ok: 1, a: [1], b: NaN } })
-    ).toBe('fact "a" is an array, not a string, a finite number, a boolean or null');
+    expect(defectOf({ summary: 's', digest: 'd', facts: { ok: 1, a: [1], b: NaN } })).toBe(
+      'fact "a" is an array, not a string, a finite number, a boolean or null'
+    );
   });
 
   it('says what each malformed fact is', () => {
@@ -63,34 +67,75 @@ describe('contributionDefect', () => {
     expect(factDefect(-Infinity)).toContain('fact "a" is -Infinity,');
     expect(factDefect(undefined)).toContain('fact "a" is undefined,');
     expect(factDefect(1n)).toContain('fact "a" is a bigint,');
-    expect(factDefect(new Map())).toContain('fact "a" is an instance of Map,');
+    expect(factDefect(new Map())).toContain('fact "a" is an object,');
+    const { proxy: revoked, revoke } = Proxy.revocable({}, {});
+    revoke();
+    expect(factDefect(revoked)).toContain('fact "a" is a revoked Proxy,');
   });
 
   it('refuses facts that are not a plain object', () => {
     class Facts {
       visible = 3;
     }
-    const withFacts = (facts: unknown) => contributionDefect({ summary: 's', digest: 'd', facts });
+    const withFacts = (facts: unknown) => defectOf({ summary: 's', digest: 'd', facts });
     expect(withFacts([])).toBe('facts is an array, not a plain object');
     expect(withFacts(new Map([['visible', 3]]))).toBe(
       'facts is an instance of Map, not a plain object'
     );
-    expect(withFacts(new Facts())).toBe('facts is a class instance, not a plain object');
+    expect(withFacts(new Set())).toBe('facts is an instance of Set, not a plain object');
+    expect(withFacts(new Facts())).toBe(
+      'facts is a class instance or an object from another realm, not a plain object'
+    );
+    const foreign: unknown = runInNewContext('({ visible: 3 })');
+    expect(Object.getPrototypeOf(foreign)).not.toBe(Object.prototype);
+    expect(withFacts(foreign)).toBe(
+      'facts is a class instance or an object from another realm, not a plain object'
+    );
     expect(withFacts(null)).toBe('facts is null, not a plain object');
-    expect(contributionDefect({ summary: 's', digest: 'd' })).toBe(
-      'facts is undefined, not a plain object'
+    expect(defectOf({ summary: 's', digest: 'd' })).toBe('facts is undefined, not a plain object');
+  });
+
+  it('words the defect from the one read, reading nothing more of a value it refuses', () => {
+    let protoReads = 0;
+    const flipping = new Proxy(
+      { visible: 3 },
+      {
+        getPrototypeOf() {
+          protoReads += 1;
+          return protoReads === 1 ? Map.prototype : Object.prototype;
+        },
+      }
+    );
+    expect(defectOf({ summary: 's', digest: 'd', facts: flipping })).toBe(
+      'facts is an instance of Map, not a plain object'
+    );
+    expect(protoReads).toBe(1);
+
+    const unreadable = new Proxy(
+      {},
+      {
+        getPrototypeOf() {
+          throw new Error('a fact is named without reading its prototype');
+        },
+      }
+    );
+    expect(factDefect(unreadable)).toContain('fact "a" is an object,');
+
+    class Tagged {
+      get [Symbol.toStringTag](): string {
+        throw new Error('a refused facts object is named without reading its tag');
+      }
+    }
+    expect(defectOf({ summary: 's', digest: 'd', facts: new Tagged() })).toBe(
+      'facts is a class instance or an object from another realm, not a plain object'
     );
   });
 
   it('refuses an answer that is not an object, or whose summary or digest is not a string', () => {
-    expect(contributionDefect('scene')).toBe('the answer is a string, not an object');
-    expect(contributionDefect(null)).toBe('the answer is null, not an object');
-    expect(contributionDefect({ summary: 1, digest: 'd', facts: {} })).toBe(
-      'summary is 1, not a string'
-    );
-    expect(contributionDefect({ summary: 's', facts: {} })).toBe(
-      'digest is undefined, not a string'
-    );
+    expect(defectOf('scene')).toBe('the answer is a string, not an object');
+    expect(defectOf(null)).toBe('the answer is null, not an object');
+    expect(defectOf({ summary: 1, digest: 'd', facts: {} })).toBe('summary is 1, not a string');
+    expect(defectOf({ summary: 's', facts: {} })).toBe('digest is undefined, not a string');
   });
 });
 
@@ -171,7 +216,7 @@ describe('readContribution', () => {
     expect(reads).toBe(1);
   });
 
-  it('answers the defect contributionDefect names, and no copy, for a malformed answer', () => {
+  it('answers a defect, and no copy, for a malformed answer', () => {
     const answers: unknown[] = [
       null,
       'scene',
@@ -183,9 +228,7 @@ describe('readContribution', () => {
       { summary: 's', digest: 'd', facts: { a: 1n } },
     ];
     for (const answer of answers) {
-      const defect = contributionDefect(answer);
-      expect(defect, String(answer)).not.toBeNull();
-      expect(readContribution(answer), String(answer)).toEqual({ defect });
+      expect(readContribution(answer), String(answer)).toEqual({ defect: expect.any(String) });
     }
   });
 });
