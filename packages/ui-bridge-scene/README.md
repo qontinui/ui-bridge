@@ -479,10 +479,22 @@ state)` tuples (position rounded to 1e-3; `state` is the entity's served
   entry counts 1, whatever its `count`) for each code present.
 
 `GET /ai/diff` lists `contributionChanges: [{ name, before, after, changedFacts }]`
-when the digest changed between its two reads (on the in-process and
-`@qontinui/ui-bridge-server` routes; the relay's `getSemanticDiff` computes no
-diff, so compare two relay snapshots' digests there). Both are built from the scene's
-snapshot entry, so inside a `data-bridge-redact` boundary kinds and state
+when the digest changed since the route's newest snapshot (its last
+`GET /ai/diff` or `GET /ai/snapshot`), or since the one `?since=` names (a
+`snapshotId`, or a timestamp in ms). Every route computes it, the relay's
+included, so a relay client reads `/ai/diff` like any other client. Over the
+relay, each tab's page keeps its own `/ai/diff` history. An unpinned read goes
+to one tab the relay picks, normally the primary, so it need not reach the tab
+an earlier read reached. Two cases instead reach several tabs, each of which
+can record a snapshot: while every connected tab is demoted after an
+unanswered command, an unscoped read reaches every open SSE tab on its relay
+instance (a connected WebSocket tab takes it alone); and with a relay bus, an
+unscoped read served by an instance holding no tab reaches every tab on the
+other instances. A caller scoped by
+`X-Caller-User-Id` reaches only its own tabs. So pin `?tabId=` on a polling
+diff, on a diff that passes `since`, and on the `GET /ai/snapshot` whose id
+you pass. The snapshot contribution and its `contributionChanges` are both
+built from the scene's snapshot entry, so inside a `data-bridge-redact` boundary kinds and state
 values read `[REDACTED]` (a change to a redacted value does not move the
 digest), no label is ever read, and a refusal carries only its `code` and
 `count`, so the registration issues bring no refused node's `id` or `path`
@@ -555,13 +567,25 @@ it in its idle status and waits on it through `waitForSignalIdle` and
 `waitForIdle`. Its weight is `0.8`, which makes it critical: while it is busy
 the composite is not idle, whatever its score.
 
-**A component action takes no `waitAfter`.** `camera.set` and `time.resume`
+**A component action takes `waitAfter` too.** `camera.set` and `time.resume`
 are actions on the scene's component, and core's component-action request
-carries no wait. After one, wait explicitly:
+carries the same `waitAfter`, `waitAfterTimeout` and `waitAfterMinStable` as an
+element action's. Send `{"waitAfter": "scene:<sceneId>"}` with the action, and
+it answers once the frame it asked for has rendered and the scene has then
+stayed idle for `waitAfterMinStable` (300 ms by default), or once
+`waitAfterTimeout` (10 s by default) runs out while the scene is still busy.
+Both answers are the same success, and `idleWaitMs` says how long the wait
+took, so compare it with the timeout to tell them apart. On a hidden page the
+frame's mark can also expire unrendered (below). Core's server routes, its
+WebSocket handler and the relay all read the three fields.
+A door with no idle detector refuses `waitAfter` by name rather than run
+without the wait, and so does `@qontinui/ui-bridge-native`, which has none.
+For a change the client did not cause, wait explicitly:
 `POST /control/wait-for-idle/scene:<sceneId>` (relay: `waitForSignalIdle`),
 or the composite `POST /control/wait-for-idle`. A wait on the scene's signal
 that is still running when the scene unmounts fails at once, saying the signal
-was disposed.
+was disposed. Under `waitAfter` that failure ends the wait, not the action: the
+action still answers success, and `idleWaitMs` says how long it waited.
 
 It is busy while any of these holds:
 

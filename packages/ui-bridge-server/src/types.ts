@@ -197,7 +197,10 @@ export interface UIBridgeServerHandlers {
   aiAssert: (request: AssertionRequest) => Promise<APIResponse<AssertionResult>>;
   aiAssertBatch: (request: BatchAssertionRequest) => Promise<APIResponse<BatchAssertionResult>>;
   getSemanticSnapshot: () => Promise<APIResponse<SemanticSnapshot>>;
-  getSemanticDiff: (since?: number) => Promise<APIResponse<SemanticDiff | null>>;
+  /** `since`: a snapshotId, or a timestamp in ms (a query string carries either as a string). */
+  getSemanticDiff: (query?: {
+    since?: string | number;
+  }) => Promise<APIResponse<SemanticDiff | null>>;
   getPageSummary: () => Promise<APIResponse<string>>;
 
   // Screen analysis

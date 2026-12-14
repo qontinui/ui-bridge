@@ -76,21 +76,32 @@ const dispose = registry.registerSemanticContributor(
 `GET /ai/snapshot` and `GET /ai/diff` read the registry's contributors. A
 manager you build yourself reads them only when given a `contributionSource`:
 `createSnapshotManager({ contributionSource: () => registry.getSemanticContributions() })`.
-The key is absent when no contributor answered; a contributor that throws is
-left out. The diff lists `contributionChanges: [{ name, before, after, changedFacts }]`
+The key is absent when no contributor answered. A contributor that throws,
+whose answer throws while it is read (a getter that throws, or a revoked Proxy
+as the answer or as `facts`), or whose answer is malformed (a `summary` or
+`digest` that is not a string, `facts` that is not a plain object, or a fact
+that is not a string, a finite number, a boolean or `null`), is left out
+whole. A plain object is one whose
+prototype is this realm's `Object.prototype` or `null`, so a `Map`, a class
+instance or an object built in another realm (an iframe's) is not one. A
+well-formed answer is served as a copy of its `summary`, `digest` and
+`facts`, made by the one read that checked it, so a contributor that later
+edits the object it answered changes no snapshot already taken; a `-0` fact
+is served as `0`, the number
+JSON carries. The diff lists `contributionChanges: [{ name, before, after, changedFacts }]`
 for each contributor whose `digest` changed (or that appeared or disappeared),
 and `hasSignificantChanges` counts them unless called with
 `{ contributions: false }`. The change tracker (action settle, `waitForChange`,
 the timeline) and the background observer pass `false`: a running scene's
 digest moves every tick, and counting it would keep an action from settling.
-Core serves what a contributor
-returns: redacting its own content is the contributor's job.
+Core redacts nothing a contributor
+answers: redacting its own content is the contributor's job.
 
-Transports: the in-process server (`createHandlers`, `createAIHandlers`) and
-`@qontinui/ui-bridge-server` carry contributions on both routes. The relay
-transport carries them on `getSemanticSnapshot` only — its `getSemanticDiff`
-computes no diff at all and answers `{ changes: [] }`, so read a contribution
-change from two relay snapshots' `contributions[name].digest`.
+Transports: the in-process server (`createHandlers`, `createAIHandlers`),
+`@qontinui/ui-bridge-server` and the relay carry contributions on both
+routes, and every one of them computes `GET /ai/diff` through the same door
+(`createSemanticDiffDoor`), so a relay client reads a contribution change from
+`/ai/diff` like any other client.
 
 ### Snapshot History
 
@@ -163,10 +174,30 @@ if (hasSignificantChanges(diff)) {
 }
 ```
 
-Over HTTP: `GET /ai/diff` (diff since the previous call),
-`POST /ai/scoped-diff`, `POST /ai/summarize-diff`, and
+Over HTTP: `GET /ai/diff` (diff since the route's newest snapshot — its
+last `GET /ai/diff` or `GET /ai/snapshot` — or, with `?since=`, since the
+snapshot that names: a `snapshotId`, or a timestamp in milliseconds picking
+the newest retained snapshot at or before it; the route keeps its last 10,
+and a `since` naming none of them is refused `UB-VALIDATION-ERROR`, naming
+the oldest it keeps), `POST /ai/scoped-diff`, `POST /ai/summarize-diff`, and
 `POST /ai/execute-with-diff` to perform an action and get its diff in one
 round trip.
+
+Every `GET /ai/diff` and `GET /ai/snapshot` the route answers records one
+snapshot, a `since` read included, so a snapshot can be named only while it is
+among the 10 newest: a loop that passes the same `since` is refused once ten
+newer snapshots exist. To poll, pass each answer's `toSnapshotId` as the next
+`since`. A timestamp names the newest retained snapshot taken at or before it,
+so two snapshots taken in the same millisecond resolve to the later one; pass a
+`snapshotId` for an exact baseline. An empty `since` is not read as absent: it
+is refused like an id the route never issued. The route keeps its 10 newest
+semantic snapshots, each holding every registered element, for its lifetime, so
+retained memory grows with the page's element count.
+
+Over the relay, each tab's page keeps its own `/ai/diff` history. An unpinned
+read goes to one tab the relay picks, normally the primary, so it need not reach the tab an earlier read reached. Two cases instead reach several tabs, each of which can record a snapshot: while every connected tab is demoted after an unanswered command, an unscoped read reaches every open SSE tab on its relay instance (a connected WebSocket tab takes it alone); and with a relay bus, an unscoped read served by an instance holding no tab reaches every tab on the other instances. A caller scoped by `X-Caller-User-Id` reaches only its own tabs. So pin `?tabId=` on a
+polling diff, on a diff that passes `since`, and on the `GET /ai/snapshot`
+whose id you pass.
 
 The response's `success` is the action's verdict. A failed action answers
 `{ success: false, error, code, data }`, with the inner action's error and

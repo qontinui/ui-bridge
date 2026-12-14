@@ -578,17 +578,48 @@ class AIClient:
         data = self._client._request("GET", "/ai/snapshot")
         return SemanticSnapshot.model_validate(data)
 
-    def diff(self, since: int | None = None) -> SemanticDiff | None:
+    def diff(self, since: int | str | None = None) -> SemanticDiff | None:
         """
         Get changes since a previous snapshot.
 
+        Over a relay with several tabs, each tab's page keeps its own
+        snapshot history, and this client sends no tab pin. The relay sends
+        each read to one tab it picks, normally the primary, so a diff can come
+        from a different tab's history than an earlier read. Two cases instead
+        reach several tabs, each of which can record a snapshot, for a read not
+        scoped to its caller's own tabs (this client sends no
+        ``X-Caller-User-Id``): while every connected tab is demoted after an
+        unanswered command, it reaches every open SSE tab on its relay instance
+        (a connected WebSocket tab takes it alone); and with a relay bus, one
+        served by an instance holding no tab reaches every tab on the other
+        instances.
+
         Args:
-            since: Timestamp of the previous snapshot (optional)
+            since: The snapshot to diff from (optional). Either a timestamp in
+                milliseconds, which names the newest retained snapshot taken at
+                or before it, or a ``snapshotId`` read from ``snapshot()``
+                (``snapshot_id``) or ``diff()`` (``from_snapshot_id``,
+                ``to_snapshot_id``). Without it, the diff is from the newest
+                snapshot the bridge holds, which ``snapshot()`` also takes.
+                A timestamp two snapshots share (both taken in the same
+                millisecond) names the later one, so pass a ``snapshotId`` for
+                an exact baseline. Every ``snapshot()`` and ``diff()`` read on
+                the bridge, from any client, records one snapshot, a ``since``
+                read included, and the bridge keeps the 10 newest: a snapshot
+                can be named only while it is among them, so a loop that passes
+                the same ``since`` is refused once ten newer ones exist. To
+                poll, pass each answer's ``to_snapshot_id`` as the next
+                ``since``. An empty ``since`` is not read as absent: it is
+                refused like an id the bridge never issued.
 
         Returns:
             SemanticDiff describing changes, or None if no previous snapshot
+
+        Raises:
+            UIBridgeError: with ``code`` ``"UB-VALIDATION-ERROR"`` when ``since``
+                names no snapshot the bridge still holds (it keeps the last 10).
         """
-        params = {"since": since} if since else None
+        params = {"since": since} if since is not None else None
         data = self._client._request("GET", "/ai/diff", params=params)
         if data is None:
             return None

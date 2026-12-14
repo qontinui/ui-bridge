@@ -64,6 +64,37 @@ describe('the server handlers carry semantic contributions', () => {
     expect(changes[0].changedFacts).toEqual(['camera']);
   });
 
+  it('both handler sets: getSemanticSnapshot reads each contributor once, and since=<its snapshotId> diffs from the contributions it answered', async () => {
+    for (const [name, create] of [
+      ['createHandlers', createHandlers],
+      ['createAIHandlers', createAIHandlers],
+    ] as const) {
+      // A new digest on every read: a second read to record the snapshot (or
+      // none) would leave a since=<the answered id> diffing from contributions
+      // the caller was never given.
+      let reads = 0;
+      const handlers = create(
+        registry(() => ({ 'scene:main': contribution(`d${++reads}`, 'a') })),
+        executor
+      );
+
+      const snap = await handlers.getSemanticSnapshot!();
+      const res = await handlers.getSemanticDiff!({ since: snap.data!.snapshotId });
+
+      expect(snap.data!.contributions, name).toEqual({ 'scene:main': contribution('d1', 'a') });
+      expect(res.data!.fromSnapshotId, name).toBe(snap.data!.snapshotId);
+      expect(res.data!.contributionChanges, name).toEqual([
+        {
+          name: 'scene:main',
+          before: contribution('d1', 'a'),
+          after: contribution('d2', 'a'),
+          changedFacts: [],
+        },
+      ]);
+      expect(reads, name).toBe(2);
+    }
+  });
+
   it('a registry without getSemanticContributions contributes nothing', async () => {
     const r = registry(() => undefined);
     delete r.getSemanticContributions;

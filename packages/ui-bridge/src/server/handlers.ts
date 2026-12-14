@@ -142,6 +142,12 @@ import {
   readWaitOptions,
 } from '../control/action-wait';
 import {
+  componentWaitAfterRefusalResponse,
+  readWaitAfter,
+  waitAfterRefusal,
+  type WaitAfterRefusal,
+} from '../control/wait-after';
+import {
   geometryNoNodeMessage,
   isGeometryElement,
   isGeometryRow,
@@ -222,7 +228,8 @@ import {
   NLActionExecutor,
   AssertionExecutor,
   SemanticSnapshotManager,
-  SemanticDiffManager,
+  createSemanticDiffDoor,
+  semanticDiffErrorCode,
   ChangeTracker,
   ChangeTrackerRequestError,
   mergeNLActionWithDiff,
@@ -479,7 +486,8 @@ export interface ActionExecutorLike {
    * copy of the request's fields, which the handlers below forwarded one by
    * one. That is how `timeoutMs`, and later `verifyEffect` and `requestId`,
    * went missing for every HTTP and WebSocket caller. The executor validates
-   * each field it reads (`timeoutMs`, `verifyEffect`, `requestId`).
+   * each request field it reads, the wait fields among them
+   * (`control/wait-after.ts`).
    */
   executeComponentAction(componentId: string, request: ComponentActionRequest): Promise<unknown>;
   /**
@@ -1308,7 +1316,12 @@ export function createHandlers(
   const nlExecutor = new NLActionExecutor();
   const assertionExecutor = new AssertionExecutor();
   const snapshotManager = new SemanticSnapshotManager(contributionsOf(registry));
-  const diffManager = new SemanticDiffManager();
+  // The `/ai/diff` door: `/ai/diff`, `/ai/snapshot` and the no-bookmark scoped
+  // and structured diffs read its uncapped history (`../ai/semantic-diff-door.ts`).
+  const diffDoor = createSemanticDiffDoor({
+    takeControlSnapshot: () => registry.createSnapshot(),
+    ...contributionsOf(registry),
+  });
 
   // Intent registry (in-memory store for registered intents)
   const intentRegistry = new Map<string, Intent>();
@@ -1614,6 +1627,37 @@ export function createHandlers(
   };
   if (idleDetector && typeof actionExecutorWithIdle.setIdleDetector === 'function') {
     actionExecutorWithIdle.setIdleDetector(idleDetector);
+  }
+
+  /**
+   * Why a wire request's wait cannot run as sent, or `undefined` to run it
+   * (`control/wait-after.ts`). Checked before the executor runs anything, and
+   * bound, as `waitOptions` is, to what the runner's command budget leaves a
+   * wait. A server built without an idle detector (`idleDetection: false`)
+   * reads only the request and its bound here: its executor may still hold a
+   * detector of its own (`setIdleDetector`), so the executor answers for the
+   * detector. The executor checks the wait again, unbound, for in-process
+   * callers.
+   */
+  function wireWaitAfterRefusal(request: unknown): WaitAfterRefusal | undefined {
+    const limits = { maxTimeoutMs: MAX_ACTION_WAIT_TIMEOUT_MS };
+    if (idleDetector) return waitAfterRefusal(request, idleDetector, limits);
+    const reading = readWaitAfter(request, limits);
+    return reading.ok ? undefined : reading.refusal;
+  }
+
+  /**
+   * The answer to a component action whose wait this server cannot run as
+   * sent ({@link wireWaitAfterRefusal}), or `undefined` to run it.
+   */
+  function componentWaitAfterRefused(
+    id: string,
+    request: unknown
+  ): APIResponse<ComponentActionResponse> | undefined {
+    const startTime = performance.now();
+    const refusal = wireWaitAfterRefusal(request);
+    if (!refusal) return undefined;
+    return success(componentWaitAfterRefusalResponse(id, request, refusal, startTime));
   }
 
   async function awaitDOMSettled(timeout = 500): Promise<void> {
@@ -2215,8 +2259,42 @@ export function createHandlers(
      */
     executeElementAction: async (id: string, request: ControlActionRequest) => {
       const startTime = Date.now();
+      // `waitAfter` from the wire, checked as the executor checks it and bound
+      // as `waitOptions` is (`wireWaitAfterRefusal`). Between the two wire
+      // checks this keeps the executor's order: `waitAfter` is a request field,
+      // so it is answered before `waitOptions`. Both run before the executor's
+      // own checks (`params`, then the request-field table), so a request with
+      // a defect in each is answered here for its wait first. On a server with
+      // no idle detector of its own, only the wait's shape, modifiers and bound
+      // are read here, and the executor answers for its target in its own order.
+      const waitAfterRefused = wireWaitAfterRefusal(request);
+      if (waitAfterRefused) {
+        const message = waitAfterRefused.message;
+        const refusal: ControlActionResponse = {
+          success: false,
+          error: message,
+          failureDetails: {
+            ...createFailureDetails('UB-VALIDATION-ERROR', message, {
+              elementId: id,
+              durationMs: Date.now() - startTime,
+            }),
+            context: { action: request?.action, fields: [waitAfterRefused.field] },
+          },
+          durationMs: Date.now() - startTime,
+          timestamp: Date.now(),
+          requestId: typeof request?.requestId === 'string' ? request.requestId : undefined,
+        };
+        const response: APIResponse<ControlActionResponse> = {
+          success: false,
+          error: message,
+          code: 'UB-VALIDATION-ERROR',
+          data: refusal,
+          timestamp: Date.now(),
+        };
+        return response;
+      }
       // `waitOptions` from the wire, checked as the relay checks it — bound to
-      // what the runner's command budget leaves a wait — before anything else
+      // what the runner's command budget leaves a wait — before the executor
       // runs. The executor checks its shape again, uncapped, for in-process
       // callers.
       const waitOptionsReading = readWaitOptions(request?.waitOptions, {
@@ -2614,6 +2692,8 @@ export function createHandlers(
       ),
 
     executeComponentAction: async (id: string, request: ComponentActionRequest) => {
+      const refused = componentWaitAfterRefused(id, request);
+      if (refused) return refused;
       try {
         // The request whole. See `ActionExecutorLike` above.
         const result = await actionExecutor.executeComponentAction(id, request);
@@ -2633,6 +2713,8 @@ export function createHandlers(
       body?: Record<string, unknown>
     ): Promise<APIResponse<ComponentActionResponse>> => {
       const { request } = componentActionInvocation(actionId, body);
+      const refused = componentWaitAfterRefused(id, request);
+      if (refused) return refused;
       try {
         const result = await actionExecutor.executeComponentAction(id, request);
         return success(result) as APIResponse<ComponentActionResponse>;
@@ -3609,6 +3691,13 @@ export function createHandlers(
           ? discoverForms(registry.getAllElements() as FormDiscoveryElement[])
           : undefined;
         const snapshot = snapshotManager.createSnapshot(controlSnapshot, undefined, formsResponse);
+        // The `/ai/diff` door records the same control snapshot, uncapped, with
+        // the contributions this view carries (the contributors are read once),
+        // and this capped view answers under its id and timestamp, so a `since`
+        // read from this answer names a snapshot the door holds.
+        const recorded = diffDoor.recordSnapshot(controlSnapshot, snapshot.contributions);
+        snapshot.snapshotId = recorded.snapshotId;
+        snapshot.timestamp = recorded.timestamp;
 
         // Enrich with network activity if network monitoring is enabled
         if (networkTracker) {
@@ -3640,19 +3729,14 @@ export function createHandlers(
       }
     },
 
-    getSemanticDiff: async (_query?: {
+    getSemanticDiff: async (query?: {
       since?: string | number;
     }): Promise<APIResponse<SemanticDiff | null>> => {
       try {
-        // Create current snapshot
-        const controlSnapshot = registry.createSnapshot();
-        const currentSnapshot = snapshotManager.createSnapshot(controlSnapshot);
-
-        // Update the diff manager and get the diff from previous state
-        const diff = diffManager.update(currentSnapshot);
-        return success(diff);
+        // `since` reaches the door unchanged: only the door parses it.
+        return success(diffDoor.diff(query?.since));
       } catch (err) {
-        return error((err as Error).message, 'SEMANTIC_DIFF_ERROR');
+        return error((err as Error).message, semanticDiffErrorCode(err));
       }
     },
 
@@ -3935,14 +4019,14 @@ export function createHandlers(
           return success(diff);
         }
 
-        // Scoped diff from last state (use diffManager's last snapshot)
-        refreshElements();
-        const controlSnapshot = registry.createSnapshot();
-        const currentSnapshot = snapshotManager.createSnapshot(controlSnapshot);
-        const lastSnapshot = diffManager.getLastSnapshot();
+        // Scoped diff from the `/ai/diff` door's newest snapshot to an uncapped
+        // capture, which does not move that door's baseline
+        const lastSnapshot = diffDoor.latest();
         if (!lastSnapshot) {
           return success(null);
         }
+        refreshElements();
+        const currentSnapshot = diffDoor.capture();
         const diff = changeTracker.computeScopedDiff(lastSnapshot, currentSnapshot, request.scope);
         return success(diff);
       } catch (err) {
@@ -4002,8 +4086,9 @@ export function createHandlers(
           const controlSnapshot = registry.createSnapshot();
           afterSnapshot = snapshotManager.createSnapshot(controlSnapshot);
         } else {
-          // Use diffManager's last snapshot as "before" and current as "after"
-          const lastSnapshot = diffManager.getLastSnapshot();
+          // The `/ai/diff` door's newest snapshot as "before", an uncapped
+          // capture (which does not move that door's baseline) as "after"
+          const lastSnapshot = diffDoor.latest();
           if (!lastSnapshot) {
             return error(
               'No previous snapshot available. Save a bookmark or take a snapshot first.',
@@ -4013,8 +4098,7 @@ export function createHandlers(
           beforeSnapshot = lastSnapshot;
 
           refreshElements();
-          const controlSnapshot = registry.createSnapshot();
-          afterSnapshot = snapshotManager.createSnapshot(controlSnapshot);
+          afterSnapshot = diffDoor.capture();
         }
 
         const result = analyzeStructuredChanges(beforeSnapshot, afterSnapshot);
@@ -6258,7 +6342,8 @@ export function createHandlers(
                 {
                   method: 'GET',
                   path: '/ai/diff',
-                  description: 'Get semantic diff since last snapshot',
+                  description:
+                    'Get semantic diff since last snapshot, or since `?since=`: a snapshotId, or a timestamp in ms (the newest retained snapshot at or before it); a since naming none of the 10 retained snapshots is refused UB-VALIDATION-ERROR',
                 },
                 {
                   method: 'GET',
@@ -7736,7 +7821,11 @@ export function createAIHandlers(
   const nlExecutor = new NLActionExecutor();
   const assertionExecutor = new AssertionExecutor();
   const snapshotManager = new SemanticSnapshotManager(contributionsOf(registry));
-  const diffManager = new SemanticDiffManager();
+  // As `createHandlers`: the `/ai/diff` door (`../ai/semantic-diff-door.ts`).
+  const diffDoor = createSemanticDiffDoor({
+    takeControlSnapshot: () => registry.createSnapshot(),
+    ...contributionsOf(registry),
+  });
 
   // B0 — Match the registry-then-DOM-fallback composition the snapshot
   // endpoint uses, so the SearchEngine and friends never see a strictly
@@ -7875,6 +7964,11 @@ export function createAIHandlers(
           ? discoverForms(registry.getAllElements() as FormDiscoveryElement[])
           : undefined;
         const snapshot = snapshotManager.createSnapshot(controlSnapshot, undefined, formsResponse);
+        // Recorded into the `/ai/diff` door with this view's contributions (one
+        // read), answered under its id and timestamp.
+        const recorded = diffDoor.recordSnapshot(controlSnapshot, snapshot.contributions);
+        snapshot.snapshotId = recorded.snapshotId;
+        snapshot.timestamp = recorded.timestamp;
         return { success: true, data: snapshot, timestamp: Date.now() };
       } catch (err) {
         return {
@@ -7886,19 +7980,16 @@ export function createAIHandlers(
       }
     },
 
-    getSemanticDiff: async (_query?: {
+    getSemanticDiff: async (query?: {
       since?: string | number;
     }): Promise<APIResponse<SemanticDiff | null>> => {
       try {
-        const controlSnapshot = registry.createSnapshot();
-        const currentSnapshot = snapshotManager.createSnapshot(controlSnapshot);
-        const diff = diffManager.update(currentSnapshot);
-        return { success: true, data: diff, timestamp: Date.now() };
+        return { success: true, data: diffDoor.diff(query?.since), timestamp: Date.now() };
       } catch (err) {
         return {
           success: false,
           error: (err as Error).message,
-          code: mapInternalErrorCode('SEMANTIC_DIFF_ERROR', (err as Error).message),
+          code: mapInternalErrorCode(semanticDiffErrorCode(err), (err as Error).message),
           timestamp: Date.now(),
         };
       }

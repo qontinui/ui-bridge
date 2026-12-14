@@ -9,8 +9,11 @@
  * (`UIBridgeRegistry.registerPointResolver`); this asks it first.
  *
  * Its answer is accepted only when it names a registered GEOMETRY row drawn
- * in that host (the row's host is the resolver's host or holds it), so a
- * resolver cannot attribute input to a DOM row or to another host's entity.
+ * in that host: the row's `element` is the innermost geometry host holding
+ * the resolver's host (the first node, walking up from the resolver's host
+ * itself, that some geometry row is registered on). So a resolver cannot
+ * attribute input to a DOM row or to another host's entity, an outer host's
+ * included.
  * A click on a registered DOM control inside the host keeps that control's
  * attribution. A `null`, a throw or any other
  * id falls through to the DOM walk. A throw is counted, never rethrown into
@@ -19,9 +22,18 @@
  * An event whose target IS a geometry row's own host and holds the resolver's
  * host (a wrapper passed as a scene's host, on which the SDK's pointer verbs
  * dispatch) asks the resolvers registered inside it whose host holds the
- * point, and accepts only a row whose `element` is that target: so an SDK verb on an entity records the
- * entity whichever node the app made the scene's host, while a click on DOM
- * the wrapper holds and the scene does not draw stays the DOM walk's.
+ * point, and accepts only a row whose `element` is that target and is, by the
+ * same rule, the innermost geometry host holding the resolver's host. A scene
+ * an app hosts on a wrapper registers its entity rows on the wrapper and none
+ * on its canvas, so an SDK verb on an entity records the entity whichever
+ * node the app made the scene's host; a click on DOM the wrapper holds and the
+ * scene does not draw stays the DOM walk's; and neither a canvas carrying rows
+ * of its own nor one inside a nested wrapper can name an outer wrapper's
+ * entity.
+ *
+ * What the rule cannot see: a resolver host with no row of its own, inside an
+ * outer geometry host, reads like a canvas inside the wrapper its scene was
+ * hosted on, so its resolver may name that outer host's entities.
  */
 
 import type { UIBridgeRegistry } from '../core/registry';
@@ -71,25 +83,51 @@ export function resolvePointerTarget(
         return null;
       }
     }
-    return attribute(event, registry, found, null);
+    return attribute(event, registry, found, null, () => geometryHosts(registry));
   }
   // No resolver host holds the target. When the target is itself a geometry
   // row's host holding resolver hosts (a scene's wrapper), ask those whose
   // host the point lies in, and accept only a row drawn on exactly that
   // target. Any other container above a canvas asks nothing.
   const inners = registry.getPointResolversWithin(target);
-  if (inners.length === 0 || !isGeometryHost(registry, target)) return null;
+  if (inners.length === 0) return null;
+  const hosts = geometryHosts(registry);
+  if (!isGeometryHost(hosts, target)) return null;
   for (const inner of inners) {
     if (!holdsPoint(inner.host, event.clientX, event.clientY)) continue;
-    const attributed = attribute(event, registry, inner, target);
+    const attributed = attribute(event, registry, inner, target, () => hosts);
     if (attributed) return attributed;
   }
   return null;
 }
 
+/**
+ * Every node some registered geometry row's `element` is, read in one pass
+ * over the registry: a click reads it at most once, and only when one of the
+ * checks below needs it.
+ */
+function geometryHosts(registry: UIBridgeRegistry): ReadonlySet<Node> {
+  const hosts = new Set<Node>();
+  for (const row of registry.getAllElements()) {
+    if (isGeometryElement(row)) hosts.add(row.element);
+  }
+  return hosts;
+}
+
 /** Whether some registered geometry row's `element` is `node`. */
-function isGeometryHost(registry: UIBridgeRegistry, node: Node): boolean {
-  return registry.getAllElements().some((row) => isGeometryElement(row) && row.element === node);
+function isGeometryHost(hosts: ReadonlySet<Node>, node: Node): boolean {
+  return hosts.has(node);
+}
+
+/**
+ * The innermost geometry host holding `node`: the first node, walking up from
+ * `node` itself, that some geometry row is registered on, or `null`.
+ */
+function innermostGeometryHost(hosts: ReadonlySet<Node>, node: Node): Node | null {
+  for (let current: Node | null = node; current; current = current.parentNode) {
+    if (hosts.has(current)) return current;
+  }
+  return null;
 }
 
 /** Whether a client point lies in `el`'s border box (a resolver answers only for its host). */
@@ -100,13 +138,21 @@ function holdsPoint(el: HTMLElement, x: number, y: number): boolean {
 
 /**
  * Ask one resolver, and accept its answer only when it names a geometry row
- * drawn in its host (and, with `rowElement`, whose `element` is that node).
+ * drawn in its host: one whose `element` is the innermost geometry host
+ * holding the resolver's host (and, with `rowElement`, is that node too).
+ * `hostsOf` answers the registry's geometry hosts (`geometryHosts`). It is
+ * called only once the resolver has named a geometry row, so any other answer
+ * (nothing, a throw, an id no geometry row is registered under) costs no pass
+ * over the registry's rows. On the wrapper path it answers the set read to
+ * recognise the wrapper, before any resolver was asked, so a geometry row a
+ * resolver registers while it is asked counts on the resolver-host path only.
  */
 function attribute(
   event: MouseEvent,
   registry: UIBridgeRegistry,
   found: { host: HTMLElement; resolve: (x: number, y: number) => string | null },
-  rowElement: Node | null
+  rowElement: Node | null,
+  hostsOf: () => ReadonlySet<Node>
 ): PointerAttribution | null {
   let id: string | null;
   try {
@@ -118,10 +164,11 @@ function attribute(
   if (typeof id !== 'string') return null;
   const row = registry.getElement(id);
   if (!isGeometryElement(row)) return null;
-  // The row must be drawn in this host (its host is the resolver's, or holds
-  // it): a resolver cannot attribute a click to another host's entity, whose
+  // The row must be drawn in this host: its `element` is the innermost
+  // geometry host holding the resolver's host. A resolver cannot attribute a
+  // click to another host's entity, an outer host's included, whose
   // redaction verdict is read from a different node.
-  if (!row.element.contains(found.host)) return null;
+  if (row.element !== innermostGeometryHost(hostsOf(), found.host)) return null;
   if (rowElement !== null && row.element !== rowElement) return null;
 
   const box = row.element.getBoundingClientRect();

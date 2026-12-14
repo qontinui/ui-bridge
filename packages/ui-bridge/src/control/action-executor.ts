@@ -182,7 +182,12 @@ import { elementActionParams } from './element-action-params';
 import { typeTextRequiredMessage } from './type-text-message';
 import { readTypeDelay } from './type-delay';
 import { unhonouredRequestFields } from './request-field-handling';
-import { waitAfterTargetRefusal } from './wait-after-targets';
+import {
+  componentWaitAfterRefusalResponse,
+  readWaitAfter,
+  waitAfterAction,
+  waitAfterRefusal,
+} from './wait-after';
 import { readLiveValue, resetValueTracker, setNativeValue } from './value-mutation';
 import {
   describeUnknownAction,
@@ -921,7 +926,7 @@ function pickRefreshFields(action: string, state: ElementState): Partial<Element
  * Default action executor implementation
  */
 export class DefaultActionExecutor implements ActionExecutor {
-  private idleDetector?: CompositeIdleDetector;
+  private idleDetector?: CompositeIdleDetector | null;
   private impactAssessor?: ErrorImpactAssessor;
   /**
    * Cache of DOM elements found during discover/find that aren't in the
@@ -1041,9 +1046,10 @@ export class DefaultActionExecutor implements ActionExecutor {
   }
 
   /**
-   * Set the idle detector for waitAfter support on actions.
+   * Set the idle detector for waitAfter support on actions. `null` clears it:
+   * a `waitAfter` is then refused by name (`./wait-after`).
    */
-  setIdleDetector(detector: CompositeIdleDetector): void {
+  setIdleDetector(detector: CompositeIdleDetector | null): void {
     this.idleDetector = detector;
   }
 
@@ -1308,10 +1314,14 @@ export class DefaultActionExecutor implements ActionExecutor {
     }
     const actionParams = paramsReading.params;
 
+    // The detector this action's wait is checked against and runs on, read
+    // once: a detector set while the action runs does not change its wait.
+    const idleDetector = this.idleDetector;
+
     // A request field this door cannot honour is refused by name, never
     // dropped: the one table both doors read (`./request-field-handling`).
     const unhonoured = unhonouredRequestFields(request ?? {}, 'executor', {
-      idleDetector: this.idleDetector !== undefined,
+      idleDetector: idleDetector != null,
     });
     if (unhonoured) {
       const message = unhonoured.message;
@@ -1330,25 +1340,24 @@ export class DefaultActionExecutor implements ActionExecutor {
     }
 
     // A well-shaped `waitAfter` this executor's detector cannot wait on (an
-    // unknown signal, an unparseable indicator) is refused by name now: the
-    // wait after the action treats a failure as a non-fatal timeout.
-    if (request?.waitAfter != null && this.idleDetector) {
-      const detector = this.idleDetector;
-      const message = waitAfterTargetRefusal(request.waitAfter, () => detector.getSignalNames());
-      if (message) {
-        return {
-          success: false,
-          error: message,
-          failureDetails: buildActionFailureDetails('UB-VALIDATION-ERROR', message, {
-            elementId,
-            context: { action: actionName, fields: ['waitAfter'] },
-            durationMs: performance.now() - startTime,
-          }),
+    // unknown signal, an unparseable indicator, a modifier that is not a finite
+    // number at or above 0) is refused by name now: the wait after the action
+    // treats a failure as a non-fatal timeout (`./wait-after`).
+    const waitAfterRefused = waitAfterRefusal(request, idleDetector);
+    if (waitAfterRefused) {
+      const message = waitAfterRefused.message;
+      return {
+        success: false,
+        error: message,
+        failureDetails: buildActionFailureDetails('UB-VALIDATION-ERROR', message, {
+          elementId,
+          context: { action: actionName, fields: [waitAfterRefused.field] },
           durationMs: performance.now() - startTime,
-          timestamp: Date.now(),
-          requestId,
-        };
-      }
+        }),
+        durationMs: performance.now() - startTime,
+        timestamp: Date.now(),
+        requestId,
+      };
     }
 
     // `waitOptions` may come from any caller: its shape and sign are checked
@@ -1739,22 +1748,16 @@ export class DefaultActionExecutor implements ActionExecutor {
 
       // Wait for idle after action if requested
       let idleWaitMs: number | undefined;
-      // Any `waitAfter` but `null` asks (`./request-field-handling`); with no
-      // idle detector it was refused above, before anything ran.
-      const waitAfter = request.waitAfter;
-      if (waitAfter != null && this.idleDetector) {
-        const idleWaitStart = performance.now();
-        const waitTimeout = request.waitAfterTimeout ?? 10000;
-        const waitMinStable = request.waitAfterMinStable ?? 300;
-
-        try {
-          await this.waitAfterAction(waitAfter, waitTimeout, waitMinStable);
-        } catch {
-          // Idle wait timeout is non-fatal — the action itself succeeded and
-          // the wait ran. A target the detector cannot wait on never gets
-          // here: it was refused before the action (`./wait-after-targets`).
-        }
-        idleWaitMs = performance.now() - idleWaitStart;
+      // Any `waitAfter` but `null` asks (`./request-field-handling`); one this
+      // executor cannot wait on was refused above, before anything ran.
+      const wait = readWaitAfter(request);
+      if (wait.ok && wait.wait !== undefined && idleDetector != null) {
+        idleWaitMs = await waitAfterAction(
+          idleDetector,
+          wait.wait.target,
+          wait.wait.timeoutMs,
+          wait.wait.minStableMs
+        );
       }
 
       const elementState = actionTargetState(target);
@@ -2197,6 +2200,9 @@ export class DefaultActionExecutor implements ActionExecutor {
       ...wireRequest,
       requestId: validRequestId(wireRequest),
     };
+    // The detector this action's wait is checked against and runs on, read
+    // once, as on the element path.
+    const idleDetector = this.idleDetector;
 
     try {
       const component = this.registry.getComponent(componentId);
@@ -2255,6 +2261,14 @@ export class DefaultActionExecutor implements ActionExecutor {
         };
       }
       const timeoutMs = timeout.timeoutMs;
+
+      // The wait after the action (`./wait-after`): one this executor cannot
+      // run as sent is refused now, before the handler runs, exactly as on the
+      // element path. A wait that ran and timed out is not a failure.
+      const waitAfterRefused = waitAfterRefusal(request, idleDetector);
+      if (waitAfterRefused) {
+        return componentWaitAfterRefusalResponse(componentId, request, waitAfterRefused, startTime);
+      }
 
       // Phase 2: `paramSchema` is published to agents, so it has to mean
       // something. Validate BEFORE the handler runs — a rejection after a
@@ -2410,10 +2424,46 @@ export class DefaultActionExecutor implements ActionExecutor {
         };
       }
 
+      // Wait for idle after the action if requested: after it succeeded and
+      // after its effect was verified, in the element path's order. The
+      // caller's signal abandons the wait as it abandons the handler; the
+      // wait's own bound is `waitAfterTimeout`, not `timeoutMs`.
+      const wait = readWaitAfter(request);
+      let idleWaitMs: number | undefined;
+      if (wait.ok && wait.wait !== undefined && idleDetector != null) {
+        const spec = wait.wait;
+        const waited = await runAbortable(
+          () => waitAfterAction(idleDetector, spec.target, spec.timeoutMs, spec.minStableMs),
+          { signal: options.signal }
+        );
+        if (waited.aborted) {
+          // The action ran, so its result is in the answer; the cancellation
+          // is the signal arm of the handler's, with the same code.
+          const message = `Action "${request.action}" on component "${componentId}" ran, and the wait after it was cancelled by the caller's abort signal.`;
+          return {
+            success: false,
+            result: outcome.result,
+            error: message,
+            failureDetails: buildActionFailureDetails('UB-ACTION-FAILED', message, {
+              elementId: componentId,
+              context: { action: request.action, cancelReason: waited.reason },
+              cancelReason: waited.reason,
+              durationMs: performance.now() - startTime,
+            }),
+            effectVerification,
+            durationMs: performance.now() - startTime,
+            timestamp: Date.now(),
+            requestId: request.requestId,
+          };
+        }
+        idleWaitMs = waited.result;
+      }
+
       return {
         success: true,
         result: outcome.result,
         effectVerification,
+        ...(idleWaitMs !== undefined ? { idleWaitMs } : {}),
         durationMs: performance.now() - startTime,
         timestamp: Date.now(),
         requestId: request.requestId,
@@ -2918,31 +2968,6 @@ export class DefaultActionExecutor implements ActionExecutor {
       errorCount,
       fields,
     };
-  }
-
-  /**
-   * Wait for idle after an action based on the waitAfter specification.
-   */
-  private async waitAfterAction(
-    waitAfter: NonNullable<ControlActionRequest['waitAfter']>,
-    timeout: number,
-    minStableMs: number
-  ): Promise<void> {
-    if (!this.idleDetector) return;
-
-    if (waitAfter === 'idle') {
-      // Wait for composite idle
-      await this.idleDetector.waitForIdle({ timeout, minStableMs });
-    } else if (typeof waitAfter === 'string') {
-      // Wait for a specific signal
-      await this.idleDetector.waitForSignal(waitAfter, { timeout, minStableMs });
-    } else if (Array.isArray(waitAfter)) {
-      // Wait for multiple signals
-      await this.idleDetector.waitFor(waitAfter, { timeout, minStableMs });
-    } else if ('indicator' in waitAfter) {
-      // Wait for a CSS selector to disappear
-      await this.idleDetector.waitFor([waitAfter], { timeout, minStableMs });
-    }
   }
 
   /**

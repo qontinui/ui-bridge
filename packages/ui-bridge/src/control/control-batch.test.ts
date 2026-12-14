@@ -354,9 +354,9 @@ describe('controlBatch step grammar', () => {
       total: 0,
       code: 'UB-VALIDATION-ERROR',
       error:
-        `controlBatch request refused: its waits (wait steps and action steps' waitOptions ` +
-        `timeouts) total 60001 ms, more than the 60000 ms one batch may wait. Expected ` +
-        `${CONTROL_BATCH_REQUEST_SHAPE}.`,
+        `controlBatch request refused: its waits (wait steps, action steps' waitOptions ` +
+        `timeouts, and action and componentAction steps' waitAfter timeouts) total 60001 ms, ` +
+        `more than the 60000 ms one batch may wait. Expected ${CONTROL_BATCH_REQUEST_SHAPE}.`,
     });
   });
 
@@ -655,8 +655,8 @@ describe('controlBatch step shape text', () => {
 
   it("names the route's request fields beside params, as written", () => {
     expect(CONTROL_BATCH_STEP_SHAPE).toContain(
-      '(also "requestId", "timeoutMs" and "verifyEffect" beside "params", as on ' +
-        'POST /control/component/:id/action/:actionId)'
+      '(also "requestId", "timeoutMs", "verifyEffect", "waitAfter", "waitAfterTimeout" and ' +
+        '"waitAfterMinStable" beside "params", as on POST /control/component/:id/action/:actionId)'
     );
   });
 
@@ -669,7 +669,14 @@ describe('controlBatch step shape text', () => {
         (key) => key !== 'action' && key !== 'params'
       )
     );
-    expect(namedRequestFields()).toEqual(['requestId', 'timeoutMs', 'verifyEffect']);
+    expect(namedRequestFields()).toEqual([
+      'requestId',
+      'timeoutMs',
+      'verifyEffect',
+      'waitAfter',
+      'waitAfterTimeout',
+      'waitAfterMinStable',
+    ]);
   });
 });
 
