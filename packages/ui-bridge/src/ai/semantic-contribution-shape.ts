@@ -36,33 +36,28 @@ export function isScalarFact(value: unknown): value is ScalarFact {
 
 /**
  * `null` when `value` is a well-formed contribution; otherwise what is wrong
- * with it, naming the first bad fact's key. Well formed: an object whose
- * `summary` and `digest` are strings and whose `facts` is a plain object (not
- * an array, a `Map` or a class instance) holding only values that pass
- * {@link isScalarFact}.
+ * with it, naming the first bad fact's key: the defect {@link readContribution}
+ * reports. Well formed: an object whose `summary` and `digest` are strings and
+ * whose `facts` is a plain object (not an array, a `Map` or a class instance)
+ * holding only values that pass {@link isScalarFact}.
  */
 export function contributionDefect(value: unknown): string | null {
-  const read = readOnce(value);
+  const read = readContribution(value);
   return 'defect' in read ? read.defect : null;
 }
 
-/**
- * The contribution a snapshot carries for `value`: a fresh copy of its
- * `summary`, `digest` and `facts`, made by the read that checked it, or `null`
- * when it is malformed ({@link contributionDefect} says why). A key the type
- * does not declare is not copied, and a `-0` fact is copied as `0`.
- */
-export function readContribution(value: unknown): SemanticContribution | null {
-  const read = readOnce(value);
-  return 'contribution' in read ? read.contribution : null;
-}
+/** What one read of a contributor's answer gave: the copy a snapshot carries, or what is wrong with it. */
+export type ContributionRead = { contribution: SemanticContribution } | { defect: string };
 
 /**
  * One read of a contributor's answer: `summary`, `digest`, `facts` and each
- * fact are read once, and the copy those reads make comes back, or the first
- * thing wrong with them.
+ * fact are read once. A well-formed answer comes back as the copy those reads
+ * make (`contribution`): a fresh `summary`, `digest` and `facts`, without any
+ * key the type does not declare, and with a `-0` fact copied as `0`. A
+ * malformed one comes back as the first thing wrong with it (`defect`, worded
+ * as {@link contributionDefect} answers it).
  */
-function readOnce(value: unknown): { contribution: SemanticContribution } | { defect: string } {
+export function readContribution(value: unknown): ContributionRead {
   if (typeof value !== 'object' || value === null) {
     return { defect: `the answer is ${describeValue(value)}, not an object` };
   }

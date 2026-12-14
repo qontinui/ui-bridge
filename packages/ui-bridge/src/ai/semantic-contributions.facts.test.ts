@@ -10,7 +10,9 @@
  * What a snapshot carries is the copy the check read: an answer whose getters
  * answer differently on a later read, or a facts object its contributor edits
  * after the snapshot was taken, changes neither that snapshot nor the
- * `GET /ai/diff` that compares it, and a `-0` fact is carried as `0`.
+ * `GET /ai/diff` that compares it, and a `-0` fact is carried as `0`. The
+ * verbose warning names the defect that same read found, and a contributor
+ * registered as `__proto__` is served under that name.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { UIBridgeRegistry } from '../core/registry';
@@ -118,6 +120,32 @@ describe('GET /ai/snapshot leaves out a contribution the type forbids, whole', (
     ]);
     expect(lines.some((line) => line.includes('"scene:city"'))).toBe(false);
   });
+
+  it('with verbose on, the warning names the defect the one read found, though the answer reads otherwise on a later read', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    let reads = 0;
+    const answer: SemanticContribution = {
+      summary: 'A flaky scene.',
+      digest: 'flaky-d1',
+      get facts() {
+        reads += 1;
+        if (reads > 1) throw new Error('read again');
+        return { visible: NaN };
+      },
+    };
+
+    const response = await snapshotOf(
+      { 'scene:flaky': () => answer, 'scene:city': () => SIBLING },
+      true
+    );
+
+    expect(Object.keys(response.data?.contributions ?? {})).toEqual(['scene:city']);
+    const lines = warn.mock.calls.map((args) => args.map(String).join(' '));
+    expect(lines.filter((line) => line.includes('"scene:flaky"'))).toEqual([
+      expect.stringContaining('fact "visible" is NaN'),
+    ]);
+    expect(reads).toBe(1);
+  });
 });
 
 describe('a snapshot carries the copy the check read', () => {
@@ -224,5 +252,41 @@ describe('a snapshot carries the copy the check read', () => {
     expect(changes.map((change) => change.changedFacts)).toEqual([['turns']]);
     expect(Object.is(changes[0]?.after?.facts.yaw, 0)).toBe(true);
     expect(JSON.parse(JSON.stringify(response))).toEqual(response);
+  });
+});
+
+describe("a contributor's name", () => {
+  const GROUND: SemanticContribution = {
+    summary: 'The ground.',
+    digest: 'ground-d1',
+    facts: { tiles: 4 },
+  };
+
+  it('serves a contributor registered as __proto__ under that name, beside its sibling, through a JSON round trip', async () => {
+    const registry = new UIBridgeRegistry();
+    const handlers = createHandlers(registry, createActionExecutor(registry));
+    registry.registerSemanticContributor('__proto__', () => GROUND);
+    registry.registerSemanticContributor('scene:city', () => SIBLING);
+
+    const response = await handlers.getSemanticSnapshot();
+
+    const contributions = response.data?.contributions ?? {};
+    expect(Object.keys(contributions)).toEqual(['__proto__', 'scene:city']);
+    expect(Object.getOwnPropertyDescriptor(contributions, '__proto__')?.value).toEqual(GROUND);
+    expect(Object.getPrototypeOf(contributions)).toBe(Object.prototype);
+    expect(JSON.parse(JSON.stringify(response))).toEqual(response);
+  });
+
+  it('GET /ai/diff names a contributor registered as __proto__ when its digest changes', async () => {
+    const registry = new UIBridgeRegistry();
+    const handlers = createHandlers(registry, createActionExecutor(registry));
+    let digest = 'ground-d1';
+    registry.registerSemanticContributor('__proto__', () => ({ ...GROUND, digest }));
+
+    await handlers.getSemanticDiff();
+    digest = 'ground-d2';
+    const response = await handlers.getSemanticDiff();
+
+    expect(response.data?.contributionChanges?.map((change) => change.name)).toEqual(['__proto__']);
   });
 });
