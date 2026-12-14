@@ -3,8 +3,9 @@
  * 2026-12-13-game-bridge-followups-residue Phase 8, D4): which values pass,
  * the defect each malformed answer is named by, and what one read of an
  * answer gives: the copy a well-formed one is served as, or the defect,
- * worded from that read alone. What reaches them through `GET /ai/snapshot`
- * is pinned in `semantic-contributions.facts.test.ts`.
+ * worded from that read alone; a read that throws throws out of it. What
+ * reaches them through `GET /ai/snapshot` is pinned in
+ * `semantic-contributions.facts.test.ts`.
  */
 import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
@@ -214,6 +215,51 @@ describe('readContribution', () => {
       defect: 'fact "visible" is a bigint, not a string, a finite number, a boolean or null',
     });
     expect(reads).toBe(1);
+  });
+
+  it('throws what a read of the answer throws, answering neither a copy nor a defect', () => {
+    const { proxy: answer, revoke } = Proxy.revocable({ summary: 's', digest: 'd', facts: {} }, {});
+    revoke();
+    expect(() => readContribution(answer)).toThrow(TypeError);
+
+    const { proxy: facts, revoke: revokeFacts } = Proxy.revocable({}, {});
+    revokeFacts();
+    expect(() => readContribution({ summary: 's', digest: 'd', facts })).toThrow(TypeError);
+
+    const unreadable = {
+      summary: 's',
+      get digest(): string {
+        throw new Error('digest unreadable');
+      },
+      facts: {},
+    };
+    expect(() => readContribution(unreadable)).toThrow('digest unreadable');
+
+    const withFacts = (facts: unknown) => ({ summary: 's', digest: 'd', facts });
+    const prototypeThrows = new Proxy(
+      {},
+      {
+        getPrototypeOf() {
+          throw new Error('prototype unreadable');
+        },
+      }
+    );
+    expect(() => readContribution(withFacts(prototypeThrows))).toThrow('prototype unreadable');
+    const keysThrow = new Proxy(
+      {},
+      {
+        ownKeys() {
+          throw new Error('keys unreadable');
+        },
+      }
+    );
+    expect(() => readContribution(withFacts(keysThrow))).toThrow('keys unreadable');
+    const factThrows = {
+      get visible(): number {
+        throw new Error('fact unreadable');
+      },
+    };
+    expect(() => readContribution(withFacts(factThrows))).toThrow('fact unreadable');
   });
 
   it('answers a defect, and no copy, for a malformed answer', () => {

@@ -201,13 +201,15 @@ export function diffContributions(
 /**
  * The contribution `record` holds under `name` as its own key, or `null`.
  * `record[name]` alone would answer an inherited member for a name such as
- * `constructor`, and the record's prototype for `__proto__`.
+ * `constructor`, and the record's prototype for `__proto__`. A `null` record
+ * holds nothing, as `diffContributions` reads it when it gathers names: a
+ * snapshot another serializer wrote may carry `contributions: null`.
  */
 function ownContribution(
-  record: Record<string, SemanticContribution> | undefined,
+  record: Record<string, SemanticContribution> | null | undefined,
   name: string
 ): SemanticContribution | null {
-  if (record === undefined || !Object.prototype.hasOwnProperty.call(record, name)) return null;
+  if (record == null || !Object.prototype.hasOwnProperty.call(record, name)) return null;
   return record[name] ?? null;
 }
 

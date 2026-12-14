@@ -672,7 +672,10 @@ export interface SemanticContribution {
    * Named scalar facts; the diff names the ones that changed. A numeric fact
    * is finite, and a `-0` is served as `0`, the number JSON carries. A
    * contribution with any other fact (`NaN`, a bigint, an array, an object,
-   * `undefined`) is left out whole.
+   * `undefined`) is left out whole. So is one whose `facts` is not a plain
+   * object of this realm (its prototype `Object.prototype` or `null`): a
+   * `Map`, a class instance, or an object built in another realm such as an
+   * iframe's.
    */
   facts: Record<string, string | number | boolean | null>;
 }
