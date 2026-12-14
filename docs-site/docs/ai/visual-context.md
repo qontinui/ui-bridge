@@ -195,11 +195,7 @@ semantic snapshots, each holding every registered element, for its lifetime, so
 retained memory grows with the page's element count.
 
 Over the relay, each tab's page keeps its own `/ai/diff` history. An unpinned
-read goes to one tab the relay picks, normally the primary, so it need not
-reach the tab an earlier read reached. While every connected tab is demoted
-after an unanswered command, an unscoped read can instead reach every open SSE
-tab on its relay instance (a connected WebSocket tab takes it alone), or tabs on other instances over a relay bus, and each can record a snapshot;
-a caller scoped by `X-Caller-User-Id` reaches only its own tabs. So pin `?tabId=` on a
+read goes to one tab the relay picks, normally the primary, so it need not reach the tab an earlier read reached. Two cases instead reach several tabs, each of which can record a snapshot: while every connected tab is demoted after an unanswered command, an unscoped read reaches every open SSE tab on its relay instance (a connected WebSocket tab takes it alone); and with a relay bus, an unscoped read served by an instance holding no tab reaches every tab on the other instances. A caller scoped by `X-Caller-User-Id` reaches only its own tabs. So pin `?tabId=` on a
 polling diff, on a diff that passes `since`, and on the `GET /ai/snapshot`
 whose id you pass.
 

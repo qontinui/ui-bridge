@@ -498,7 +498,11 @@ describe('a since the door does not hold is refused, naming the oldest retained 
     expect(next?.fromSnapshotId).toBe(ids.newest);
   });
 
-  it.each(UNHELD)(
+  // A relay command crosses a JSON hop, which carries a non-finite number as
+  // `null`; the relay row for it is the test below this one.
+  const UNHELD_OVER_JSON = UNHELD.filter(([label]) => label !== 'a non-finite number');
+
+  it.each(UNHELD_OVER_JSON)(
     'relay, %s: thrown, so the relay client reads UB-VALIDATION-ERROR',
     async (_label, sinceOf) => {
       button('save', 'Save');
@@ -520,6 +524,17 @@ describe('a since the door does not hold is refused, naming the oldest retained 
       expect(next?.fromSnapshotId).toBe(ids.newest);
     }
   );
+
+  it('relay, a non-finite number arrives as null after the JSON hop, and diffs from the newest snapshot', async () => {
+    button('save', 'Save');
+    const ids = await fill(DOORS.relay());
+    const { since } = JSON.parse(JSON.stringify({ since: Infinity })) as { since: unknown };
+
+    const diff = await relayDiff(since);
+
+    expect(since).toBeNull();
+    expect(diff?.fromSnapshotId).toBe(ids.newest);
+  });
 
   it('in-process, a snapshotId or a timestamp sent before the door holds a snapshot: UB-VALIDATION-ERROR, and no snapshot is taken', async () => {
     button('save', 'Save');
