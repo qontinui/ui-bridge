@@ -12,9 +12,9 @@
  * newest snapshots.
  *
  * An `/ai/snapshot` read reads the semantic contributors ONCE: the snapshot
- * the door records carries the contributions its handler's answer carries
- * ({@link SemanticDiffDoor.recordSnapshot}), so a later `since` naming that
- * answer diffs from the contributions the caller was given.
+ * the door records carries a copy of the contributions its handler's answer
+ * carries ({@link SemanticDiffDoor.recordSnapshot}), so a later `since` naming
+ * that answer diffs from the contributions the caller was given.
  *
  * Each of those reads records one snapshot, a `since` read included (a refused
  * one records none), so a snapshot can be named only while it is among the 10
@@ -101,10 +101,12 @@ export interface SemanticDiffDoor {
    * view under this snapshot's `snapshotId` and `timestamp`.
    *
    * `contributions` is what that view carries (its `contributions`, or
-   * `undefined` when it carries none). The recorded snapshot carries the same
-   * record and the contributors are not read again, so one `/ai/snapshot` is
-   * one read of each contributor, and the snapshot a `since` names holds the
-   * contributions its caller was answered.
+   * `undefined` when it carries none). The recorded snapshot carries a copy of
+   * that record and the contributors are not read again, so one `/ai/snapshot`
+   * is one read of each contributor, and the snapshot a `since` names holds the
+   * contributions its caller was answered. The copy is the door's own: an
+   * in-process caller that edits the view it was answered does not rewrite the
+   * baseline a later `since` diffs from.
    */
   recordSnapshot(
     control: ControlSnapshot,
@@ -171,7 +173,7 @@ export function createSemanticDiffDoor(options: SemanticDiffDoorOptions): Semant
       return baseline ? computeDiff(baseline, current) : null;
     },
     recordSnapshot(control, contributions) {
-      handed = { contributions };
+      handed = { contributions: copyContributions(contributions) };
       try {
         return history.createSnapshot(control);
       } finally {
@@ -188,6 +190,28 @@ export function createSemanticDiffDoor(options: SemanticDiffDoorOptions): Semant
       return snapshot;
     },
   };
+}
+
+/**
+ * The door's own copy of the contributions an `/ai/snapshot` view carries. A
+ * caller in the same process (`createHandlers`, or `executeCommand` called in
+ * the page) holds the very record its answer carries; one across HTTP or the
+ * relay's hop holds a serialized one. A record the history shared would change
+ * whenever that caller edited its answer. Facts are scalar, so a copy of each
+ * contribution and of its `facts` is copy enough. `Object.fromEntries` (and the
+ * spread) define each key as an own data property, so a contributor registered
+ * as `__proto__` keeps its own name.
+ */
+function copyContributions(
+  contributions: Record<string, SemanticContribution> | undefined
+): Record<string, SemanticContribution> | undefined {
+  if (!contributions) return undefined;
+  return Object.fromEntries(
+    Object.entries(contributions).map(([name, contribution]) => [
+      name,
+      { ...contribution, facts: { ...contribution.facts } },
+    ])
+  );
 }
 
 /** A `since` read as a timestamp in milliseconds, or `undefined` when it is not one. */
