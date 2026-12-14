@@ -198,7 +198,8 @@ mechanism:
   poll, pass each answer's `toSnapshotId` as the next `since`. A timestamp
   names the newest snapshot taken at or before it, so two taken in the same
   millisecond resolve to the later one; pass a `snapshotId` for an exact
-  baseline.
+  baseline. An empty `since` is not read as absent: it is refused like an id
+  the route never issued.
 
 - **`GET /control/changes/since`** — the push-based change log.
 

@@ -178,7 +178,8 @@ among the 10 newest: a loop that passes the same `since` is refused once ten
 newer snapshots exist. To poll, pass each answer's `toSnapshotId` as the next
 `since`. A timestamp names the newest retained snapshot taken at or before it,
 so two snapshots taken in the same millisecond resolve to the later one; pass a
-`snapshotId` for an exact baseline.
+`snapshotId` for an exact baseline. An empty `since` is not read as absent: it
+is refused like an id the route never issued.
 
 The response's `success` is the action's verdict. A failed action answers
 `{ success: false, error, code, data }`, with the inner action's error and
