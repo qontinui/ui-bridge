@@ -1989,16 +1989,29 @@ class ElementActionRun {
 /**
  * `answer` with what the executor reports on every answer: the run's wait
  * duration, the wait after the action when one ran, and the request's
- * `requestId` when it is a string.
+ * `requestId` when it is a string. The inner call stamped `durationMs` and
+ * `timestamp` before the wait after the action ran, so when one ran they are
+ * moved past it, as the executor stamps them after its wait.
  */
 function withRunFields(answer: unknown, run: ElementActionRun, requestId: unknown): unknown {
   if (answer === null || typeof answer !== 'object') return answer;
   const echoed = typeof requestId === 'string';
   if (run.waitDurationMs === undefined && run.idleWaitMs === undefined && !echoed) return answer;
+  const durationMs = Reflect.get(answer, 'durationMs');
+  const waited =
+    run.idleWaitMs !== undefined
+      ? {
+          idleWaitMs: run.idleWaitMs,
+          ...(typeof durationMs === 'number' ? { durationMs: durationMs + run.idleWaitMs } : {}),
+          ...(typeof Reflect.get(answer, 'timestamp') === 'number'
+            ? { timestamp: Date.now() }
+            : {}),
+        }
+      : {};
   return {
     ...answer,
     ...(run.waitDurationMs !== undefined ? { waitDurationMs: run.waitDurationMs } : {}),
-    ...(run.idleWaitMs !== undefined ? { idleWaitMs: run.idleWaitMs } : {}),
+    ...waited,
     ...(echoed ? { requestId } : {}),
   };
 }

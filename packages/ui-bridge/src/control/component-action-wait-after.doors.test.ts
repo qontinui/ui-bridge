@@ -707,6 +707,22 @@ describe('a door with no idle detector refuses waitAfter by name', () => {
         expect(answer.idleWaitMs).toBeGreaterThanOrEqual(150);
       });
 
+      it('a wait that times out is still a success, and durationMs counts the wait', async () => {
+        textField();
+        signal.hold();
+
+        const answer = (await viaRelay({
+          action: 'focus',
+          waitAfter: SIGNAL,
+          waitAfterTimeout: 50,
+        })) as Answer & { durationMs?: number };
+
+        expect(answer.success, String(answer.error)).toBe(true);
+        expect(focuses).toBe(1);
+        expect(answer.idleWaitMs).toBeGreaterThanOrEqual(40);
+        expect(answer.durationMs).toBeGreaterThanOrEqual(answer.idleWaitMs as number);
+      });
+
       it('without waitAfter, it does not wait', async () => {
         textField();
         signal.hold();
