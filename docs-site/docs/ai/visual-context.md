@@ -190,7 +190,13 @@ newer snapshots exist. To poll, pass each answer's `toSnapshotId` as the next
 `since`. A timestamp names the newest retained snapshot taken at or before it,
 so two snapshots taken in the same millisecond resolve to the later one; pass a
 `snapshotId` for an exact baseline. An empty `since` is not read as absent: it
-is refused like an id the route never issued.
+is refused like an id the route never issued. The route keeps its 10 newest
+semantic snapshots, each holding every registered element, for its lifetime, so
+retained memory grows with the page's element count.
+
+Over the relay, the `/ai/diff` history is the page's own, one per tab: an
+unpinned diff goes to whichever tab is primary when it arrives, so a polling
+diff, or one that passes `since`, should pin `?tabId=`.
 
 The response's `success` is the action's verdict. A failed action answers
 `{ success: false, error, code, data }`, with the inner action's error and

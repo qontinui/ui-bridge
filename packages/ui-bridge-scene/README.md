@@ -482,7 +482,10 @@ state)` tuples (position rounded to 1e-3; `state` is the entity's served
 when the digest changed since the route's newest snapshot (its last
 `GET /ai/diff` or `GET /ai/snapshot`), or since the one `?since=` names (a
 `snapshotId`, or a timestamp in ms). Every route computes it, the relay's
-included, so a relay client reads `/ai/diff` like any other client. Both are built from the scene's
+included, so a relay client reads `/ai/diff` like any other client, except that
+over the relay the `/ai/diff` history is the page's own, one per tab: an
+unpinned diff goes to whichever tab is primary when it arrives, so a polling
+diff, or one that passes `since`, should pin `?tabId=`. Both are built from the scene's
 snapshot entry, so inside a `data-bridge-redact` boundary kinds and state
 values read `[REDACTED]` (a change to a redacted value does not move the
 digest), no label is ever read, and a refusal carries only its `code` and
