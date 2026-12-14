@@ -1304,7 +1304,10 @@ function withoutRelayTraffic(source: RelayNetworkSource): RelayNetworkSource {
 }
 
 // Idle detector (lazy), always over the currently resolved network tracker:
-// rebuilt when that tracker changes, so idle and timeline never disagree.
+// rebuilt when that tracker changes, so idle and timeline never disagree. A
+// rebuild destroys the detector a concurrent call may be waiting with: a
+// single-signal wait runs on, on the signal itself, but an 'idle' or array wait
+// then finds no signals and ends as a success once its stable window passes.
 let idleDetector: CompositeIdleDetector | null = null;
 let idleDetectorSource: RelayNetworkSource | null = null;
 // The registry whose registered idle signals the detector follows, and the
@@ -1361,7 +1364,9 @@ async function getIdleDetector(
     idleDetectorSource = source;
     followRegistrySignals(detector);
     return detector;
-  } catch {
+  } catch (error) {
+    // The caller refuses `waitAfter` for want of a detector; this says why.
+    console.warn('[ui-bridge] the relay could not load its idle detector:', error);
     return null;
   }
 }

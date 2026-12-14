@@ -2258,7 +2258,9 @@ export function createHandlers(
       // checks this keeps the executor's order: `waitAfter` is a request field,
       // so it is answered before `waitOptions`. Both run before the executor's
       // own checks (`params`, then the request-field table), so a request with
-      // a defect in each is answered here for its wait first.
+      // a defect in each is answered here for its wait first. On a server with
+      // no idle detector of its own, only the wait's shape, modifiers and bound
+      // are read here, and the executor answers for its target in its own order.
       const waitAfterRefused = wireWaitAfterRefusal(request);
       if (waitAfterRefused) {
         const message = waitAfterRefused.message;

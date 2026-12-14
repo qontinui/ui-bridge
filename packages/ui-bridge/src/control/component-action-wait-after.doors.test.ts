@@ -496,12 +496,18 @@ describe('a door with no idle detector refuses waitAfter by name', () => {
     vi.spyOn(CompositeIdleDetector, 'create').mockImplementation(() => {
       throw new Error('no idle detection on this page');
     });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
 
     const answer = await DOORS.relay({ waitAfter: 'idle' });
 
     expect(handlingOf(answer, 'waitAfter')).toBe('refused');
     expect(String(answer.error)).toContain('no idle detector');
     expect(calls).toBe(0);
+    // The refusal names no cause, so the relay logs why it has no detector.
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('could not load its idle detector'),
+      expect.objectContaining({ message: 'no idle detection on this page' })
+    );
   });
 
   it('the relay, when its idle detector fails to load after an earlier call loaded one', async () => {

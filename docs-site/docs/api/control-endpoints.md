@@ -246,25 +246,32 @@ array of signal names, or `{ "indicator": "<CSS selector>" }`; any other shape
 An executor with an idle detector also refuses, by name and before the action
 runs, a well-shaped `waitAfter` its detector cannot wait on: a signal name the
 detector does not have (alone or in an array), or an indicator that is not a
-valid CSS selector (`UB-VALIDATION-ERROR`). Beside such a `waitAfter`, it
-refuses a `waitAfterTimeout` or `waitAfterMinStable` that is not a finite number
-at or above 0, and this HTTP route also refuses a `waitAfterTimeout` above
-29000 ms. That bound is per wait, like the one on `waitOptions.timeout`, not per
+valid CSS selector (`UB-VALIDATION-ERROR`). An executor with no idle detector
+refuses every `waitAfter` the same way. It also refuses a `waitAfterTimeout` or
+`waitAfterMinStable` that is not a finite number at or above 0, and this HTTP
+route also refuses a `waitAfterTimeout` above 29000 ms. That bound is per wait,
+like the one on `waitOptions.timeout`, not per
 request: a request that spends both waits in full, or a slow action followed by
 a long wait, can still outlast the runner's 30 s command. A wait that runs and
 times out stays non-fatal: the action succeeded and the wait ran, and the answer
 is the same success as a wait that settled. So is the answer of a wait cut short
 because what it waited on went away after the request was checked (a signal
-unregistered, or a scene that unmounted): `idleWaitMs` says how long the wait
-took, not why it ended. Compare it with the timeout to spot a timeout, and read
+unregistered before the wait began, or a scene that unmounted): `idleWaitMs`
+says how long the wait took, not why it ended. Compare it with the timeout to
+spot a timeout, and read
 `GET /control/idle-status/{signal}` when it matters that the signal is idle now.
 
 Both doors check a request in one order, and answer the first defect: its
 `params`, then its request fields, then `waitOptions`, then its verb, then the
-freshness of a snapshot it cites, all before the element is resolved. This HTTP
-route checks `waitAfter` and then `waitOptions` before it hands the request to
-the executor, so a request with a defect there and another in its `params` is
-answered here for its wait first.
+freshness of a snapshot it cites, all before the element is resolved. On a
+server with its own idle detector (the default in a page), this HTTP route
+checks `waitAfter` and then `waitOptions` before it hands the request to the
+executor, so a request with a defect there and another in its `params` is
+answered here for its wait first. A server built without one
+(`idleDetection: false`, or handlers built where there is no page) reads only
+the shape of `waitAfter`, its modifiers and the 29000 ms bound here, then
+`waitOptions`; its executor answers for the signal, the indicator or its own
+lack of a detector in the order above.
 
 **Response:**
 
@@ -588,14 +595,20 @@ wait that times out is not a failure, and neither is a wait cut short because
 what it waited on went away (a scene that unmounted): each answers the same
 success as a wait that settled. Compare `idleWaitMs` with the timeout to spot a
 timeout, and read `GET /control/idle-status/{signal}` when it matters that the
-signal is idle now. A wait the route cannot run is refused by name with
-`UB-VALIDATION-ERROR` before the action runs: an unknown signal, an indicator
-that is not a CSS selector, a modifier that is not a finite number at or above
-0, or a `waitAfterTimeout` above 29000 ms (a bound on the wait, not on the
-request: the action's own time comes on top of it). The route checks the wait
-before it hands the request to the executor, so a request with a defect in its
-wait is answered for the wait first, before an unknown component or action and
-before a `timeoutMs` the executor refuses.
+signal is idle now. A wait that cannot run is refused by name with
+`UB-VALIDATION-ERROR` before the action runs: a `waitAfter` of another shape,
+an unknown signal, an indicator that is not a CSS selector, no idle detector to
+wait with, a modifier that is not a finite number at or above 0, or a
+`waitAfterTimeout` above 29000 ms (a bound on the wait, not on the request: the
+action's own time comes on top of it). On a server with its own idle detector
+(the default in a page), the route checks the whole wait before it hands the
+request to the executor, so a request with a defect in its wait is answered for
+the wait first, before an unknown component or action and before a `timeoutMs`
+the executor refuses. A server built without one (`idleDetection: false`, or
+handlers built where there is no page) checks only the shape, the modifiers and
+the bound first; its executor answers an unknown signal, an indicator that is
+not a CSS selector, or its own lack of a detector after it has checked the
+component, the action and `timeoutMs`.
 
 **Response:**
 

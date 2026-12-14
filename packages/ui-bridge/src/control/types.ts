@@ -252,7 +252,9 @@ export interface ComponentActionInvokeOptions {
    * invocation whether or not the handler observes the signal it is given.
    * It abandons the wait after the action (`waitAfter`) too: the answer is the
    * same cancellation, and it carries the handler's `result`, since the action
-   * ran.
+   * ran: a caller that retries on the failure details' advice runs it again.
+   * The wait is abandoned, not stopped: its detector polls on until the target
+   * settles or `waitAfterTimeout` runs out.
    */
   signal?: AbortSignal;
   /**
@@ -311,7 +313,12 @@ export interface ComponentActionResponse {
    * declared.
    */
   effectVerification?: EffectVerification;
-  /** Time spent waiting for idle after action (ms), when the request sent `waitAfter` */
+  /**
+   * Time spent waiting for idle after the action (ms), when the wait ran to its
+   * end: it settled, timed out, or lost its target. Absent when the request
+   * asked for no wait, when the wait was refused or the action failed, and
+   * when the caller's abort signal abandoned the wait.
+   */
   idleWaitMs?: number;
   /** Duration of the action */
   durationMs: number;
