@@ -477,6 +477,7 @@ describe('a since the door does not hold is refused, naming the oldest retained 
     ['an id the door no longer retains', (ids) => ids.evicted],
     ['a seconds-valued timestamp', () => Math.floor((T0 + 10_000) / 1000)],
     ['an empty since', () => ''],
+    ['a non-finite number', () => Infinity],
     // Read as a number, it would name the newest snapshot (taken at T0 + 10 s).
     ['a one-element array, neither a string nor a number', () => [String(T0 + 10_000)]],
   ];

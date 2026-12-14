@@ -31,8 +31,8 @@
  *
  * A `since` the door holds no snapshot for — older than the retained ones, an
  * id it never issued (or no longer retains), a seconds-valued timestamp (an
- * instant in 1970), a non-finite number (in-process only: a relay's JSON hop
- * carries one as `null`), or a value that is neither a string nor a number
+ * instant in 1970), a non-finite number (on every door but the relay, whose JSON
+ * hop carries one as `null`), or a value that is neither a string nor a number
  * (`null` aside) — is refused with
  * `SEMANTIC_DIFF_BASELINE_UNAVAILABLE`, naming the oldest retained snapshot. It
  * is never answered with an empty diff. A long `since` is echoed into the
