@@ -83,7 +83,7 @@ export function resolvePointerTarget(
         return null;
       }
     }
-    return attribute(event, registry, found, null, geometryHosts(registry));
+    return attribute(event, registry, found, null, () => geometryHosts(registry));
   }
   // No resolver host holds the target. When the target is itself a geometry
   // row's host holding resolver hosts (a scene's wrapper), ask those whose
@@ -95,7 +95,7 @@ export function resolvePointerTarget(
   if (!isGeometryHost(hosts, target)) return null;
   for (const inner of inners) {
     if (!holdsPoint(inner.host, event.clientX, event.clientY)) continue;
-    const attributed = attribute(event, registry, inner, target, hosts);
+    const attributed = attribute(event, registry, inner, target, () => hosts);
     if (attributed) return attributed;
   }
   return null;
@@ -103,7 +103,8 @@ export function resolvePointerTarget(
 
 /**
  * Every node some registered geometry row's `element` is, read in one pass
- * over the registry: a click reads it once, for both checks below.
+ * over the registry: a click reads it at most once, and only when one of the
+ * checks below needs it.
  */
 function geometryHosts(registry: UIBridgeRegistry): ReadonlySet<Node> {
   const hosts = new Set<Node>();
@@ -139,14 +140,17 @@ function holdsPoint(el: HTMLElement, x: number, y: number): boolean {
  * Ask one resolver, and accept its answer only when it names a geometry row
  * drawn in its host: one whose `element` is the innermost geometry host
  * holding the resolver's host (and, with `rowElement`, is that node too).
- * `hosts` is the registry's geometry hosts (`geometryHosts`).
+ * `hostsOf` answers the registry's geometry hosts (`geometryHosts`). It is
+ * called only once the resolver has named a geometry row, so any other answer
+ * (nothing, a throw, an id no geometry row is registered under) costs no pass
+ * over the registry's rows.
  */
 function attribute(
   event: MouseEvent,
   registry: UIBridgeRegistry,
   found: { host: HTMLElement; resolve: (x: number, y: number) => string | null },
   rowElement: Node | null,
-  hosts: ReadonlySet<Node>
+  hostsOf: () => ReadonlySet<Node>
 ): PointerAttribution | null {
   let id: string | null;
   try {
@@ -162,7 +166,7 @@ function attribute(
   // geometry host holding the resolver's host. A resolver cannot attribute a
   // click to another host's entity, an outer host's included, whose
   // redaction verdict is read from a different node.
-  if (row.element !== innermostGeometryHost(hosts, found.host)) return null;
+  if (row.element !== innermostGeometryHost(hostsOf(), found.host)) return null;
   if (rowElement !== null && row.element !== rowElement) return null;
 
   const box = row.element.getBoundingClientRect();

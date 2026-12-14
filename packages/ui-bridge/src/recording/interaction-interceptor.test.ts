@@ -137,7 +137,7 @@ describe('InteractionInterceptor pointer attribution (a click on a canvas entity
       }),
     });
 
-  /** A canvas at (10, 20), 800 x 600, registered as the DOM row `scene-host`. */
+  /** A canvas at (10, 20), 800 x 600, in the document, registered as nothing. */
   const hostCanvas = (): HTMLCanvasElement => {
     const el = document.createElement('canvas');
     el.getBoundingClientRect = () => new DOMRect(10, 20, 800, 600);

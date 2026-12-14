@@ -1,8 +1,8 @@
 /**
- * Whether a semantic contributor's answer is a contribution: the one shape
- * check `UIBridgeRegistry.getSemanticContributions` applies before a semantic
- * snapshot carries an answer (plan 2026-12-13-game-bridge-followups-residue,
- * D4).
+ * Whether a semantic contributor's answer is a contribution, and the copy of
+ * it a semantic snapshot carries: the one shape check
+ * `UIBridgeRegistry.getSemanticContributions` applies before a snapshot
+ * carries an answer (plan 2026-12-13-game-bridge-followups-residue, D4).
  *
  * A malformed answer is left out whole, never repaired fact by fact: its
  * `digest` covers the state its facts show, so dropping one fact would serve
@@ -10,7 +10,13 @@
  * facts. A fact the wire cannot carry is malformed too: a bigint makes the
  * snapshot's JSON serialization throw, and a non-finite number serializes as
  * `null`, which is not the value the diff compared (`diffContributions`
- * compares facts with `Object.is`).
+ * compares facts with `Object.is`). A `-0` fact is well formed, and is served
+ * as `0`, the number JSON carries, for the same reason.
+ *
+ * The check and the copy are one read of the answer, so what is served is
+ * what was checked: a getter that answers differently on a later read, or a
+ * contributor that edits the object it answered, cannot change a snapshot
+ * already taken.
  */
 
 import type { SemanticContribution } from './types';
@@ -36,21 +42,54 @@ export function isScalarFact(value: unknown): value is ScalarFact {
  * {@link isScalarFact}.
  */
 export function contributionDefect(value: unknown): string | null {
+  const read = readOnce(value);
+  return 'defect' in read ? read.defect : null;
+}
+
+/**
+ * The contribution a snapshot carries for `value`: a fresh copy of its
+ * `summary`, `digest` and `facts`, made by the read that checked it, or `null`
+ * when it is malformed ({@link contributionDefect} says why). A key the type
+ * does not declare is not copied, and a `-0` fact is copied as `0`.
+ */
+export function readContribution(value: unknown): SemanticContribution | null {
+  const read = readOnce(value);
+  return 'contribution' in read ? read.contribution : null;
+}
+
+/**
+ * One read of a contributor's answer: `summary`, `digest`, `facts` and each
+ * fact are read once, and the copy those reads make comes back, or the first
+ * thing wrong with them.
+ */
+function readOnce(value: unknown): { contribution: SemanticContribution } | { defect: string } {
   if (typeof value !== 'object' || value === null) {
-    return `the answer is ${describeValue(value)}, not an object`;
+    return { defect: `the answer is ${describeValue(value)}, not an object` };
   }
   const summary = 'summary' in value ? value.summary : undefined;
-  if (typeof summary !== 'string') return `summary is ${describeValue(summary)}, not a string`;
+  if (typeof summary !== 'string') {
+    return { defect: `summary is ${describeValue(summary)}, not a string` };
+  }
   const digest = 'digest' in value ? value.digest : undefined;
-  if (typeof digest !== 'string') return `digest is ${describeValue(digest)}, not a string`;
+  if (typeof digest !== 'string') {
+    return { defect: `digest is ${describeValue(digest)}, not a string` };
+  }
   const facts = 'facts' in value ? value.facts : undefined;
-  if (!isPlainObject(facts)) return `facts is ${describeValue(facts)}, not a plain object`;
+  if (!isPlainObject(facts)) {
+    return { defect: `facts is ${describeValue(facts)}, not a plain object` };
+  }
+  const copied: Array<[string, ScalarFact]> = [];
   for (const [key, fact] of Object.entries(facts)) {
     if (!isScalarFact(fact)) {
-      return `fact "${key}" is ${describeValue(fact)}, not a string, a finite number, a boolean or null`;
+      return {
+        defect: `fact "${key}" is ${describeValue(fact)}, not a string, a finite number, a boolean or null`,
+      };
     }
+    copied.push([key, Object.is(fact, -0) ? 0 : fact]);
   }
-  return null;
+  // `Object.fromEntries` defines each key as an own data property, so a
+  // `__proto__` fact stays a fact of the copy.
+  return { contribution: { summary, digest, facts: Object.fromEntries(copied) } };
 }
 
 /** Whether `value` is a plain object: its prototype is `Object.prototype` or `null`. */

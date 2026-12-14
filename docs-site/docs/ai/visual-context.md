@@ -77,15 +77,20 @@ const dispose = registry.registerSemanticContributor(
 manager you build yourself reads them only when given a `contributionSource`:
 `createSnapshotManager({ contributionSource: () => registry.getSemanticContributions() })`.
 The key is absent when no contributor answered. A contributor that throws, or
-answers a fact that is not a string, a finite number, a boolean or `null`, is
-left out whole, and only `summary`, `digest` and `facts` are served. The diff lists `contributionChanges: [{ name, before, after, changedFacts }]`
+whose answer is malformed (a `summary` or `digest` that is not a string,
+`facts` that is not a plain object, or a fact that is not a string, a finite
+number, a boolean or `null`), is left out whole. A well-formed answer is
+served as a copy of its `summary`, `digest` and `facts`, made by the one read
+that checked it, so a contributor that later edits the object it answered
+changes no snapshot already taken; a `-0` fact is served as `0`, the number
+JSON carries. The diff lists `contributionChanges: [{ name, before, after, changedFacts }]`
 for each contributor whose `digest` changed (or that appeared or disappeared),
 and `hasSignificantChanges` counts them unless called with
 `{ contributions: false }`. The change tracker (action settle, `waitForChange`,
 the timeline) and the background observer pass `false`: a running scene's
 digest moves every tick, and counting it would keep an action from settling.
-Core serves what a contributor
-returns: redacting its own content is the contributor's job.
+Core redacts nothing a contributor
+answers: redacting its own content is the contributor's job.
 
 Transports: the in-process server (`createHandlers`, `createAIHandlers`) and
 `@qontinui/ui-bridge-server` carry contributions on both routes. The relay

@@ -1,11 +1,12 @@
 /**
- * `isScalarFact` and `contributionDefect`, read directly (plan
- * 2026-12-13-game-bridge-followups-residue Phase 8, D4): which values pass,
- * and the defect each malformed answer is named by. What reaches them through
- * `GET /ai/snapshot` is pinned in `semantic-contributions.facts.test.ts`.
+ * `isScalarFact`, `contributionDefect` and `readContribution`, read directly
+ * (plan 2026-12-13-game-bridge-followups-residue Phase 8, D4): which values
+ * pass, the defect each malformed answer is named by, and the copy a
+ * well-formed one is served as. What reaches them through `GET /ai/snapshot`
+ * is pinned in `semantic-contributions.facts.test.ts`.
  */
 import { describe, expect, it } from 'vitest';
-import { contributionDefect, isScalarFact } from './semantic-contribution-shape';
+import { contributionDefect, isScalarFact, readContribution } from './semantic-contribution-shape';
 
 /** The defect of a contribution whose one fact `a` is `fact`. */
 const factDefect = (fact: unknown) =>
@@ -83,5 +84,83 @@ describe('contributionDefect', () => {
     expect(contributionDefect({ summary: 's', facts: {} })).toBe(
       'digest is undefined, not a string'
     );
+  });
+});
+
+describe('readContribution', () => {
+  it('answers a fresh copy of a well-formed contribution, holding its declared fields only', () => {
+    const facts = { n: 1, s: 'top', b: true, z: null };
+    const answer = { summary: 's', digest: 'd', facts, extra: 1n };
+
+    const copy = readContribution(answer);
+
+    expect(copy).toEqual({
+      summary: 's',
+      digest: 'd',
+      facts: { n: 1, s: 'top', b: true, z: null },
+    });
+    expect(copy).not.toHaveProperty('extra');
+    expect(copy?.facts).not.toBe(facts);
+  });
+
+  it('copies a -0 fact as 0, the number JSON carries', () => {
+    const copy = readContribution({ summary: 's', digest: 'd', facts: { yaw: -0, n: -1.5 } });
+
+    expect(Object.is(copy?.facts.yaw, 0)).toBe(true);
+    expect(copy?.facts.n).toBe(-1.5);
+  });
+
+  it('keeps a __proto__ fact an own fact of the copy, not its prototype', () => {
+    const facts: unknown = JSON.parse('{"__proto__": 1, "n": 2}');
+
+    const copy = readContribution({ summary: 's', digest: 'd', facts });
+
+    expect(Object.keys(copy?.facts ?? {})).toEqual(['__proto__', 'n']);
+    expect(Object.getPrototypeOf(copy?.facts)).toBe(Object.prototype);
+  });
+
+  it('reads summary, digest, facts and each fact once, and the copy holds what that read gave', () => {
+    const reads = { summary: 0, digest: 0, facts: 0, visible: 0 };
+    const answer = {
+      get summary() {
+        reads.summary += 1;
+        return reads.summary === 1 ? 'first' : 1n;
+      },
+      get digest() {
+        reads.digest += 1;
+        return reads.digest === 1 ? 'd1' : 'd2';
+      },
+      get facts() {
+        reads.facts += 1;
+        return {
+          get visible() {
+            reads.visible += 1;
+            return reads.visible === 1 ? 3 : NaN;
+          },
+        };
+      },
+    };
+
+    const copy = readContribution(answer);
+
+    expect(copy).toEqual({ summary: 'first', digest: 'd1', facts: { visible: 3 } });
+    expect(reads).toEqual({ summary: 1, digest: 1, facts: 1, visible: 1 });
+  });
+
+  it('answers null for an answer contributionDefect names a defect of', () => {
+    const answers: unknown[] = [
+      null,
+      'scene',
+      { summary: 1, digest: 'd', facts: {} },
+      { summary: 's', facts: {} },
+      { summary: 's', digest: 'd', facts: [] },
+      { summary: 's', digest: 'd', facts: new Map() },
+      { summary: 's', digest: 'd', facts: { ok: 1, a: NaN } },
+      { summary: 's', digest: 'd', facts: { a: 1n } },
+    ];
+    for (const answer of answers) {
+      expect(contributionDefect(answer), String(answer)).not.toBeNull();
+      expect(readContribution(answer), String(answer)).toBeNull();
+    }
   });
 });
