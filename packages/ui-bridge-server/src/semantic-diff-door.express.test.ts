@@ -5,11 +5,12 @@
  *
  * The adapter hands a GET handler the whole `req.query`, so the handler reads
  * `query.since`; and `GET /ai/snapshot` records into the same door, so the
- * `snapshotId` it answers names a snapshot `since` can diff from. Both of this
- * package's handler sets are driven, each behind the real Express app.
+ * `snapshotId` and the `timestamp` it answers each name a snapshot `since` can
+ * diff from. Both of this package's handler sets are driven, each behind the
+ * real Express app.
  */
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { SemanticContribution, SemanticDiff, SemanticSnapshot } from '@qontinui/ui-bridge/ai';
@@ -23,6 +24,7 @@ import { makeServerHandlers } from './__fixtures__/server-handlers';
 let server: Server | undefined;
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   if (server) {
     const closed = new Promise<void>((resolve) => server!.close(() => resolve()));
     // A kept-alive connection would otherwise hold close() until it times out.
@@ -47,6 +49,18 @@ function contribution(digest: string): SemanticContribution {
   return { summary: `scene at ${digest}`, digest, facts: { digest } };
 }
 
+/**
+ * Every `Date.now()` read one millisecond after the one before, so two
+ * snapshots one request takes never share an instant: they differ in id and
+ * in timestamp, as they do under real time once a millisecond passes between
+ * them.
+ */
+function tickOnEveryRead(): void {
+  const now = Date.now.bind(Date);
+  let reads = 0;
+  vi.spyOn(Date, 'now').mockImplementation(() => now() + ++reads);
+}
+
 const HANDLER_SETS: Array<[string, (registry: RegistryLike) => UIBridgeServerHandlers]> = [
   ['createHandlers', (registry) => createHandlers(registry, makeActionExecutorLike())],
   [
@@ -56,7 +70,12 @@ const HANDLER_SETS: Array<[string, (registry: RegistryLike) => UIBridgeServerHan
 ];
 
 describe.each(HANDLER_SETS)('%s behind the Express route', (_name, handlersOver) => {
-  it('GET /ai/diff?since=<the snapshotId GET /ai/snapshot answered> diffs from that snapshot', async () => {
+  it('GET /ai/diff?since=<the snapshotId GET /ai/snapshot answered>, and since=<its timestamp>, diff from that snapshot', async () => {
+    // The capped view /ai/snapshot answers is built just before the door's
+    // record, so it is answered under the door's id and timestamp. With every
+    // clock read a millisecond later, the view's own id and timestamp name no
+    // snapshot the door holds, so neither rename can go missing unseen.
+    tickOnEveryRead();
     let digest = 'd1';
     const registry = fakeRegistryLike({
       findElements: () => [],
@@ -69,15 +88,21 @@ describe.each(HANDLER_SETS)('%s behind the Express route', (_name, handlersOver)
     await get<SemanticDiff | null>(port, '/ai/diff');
     digest = 'd2';
     const id = snapshot.data?.snapshotId ?? '';
-    const sinceSnapshot = await get<SemanticDiff | null>(
+    const sinceId = await get<SemanticDiff | null>(
       port,
       `/ai/diff?since=${encodeURIComponent(id)}`
     );
+    const sinceTimestamp = await get<SemanticDiff | null>(
+      port,
+      `/ai/diff?since=${snapshot.data?.timestamp}`
+    );
 
     expect(id).toMatch(/^snapshot-/);
-    expect(sinceSnapshot.success, sinceSnapshot.error).toBe(true);
-    expect(sinceSnapshot.data?.fromSnapshotId).toBe(id);
-    expect(sinceSnapshot.data?.contributionChanges?.map((c) => c.name)).toEqual(['scene:main']);
+    for (const diff of [sinceId, sinceTimestamp]) {
+      expect(diff.success, diff.error).toBe(true);
+      expect(diff.data?.fromSnapshotId).toBe(id);
+      expect(diff.data?.contributionChanges?.map((c) => c.name)).toEqual(['scene:main']);
+    }
   });
 
   it('GET /ai/diff?since=<an id the door never issued> is refused UB-VALIDATION-ERROR, naming it', async () => {

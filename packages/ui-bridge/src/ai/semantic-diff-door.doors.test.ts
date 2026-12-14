@@ -306,6 +306,39 @@ describe('the relay computes a real diff', () => {
     ]);
     expect(onRelay?.changes.modified).toEqual(onInProcess?.changes.modified);
   });
+
+  it('a label scraped from DOM text that changes between two relay snapshots is read fresh, and the relay diff reports it', async () => {
+    const save = document.createElement('button');
+    save.textContent = 'Save';
+    document.body.appendChild(save);
+    // As an auto-registered element's label is scraped: from its text, read
+    // again whenever the registry refreshes its scraped labels.
+    getGlobalRegistry().registerElement('save', save, {
+      type: 'button',
+      label: 'Save',
+      labelSource: () => save.textContent ?? undefined,
+    });
+    const relay = DOORS.relay();
+    const labelOf = (snapshot: SemanticSnapshot) =>
+      snapshot.elements.find((element) => element.id === 'save')?.label;
+
+    // Only the relay reads, so nothing else refreshes the registry's labels.
+    const before = await relay.snapshot();
+    save.textContent = 'Saved';
+    const after = await relay.snapshot();
+    const diff = await relay.diff(before.snapshotId);
+
+    expect(labelOf(before)).toBe('Save');
+    expect(labelOf(after)).toBe('Saved');
+    // The description names the element by its label first.
+    expect(diff?.changes.modified).toEqual([
+      expect.objectContaining({
+        elementId: 'save',
+        property: 'textContent',
+        description: expect.stringContaining('"Saved"'),
+      }),
+    ]);
+  });
 });
 
 describe.each(DOOR_NAMES)('%s: since names the baseline', (name) => {

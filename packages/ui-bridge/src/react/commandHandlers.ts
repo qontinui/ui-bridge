@@ -1691,6 +1691,8 @@ const SETTLE_BEFORE_READ_ACTIONS: ReadonlySet<string> = new Set([
  * `registry.createSnapshot()`, which refreshes on its own. `getElement` is NOT
  * here: it answers one element, so its case re-derives that element's own
  * scraped text (`registry.refreshScrapedTextOf`) instead of the whole page's.
+ * Nor are `getSemanticSnapshot` and `getSemanticDiff`: both build from
+ * `registry.createSnapshot()`.
  */
 const LABEL_REFRESH_ACTIONS: ReadonlySet<string> = new Set([
   'getControlSnapshot',
@@ -1705,8 +1707,6 @@ const LABEL_REFRESH_ACTIONS: ReadonlySet<string> = new Set([
   'aiSearch',
   'aiExecute',
   'aiSemanticSearch',
-  'getSemanticSnapshot',
-  'getSemanticDiff',
   'getPageSummary',
 ]);
 
