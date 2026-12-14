@@ -426,6 +426,41 @@ describe.each(DOOR_NAMES)('%s: since names the baseline', (name) => {
     expect(reads).toBe(2);
   });
 
+  it('editing the contributions GET /ai/snapshot answered does not change the snapshot since=<its snapshotId> names', async () => {
+    // A caller in the page's own process holds the very objects its answer
+    // carries. The door records its own copy, so an edit to the answer is not
+    // a change of the page.
+    getGlobalRegistry().registerSemanticContributor('scene:city', () => contribution('d1'));
+    const door = DOORS[name]();
+
+    const snap = await door.snapshot();
+    const answered = snap.contributions ?? {};
+    const city = answered['scene:city'];
+    city.digest = 'edited';
+    city.facts.digest = 'edited';
+    answered['scene:ghost'] = contribution('g1');
+    vi.setSystemTime(T0 + 1000);
+    const diff = await door.diff(snap.snapshotId);
+
+    expect(diff?.fromSnapshotId).toBe(snap.snapshotId);
+    expect(diff?.contributionChanges).toBeUndefined();
+  });
+
+  it('a contributor registered as __proto__ keeps its name in the snapshot GET /ai/snapshot records', async () => {
+    // The door's copy defines each name as its own key: an assigned
+    // `__proto__` would set the copy's prototype instead, and the unchanged
+    // contributor would read as appeared.
+    getGlobalRegistry().registerSemanticContributor('__proto__', () => contribution('d1'));
+    const door = DOORS[name]();
+
+    const snap = await door.snapshot();
+    vi.setSystemTime(T0 + 1000);
+    const diff = await door.diff(snap.snapshotId);
+
+    expect(diff?.fromSnapshotId).toBe(snap.snapshotId);
+    expect(diff?.contributionChanges).toBeUndefined();
+  });
+
   it('with no since, a /ai/diff after a /ai/snapshot diffs from that snapshot', async () => {
     const door = DOORS[name]();
     button('save', 'Save');
@@ -663,6 +698,22 @@ describe('in-process scoped and structured diffs read the same uncapped snapshot
     expect(structured.listChanges.map((l) => [l.removedItems, l.addedItems])).toEqual([
       [[{ field_0: 'Row 0501' }], [{ field_0: 'Row 0501, edited' }]],
     ]);
+  });
+
+  it('after GET /ai/diff, a no-bookmark scoped diff of an unchanged contributor reports no contribution change', async () => {
+    // The capture a scoped diff ends at carries the registry's contributions
+    // as the door's history does; one that carried none would report every
+    // contributor as removed.
+    getGlobalRegistry().registerSemanticContributor('scene:city', () => contribution('d1'));
+    rows(3);
+    const handlers = inProcessHandlers();
+
+    await handlers.getSemanticDiff();
+    const scoped = okData(await handlers.getScopedDiff({ scope: 'row' }));
+
+    expect(scoped).not.toBeNull();
+    expect(scoped?.changes.appeared).toEqual([]);
+    expect(scoped?.contributionChanges).toBeUndefined();
   });
 
   it('with no snapshot yet, a no-bookmark scoped diff answers null and takes no capture', async () => {

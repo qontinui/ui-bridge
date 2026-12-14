@@ -4348,7 +4348,8 @@ export async function executeCommand(
       });
       // The door is taken first, so no await sits between taking the control
       // snapshot and recording it: a command the relay client starts meanwhile
-      // cannot record a newer snapshot in between.
+      // cannot record a newer snapshot in between
+      // (`relay-semantic-snapshot.record-order.test.ts`).
       const door = await getRelayDiffDoor();
       // The registry's own snapshot, as the door and the in-process route take it.
       const control = getGlobalRegistry().createSnapshot();
