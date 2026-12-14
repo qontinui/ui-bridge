@@ -69,11 +69,13 @@ async function changedContributions(m: Mounted): Promise<string[]> {
  * with the names `GET /ai/diff` lists between the two reads.
  */
 async function readAround(m: Mounted, change: () => void) {
+  // Each diff reads before the snapshot beside it: a snapshot moves the next diff's baseline.
   await changedContributions(m);
   const before = { entry: m.scene(), digest: (await contribution(m)).digest };
   change();
+  const changed = await changedContributions(m);
   const after = { entry: m.scene(), digest: (await contribution(m)).digest };
-  return { before, after, changed: await changedContributions(m) };
+  return { before, after, changed };
 }
 
 /**
