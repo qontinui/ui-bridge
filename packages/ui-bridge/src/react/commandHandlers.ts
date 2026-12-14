@@ -166,6 +166,7 @@ import { getEventStack } from '../debug/shared-utils';
 import { createStableRef, resolveStableRef } from '../core/stable-ref';
 import type { StableElementRef } from '../core/stable-ref';
 import type { WaitTarget } from '../idle/types';
+import type { CompositeIdleDetector } from '../idle/composite-idle';
 import type { AnyCapturedEvent } from '../debug/browser-capture-types';
 import { buildComponentNotFoundError } from '../server/component-not-found';
 import {
@@ -1304,8 +1305,7 @@ function withoutRelayTraffic(source: RelayNetworkSource): RelayNetworkSource {
 
 // Idle detector (lazy), always over the currently resolved network tracker:
 // rebuilt when that tracker changes, so idle and timeline never disagree.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-let idleDetector: any = null;
+let idleDetector: CompositeIdleDetector | null = null;
 let idleDetectorSource: RelayNetworkSource | null = null;
 // The registry whose registered idle signals the detector follows, and the
 // detachment from it. The relay serves the global registry, which can be
@@ -1326,7 +1326,9 @@ function followRegistrySignals(detector: {
   }
 }
 
-async function getIdleDetector(source: RelayNetworkSource = resolveRelayNetworkTracker()) {
+async function getIdleDetector(
+  source: RelayNetworkSource = resolveRelayNetworkTracker()
+): Promise<CompositeIdleDetector | null> {
   if (idleDetector && idleDetectorSource === source) {
     followRegistrySignals(idleDetector);
     return idleDetector;

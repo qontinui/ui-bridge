@@ -335,6 +335,10 @@ export const MAX_BATCH_WAIT_MS = 60_000;
  * So that door passes the tighter `MAX_ACTION_WAIT_TIMEOUT_MS` as
  * `maxTotalWaitMs`: the runner's relayed-command budget less a second for the
  * rest of the command (qontinui-runner `src-tauri/src/mcp/command_relay.rs`).
+ * Until the relay's element door waits after an action (Phase 3 of plan
+ * `2026-12-13-game-bridge-followups-residue`), a relayed batch still counts an
+ * `action` step's `waitAfterTimeout`, although that door refuses the
+ * `waitAfter` when the step runs.
  *
  * A `componentAction` step's own `timeoutMs` adds nothing to it: it is bounded
  * only by the executor's clamp (`MAX_ACTION_TIMEOUT_MS`, `core/abortable.ts`)

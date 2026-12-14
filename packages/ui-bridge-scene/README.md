@@ -559,12 +559,13 @@ the composite is not idle, whatever its score.
 are actions on the scene's component, and core's component-action request
 carries the same `waitAfter`, `waitAfterTimeout` and `waitAfterMinStable` as an
 element action's. Send `{"waitAfter": "scene:<sceneId>"}` with the action, and
-it answers once the frame it asked for has rendered, or once `waitAfterTimeout`
-(10 s by default) runs out while the scene is still busy. Both answers are the
-same success, and `idleWaitMs` says how long the wait took, so compare it with
-the timeout to tell them apart. On a hidden page the frame's mark can also
-expire unrendered (below). Core's server routes, its WebSocket handler and the
-relay all read the three fields.
+it answers once the frame it asked for has rendered and the scene has then
+stayed idle for `waitAfterMinStable` (300 ms by default), or once
+`waitAfterTimeout` (10 s by default) runs out while the scene is still busy.
+Both answers are the same success, and `idleWaitMs` says how long the wait
+took, so compare it with the timeout to tell them apart. On a hidden page the
+frame's mark can also expire unrendered (below). Core's server routes, its
+WebSocket handler and the relay all read the three fields.
 A door with no idle detector refuses `waitAfter` by name rather than run
 without the wait, and so does `@qontinui/ui-bridge-native`, which has none.
 For a change the client did not cause, wait explicitly:

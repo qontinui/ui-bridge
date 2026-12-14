@@ -2425,17 +2425,39 @@ export class DefaultActionExecutor implements ActionExecutor {
       }
 
       // Wait for idle after the action if requested: after it succeeded and
-      // after its effect was verified, in the element path's order.
+      // after its effect was verified, in the element path's order. The
+      // caller's signal abandons the wait as it abandons the handler; the
+      // wait's own bound is `waitAfterTimeout`, not `timeoutMs`.
       const wait = readWaitAfter(request);
-      const idleWaitMs =
-        wait.ok && wait.wait !== undefined && idleDetector != null
-          ? await waitAfterAction(
-              idleDetector,
-              wait.wait.target,
-              wait.wait.timeoutMs,
-              wait.wait.minStableMs
-            )
-          : undefined;
+      let idleWaitMs: number | undefined;
+      if (wait.ok && wait.wait !== undefined && idleDetector != null) {
+        const spec = wait.wait;
+        const waited = await runAbortable(
+          () => waitAfterAction(idleDetector, spec.target, spec.timeoutMs, spec.minStableMs),
+          { signal: options.signal }
+        );
+        if (waited.aborted) {
+          // The action ran, so its result is in the answer; the cancellation
+          // is the signal arm of the handler's, with the same code.
+          const message = `Action "${request.action}" on component "${componentId}" ran, and the wait after it was cancelled by the caller's abort signal.`;
+          return {
+            success: false,
+            result: outcome.result,
+            error: message,
+            failureDetails: buildActionFailureDetails('UB-ACTION-FAILED', message, {
+              elementId: componentId,
+              context: { action: request.action, cancelReason: waited.reason },
+              cancelReason: waited.reason,
+              durationMs: performance.now() - startTime,
+            }),
+            effectVerification,
+            durationMs: performance.now() - startTime,
+            timestamp: Date.now(),
+            requestId: request.requestId,
+          };
+        }
+        idleWaitMs = waited.result;
+      }
 
       return {
         success: true,

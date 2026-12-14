@@ -158,7 +158,7 @@ const PRODUCTION_ESCAPE_BUDGET: Record<string, Counts> = {
   'packages/ui-bridge/src/native/react/useUIElement.ts': { doubleCast: 1 },
   'packages/ui-bridge/src/perf/index.ts': { doubleCast: 1, partialCast: 1 },
   'packages/ui-bridge/src/react/UIBridgeProviderInit.ts': { doubleCast: 2 },
-  'packages/ui-bridge/src/react/commandHandlers.ts': { doubleCast: 20, any: 2 },
+  'packages/ui-bridge/src/react/commandHandlers.ts': { doubleCast: 20, any: 1 },
   'packages/ui-bridge/src/react/navigation-commands.ts': { doubleCast: 1 },
   'packages/ui-bridge/src/react/useAutoRegister.ts': { doubleCast: 3 },
   'packages/ui-bridge/src/react/useCommandRelay.ts': { doubleCast: 1 },
