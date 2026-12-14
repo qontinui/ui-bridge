@@ -584,13 +584,15 @@ class AIClient:
 
         Over a relay with several tabs, each tab's page keeps its own
         snapshot history, and this client sends no tab pin. The relay sends
-        each read to one tab it picks, normally the primary, so a diff can
-        come from a different tab's history than an earlier read. While
-        every connected tab is demoted after an unanswered command, a read
-        not scoped to its caller's own tabs (this client sends no
-        ``X-Caller-User-Id``) can instead reach every open SSE tab on its
-        relay instance (a connected WebSocket tab takes it alone), or tabs on
-        other instances over a relay bus, and each can record a snapshot.
+        each read to one tab it picks, normally the primary, so a diff can come
+        from a different tab's history than an earlier read. Two cases instead
+        reach several tabs, each of which can record a snapshot, for a read not
+        scoped to its caller's own tabs (this client sends no
+        ``X-Caller-User-Id``): while every connected tab is demoted after an
+        unanswered command, it reaches every open SSE tab on its relay instance
+        (a connected WebSocket tab takes it alone); and with a relay bus, one
+        served by an instance holding no tab reaches every tab on the other
+        instances.
 
         Args:
             since: The snapshot to diff from (optional). Either a timestamp in
