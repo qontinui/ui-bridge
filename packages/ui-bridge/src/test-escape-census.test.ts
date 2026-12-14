@@ -129,7 +129,7 @@ const BOUNDARY_PINS: Record<string, Counts> = {
   'packages/ui-bridge/src/ai/semantic-contributions.facts.test.ts': { partialCast: 1 },
   'packages/ui-bridge/src/control/action-executor.unknown-action-hint.test.ts': { asNever: 1 },
   'packages/ui-bridge/src/control/action-invocation.remediation.test.ts': { doubleCast: 7 },
-  'packages/ui-bridge/src/control/component-action-wait-after.doors.test.ts': { asNever: 1 },
+  'packages/ui-bridge/src/control/component-action-wait-after.doors.test.ts': { asNever: 2 },
   'packages/ui-bridge/src/control/component-effect-verification.phase5.test.ts': { doubleCast: 1 },
   'packages/ui-bridge/src/control/control-batch.test.ts': { directive: 1 },
   'packages/ui-bridge/src/control/element-action-door-parity.doors.test.ts': { asNever: 6 },
