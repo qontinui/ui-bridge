@@ -1,6 +1,0 @@
----
-'@qontinui/ui-bridge': minor
-'@qontinui/ui-bridge-scene': patch
----
-
-A recording reports how many times its point resolver threw. The WebSocket `recording:stop` answer gains `pointResolverErrors`: how many times a point resolver threw while the session's interceptor attributed a click, one per throw. Apart from being counted, a throw is handled as the resolver answering that no entity is under the pointer. The `recording:start` and `recording:status` answers carry the count so far while a session is active, and leave the key out otherwise. It counts the session's own throws, not those of another interceptor on the same registry (passive capture runs one). The `getPointResolverErrorCount` that `@qontinui/ui-bridge` and `@qontinui/ui-bridge/react` export does not hold a session's throws: each entry bundles its own copy of the counter, and a session started through `@qontinui/ui-bridge/server` or `@qontinui/ui-bridge/server/standalone` counts into the copy in that entry. One case over-counts: a resolver that itself dispatches a click while it is asked, whose nested click's throws land in the count too. The scene README's "Recording a scene" section says what a throwing resolver does.
