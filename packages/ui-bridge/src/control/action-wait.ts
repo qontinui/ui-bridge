@@ -606,8 +606,10 @@ export function buildActionWaitTimeoutFailure(
  * That package imports `@qontinui/ui-bridge` only through its built subpath
  * exports, under the dependency range in its `package.json`, and no published
  * `@qontinui/ui-bridge/control` exports {@link readWaitOptions} or the
- * wait-after readers. So applying them there takes three steps: export them,
- * release them, and raise that package's dependency floor to the release.
+ * wait-after readers. So applying them there needs them exported first. The
+ * release that ships the export can carry the change that applies them: a
+ * changeset naming both packages raises that package's dependency floor to
+ * the release (`.changeset/README.md`, co-release floors).
  */
 export const MAX_ACTION_WAIT_TIMEOUT_MS = 29000;
 
