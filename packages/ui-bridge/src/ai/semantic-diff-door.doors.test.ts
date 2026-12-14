@@ -520,7 +520,7 @@ describe('a since the door does not hold is refused, naming the oldest retained 
     }
   );
 
-  it('in-process, any since sent before the door holds a snapshot: UB-VALIDATION-ERROR, and no snapshot is taken', async () => {
+  it('in-process, a snapshotId or a timestamp sent before the door holds a snapshot: UB-VALIDATION-ERROR, and no snapshot is taken', async () => {
     button('save', 'Save');
     const handlers = inProcessHandlers();
 
