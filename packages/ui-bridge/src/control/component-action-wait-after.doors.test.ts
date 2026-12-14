@@ -306,6 +306,33 @@ describe('a component action waits after itself on every door', () => {
     expect(answer.idleWaitMs).toBeGreaterThanOrEqual(150);
     expect(calls).toBe(1);
   });
+
+  // An in-process caller's signal abandons the invocation, and the wait after
+  // the action is part of it. The signal aborts once the wait has begun, so no
+  // timing is assumed: a wait that ignored the abort would answer success once
+  // the signal settled.
+  it("an in-process caller's abort during the wait answers the cancellation, with the action's result", async () => {
+    const controller = new AbortController();
+    const waitForIdle = signal.waitForIdle.bind(signal);
+    vi.spyOn(signal, 'waitForIdle').mockImplementation((options) => {
+      const waiting = waitForIdle(options);
+      controller.abort();
+      return waiting;
+    });
+
+    const answer = await executorWithDetector().executeComponentAction(
+      'scene',
+      { action: 'camera.set', waitAfter: SIGNAL },
+      { signal: controller.signal }
+    );
+
+    expect(calls).toBe(1);
+    expect(answer.success).toBe(false);
+    expect(answer.result).toEqual({ framed: true });
+    expect(answer.idleWaitMs).toBeUndefined();
+    expect(answer.failureDetails?.errorCode).toBe('UB-ACTION-FAILED');
+    expect(answer.failureDetails?.cancelReason).toBe('signal');
+  });
 });
 
 describe('a wait the door cannot run is refused by name before the action runs', () => {

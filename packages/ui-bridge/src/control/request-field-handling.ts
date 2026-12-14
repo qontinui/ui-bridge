@@ -11,7 +11,8 @@
  * does not compile until both doors are given a rule for it. A door refuses a
  * field only where it cannot honour it, so the doors differ only where one can
  * do what the other cannot (`verifyEffect`, `includeResolutionAlternates`,
- * `waitAfter`).
+ * `waitAfter`: the relay waits after a component action, not yet after an
+ * element action).
  *
  * When a field ASKS for something:
  *   - a `value` field asks whenever it is sent with a value other than
@@ -88,7 +89,7 @@ export const REQUEST_FIELD_HANDLING: Readonly<
   waitAfter: {
     asks: 'value',
     executor: 'read-with-idle-detector',
-    relay: { refused: 'the React relay has no wait for idle after an action' },
+    relay: { refused: "the React relay's element path does not wait for idle after an action yet" },
   },
   waitAfterTimeout: { asks: 'modifier', executor: 'read', relay: 'read' },
   waitAfterMinStable: { asks: 'modifier', executor: 'read', relay: 'read' },

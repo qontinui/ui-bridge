@@ -250,6 +250,9 @@ export interface ComponentActionInvokeOptions {
   /**
    * Cancellation signal owned by the caller. Aborting it abandons the
    * invocation whether or not the handler observes the signal it is given.
+   * It abandons the wait after the action (`waitAfter`) too: the answer is the
+   * same cancellation, and it carries the handler's `result`, since the action
+   * ran.
    */
   signal?: AbortSignal;
   /**

@@ -1316,9 +1316,11 @@ app holds it busy with `useSceneBusy`. An entity action takes `waitAfter` like
 any element action. `camera.set`, `camera.frame` and `time.resume` are
 component actions, and a component action takes `waitAfter` too: send
 `{"waitAfter": "scene:<sceneId>"}` in the action's body, and it answers once the
-frame it asked for has rendered, or once `waitAfterTimeout` (10 s by default)
-runs out without it. Both answers are the same success, and `idleWaitMs` says
-how long the wait took. Through the runner, send it on the SDK route,
+frame it asked for has rendered and the scene has then stayed idle for
+`waitAfterMinStable` (300 ms by default), or once `waitAfterTimeout` (10 s by
+default) runs out. Both answers are the same success, and so is the answer of a
+wait cut short because the scene unmounted: `idleWaitMs` says how long the wait
+took, not why it ended. Through the runner, send it on the SDK route,
 `POST /ui-bridge/sdk/component/{id}/action/{actionId}`, which forwards the body
 whole. The runner's own `POST /ui-bridge/control/component/{id}/action/{actionId}`
 still folds every flat body key into `params`, so there the wait does not run

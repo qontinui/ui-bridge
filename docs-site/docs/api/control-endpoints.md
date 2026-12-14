@@ -253,8 +253,11 @@ at or above 0, and this HTTP route also refuses a `waitAfterTimeout` above
 request: a request that spends both waits in full, or a slow action followed by
 a long wait, can still outlast the runner's 30 s command. A wait that runs and
 times out stays non-fatal: the action succeeded and the wait ran, and the answer
-is the same success as a wait that settled, so compare `idleWaitMs` with the
-timeout to tell them apart.
+is the same success as a wait that settled. So is the answer of a wait cut short
+because what it waited on went away after the request was checked (a signal
+unregistered, or a scene that unmounted): `idleWaitMs` says how long the wait
+took, not why it ended. Compare it with the timeout to spot a timeout, and read
+`GET /control/idle-status/{signal}` when it matters that the signal is idle now.
 
 Both doors check a request in one order, and answer the first defect: its
 `params`, then its request fields, then `waitOptions`, then its verb, then the
@@ -581,12 +584,18 @@ The body may also carry `waitAfter`, `waitAfterTimeout` and
 `waitAfterMinStable`, read as an element action reads them: once the action
 succeeds, the route waits until the signal, signals or indicator `waitAfter`
 names is idle, and the answer carries `idleWaitMs`. As on the element path, a
-wait that times out is not a failure: the answer is the same success, so compare
-`idleWaitMs` with the timeout to tell the two apart. A wait the route cannot run
-is refused by name with `UB-VALIDATION-ERROR` before the action runs: an unknown
-signal, an indicator that is not a CSS selector, a modifier that is not a finite
-number at or above 0, or a `waitAfterTimeout` above 29000 ms (a bound on the
-wait, not on the request: the action's own time comes on top of it).
+wait that times out is not a failure, and neither is a wait cut short because
+what it waited on went away (a scene that unmounted): each answers the same
+success as a wait that settled. Compare `idleWaitMs` with the timeout to spot a
+timeout, and read `GET /control/idle-status/{signal}` when it matters that the
+signal is idle now. A wait the route cannot run is refused by name with
+`UB-VALIDATION-ERROR` before the action runs: an unknown signal, an indicator
+that is not a CSS selector, a modifier that is not a finite number at or above
+0, or a `waitAfterTimeout` above 29000 ms (a bound on the wait, not on the
+request: the action's own time comes on top of it). The route checks the wait
+before it hands the request to the executor, so a request with a defect in its
+wait is answered for the wait first, before an unknown component or action and
+before a `timeoutMs` the executor refuses.
 
 **Response:**
 

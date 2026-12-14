@@ -22,7 +22,10 @@
  *     or, at a wire door, `waitAfterTimeout` is past the wire's bound.
  *   - {@link waitAfterAction} is the wait itself. A wait that times out is not
  *     a failure: the action succeeded, and the wait ran. Its answer is the same
- *     success as a wait that settled, so only `idleWaitMs` tells them apart.
+ *     success as a wait that settled, and so is the answer of a wait that ends
+ *     early because its target went away (a signal unregistered, or disposed
+ *     when its scene unmounts). `idleWaitMs` says how long the wait took, not
+ *     why it ended.
  *
  * The wire doors (the server's routes and the React relay) pass
  * `{ maxTimeoutMs: MAX_ACTION_WAIT_TIMEOUT_MS }` (`./action-wait.ts`), so no
@@ -207,9 +210,11 @@ export async function waitAfterAction(
       await detector.waitFor([waitAfter], { timeout, minStableMs });
     }
   } catch {
-    // Idle wait timeout is non-fatal — the action itself succeeded and the
-    // wait ran. A target the detector cannot wait on never gets here: it was
-    // refused before the action (`waitAfterRefusal`).
+    // A failed wait is non-fatal: the action itself succeeded. Most failures
+    // are timeouts. A target refused as sent never gets here, since
+    // `waitAfterRefusal` ran before the action. A target can still go away
+    // after that check: a signal unregistered, or disposed when its scene
+    // unmounts, ends the wait early with the same answer.
   }
   return performance.now() - idleWaitStart;
 }
