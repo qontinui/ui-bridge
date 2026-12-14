@@ -11,21 +11,33 @@
  * snapshot the door holds. Retention is the snapshot manager's own: the 10
  * newest snapshots.
  *
+ * Each of those reads records one snapshot, a `since` read included (a refused
+ * one records none), so a snapshot can be named only while it is among the 10
+ * newest. A loop that names the same snapshot on every read is refused once
+ * ten newer ones exist: to poll, pass each answer's `toSnapshotId` as the next
+ * `since`.
+ *
  * `since` is parsed HERE only — every forwarder passes it through unchanged:
  * - absent: diff from the newest snapshot the door holds (taken by an earlier
  *   `/ai/diff` or `/ai/snapshot`); with none held, the answer is `null`;
  * - a finite number, or a string that parses as one: a timestamp in
- *   milliseconds, naming the newest retained snapshot taken at or before it;
- * - any other string: a `snapshotId` (`snapshot-<n>-<ms>`).
+ *   milliseconds, naming the newest retained snapshot taken at or before it.
+ *   Two snapshots taken in the same millisecond resolve to the later one, so
+ *   pass a `snapshotId` for an exact baseline;
+ * - any other string: a `snapshotId` (`snapshot-<n>-<ms>`). An empty string is
+ *   not read as absent: it names no snapshot, and is refused like an id the
+ *   door never issued.
  *
  * A `since` the door holds no snapshot for — older than the retained ones, an
  * id it never issued (or no longer retains), a seconds-valued timestamp (an
  * instant in 1970), or a value that is neither a string nor a number — is
  * refused with `SEMANTIC_DIFF_BASELINE_UNAVAILABLE`, naming the oldest retained
- * snapshot. It is never answered with an empty diff.
+ * snapshot. It is never answered with an empty diff. A long `since` is echoed
+ * into the refusal cut to 120 characters and marked with its length.
  */
 
 import type { ControlSnapshot } from '../control/types';
+import { truncateCodePoints } from '../core/text';
 import type { SemanticContribution, SemanticDiff, SemanticSnapshot } from './types';
 import { SemanticSnapshotManager } from './semantic-snapshot';
 import { computeDiff } from './semantic-diff';
@@ -158,8 +170,25 @@ function timestampOf(since: unknown): number | undefined {
   return undefined;
 }
 
-/** A `since` as the refusal names it. */
+/** The most characters of a `since` a refusal echoes. */
+const SINCE_ECHO_LIMIT = 120;
+
+/**
+ * A `since` as the refusal names it: cut to {@link SINCE_ECHO_LIMIT} characters
+ * and marked with its length, so an oversized `since` cannot grow the refusal
+ * with it.
+ */
 function describeSince(since: unknown): string {
+  const text = sinceText(since);
+  const cut = truncateCodePoints(text, SINCE_ECHO_LIMIT);
+  if (cut === text) return text;
+  // A string is counted as it was sent, without the quotes its echo adds.
+  const length = typeof since === 'string' ? since.length : text.length;
+  return `${cut}... (${length} chars)`;
+}
+
+/** A `since` written out whole: a string quoted, anything else as JSON or text. */
+function sinceText(since: unknown): string {
   if (typeof since === 'string') return JSON.stringify(since);
   if (typeof since === 'number') return String(since);
   try {

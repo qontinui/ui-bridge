@@ -87,3 +87,20 @@ class TestAsyncDiffSince:
         await client.ai.diff()
 
         client._request.assert_called_once_with("GET", "/ai/diff", params=None)
+
+    @pytest.mark.asyncio
+    async def test_a_refused_since_raises_with_the_validation_code(self) -> None:
+        client = AsyncUIBridgeClient(base_url=BASE_URL)
+        answer = _response(
+            {
+                "success": False,
+                "error": 'No retained snapshot for since="snapshot-999-1": ...',
+                "code": "UB-VALIDATION-ERROR",
+            }
+        )
+
+        with patch.object(client._client, "request", AsyncMock(return_value=answer)):
+            with pytest.raises(UIBridgeError) as raised:
+                await client.ai.diff(since="snapshot-999-1")
+
+        assert raised.value.code == "UB-VALIDATION-ERROR"

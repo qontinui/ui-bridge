@@ -506,6 +506,15 @@ class AsyncAIClient:
                 (``snapshot_id``) or ``diff()`` (``from_snapshot_id``,
                 ``to_snapshot_id``). Without it, the diff is from the newest
                 snapshot the bridge holds, which ``snapshot()`` also takes.
+                A timestamp two snapshots share (both taken in the same
+                millisecond) names the later one, so pass a ``snapshotId`` for
+                an exact baseline. Every ``snapshot()`` and ``diff()`` read on
+                the bridge, from any client, records one snapshot, a ``since``
+                read included, and the bridge keeps the 10 newest: a snapshot
+                can be named only while it is among them, so a loop that passes
+                the same ``since`` is refused once ten newer ones exist. To
+                poll, pass each answer's ``to_snapshot_id`` as the next
+                ``since``.
 
         Returns:
             SemanticDiff describing changes, or None if no previous snapshot

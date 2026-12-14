@@ -41,7 +41,8 @@ export const RELAY_READ_ACTIONS: ReadonlySet<string> = new Set([
   // It clears nothing: `clearConsoleErrors` is a separate action, absent here.
   'getConsoleErrors',
   // `case 'getSemanticSnapshot':` builds a throwaway snapshot manager and
-  // returns `mgr.createSnapshot(...)` over the captured elements.
+  // returns `mgr.createSnapshot(...)` over the registry's own snapshot
+  // (`registry.createSnapshot()`).
   'getSemanticSnapshot',
   // `case 'getRenderLog':` reads `renderLog.getEntries()` /
   // `getRenderLogEntries()` and filters a copy. It clears nothing:
