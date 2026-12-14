@@ -536,6 +536,31 @@ describe('a door with no idle detector refuses waitAfter by name', () => {
       }).toEqual({ executor: 'refused', server: 'refused' });
       expect(focuses).toBe(0);
     });
+
+    // The element route as a batch reaches it: an `action` step of the server's
+    // `controlBatch` runs through the same route, so its wait is bounded the same
+    // way. The batch plans nothing for a value the doors refuse; the route then
+    // refuses the step by name.
+    it('a batch action step past the wire bound is refused by name before the field is focused', async () => {
+      textField();
+
+      const answer = firstStep(
+        await serverHandlers().controlBatch({
+          actions: [
+            {
+              type: 'action',
+              id: 'field',
+              action: 'focus',
+              waitAfter: SIGNAL,
+              waitAfterTimeout: MAX_ACTION_WAIT_TIMEOUT_MS + 1,
+            },
+          ],
+        })
+      );
+
+      expect(handlingOf(answer, 'waitAfterTimeout')).toBe('refused');
+      expect(focuses).toBe(0);
+    });
   });
 });
 
