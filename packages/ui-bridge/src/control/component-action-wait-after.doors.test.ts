@@ -665,6 +665,203 @@ describe('a door with no idle detector refuses waitAfter by name', () => {
       expect(handlingOf(answer, 'waitAfterTimeout')).toBe('refused');
       expect(focuses).toBe(0);
     });
+
+    // The React relay's element door: Phase 3 of the plan. It waits after the
+    // action with its own idle detector, as its component door does, bounded
+    // by the runner's command budget, and refuses what it cannot wait on
+    // before the field is focused.
+    describe('the relay element door waits after the action', () => {
+      /** `request` on `id` through the relay's element route, as the runner sends it. */
+      async function viaRelay(request: Record<string, unknown>, id = 'field'): Promise<Answer> {
+        const envelope = overTheWire(
+          // type-boundary: wire values the request type excludes ('5000', a bad indicator) are inputs under test.
+          await relayIntoListener().executeElementAction(id, overTheWire(request) as never)
+        );
+        return (envelope.data ?? envelope) as Answer;
+      }
+
+      it('answers once the busy signal has settled, with idleWaitMs', async () => {
+        textField();
+        signal.hold();
+
+        const answer = await viaRelay({ action: 'focus', waitAfter: SIGNAL });
+
+        expect(answer.success, String(answer.error)).toBe(true);
+        expect(focuses).toBe(1);
+        expect(signal.isIdle()).toBe(true);
+        expect(answer.idleWaitMs).toBeGreaterThanOrEqual(150);
+      });
+
+      it('without waitAfter, it does not wait', async () => {
+        textField();
+        signal.hold();
+
+        const answer = await viaRelay({ action: 'focus' });
+
+        expect(answer.success, String(answer.error)).toBe(true);
+        expect(answer.idleWaitMs).toBeUndefined();
+        expect(signal.isIdle()).toBe(false);
+      });
+
+      // The relay's change tracker may still load a detector for its own use;
+      // what matters here is that a request asking for no wait is never refused
+      // for a detector it did not ask for.
+      it('without waitAfter, a detector that fails to load refuses nothing', async () => {
+        textField();
+        vi.spyOn(CompositeIdleDetector, 'create').mockImplementation(() => {
+          throw new Error('no idle detection on this page');
+        });
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+        const answer = await viaRelay({ action: 'focus' });
+
+        expect(answer.success, String(answer.error)).toBe(true);
+        expect(focuses).toBe(1);
+      });
+
+      it.each([
+        ['-1', -1],
+        ["'5000'", '5000'],
+        [`${MAX_ACTION_WAIT_TIMEOUT_MS + 1}, past the wire bound`, MAX_ACTION_WAIT_TIMEOUT_MS + 1],
+      ])('refuses a waitAfterTimeout of %s before the field is focused', async (_what, timeout) => {
+        textField();
+
+        const answer = await viaRelay({
+          action: 'focus',
+          waitAfter: SIGNAL,
+          waitAfterTimeout: timeout,
+        });
+
+        expect(handlingOf(answer, 'waitAfterTimeout')).toBe('refused');
+        expect(focuses).toBe(0);
+      });
+
+      it(`runs a waitAfterTimeout of ${MAX_ACTION_WAIT_TIMEOUT_MS}`, async () => {
+        textField();
+
+        const answer = await viaRelay({
+          action: 'focus',
+          waitAfter: SIGNAL,
+          waitAfterTimeout: MAX_ACTION_WAIT_TIMEOUT_MS,
+        });
+
+        expect(answer.success, String(answer.error)).toBe(true);
+        expect(focuses).toBe(1);
+      });
+
+      it.each([
+        ['a signal no detector has', 'scene:nowhere'],
+        ['an indicator that is not a CSS selector', { indicator: '<<<' }],
+      ])('refuses a waitAfter naming %s before the field is focused', async (_what, waitAfter) => {
+        textField();
+
+        const answer = await viaRelay({ action: 'focus', waitAfter });
+
+        expect(handlingOf(answer, 'waitAfter')).toBe('refused');
+        expect(focuses).toBe(0);
+      });
+
+      it('answers a bad waitAfterTimeout before a bad waitOptions, as the executor does', async () => {
+        textField();
+
+        const answer = await viaRelay({
+          action: 'focus',
+          waitAfter: SIGNAL,
+          waitAfterTimeout: -1,
+          waitOptions: { timeout: -1 },
+        });
+
+        expect(handlingOf(answer, 'waitAfterTimeout')).toBe('refused');
+        expect(focuses).toBe(0);
+      });
+
+      it('refuses waitAfter, naming why, when its idle detector fails to load', async () => {
+        textField();
+        vi.spyOn(CompositeIdleDetector, 'create').mockImplementation(() => {
+          throw new Error('no idle detection on this page');
+        });
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+        const answer = await viaRelay({ action: 'focus', waitAfter: 'idle' });
+
+        expect(handlingOf(answer, 'waitAfter')).toBe('refused');
+        expect(String(answer.error)).toContain(
+          'idle detector failed to load (no idle detection on this page)'
+        );
+        expect(focuses).toBe(0);
+      });
+
+      it('refuses waitAfter when its idle detector fails to load after an earlier call loaded one', async () => {
+        textField();
+        const loaded = await viaRelay({ action: 'focus', waitAfter: SIGNAL });
+        expect(loaded.success, String(loaded.error)).toBe(true);
+        expect(focuses).toBe(1);
+
+        // A new network tracker makes the relay rebuild its detector, and the rebuild fails.
+        vi.spyOn(CompositeIdleDetector, 'create').mockImplementation(() => {
+          throw new Error('no idle detection on this page');
+        });
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        (globalThis as { __UI_BRIDGE__?: unknown }).__UI_BRIDGE__ = {
+          networkTracker: { onEvent: () => () => undefined },
+        };
+
+        const answer = await viaRelay({ action: 'focus', waitAfter: 'idle' });
+
+        expect(handlingOf(answer, 'waitAfter')).toBe('refused');
+        expect(String(answer.error)).toContain('idle detector failed to load');
+        expect(focuses).toBe(1);
+      });
+
+      // The wait runs on the detector the pre-check read. A relay that fetched
+      // its detector again after the action would find none here: the action
+      // moves the relay to a new network source whose detector fails to build.
+      it('waits on the detector it checked, even when the relay cannot build one after the action', async () => {
+        textField();
+        signal.hold();
+        const field = getGlobalRegistry().getElement('field')?.element as HTMLElement;
+        field.addEventListener('focus', () => {
+          vi.spyOn(CompositeIdleDetector, 'create').mockImplementation(() => {
+            throw new Error('no idle detection on this page');
+          });
+          vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+          (globalThis as { __UI_BRIDGE__?: unknown }).__UI_BRIDGE__ = {
+            networkTracker: { onEvent: () => () => undefined },
+          };
+        });
+
+        const answer = await viaRelay({ action: 'focus', waitAfter: SIGNAL });
+
+        expect(answer.success, String(answer.error)).toBe(true);
+        expect(focuses).toBe(1);
+        expect(answer.idleWaitMs).toBeGreaterThanOrEqual(150);
+      });
+
+      it('a failed action does not wait', async () => {
+        signal.hold();
+
+        const answer = await viaRelay({ action: 'focus', waitAfter: SIGNAL }, 'no-such-field');
+
+        expect(answer.success).toBe(false);
+        expect(answer.idleWaitMs).toBeUndefined();
+        expect(signal.isIdle()).toBe(false);
+      });
+
+      it('a relayed batch action step with waitAfter waits, and carries idleWaitMs', async () => {
+        textField();
+        signal.hold();
+
+        const answer = firstStep(
+          await relayIntoListener().controlBatch({
+            actions: [{ type: 'action', id: 'field', action: 'focus', waitAfter: SIGNAL }],
+          })
+        );
+
+        expect(answer.success, String(answer.error)).toBe(true);
+        expect(focuses).toBe(1);
+        expect(answer.idleWaitMs).toBeGreaterThanOrEqual(150);
+      });
+    });
   });
 });
 

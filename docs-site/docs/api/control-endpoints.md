@@ -233,8 +233,8 @@ lists them in `failureDetails.context.fields`.
 | `windowLabel` | `''` or the default `'main'`: runs as a bare call; any other label refused (this door serves one window; send a window label to the runner's control route, which resolves the window) | the same |
 | `retryOptions` | refused (no door retries an element action) | refused |
 | `captureAfter` | honoured by this HTTP route, around the executor; refused by the bare executor | refused |
-| `waitAfter` | read with an idle detector (this HTTP route wires one), refused without; a shape no wait reads is refused | refused |
-| `waitAfterTimeout`, `waitAfterMinStable` | read with `waitAfter`; nothing without it | nothing without `waitAfter` |
+| `waitAfter` | read with an idle detector (this HTTP route wires one), refused without; a shape no wait reads is refused | read with its own idle detector; refused when that detector failed to load, naming why; `waitAfterTimeout` bounded at 29000 ms |
+| `waitAfterTimeout`, `waitAfterMinStable` | read with `waitAfter`; nothing without it | read with `waitAfter`; nothing without it |
 | `verifyEffect`, `includeResolutionAlternates` | read | refused |
 
 A field asks when it carries any value but `null` (`0`, `''` and `{}` ask), except
@@ -249,7 +249,10 @@ detector does not have (alone or in an array), or an indicator that is not a
 valid CSS selector (`UB-VALIDATION-ERROR`). An executor with no idle detector
 refuses every `waitAfter` the same way. It also refuses a `waitAfterTimeout` or
 `waitAfterMinStable` that is not a finite number at or above 0, and this HTTP
-route also refuses a `waitAfterTimeout` above 29000 ms. That bound is per wait,
+route also refuses a `waitAfterTimeout` above 29000 ms. The React relay refuses
+the same signals, indicators, modifiers and bound, by name and before the action
+runs, with an idle detector of its own; when that detector failed to load, it
+refuses `waitAfter` and the refusal names why. That bound is per wait,
 like the one on `waitOptions.timeout`, not per
 request: a request that spends both waits in full, or a slow action followed by
 a long wait, can still outlast the runner's 30 s command. A wait that runs and
