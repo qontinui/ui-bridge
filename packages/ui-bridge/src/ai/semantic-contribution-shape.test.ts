@@ -1,9 +1,10 @@
 /**
  * `isScalarFact`, `contributionDefect` and `readContribution`, read directly
  * (plan 2026-12-13-game-bridge-followups-residue Phase 8, D4): which values
- * pass, the defect each malformed answer is named by, and the copy a
- * well-formed one is served as. What reaches them through `GET /ai/snapshot`
- * is pinned in `semantic-contributions.facts.test.ts`.
+ * pass, the defect each malformed answer is named by, and what one read of an
+ * answer gives: the copy a well-formed one is served as, or the defect. What
+ * reaches them through `GET /ai/snapshot` is pinned in
+ * `semantic-contributions.facts.test.ts`.
  */
 import { describe, expect, it } from 'vitest';
 import { contributionDefect, isScalarFact, readContribution } from './semantic-contribution-shape';
@@ -11,6 +12,12 @@ import { contributionDefect, isScalarFact, readContribution } from './semantic-c
 /** The defect of a contribution whose one fact `a` is `fact`. */
 const factDefect = (fact: unknown) =>
   contributionDefect({ summary: 's', digest: 'd', facts: { a: fact } });
+
+/** The copy `readContribution` answers for `value`, or `null` when it answers a defect. */
+const copyOf = (value: unknown) => {
+  const read = readContribution(value);
+  return 'contribution' in read ? read.contribution : null;
+};
 
 describe('isScalarFact', () => {
   it('accepts a string, a finite number, a boolean and null', () => {
@@ -92,7 +99,7 @@ describe('readContribution', () => {
     const facts = { n: 1, s: 'top', b: true, z: null };
     const answer = { summary: 's', digest: 'd', facts, extra: 1n };
 
-    const copy = readContribution(answer);
+    const copy = copyOf(answer);
 
     expect(copy).toEqual({
       summary: 's',
@@ -104,7 +111,7 @@ describe('readContribution', () => {
   });
 
   it('copies a -0 fact as 0, the number JSON carries', () => {
-    const copy = readContribution({ summary: 's', digest: 'd', facts: { yaw: -0, n: -1.5 } });
+    const copy = copyOf({ summary: 's', digest: 'd', facts: { yaw: -0, n: -1.5 } });
 
     expect(Object.is(copy?.facts.yaw, 0)).toBe(true);
     expect(copy?.facts.n).toBe(-1.5);
@@ -113,7 +120,7 @@ describe('readContribution', () => {
   it('keeps a __proto__ fact an own fact of the copy, not its prototype', () => {
     const facts: unknown = JSON.parse('{"__proto__": 1, "n": 2}');
 
-    const copy = readContribution({ summary: 's', digest: 'd', facts });
+    const copy = copyOf({ summary: 's', digest: 'd', facts });
 
     expect(Object.keys(copy?.facts ?? {})).toEqual(['__proto__', 'n']);
     expect(Object.getPrototypeOf(copy?.facts)).toBe(Object.prototype);
@@ -141,13 +148,30 @@ describe('readContribution', () => {
       },
     };
 
-    const copy = readContribution(answer);
+    const copy = copyOf(answer);
 
     expect(copy).toEqual({ summary: 'first', digest: 'd1', facts: { visible: 3 } });
     expect(reads).toEqual({ summary: 1, digest: 1, facts: 1, visible: 1 });
   });
 
-  it('answers null for an answer contributionDefect names a defect of', () => {
+  it('names the defect its one read found, though the answer reads well formed on a later read', () => {
+    let reads = 0;
+    const answer = {
+      summary: 's',
+      digest: 'd',
+      get facts() {
+        reads += 1;
+        return reads === 1 ? { visible: 1n } : { visible: 7 };
+      },
+    };
+
+    expect(readContribution(answer)).toEqual({
+      defect: 'fact "visible" is a bigint, not a string, a finite number, a boolean or null',
+    });
+    expect(reads).toBe(1);
+  });
+
+  it('answers the defect contributionDefect names, and no copy, for a malformed answer', () => {
     const answers: unknown[] = [
       null,
       'scene',
@@ -159,8 +183,9 @@ describe('readContribution', () => {
       { summary: 's', digest: 'd', facts: { a: 1n } },
     ];
     for (const answer of answers) {
-      expect(contributionDefect(answer), String(answer)).not.toBeNull();
-      expect(readContribution(answer), String(answer)).toBeNull();
+      const defect = contributionDefect(answer);
+      expect(defect, String(answer)).not.toBeNull();
+      expect(readContribution(answer), String(answer)).toEqual({ defect });
     }
   });
 });

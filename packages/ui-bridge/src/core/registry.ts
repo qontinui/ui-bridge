@@ -43,7 +43,7 @@ import type {
 } from './types';
 import type { EffectSignature } from '../control/effect-types';
 import type { SemanticContribution, SemanticContributor } from '../ai/types';
-import { contributionDefect, readContribution } from '../ai/semantic-contribution-shape';
+import { readContribution } from '../ai/semantic-contribution-shape';
 import type { SnapshotModalContext } from '../modal/types';
 import type { ElementEventLog } from '../debug/element-event-log';
 import type {
@@ -788,13 +788,15 @@ export class UIBridgeRegistry {
   /**
    * Contribute to every semantic snapshot built over this registry
    * (`GET /ai/snapshot`, and the snapshots `GET /ai/diff` compares): each one
-   * carries `fn()`'s answer under `contributions[name]`, and the diff reports
+   * carries a copy of `fn()`'s answer under `contributions[name]` (its
+   * `summary`, `digest` and `facts`; an answer that is not a contribution is
+   * left out whole, as `getSemanticContributions` says), and the diff reports
    * `contributionChanges` when its `digest` changes. Returns the
    * unregistration, which removes only this registration: a later
    * registration under the same name, which replaced this one, stays.
    *
-   * The contributor owns its content's redaction: core serves what it
-   * returns.
+   * The contributor owns its content's redaction: core redacts nothing it
+   * answers.
    */
   registerSemanticContributor(name: string, fn: SemanticContributor): () => void {
     this.semanticContributors.set(name, fn);
@@ -807,31 +809,31 @@ export class UIBridgeRegistry {
    * Every registered contributor's answer now, keyed by name, or `undefined`
    * when none answered. A contributor that throws, or answers something that
    * is not a contribution, is left out: a misbehaving contributor degrades its
-   * own key, never the snapshot. Not a contribution (`contributionDefect`):
-   * anything but an object whose `summary` and `digest` are strings and whose
-   * `facts` is a plain object holding only scalar facts (a string, a finite
-   * number, a boolean or `null`). One malformed fact leaves the whole answer
-   * out, as a throw does, since its digest covers the state that fact shows.
-   * What is served is a copy of the answer's `summary`, `digest` and `facts`
-   * made by the read that checked it (`readContribution`), so neither a getter
-   * that answers differently on a later read nor a contributor that edits the
-   * object it answered changes a snapshot already taken; a `-0` fact is served
-   * as `0`, the number JSON carries.
+   * own key, never the snapshot. Not a contribution (`readContribution` names
+   * the defect): anything but an object whose `summary` and `digest` are
+   * strings and whose `facts` is a plain object holding only scalar facts (a
+   * string, a finite number, a boolean or `null`). One malformed fact leaves
+   * the whole answer out, as a throw does, since its digest covers the state
+   * that fact shows. What is served is a copy of the answer's `summary`,
+   * `digest` and `facts` made by the one read that checked it, so neither a
+   * getter that answers differently on a later read nor a contributor that
+   * edits the object it answered changes a snapshot already taken; a `-0` fact
+   * is served as `0`, the number JSON carries. With `verbose` on, the warning
+   * names the defect that read found.
    */
   getSemanticContributions(): Record<string, SemanticContribution> | undefined {
-    let out: Record<string, SemanticContribution> | undefined;
+    const served: Array<[string, SemanticContribution]> = [];
     for (const [name, fn] of this.semanticContributors) {
       try {
         const c = fn();
         if (c === null || c === undefined) continue;
-        const contribution = readContribution(c);
-        if (contribution !== null) {
-          (out ??= {})[name] = contribution;
+        const read = readContribution(c);
+        if ('contribution' in read) {
+          served.push([name, read.contribution]);
         } else if (this.options.verbose) {
-          // Naming the defect reads the answer again; only this warning does.
           console.warn(
             `[ui-bridge] semantic contributor "${name}" answered a malformed contribution:`,
-            contributionDefect(c)
+            read.defect
           );
         }
       } catch (error) {
@@ -840,7 +842,9 @@ export class UIBridgeRegistry {
         }
       }
     }
-    return out;
+    // `Object.fromEntries` defines each name as an own data property, so a
+    // contributor registered as `__proto__` is served under its own name.
+    return served.length > 0 ? Object.fromEntries(served) : undefined;
   }
 
   // ============================================================================
