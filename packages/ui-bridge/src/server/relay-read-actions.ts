@@ -12,8 +12,9 @@
  * and that case was READ and found to change nothing on the page.
  *
  * What "changes nothing" admits: none of these actions runs a settle
- * (`SETTLE_BEFORE_READ_ACTIONS` lists none of them). `getControlSnapshot`,
- * `find` and `getSemanticSnapshot` are in `LABEL_REFRESH_ACTIONS`, and
+ * (`SETTLE_BEFORE_READ_ACTIONS` lists none of them). `getControlSnapshot` and
+ * `find` are in `LABEL_REFRESH_ACTIONS`, `getSemanticSnapshot` reads
+ * `registry.createSnapshot()`, which re-derives the page's labels itself, and
  * `getElement` re-derives its own element's label
  * (`registry.refreshScrapedTextOf`): each re-reads DOM-scraped labels into the
  * registry, a cache of what the page already shows, and no page state moves.
