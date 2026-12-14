@@ -48,7 +48,7 @@ import type { ControlSnapshot } from '../control/types';
 import { truncateCodePoints } from '../core/text';
 import type { SemanticContribution, SemanticDiff, SemanticSnapshot } from './types';
 import { SemanticSnapshotManager } from './semantic-snapshot';
-import { computeDiff } from './semantic-diff';
+import { computeDiff, copyContributions } from './semantic-diff';
 
 /** The internal code a door refuses an unheld `since` with (`UB-VALIDATION-ERROR`). */
 export const SEMANTIC_DIFF_BASELINE_UNAVAILABLE = 'SEMANTIC_DIFF_BASELINE_UNAVAILABLE';
@@ -93,6 +93,10 @@ export interface SemanticDiffDoor {
    * the door held no snapshot yet. Throws
    * {@link SemanticDiffBaselineUnavailableError} for a `since` the door holds
    * no snapshot for, before taking any snapshot.
+   *
+   * The answer shares no object with the history: its `contributionChanges`
+   * carry copies of the contributions compared, so an in-process caller that
+   * edits the answer does not rewrite the baseline the next diff reads.
    */
   diff(since?: unknown): SemanticDiff | null;
   /**
@@ -173,6 +177,10 @@ export function createSemanticDiffDoor(options: SemanticDiffDoorOptions): Semant
       return baseline ? computeDiff(baseline, current) : null;
     },
     recordSnapshot(control, contributions) {
+      // The door's own copy: a caller in the same process (`createHandlers`,
+      // or `executeCommand` called in the page) holds the very record its
+      // answer carries, and a record the history shared would change whenever
+      // that caller edited its answer.
       handed = { contributions: copyContributions(contributions) };
       try {
         return history.createSnapshot(control);
@@ -190,28 +198,6 @@ export function createSemanticDiffDoor(options: SemanticDiffDoorOptions): Semant
       return snapshot;
     },
   };
-}
-
-/**
- * The door's own copy of the contributions an `/ai/snapshot` view carries. A
- * caller in the same process (`createHandlers`, or `executeCommand` called in
- * the page) holds the very record its answer carries; one across HTTP or the
- * relay's hop holds a serialized one. A record the history shared would change
- * whenever that caller edited its answer. Facts are scalar, so a copy of each
- * contribution and of its `facts` is copy enough. `Object.fromEntries` (and the
- * spread) define each key as an own data property, so a contributor registered
- * as `__proto__` keeps its own name.
- */
-function copyContributions(
-  contributions: Record<string, SemanticContribution> | undefined
-): Record<string, SemanticContribution> | undefined {
-  if (!contributions) return undefined;
-  return Object.fromEntries(
-    Object.entries(contributions).map(([name, contribution]) => [
-      name,
-      { ...contribution, facts: { ...contribution.facts } },
-    ])
-  );
 }
 
 /** A `since` read as a timestamp in milliseconds, or `undefined` when it is not one. */
