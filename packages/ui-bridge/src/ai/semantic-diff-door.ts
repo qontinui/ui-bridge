@@ -80,7 +80,15 @@ export function semanticDiffErrorCode(err: unknown): string {
 export interface SemanticDiffDoorOptions {
   /** Takes the page's current control snapshot (every registered element). */
   takeControlSnapshot: () => ControlSnapshot;
-  /** The registry's semantic contributors, as `SemanticSnapshotConfig.contributionSource`. */
+  /**
+   * The registry's semantic contributors, as `SemanticSnapshotConfig.contributionSource`.
+   * It must answer a fresh record on each call (each contribution and its
+   * `facts` included), never one it keeps and hands out again, because the
+   * door records what it returns uncopied: `diff()` keeps it in the history
+   * and `capture()` in the snapshot it answers, so an edit made through a
+   * record handed out twice would rewrite them.
+   * `UIBridgeRegistry.getSemanticContributions` answers a fresh one.
+   */
   contributionSource?: () => Record<string, SemanticContribution> | undefined;
 }
 
@@ -111,12 +119,20 @@ export interface SemanticDiffDoor {
    * contributions its caller was answered. The copy is the door's own: an
    * in-process caller that edits the view it was answered does not rewrite the
    * baseline a later `since` diffs from.
+   *
+   * It returns the history's own snapshot, which must not be handed on to a
+   * caller: read what the answer needs from it (as each handler reads its
+   * `snapshotId` and `timestamp`), copy it, or answer a fresh one.
    */
   recordSnapshot(
     control: ControlSnapshot,
     contributions: Record<string, SemanticContribution> | undefined
   ): SemanticSnapshot;
-  /** The newest retained snapshot, or `null` when the door holds none. */
+  /**
+   * The newest retained snapshot, or `null` when the door holds none. It is
+   * the history's own snapshot, which must not be handed on to a caller: copy
+   * it, or answer a fresh one.
+   */
   latest(): SemanticSnapshot | null;
   /**
    * An uncapped snapshot of the current page that does NOT enter the history,

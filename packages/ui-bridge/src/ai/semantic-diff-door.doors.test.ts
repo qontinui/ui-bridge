@@ -431,8 +431,12 @@ describe.each(DOOR_NAMES)('%s: since names the baseline', (name) => {
   it('editing the contributions GET /ai/snapshot answered does not change the snapshot since=<its snapshotId> names', async () => {
     // A caller in the page's own process holds the very objects its answer
     // carries. The door records its own copy, so an edit to the answer is not
-    // a change of the page.
-    getGlobalRegistry().registerSemanticContributor('scene:city', () => contribution('d1'));
+    // a change of the page. The contributor then moves to d2, so the diff
+    // compares the recorded contribution and answers it as `before`: an
+    // edited fact the door shared would show there (equal digests compare no
+    // facts).
+    let digest = 'd1';
+    getGlobalRegistry().registerSemanticContributor('scene:city', () => contribution(digest));
     const door = DOORS[name]();
 
     const snap = await door.snapshot();
@@ -441,11 +445,19 @@ describe.each(DOOR_NAMES)('%s: since names the baseline', (name) => {
     city.digest = 'edited';
     city.facts.digest = 'edited';
     answered['scene:ghost'] = contribution('g1');
+    digest = 'd2';
     vi.setSystemTime(T0 + 1000);
     const diff = await door.diff(snap.snapshotId);
 
     expect(diff?.fromSnapshotId).toBe(snap.snapshotId);
-    expect(diff?.contributionChanges).toBeUndefined();
+    expect(diff?.contributionChanges).toEqual([
+      {
+        name: 'scene:city',
+        before: contribution('d1'),
+        after: contribution('d2'),
+        changedFacts: ['digest'],
+      },
+    ]);
   });
 
   it('a contributor registered as __proto__ keeps its name in the snapshot GET /ai/snapshot records', async () => {
@@ -461,6 +473,39 @@ describe.each(DOOR_NAMES)('%s: since names the baseline', (name) => {
 
     expect(diff?.fromSnapshotId).toBe(snap.snapshotId);
     expect(diff?.contributionChanges).toBeUndefined();
+  });
+
+  it('a __proto__ fact stays an own fact of the contributions the door records and a diff answers', async () => {
+    // `JSON.parse` defines `__proto__` as an own key, as a contributor that
+    // parses its state would answer it. Each copy (the one GET /ai/snapshot
+    // records, and the two a change answers) defines it too: a copy that
+    // assigned it would set its prototype instead, and lose the fact.
+    let version = 1;
+    getGlobalRegistry().registerSemanticContributor('scene:city', () => {
+      const facts: SemanticContribution['facts'] = JSON.parse(`{"__proto__": ${version}, "k": 0}`);
+      return { summary: `scene at d${version}`, digest: `d${version}`, facts };
+    });
+    const door = DOORS[name]();
+
+    const snap = await door.snapshot();
+    version = 2;
+    vi.setSystemTime(T0 + 1000);
+    const diff = await door.diff(snap.snapshotId);
+
+    const change = diff?.contributionChanges?.[0];
+    expect(diff?.fromSnapshotId).toBe(snap.snapshotId);
+    expect(diff?.contributionChanges).toHaveLength(1);
+    expect(change?.changedFacts).toEqual(['__proto__']);
+    expect(Object.keys(change?.before?.facts ?? {})).toEqual(['__proto__', 'k']);
+    expect(Object.keys(change?.after?.facts ?? {})).toEqual(['__proto__', 'k']);
+    expect(Object.entries(change?.before?.facts ?? {})).toEqual([
+      ['__proto__', 1],
+      ['k', 0],
+    ]);
+    expect(Object.entries(change?.after?.facts ?? {})).toEqual([
+      ['__proto__', 2],
+      ['k', 0],
+    ]);
   });
 
   it('editing the contributions a GET /ai/diff answer compares does not change the snapshots later diffs read', async () => {
