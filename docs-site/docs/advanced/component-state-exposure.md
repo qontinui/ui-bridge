@@ -192,7 +192,13 @@ mechanism:
   (its last `GET /ai/diff` or `GET /ai/snapshot`), or, with `?since=`, since
   the snapshot that names: a `snapshotId`, or a timestamp in milliseconds. A
   `since` naming no snapshot the route keeps (it keeps the last 10) is refused
-  `UB-VALIDATION-ERROR`, naming the oldest it keeps.
+  `UB-VALIDATION-ERROR`, naming the oldest it keeps. Every `GET /ai/diff` and
+  `GET /ai/snapshot` records one snapshot, a `since` read included, so a loop
+  that passes the same `since` is refused once ten newer snapshots exist: to
+  poll, pass each answer's `toSnapshotId` as the next `since`. A timestamp
+  names the newest snapshot taken at or before it, so two taken in the same
+  millisecond resolve to the later one; pass a `snapshotId` for an exact
+  baseline.
 
 - **`GET /control/changes/since`** — the push-based change log.
 

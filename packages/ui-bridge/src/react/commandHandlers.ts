@@ -1088,27 +1088,6 @@ function elementToSnapshot(e: RegisteredElement) {
 }
 
 /**
- * The relay's control snapshot of `elements`, every one of them: what the
- * `getSemanticSnapshot` case and the relay's `/ai/diff` door build semantic
- * snapshots from.
- */
-function relayControlSnapshot(
-  elements: RegisteredElement[]
-): import('../control/types').ControlSnapshot {
-  const snap = {
-    timestamp: Date.now(),
-    elements: elements.map(elementToSnapshot),
-    components: [],
-    workflows: [],
-    activeRuns: [],
-  };
-  // The semantic-snapshot manager only reads id/type/label/state off the
-  // elements; the minimal shape here intentionally omits the canonical
-  // lifecycle fields the full ControlSnapshot type now requires.
-  return snap as unknown as import('../control/types').ControlSnapshot;
-}
-
-/**
  * The ONE `DefaultActionExecutor` behind the Tauri IPC channel.
  *
  * Plan `2026-08-20-ui-bridge-action-declaration-shape`. The two
@@ -1376,8 +1355,11 @@ async function getRelayDiffDoor(): Promise<SemanticDiffDoor> {
   const { createSemanticDiffDoor } = await import('../ai');
   if (relayDiffDoor && relayDiffDoorRegistry === registry) return relayDiffDoor;
   relayDiffDoor = createSemanticDiffDoor({
-    // Built as the `getSemanticSnapshot` case builds one, but uncapped.
-    takeControlSnapshot: () => relayControlSnapshot(getGlobalRegistry().getAllElements()),
+    // The registry's own snapshot, which every in-process door takes too: each
+    // element as `serializeRegisteredElement` writes it (category,
+    // contentMetadata, role and custom actions included), scraped labels
+    // refreshed. So the relay diffs exactly what those doors diff.
+    takeControlSnapshot: () => getGlobalRegistry().createSnapshot(),
     // The same registry contributors the in-process route reads.
     contributionSource: () => getGlobalRegistry().getSemanticContributions(),
   });
@@ -4241,11 +4223,16 @@ export async function executeCommand(
         // The same registry contributors the in-process route reads.
         contributionSource: () => getGlobalRegistry().getSemanticContributions(),
       });
-      const control = relayControlSnapshot(elements);
+      // The door is taken first, so no await sits between taking the control
+      // snapshot and recording it: a command the relay client starts meanwhile
+      // cannot record a newer snapshot in between.
+      const door = await getRelayDiffDoor();
+      // The registry's own snapshot, as the door and the in-process route take it.
+      const control = getGlobalRegistry().createSnapshot();
       const snapshot = mgr.createSnapshot(control);
       // The relay's `/ai/diff` door records the same control snapshot,
       // uncapped, and this view answers under its id and timestamp.
-      const recorded = (await getRelayDiffDoor()).recordSnapshot(control);
+      const recorded = door.recordSnapshot(control);
       snapshot.snapshotId = recorded.snapshotId;
       snapshot.timestamp = recorded.timestamp;
       return snapshot;

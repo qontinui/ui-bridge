@@ -6,8 +6,9 @@
  * `createHandlers` (and, for `since`, `createAIHandlers`) over the global
  * registry, the relay's `executeCommand` (the command a relay client runs in
  * the page), and `createRelayHandlers` (the server half that forwards
- * `GET /ai/diff` to that command). Every door reads the same global registry,
- * so the same page and the same two reads give the same diff on each.
+ * `GET /ai/diff` to that command). Every door diffs the same global registry's
+ * own snapshot (`createSnapshot()`, content metadata and all), so the same page
+ * and the same two reads give the same diff on each.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -105,6 +106,23 @@ function button(id: string, text = id): HTMLButtonElement {
 }
 
 /**
+ * A paragraph in the page, registered as the content scanner registers one
+ * (`registerContentElement`: category `content`, with `contentMetadata`), so a
+ * change to its text is a `contentChanges` entry.
+ */
+function paragraph(id: string, text: string): HTMLParagraphElement {
+  const el = document.createElement('p');
+  el.textContent = text;
+  document.body.appendChild(el);
+  getGlobalRegistry().registerContentElement(id, el, {
+    contentType: 'paragraph',
+    contentMetadata: { contentRole: 'body-text' },
+    label: text,
+  });
+  return el;
+}
+
+/**
  * `count` registered rows `row-0001`…, one under the other (distinct `y`, one
  * column), each with its own text: a page past the 500-element snapshot cap
  * that the structured-change analysis reads as one list.
@@ -130,9 +148,22 @@ function essence(diff: SemanticDiff | null) {
       disappeared: diff.changes.disappeared,
       modified: diff.changes.modified,
       modifiedTotal: diff.modifiedTotal,
+      contentChanges: diff.contentChanges,
       contributionChanges: diff.contributionChanges,
     }
   );
+}
+
+/**
+ * Every `Date.now()` read one millisecond after the one before, on top of the
+ * fake clock, so two snapshots one request takes never share an instant: they
+ * differ in id and in timestamp, as under real time once a millisecond passes
+ * between them.
+ */
+function tickOnEveryRead(): void {
+  const now = Date.now.bind(Date);
+  let reads = 0;
+  vi.spyOn(Date, 'now').mockImplementation(() => now() + ++reads);
 }
 
 /** Every relay `freshRelay()` built, destroyed after each test. */
@@ -213,6 +244,7 @@ describe('the relay computes a real diff', () => {
     let digest = 'd1';
     getGlobalRegistry().registerSemanticContributor('scene:city', () => contribution(digest));
     const save = button('save', 'Save');
+    const count = paragraph('cart-count', '3 items in your cart');
     const inProcess = DOORS['in-process']();
     const relay = DOORS.relay();
 
@@ -221,6 +253,7 @@ describe('the relay computes a real diff', () => {
     digest = 'd2';
     button('next', 'Next');
     save.disabled = true;
+    count.textContent = '4 items in your cart';
     const onRelay = await relay.diff();
     const onInProcess = await inProcess.diff();
 
@@ -228,8 +261,18 @@ describe('the relay computes a real diff', () => {
     expect(appearedIds(onInProcess)).toEqual(['next']);
     expect(onInProcess?.changes.modified.map((m) => [m.elementId, m.property])).toEqual([
       ['save', 'enabled'],
+      ['cart-count', 'textContent'],
     ]);
     expect(onInProcess?.contributionChanges?.map((c) => c.name)).toEqual(['scene:city']);
+    expect(onInProcess?.contentChanges?.textChanges).toEqual([
+      {
+        elementId: 'cart-count',
+        contentType: 'body-text',
+        oldText: '3 items in your cart',
+        newText: '4 items in your cart',
+        changeType: 'modified',
+      },
+    ]);
   });
 
   it('a scraped label that changes between two reads gives the same modified entry on both doors', async () => {
@@ -295,6 +338,11 @@ describe.each(DOOR_NAMES)('%s: since names the baseline', (name) => {
   });
 
   it('GET /ai/snapshot, a change, then since=<its snapshotId> and since=<its timestamp> report exactly that change', async () => {
+    // The capped view /ai/snapshot answers is built just before the door's
+    // record, so it is answered under the door's id and timestamp. With every
+    // clock read a millisecond later, the view's own id and timestamp name no
+    // snapshot the door holds, so neither rename can go missing unseen.
+    tickOnEveryRead();
     const door = DOORS[name]();
     button('save', 'Save');
     const snap = await door.snapshot();
@@ -355,6 +403,7 @@ describe.each(DOOR_NAMES)('%s: since names the baseline', (name) => {
       disappeared: [],
       modified: [],
       modifiedTotal: 0,
+      contentChanges: undefined,
       contributionChanges: undefined,
     });
   });
@@ -425,6 +474,23 @@ describe('a since the door does not hold is refused, naming the oldest retained 
       expect(next?.fromSnapshotId).toBe(ids.newest);
     }
   );
+
+  it('a very long since is refused with a bounded message, its echo cut at 120 characters', async () => {
+    button('save', 'Save');
+    const handlers = inProcessHandlers();
+    await handlers.getSemanticDiff();
+    const since = `snapshot-${'x'.repeat(10_000)}`;
+
+    const response = await handlers.getSemanticDiff({ since });
+
+    expect(response.success).toBe(false);
+    expect(response.code).toBe('UB-VALIDATION-ERROR');
+    // The quote the echo opens with, then 119 characters of `since`.
+    expect(response.error).toContain(`since="${since.slice(0, 119)}... (10009 chars): `);
+    expect(response.error).not.toContain(since.slice(0, 120));
+    expect(response.error).toContain('snapshot-1-');
+    expect(response.error?.length).toBeLessThan(500);
+  });
 });
 
 describe('the relay forwarder passes since through unchanged', () => {
@@ -456,5 +522,22 @@ describe('in-process scoped and structured diffs read the same uncapped snapshot
     expect(scoped?.changes.appeared).toEqual([]);
     expect(structured.listChanges.flatMap((l) => l.removedItems)).toEqual([]);
     expect(structured.tableChanges.flatMap((t) => t.removedRows)).toEqual([]);
+  });
+
+  it('on 501 elements, a no-bookmark scoped diff and structured changes report a change to the 501st', async () => {
+    const page = rows(501);
+    const handlers = inProcessHandlers();
+
+    await handlers.getSemanticDiff();
+    page[500].textContent = 'Row 0501, edited';
+    const scoped = okData(await handlers.getScopedDiff({ scope: 'row' }));
+    const structured = okData(await handlers.analyzeStructuredChanges({}));
+
+    expect(scoped?.changes.modified.map((m) => [m.elementId, m.property, m.to])).toEqual([
+      ['row-0501', 'textContent', 'Row 0501, edited'],
+    ]);
+    expect(structured.listChanges.map((l) => [l.removedItems, l.addedItems])).toEqual([
+      [[{ field_0: 'Row 0501' }], [{ field_0: 'Row 0501, edited' }]],
+    ]);
   });
 });
