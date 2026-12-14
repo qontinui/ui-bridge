@@ -67,8 +67,12 @@ function inProcessDoor(handlers: AIRoutes = inProcessHandlers()): Door {
   };
 }
 
-/** The relay command a relay client runs for `GET /ai/diff`. */
-async function relayDiff(since?: string | number): Promise<SemanticDiff | null> {
+/**
+ * The relay command a relay client runs for `GET /ai/diff`. `since` is
+ * `unknown` because the relay payload is not typed: the page reads whatever
+ * value the request carried.
+ */
+async function relayDiff(since?: unknown): Promise<SemanticDiff | null> {
   const result = await executeCommand(
     'getSemanticDiff',
     since === undefined ? {} : { since },
@@ -462,11 +466,19 @@ describe('a since the door does not hold is refused, naming the oldest retained 
     };
   }
 
-  const UNHELD: Array<[string, (ids: { evicted: string }) => string | number]> = [
+  /**
+   * A row's `since` is `unknown` because an HTTP adapter hands the parsed query
+   * on: a repeated `?since=` reaches the door as an array on the Express
+   * adapters, whatever the handler's declared `string | number`.
+   */
+  const UNHELD: Array<[string, (ids: { evicted: string }) => unknown]> = [
     ['an instant older than every retained snapshot', () => T0 + 500],
     ['an id the door never issued', () => 'snapshot-999-1'],
     ['an id the door no longer retains', (ids) => ids.evicted],
     ['a seconds-valued timestamp', () => Math.floor((T0 + 10_000) / 1000)],
+    ['an empty since', () => ''],
+    // Read as a number, it would name the newest snapshot (taken at T0 + 10 s).
+    ['a one-element array, neither a string nor a number', () => [String(T0 + 10_000)]],
   ];
 
   it.each(UNHELD)('in-process, %s: UB-VALIDATION-ERROR', async (_label, sinceOf) => {
@@ -474,7 +486,7 @@ describe('a since the door does not hold is refused, naming the oldest retained 
     const handlers = inProcessHandlers();
     const ids = await fill(inProcessDoor(handlers));
 
-    const response = await handlers.getSemanticDiff({ since: sinceOf(ids) });
+    const response = await handlers.getSemanticDiff({ since: sinceOf(ids) as string | number });
     const next = okData(await handlers.getSemanticDiff());
 
     expect(ids.oldest).toMatch(/^snapshot-/);
@@ -507,6 +519,42 @@ describe('a since the door does not hold is refused, naming the oldest retained 
       expect(next?.fromSnapshotId).toBe(ids.newest);
     }
   );
+
+  it('in-process, any since sent before the door holds a snapshot: UB-VALIDATION-ERROR, and no snapshot is taken', async () => {
+    button('save', 'Save');
+    const handlers = inProcessHandlers();
+
+    const refusals = [
+      await handlers.getSemanticDiff({ since: 'snapshot-1-1' }),
+      await handlers.getSemanticDiff({ since: T0 }),
+    ];
+    const first = okData(await handlers.getSemanticDiff());
+
+    for (const response of refusals) {
+      expect(response.success).toBe(false);
+      expect(response.code).toBe('UB-VALIDATION-ERROR');
+      expect(response.error).toContain('this door holds no snapshot yet');
+    }
+    // Neither refusal took a snapshot, so the first answered read has no baseline.
+    expect(first).toBeNull();
+  });
+
+  it('relay, a since sent before the door holds a snapshot: thrown as UB-VALIDATION-ERROR, and no snapshot is taken', async () => {
+    button('save', 'Save');
+
+    let thrown: unknown;
+    try {
+      thrown = { returned: await relayDiff(String(T0)) };
+    } catch (e) {
+      thrown = e;
+    }
+    const first = await relayDiff();
+
+    expect(thrown).toBeInstanceOf(Error);
+    expect(codeOfThrown(thrown)).toBe('UB-VALIDATION-ERROR');
+    expect((thrown as Error).message).toContain('this door holds no snapshot yet');
+    expect(first).toBeNull();
+  });
 
   it('a very long since is refused with a bounded message, its echo cut at 120 characters', async () => {
     button('save', 'Save');
