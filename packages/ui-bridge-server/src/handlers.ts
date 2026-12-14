@@ -1114,9 +1114,10 @@ export function createHandlers(
       try {
         const controlSnapshot = registry.createSnapshot();
         const snapshot = snapshotManager.createSnapshot(controlSnapshot);
-        // Recorded into the `/ai/diff` door, uncapped; this capped view
+        // Recorded into the `/ai/diff` door, uncapped, with this view's
+        // contributions (the contributors are read once); this capped view
         // answers under its id and timestamp, so `since` can name it.
-        const recorded = diffDoor.recordSnapshot(controlSnapshot);
+        const recorded = diffDoor.recordSnapshot(controlSnapshot, snapshot.contributions);
         snapshot.snapshotId = recorded.snapshotId;
         snapshot.timestamp = recorded.timestamp;
         return success(snapshot);
@@ -1648,8 +1649,9 @@ export function createAIHandlers(
       try {
         const controlSnapshot = registry.createSnapshot();
         const snapshot = snapshotManager.createSnapshot(controlSnapshot);
-        // Recorded into the `/ai/diff` door, answered under its id and timestamp.
-        const recorded = diffDoor.recordSnapshot(controlSnapshot);
+        // Recorded into the `/ai/diff` door with this view's contributions (one
+        // read), answered under its id and timestamp.
+        const recorded = diffDoor.recordSnapshot(controlSnapshot, snapshot.contributions);
         snapshot.snapshotId = recorded.snapshotId;
         snapshot.timestamp = recorded.timestamp;
         return { success: true, data: snapshot, timestamp: Date.now() };

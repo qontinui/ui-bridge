@@ -3691,10 +3691,11 @@ export function createHandlers(
           ? discoverForms(registry.getAllElements() as FormDiscoveryElement[])
           : undefined;
         const snapshot = snapshotManager.createSnapshot(controlSnapshot, undefined, formsResponse);
-        // The `/ai/diff` door records the same control snapshot, uncapped, and
-        // this capped view answers under its id and timestamp, so a `since`
+        // The `/ai/diff` door records the same control snapshot, uncapped, with
+        // the contributions this view carries (the contributors are read once),
+        // and this capped view answers under its id and timestamp, so a `since`
         // read from this answer names a snapshot the door holds.
-        const recorded = diffDoor.recordSnapshot(controlSnapshot);
+        const recorded = diffDoor.recordSnapshot(controlSnapshot, snapshot.contributions);
         snapshot.snapshotId = recorded.snapshotId;
         snapshot.timestamp = recorded.timestamp;
 
@@ -7963,8 +7964,9 @@ export function createAIHandlers(
           ? discoverForms(registry.getAllElements() as FormDiscoveryElement[])
           : undefined;
         const snapshot = snapshotManager.createSnapshot(controlSnapshot, undefined, formsResponse);
-        // Recorded into the `/ai/diff` door, answered under its id and timestamp.
-        const recorded = diffDoor.recordSnapshot(controlSnapshot);
+        // Recorded into the `/ai/diff` door with this view's contributions (one
+        // read), answered under its id and timestamp.
+        const recorded = diffDoor.recordSnapshot(controlSnapshot, snapshot.contributions);
         snapshot.snapshotId = recorded.snapshotId;
         snapshot.timestamp = recorded.timestamp;
         return { success: true, data: snapshot, timestamp: Date.now() };

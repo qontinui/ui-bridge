@@ -399,6 +399,33 @@ describe.each(DOOR_NAMES)('%s: since names the baseline', (name) => {
     }
   });
 
+  it('GET /ai/snapshot reads each contributor once, and since=<its snapshotId> diffs from the contributions it answered', async () => {
+    // The contributor answers a new digest on every read, so a door that reads
+    // it again to record the snapshot (or records none) holds, under the
+    // answered id, contributions the caller was never given.
+    let reads = 0;
+    getGlobalRegistry().registerSemanticContributor('scene:city', () =>
+      contribution(`d${++reads}`)
+    );
+    const door = DOORS[name]();
+
+    const snap = await door.snapshot();
+    vi.setSystemTime(T0 + 1000);
+    const diff = await door.diff(snap.snapshotId);
+
+    expect(snap.contributions).toEqual({ 'scene:city': contribution('d1') });
+    expect(diff?.fromSnapshotId).toBe(snap.snapshotId);
+    expect(diff?.contributionChanges).toEqual([
+      {
+        name: 'scene:city',
+        before: contribution('d1'),
+        after: contribution('d2'),
+        changedFacts: ['digest'],
+      },
+    ]);
+    expect(reads).toBe(2);
+  });
+
   it('with no since, a /ai/diff after a /ai/snapshot diffs from that snapshot', async () => {
     const door = DOORS[name]();
     button('save', 'Save');

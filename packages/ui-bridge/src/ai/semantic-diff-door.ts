@@ -11,6 +11,11 @@
  * snapshot the door holds. Retention is the snapshot manager's own: the 10
  * newest snapshots.
  *
+ * An `/ai/snapshot` read reads the semantic contributors ONCE: the snapshot
+ * the door records carries the contributions its handler's answer carries
+ * ({@link SemanticDiffDoor.recordSnapshot}), so a later `since` naming that
+ * answer diffs from the contributions the caller was given.
+ *
  * Each of those reads records one snapshot, a `since` read included (a refused
  * one records none), so a snapshot can be named only while it is among the 10
  * newest. A loop that names the same snapshot on every read is refused once
@@ -94,8 +99,17 @@ export interface SemanticDiffDoor {
    * Record the control snapshot an `/ai/snapshot` handler already took into
    * the history, uncapped, and answer it. The handler answers its own (capped)
    * view under this snapshot's `snapshotId` and `timestamp`.
+   *
+   * `contributions` is what that view carries (its `contributions`, or
+   * `undefined` when it carries none). The recorded snapshot carries the same
+   * record and the contributors are not read again, so one `/ai/snapshot` is
+   * one read of each contributor, and the snapshot a `since` names holds the
+   * contributions its caller was answered.
    */
-  recordSnapshot(control: ControlSnapshot): SemanticSnapshot;
+  recordSnapshot(
+    control: ControlSnapshot,
+    contributions: Record<string, SemanticContribution> | undefined
+  ): SemanticSnapshot;
   /** The newest retained snapshot, or `null` when the door holds none. */
   latest(): SemanticSnapshot | null;
   /**
@@ -108,7 +122,13 @@ export interface SemanticDiffDoor {
 
 /** Build a door. Each `/ai/diff` door holds exactly one. */
 export function createSemanticDiffDoor(options: SemanticDiffDoorOptions): SemanticDiffDoor {
-  const config = { maxElements: Infinity, contributionSource: options.contributionSource };
+  // While `recordSnapshot` records, the contributions it was handed: the
+  // snapshot it takes carries them instead of reading the contributors again.
+  let handed: { contributions: Record<string, SemanticContribution> | undefined } | null = null;
+  const config = {
+    maxElements: Infinity,
+    contributionSource: () => (handed ? handed.contributions : options.contributionSource?.()),
+  };
   // The history every `since` is looked up in (10 snapshots, uncapped). Its
   // manager's search index also keeps a record per element of the newest one.
   const history = new SemanticSnapshotManager(config);
@@ -150,8 +170,13 @@ export function createSemanticDiffDoor(options: SemanticDiffDoorOptions): Semant
       const current = history.createSnapshot(options.takeControlSnapshot());
       return baseline ? computeDiff(baseline, current) : null;
     },
-    recordSnapshot(control) {
-      return history.createSnapshot(control);
+    recordSnapshot(control, contributions) {
+      handed = { contributions };
+      try {
+        return history.createSnapshot(control);
+      } finally {
+        handed = null;
+      }
     },
     latest() {
       return history.getLastSnapshot();

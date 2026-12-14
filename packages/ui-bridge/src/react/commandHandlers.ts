@@ -4354,8 +4354,9 @@ export async function executeCommand(
       const control = getGlobalRegistry().createSnapshot();
       const snapshot = mgr.createSnapshot(control);
       // The relay's `/ai/diff` door records the same control snapshot,
-      // uncapped, and this view answers under its id and timestamp.
-      const recorded = door.recordSnapshot(control);
+      // uncapped, with this view's contributions (the contributors are read
+      // once), and this view answers under its id and timestamp.
+      const recorded = door.recordSnapshot(control, snapshot.contributions);
       snapshot.snapshotId = recorded.snapshotId;
       snapshot.timestamp = recorded.timestamp;
       return snapshot;
