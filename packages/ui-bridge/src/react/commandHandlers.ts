@@ -1129,15 +1129,16 @@ function ipcActionExecutor(registry: ReturnType<typeof getGlobalRegistry>): Defa
  * channels now answer alike.
  *
  * The executor waits after the action with the relay's own idle detector
- * ({@link getIdleDetector}, which follows the registry's signals, a scene's
+ * ({@link loadIdleDetector}, which follows the registry's signals, a scene's
  * `scene:<sceneId>` among them). The detector is resolved only for a request
  * whose `waitAfter` asks, so an action that asks for no wait installs no
  * network tracker. A wait this door cannot run as sent is refused before the
  * executor runs anything, bound to what the runner's command budget leaves a
  * wait (`control/wait-after.ts`). That pre-check is what refuses `waitAfter`
- * when the detector fails to load. The shared executor is then given the
- * detector the pre-check read, or `null`, so its wait runs on what was checked
- * and it never keeps a detector from an earlier call.
+ * when the detector fails to load, and its refusal names why. The shared
+ * executor is then given the detector the pre-check read, or `null`, so its
+ * wait runs on what was checked and it never keeps a detector from an earlier
+ * call.
  */
 async function runComponentActionViaExecutor(
   registry: ReturnType<typeof getGlobalRegistry>,
@@ -1145,10 +1146,16 @@ async function runComponentActionViaExecutor(
   request: ComponentActionRequest
 ): Promise<ComponentActionResponse> {
   const startTime = performance.now();
-  const detector = requestFieldAsks('value', request.waitAfter) ? await getIdleDetector() : null;
+  const load = requestFieldAsks('value', request.waitAfter) ? await loadIdleDetector() : undefined;
+  const detector = load?.detector ?? null;
   const executor = ipcActionExecutor(registry);
-  executor.setIdleDetector(detector ?? null);
-  const refusal = waitAfterRefusal(request, detector, { maxTimeoutMs: MAX_ACTION_WAIT_TIMEOUT_MS });
+  executor.setIdleDetector(detector);
+  const refusal = waitAfterRefusal(
+    request,
+    detector,
+    { maxTimeoutMs: MAX_ACTION_WAIT_TIMEOUT_MS },
+    load?.failure
+  );
   if (refusal) return componentWaitAfterRefusalResponse(componentId, request, refusal, startTime);
   return executor.executeComponentAction(componentId, request);
 }
@@ -1332,15 +1339,22 @@ function followRegistrySignals(detector: {
 async function getIdleDetector(
   source: RelayNetworkSource = resolveRelayNetworkTracker()
 ): Promise<CompositeIdleDetector | null> {
+  return (await loadIdleDetector(source)).detector;
+}
+
+/** The relay's idle detector, or `null` and why it failed to load. */
+async function loadIdleDetector(
+  source: RelayNetworkSource = resolveRelayNetworkTracker()
+): Promise<{ detector: CompositeIdleDetector | null; failure?: string }> {
   if (idleDetector && idleDetectorSource === source) {
     followRegistrySignals(idleDetector);
-    return idleDetector;
+    return { detector: idleDetector };
   }
   try {
     const { CompositeIdleDetector } = await import('../idle');
     if (idleDetector && idleDetectorSource === source) {
       followRegistrySignals(idleDetector);
-      return idleDetector;
+      return { detector: idleDetector };
     }
     if (idleDetector) {
       try {
@@ -1363,11 +1377,10 @@ async function getIdleDetector(
     idleDetector = detector;
     idleDetectorSource = source;
     followRegistrySignals(detector);
-    return detector;
+    return { detector };
   } catch (error) {
-    // The caller refuses `waitAfter` for want of a detector; this says why.
     console.warn('[ui-bridge] the relay could not load its idle detector:', error);
-    return null;
+    return { detector: null, failure: error instanceof Error ? error.message : String(error) };
   }
 }
 

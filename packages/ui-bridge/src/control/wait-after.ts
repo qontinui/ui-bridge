@@ -161,12 +161,15 @@ export function readWaitAfter(request: unknown, limits: WaitAfterLimits = {}): W
  * Why `request`'s wait cannot run on a door holding `detector`, or `undefined`
  * when it can, or when the request asks for no wait. A door calls it before the
  * action runs: the wait itself treats every failure as a non-fatal timeout, so
- * a wait refused only afterwards would answer success with no wait.
+ * a wait refused only afterwards would answer success with no wait. A door
+ * whose detector failed to load passes why as `detectorLoadFailure`, so the
+ * refusal names the failure instead of telling the caller the door never waits.
  */
 export function waitAfterRefusal(
   request: unknown,
   detector: CompositeIdleDetector | null | undefined,
-  limits: WaitAfterLimits = {}
+  limits: WaitAfterLimits = {},
+  detectorLoadFailure?: string
 ): WaitAfterRefusal | undefined {
   const waitAfter = requestField(request, 'waitAfter');
   if (!requestFieldAsks('value', waitAfter)) return undefined;
@@ -177,7 +180,9 @@ export function waitAfterRefusal(
     return {
       field: 'waitAfter',
       message:
-        "This door cannot honour the request field 'waitAfter' (it has no idle detector to wait with). Send the request without it.",
+        detectorLoadFailure === undefined
+          ? "This door cannot honour the request field 'waitAfter' (it has no idle detector to wait with). Send the request without it."
+          : `This door cannot honour the request field 'waitAfter' now: its idle detector failed to load (${detectorLoadFailure}). Retry the request, or send it without 'waitAfter'.`,
     };
   }
   const target = waitAfterTargetRefusal(waitAfter, () => detector.getSignalNames());
