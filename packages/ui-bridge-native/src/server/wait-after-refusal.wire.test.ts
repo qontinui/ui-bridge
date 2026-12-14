@@ -16,7 +16,9 @@
 
 import { describe, it, expect, beforeEach } from 'vitest';
 import { createServerHandlers } from './handlers';
+import { NativeUIBridgeServer } from './http-server';
 import { NativeUIBridgeRegistry } from '../core/registry';
+import { DefaultNativeActionExecutor } from '../control/action-executor';
 import { fakeExecutor, okAction } from '../control/__fixtures__/action-executor';
 
 /** Which executor methods ran: the routes must not reach one for a refused wait. */
@@ -105,5 +107,39 @@ it('the element route refuses a waitAfter inside the relay envelope too', async 
 
   expect(response.success).toBe(false);
   expect(response.code).toBe('NOT_SUPPORTED');
+  expect(ran).toEqual([]);
+});
+
+// The way a client reaches the route: an HTTP request through the server, which
+// the transports (the HTTP adapter, the cloud relay) hand every request to. The
+// status line reads the refusal too: 501, since this bridge will never run it.
+it('an HTTP request to the component route asking for a wait is answered 501 before the action runs', async () => {
+  const registry = new NativeUIBridgeRegistry();
+  registry.registerComponent('login-form', {
+    name: 'Login form',
+    actions: [
+      {
+        id: 'submit',
+        handler: () => {
+          ran.push('submit');
+          return 'ok';
+        },
+      },
+    ],
+  });
+  const server = new NativeUIBridgeServer(registry, new DefaultNativeActionExecutor(registry));
+
+  const response = await server.handleRequest({
+    method: 'POST',
+    path: '/ui-bridge/control/component/login-form/action/submit',
+    headers: { 'Content-Type': 'application/json' },
+    query: {},
+    body: { params: {}, waitAfter: 'idle' },
+  });
+  const answer = JSON.parse(response.body) as { success: boolean; code?: string };
+
+  expect(response.status).toBe(501);
+  expect(answer.success).toBe(false);
+  expect(answer.code).toBe('NOT_SUPPORTED');
   expect(ran).toEqual([]);
 });
