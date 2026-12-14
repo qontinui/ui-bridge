@@ -14,7 +14,7 @@
  * A click on a registered DOM control inside the host keeps that control's
  * attribution. A `null`, a throw or any other
  * id falls through to the DOM walk. A throw is counted, never rethrown into
- * the page.
+ * the page; a recording reports its session's count as `pointResolverErrors`.
  *
  * An event whose target IS a geometry row's own host and holds the resolver's
  * host (a wrapper passed as a scene's host, on which the SDK's pointer verbs

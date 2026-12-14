@@ -10,7 +10,7 @@
 import type { UIBridgeRegistry } from '../core/registry';
 import { findNearestRegisteredElement } from '../core/element-fingerprint';
 import { verdictOf, scrubValueByVerdict, readScrubbedValue } from '../core/redaction';
-import { resolvePointerTarget } from './pointer-attribution';
+import { getPointResolverErrorCount, resolvePointerTarget } from './pointer-attribution';
 import type { InteractionEvent, InteractionActionType } from './types';
 
 export interface InteractionInterceptorConfig {
@@ -46,6 +46,8 @@ export class InteractionInterceptor {
   private config: InteractionInterceptorConfig;
   private callback: InteractionCallback;
   private active = false;
+  /** Resolver throws while THIS interceptor attributed a click ({@link pointResolverErrors}). */
+  private resolverErrors = 0;
 
   // Keystroke coalescing state
   private keystrokeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -96,6 +98,18 @@ export class InteractionInterceptor {
     document.addEventListener('keydown', this.handleKeydown, { capture: true, passive: true });
   }
 
+  /**
+   * How many times a point resolver threw while this interceptor attributed a
+   * click: one per throw, so one click can count more than once. A resolver
+   * that itself dispatches a click while it is asked can also make one throw
+   * count more than once (see resolveTarget).
+   * `getPointResolverErrorCount` is per registry within this module copy, so
+   * it also counts every other interceptor's throws there.
+   */
+  get pointResolverErrors(): number {
+    return this.resolverErrors;
+  }
+
   stop(): void {
     if (!this.active) return;
     this.active = false;
@@ -119,7 +133,15 @@ export class InteractionInterceptor {
     // goes to the entity under the pointer, asked of the host's point
     // resolver. A click on no entity falls through to the DOM walk below.
     if (event.type === 'click') {
+      // The registry's counter holds the throws of every interceptor in this
+      // module copy. The call is synchronous, so its growth across the call is
+      // this interceptor's own, with one exception: a resolver that itself
+      // dispatches a click while it is asked. That nested click's throws land
+      // in the growth too, twice when this interceptor attributes the nested
+      // click. The scene's resolver only raycasts.
+      const thrownBefore = getPointResolverErrorCount(this.registry);
       const attributed = resolvePointerTarget(event, this.registry);
+      this.resolverErrors += getPointResolverErrorCount(this.registry) - thrownBefore;
       if (attributed) {
         if (this.config.acceptEvent && !this.config.acceptEvent(event)) return null;
         return attributed;
