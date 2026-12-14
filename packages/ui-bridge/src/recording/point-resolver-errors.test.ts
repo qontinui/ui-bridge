@@ -8,10 +8,10 @@
  *
  * The registry's counter (`getPointResolverErrorCount`) holds every
  * interceptor's throws on that registry within one module copy of core, and
- * passive capture runs one beside a recording session. So the session reports its OWN interceptor's throws:
- * `pointResolverErrors` on `stop()`'s result, and on `getStatus()` while the
- * session is active (absent otherwise). The `recording:*` answers send both
- * whole.
+ * passive capture runs one beside a recording session. So the session reports
+ * its OWN interceptor's throws: `pointResolverErrors` on `stop()`'s result, and
+ * on `getStatus()` while the session is active (absent otherwise). The
+ * `recording:*` answers send both whole.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -183,6 +183,9 @@ describe('RecordingSessionManager — pointResolverErrors', () => {
     capture.mockRestore();
 
     expect(session.getStatus().active).toBe(true);
+    // The interceptor stopped before the capture threw, so this click is not
+    // counted. Had the capture thrown first, the interceptor would count it.
+    clickAt(canvas, THROWS);
     expect(session.getStatus().pointResolverErrors).toBe(1);
     expect(session.stop().pointResolverErrors).toBe(1);
   });
