@@ -573,4 +573,13 @@ describe('in-process scoped and structured diffs read the same uncapped snapshot
       [[{ field_0: 'Row 0501' }], [{ field_0: 'Row 0501, edited' }]],
     ]);
   });
+
+  it('with no snapshot yet, a no-bookmark scoped diff answers null and takes no capture', async () => {
+    rows(3);
+    const handlers = inProcessHandlers();
+    const captures = vi.spyOn(getGlobalRegistry(), 'createSnapshot');
+
+    expect(okData(await handlers.getScopedDiff({ scope: 'row' }))).toBeNull();
+    expect(captures).not.toHaveBeenCalled();
+  });
 });

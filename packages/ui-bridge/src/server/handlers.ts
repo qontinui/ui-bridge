@@ -3944,12 +3944,12 @@ export function createHandlers(
 
         // Scoped diff from the `/ai/diff` door's newest snapshot to an uncapped
         // capture, which does not move that door's baseline
-        refreshElements();
-        const currentSnapshot = diffDoor.capture();
         const lastSnapshot = diffDoor.latest();
         if (!lastSnapshot) {
           return success(null);
         }
+        refreshElements();
+        const currentSnapshot = diffDoor.capture();
         const diff = changeTracker.computeScopedDiff(lastSnapshot, currentSnapshot, request.scope);
         return success(diff);
       } catch (err) {

@@ -582,6 +582,10 @@ class AIClient:
         """
         Get changes since a previous snapshot.
 
+        Over a relay with several tabs, the snapshot history is per tab, and
+        this client sends no tab pin, so the diff is computed from whichever
+        tab is primary when the request arrives.
+
         Args:
             since: The snapshot to diff from (optional). Either a timestamp in
                 milliseconds, which names the newest retained snapshot taken at
