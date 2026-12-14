@@ -199,9 +199,13 @@ mechanism:
   names the newest snapshot taken at or before it, so two taken in the same
   millisecond resolve to the later one; pass a `snapshotId` for an exact
   baseline. An empty `since` is not read as absent: it is refused like an id
-  the route never issued. Over the relay, the `/ai/diff` history is the page's
-  own, one per tab: an unpinned diff goes to whichever tab is primary when it
-  arrives, so a polling diff, or one that passes `since`, should pin `?tabId=`.
+  the route never issued. Over the relay, each tab's page keeps its own
+  `/ai/diff` history. An unpinned read goes to one tab the relay picks,
+  normally the primary, so it need not reach the tab an earlier read reached.
+  While no tab qualifies, an unscoped read can instead reach every open tab,
+  and each can record a snapshot; a caller scoped by `X-Caller-User-Id`
+  reaches only its own tabs. So pin `?tabId=` on a polling diff, on a diff
+  that passes `since`, and on the `GET /ai/snapshot` whose id you pass.
 
 - **`GET /control/changes/since`** — the push-based change log.
 

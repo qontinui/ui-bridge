@@ -18,8 +18,9 @@
  * `since`.
  *
  * `since` is parsed HERE only — every forwarder passes it through unchanged:
- * - absent: diff from the newest snapshot the door holds (taken by an earlier
- *   `/ai/diff` or `/ai/snapshot`); with none held, the answer is `null`;
+ * - absent (or `null`): diff from the newest snapshot the door holds (taken
+ *   by an earlier `/ai/diff` or `/ai/snapshot`); with none held, the answer
+ *   is `null`;
  * - a finite number, or a string that parses as one: a timestamp in
  *   milliseconds, naming the newest retained snapshot taken at or before it.
  *   Two snapshots taken in the same millisecond resolve to the later one, so
@@ -30,10 +31,11 @@
  *
  * A `since` the door holds no snapshot for — older than the retained ones, an
  * id it never issued (or no longer retains), a seconds-valued timestamp (an
- * instant in 1970), or a value that is neither a string nor a number — is
- * refused with `SEMANTIC_DIFF_BASELINE_UNAVAILABLE`, naming the oldest retained
- * snapshot. It is never answered with an empty diff. A long `since` is echoed
- * into the refusal cut to 120 characters and marked with its length.
+ * instant in 1970), or a value that is neither a string nor a number (`null`
+ * aside) — is refused with `SEMANTIC_DIFF_BASELINE_UNAVAILABLE`, naming the
+ * oldest retained snapshot. It is never answered with an empty diff. A long
+ * `since` is echoed into the refusal cut to 120 characters and marked with its
+ * length.
  */
 
 import type { ControlSnapshot } from '../control/types';
@@ -106,9 +108,11 @@ export interface SemanticDiffDoor {
 /** Build a door. Each `/ai/diff` door holds exactly one. */
 export function createSemanticDiffDoor(options: SemanticDiffDoorOptions): SemanticDiffDoor {
   const config = { maxElements: Infinity, contributionSource: options.contributionSource };
-  // The history every `since` is looked up in (10 snapshots, uncapped).
+  // The history every `since` is looked up in (10 snapshots, uncapped). Its
+  // manager's search index also keeps a record per element of the newest one.
   const history = new SemanticSnapshotManager(config);
-  // Captures are built the same way, but never kept.
+  // Captures are built the same way and never enter the history, but this
+  // manager's search index keeps the last capture's elements reachable.
   const captures = new SemanticSnapshotManager(config);
 
   function refuse(since: unknown, why: string): never {
