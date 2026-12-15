@@ -1126,7 +1126,8 @@ class UIBridgeClient:
         The wait is bounded by ``wait_after_timeout``, not ``timeout_ms``, so
         with ``wait_after`` the HTTP timeout of this request is sized to cover
         both, plus some slack, and is never under the client's own
-        (``wait_after_http_timeout``).
+        (``wait_after_http_timeout``). Without ``timeout_ms`` the action has no
+        bound to count, so only the wait and the slack are covered.
 
         Returns:
             ComponentActionResponse (raises ``ActionFailedError`` on failure;

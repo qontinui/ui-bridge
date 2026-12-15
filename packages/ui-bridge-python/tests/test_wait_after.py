@@ -66,7 +66,9 @@ class TestHttpTimeout:
 
 
 class TestComponentActionSync:
-    def test_sends_the_wait_and_sizes_the_timeout(self, client: UIBridgeClient) -> None:
+    def test_component_action_sends_the_wait_and_sizes_the_timeout(
+        self, client: UIBridgeClient
+    ) -> None:
         with patch.object(client._client, "request", return_value=_answer(idleWaitMs=412.5)) as req:
             response = client.execute_component_action(
                 "scene",
@@ -116,7 +118,9 @@ class TestComponentActionSync:
 
 
 class TestElementActionSync:
-    def test_sends_the_wait_and_sizes_the_timeout(self, client: UIBridgeClient) -> None:
+    def test_element_action_sends_the_wait_and_sizes_the_timeout(
+        self, client: UIBridgeClient
+    ) -> None:
         with patch.object(client._client, "request", return_value=_answer(idleWaitMs=80)) as req:
             response = client.execute_action(
                 "save-btn",
@@ -154,6 +158,24 @@ class TestElementActionSync:
             client.execute_action("save-btn", "click")
         assert req.call_args.kwargs["json"] == {"action": "click"}
         assert "timeout" not in req.call_args.kwargs
+
+
+class TestRequestCallUnchanged:
+    def test_no_wait_reaches_request_exactly_as_before(self, client: UIBridgeClient) -> None:
+        # Test doubles of ``_request`` assert its exact call; a no-wait action
+        # must not add a ``timeout`` keyword to it.
+        client._request = MagicMock(  # type: ignore[method-assign]
+            return_value={"success": True, "durationMs": 1, "timestamp": 1}
+        )
+        client.execute_action("save-btn", "click")
+        client._request.assert_called_once_with(
+            "POST", "/control/element/save-btn/action", json={"action": "click"}
+        )
+        client._request.reset_mock()
+        client.execute_component_action("scene", "camera.set")
+        client._request.assert_called_once_with(
+            "POST", "/control/component/scene/action/camera.set", json={"action": "camera.set"}
+        )
 
 
 class TestAsync:

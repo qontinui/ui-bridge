@@ -166,6 +166,7 @@ from .types import (
     UIState,
     UIStateGroup,
     UITransition,
+    WaitAfterTarget,
     WCAGLevel,
     WorkflowRunRequest,
     WorkflowRunResponse,
@@ -237,6 +238,7 @@ __all__ = [
     # State management types
     "UIState",
     "UIStateGroup",
+    "WaitAfterTarget",
     "UITransition",
     "PathResult",
     "TransitionResult",
