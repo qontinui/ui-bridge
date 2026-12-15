@@ -510,3 +510,74 @@ describe('GET /ai/snapshot records once on every door', () => {
     });
   }
 });
+
+describe('GET /ai/diff through the core handler set', () => {
+  afterEach(() => {
+    resetGlobalRegistry();
+    document.body.innerHTML = '';
+  });
+
+  it('the core GET /ai/diff handler answers a first diff past the cap with totals', async () => {
+    const registry = getGlobalRegistry();
+    const handlers = createHandlers(registry, createActionExecutor(registry));
+    // The first call has nothing to compare with: it records the empty page.
+    expect(okData(await handlers.getSemanticDiff())).toBeNull();
+    for (let i = 1; i <= 25; i++) button(`arm-${i}`, `Arm ${i}`);
+
+    const result = okData(await handlers.getSemanticDiff())!;
+
+    expect(result.changes.appeared).toHaveLength(20);
+    expect(result.appearedTotal).toBe(25);
+    expect(result.appearedTruncated).toBe(true);
+  });
+
+  it('the core GET /ai/diff/scoped handler answers a scoped diff past the cap with totals', async () => {
+    const registry = getGlobalRegistry();
+    const handlers = createHandlers(registry, createActionExecutor(registry));
+    expect(okData(await handlers.getSemanticDiff())).toBeNull();
+    const box = document.createElement('div');
+    box.id = 'arm-box';
+    document.body.appendChild(box);
+    for (let i = 1; i <= 25; i++) {
+      const el = document.createElement('button');
+      el.textContent = `Scoped ${i}`;
+      box.appendChild(el);
+      registry.registerElement(`scoped-${i}`, el, { type: 'button' });
+    }
+    button('outside', 'Outside');
+
+    const result = okData(await handlers.getScopedDiff({ scope: '#arm-box' }))!;
+
+    expect(result.changes.appeared).toHaveLength(20);
+    expect(result.appearedTotal).toBe(25);
+    expect(result.appearedTruncated).toBe(true);
+  });
+
+  it('the core change-buffer drain handler answers a buffered diff past the cap with totals', async () => {
+    const registry = getGlobalRegistry();
+    const handlers = createHandlers(registry, createActionExecutor(registry));
+    okData(await handlers.enableChangeBuffer());
+    try {
+      const waited = handlers.waitForChange({
+        predicate: { elementAppeared: 'buffered-25' },
+        options: { timeout: 2000, interval: 5 },
+      });
+      setTimeout(() => {
+        for (let i = 1; i <= 25; i++) button(`buffered-${i}`, `Buffered ${i}`);
+      }, 20);
+      okData(await waited);
+
+      const drained = okData(await handlers.drainChangeBuffer());
+      const entries = drained.changes.filter((e) => 'category' in e);
+
+      expect(entries).toHaveLength(1);
+      const entry = entries[0];
+      if (!('category' in entry)) throw new Error('no buffered change');
+      expect(entry.diff.changes.appeared).toHaveLength(20);
+      expect(entry.diff.appearedTotal).toBe(25);
+      expect(entry.diff.appearedTruncated).toBe(true);
+    } finally {
+      okData(await handlers.disableChangeBuffer());
+    }
+  });
+});
