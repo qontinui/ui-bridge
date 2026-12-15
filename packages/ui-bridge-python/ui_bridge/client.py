@@ -135,6 +135,19 @@ class ActionFailedError(UIBridgeError):
         self.failure_details = failure_details
 
 
+def element_wait_ms(wait_options: dict[str, Any]) -> int | None:
+    """How long an element action may wait for its target, in ms.
+
+    The server waits for the target only when the request sends
+    ``waitOptions`` (its ``timeout``, or the server's default of 10 s);
+    without it the action has no wait of its own to count.
+    """
+    if not wait_options:
+        return None
+    timeout = wait_options.get("timeout")
+    return DEFAULT_ELEMENT_WAIT_TIMEOUT_MS if timeout is None else int(timeout)
+
+
 def timeout_kwarg(timeout: float | None) -> dict[str, Any]:
     """``{"timeout": timeout}`` for ``_request``, or nothing when it is ``None``.
 
@@ -314,13 +327,12 @@ class UIBridgeClient:
 
         try:
             # A per-request ``timeout`` replaces the client's own; None keeps it.
-            extra: dict[str, Any] = {} if timeout is None else {"timeout": timeout}
             response = self._client.request(
                 method,
                 self._url(path),
                 json=json,
                 params=params,
-                **extra,
+                **timeout_kwarg(timeout),
             )
             duration_ms = (time.time() - start_time) * 1000
             response.raise_for_status()
@@ -856,8 +868,9 @@ class UIBridgeClient:
                 default 300).
 
         With ``wait_after``, the HTTP timeout of this request is sized to cover
-        the wait for the element (``timeout``, server default 10000 ms), the
-        wait after the action and some slack, and is never under the client's
+        the wait for the element (``timeout``, server default 10000 ms, counted
+        only when ``wait_visible``, ``wait_enabled`` or ``timeout`` asks for
+        that wait), the wait after the action and some slack, and is never under the client's
         own (``wait_after_http_timeout``).
 
         Returns:
@@ -914,11 +927,11 @@ class UIBridgeClient:
         if verify_effect is not None:
             request["verifyEffect"] = verify_effect
         request.update(wait_after_fields(wait_after, wait_after_timeout, wait_after_min_stable))
-        # The element waits for its target before the action (``timeout``, or
-        # the server's default), then for idle after it.
+        # The element waits for its target before the action (only when
+        # ``waitOptions`` is sent), then for idle after it.
         http_timeout = wait_after_http_timeout(
             self.timeout,
-            DEFAULT_ELEMENT_WAIT_TIMEOUT_MS if timeout is None else timeout,
+            element_wait_ms(wait_options),
             wait_after,
             wait_after_timeout,
         )

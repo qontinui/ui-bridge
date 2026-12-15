@@ -127,7 +127,7 @@ client.execute_action("save-btn", "click", wait_after={"indicator": ".spinner"})
 ```
 
 With `wait_after`, the request's HTTP timeout grows to cover the action's own
-bound, the wait and 10 s of slack, never under the client's `timeout`. Through
+bound (`timeout_ms`; an element's wait for its target when `waitOptions` is sent), the wait and 10 s of slack, never under the client's `timeout`. Through
 the runner, the runner still ends a call to an app after 30 s.
 
 ## Workflows
