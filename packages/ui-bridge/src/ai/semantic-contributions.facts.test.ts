@@ -15,12 +15,12 @@
  * throws while it is read (a revoked Proxy of anything but a function as the
  * answer or as `facts`, a getter that throws) is left out and warned about as
  * a throw. A contributor registered as `__proto__` is served under that name.
- * `GET /ai/diff` reads each snapshot by its own keys,
- * so a contributor named like an `Object.prototype` member that appears or
- * disappears is `null` on the side where it was absent, and `computeDiff`
- * reads a snapshot whose `contributions` is `null`, as JSON another serializer
- * wrote may carry, as holding none. With nothing to serve, the registry
- * answers `undefined`, not an empty record.
+ * `GET /ai/diff` reads each snapshot by its own keys, so a contributor named
+ * like an `Object.prototype` member that appears or disappears is `null` on
+ * the side where it was absent, and `computeDiff` reads a snapshot whose
+ * `contributions` is `null`, as JSON another serializer wrote may carry, as
+ * holding none. With nothing to serve, the registry answers `undefined`, not
+ * an empty record.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { UIBridgeRegistry } from '../core/registry';
