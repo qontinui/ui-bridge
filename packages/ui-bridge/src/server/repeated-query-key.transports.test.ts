@@ -82,26 +82,39 @@ const ADAPTERS: Array<[string, (handlers: UIBridgeServerHandlers) => Promise<Get
   ['the standalone server', viaStandalone],
 ];
 
+/** Two snapshots, then `GET /ai/diff?since=<id1>&since=<id2>`: a 400 naming `since`, never a diff. */
+async function expectRepeatedSinceRefused(
+  mount: (handlers: UIBridgeServerHandlers) => Promise<Get>
+): Promise<void> {
+  const get = await mount(makeServerHandlers());
+  const first = await get('/ai/snapshot');
+  const second = await get('/ai/snapshot');
+  const ids = [first, second].map(
+    ({ body }) => (body.data as { snapshotId?: string } | undefined)?.snapshotId ?? ''
+  );
+  expect(ids[0]).toMatch(/^snapshot-/);
+  expect(ids[1]).toMatch(/^snapshot-/);
+
+  const { status, body } = await get(
+    `/ai/diff?since=${encodeURIComponent(ids[0])}&since=${encodeURIComponent(ids[1])}`
+  );
+
+  expect(status).toBe(400);
+  expect(body.success).toBe(false);
+  expect(body.code).toBe('UB-VALIDATION-ERROR');
+  expect(body.code).not.toBe('SEMANTIC_DIFF_BASELINE_UNAVAILABLE');
+  expect(body.error).toContain('Query parameter "since"');
+}
+
+// The arming witness for `readRouteQuery` (plan Phase 9 Arming): ONE named test,
+// outside the parametrised block, so it can be run alone by its title.
+it('Express alone refuses a repeated ?since= on GET /ai/diff', async () => {
+  await expectRepeatedSinceRefused(viaExpress);
+});
+
 describe.each(ADAPTERS)('%s', (_name, mount) => {
   it('refuses GET /ai/diff?since=<id1>&since=<id2> with UB-VALIDATION-ERROR naming since', async () => {
-    const get = await mount(makeServerHandlers());
-    const first = await get('/ai/snapshot');
-    const second = await get('/ai/snapshot');
-    const ids = [first, second].map(
-      ({ body }) => (body.data as { snapshotId?: string } | undefined)?.snapshotId ?? ''
-    );
-    expect(ids[0]).toMatch(/^snapshot-/);
-    expect(ids[1]).toMatch(/^snapshot-/);
-
-    const { status, body } = await get(
-      `/ai/diff?since=${encodeURIComponent(ids[0])}&since=${encodeURIComponent(ids[1])}`
-    );
-
-    expect(status).toBe(400);
-    expect(body.success).toBe(false);
-    expect(body.code).toBe('UB-VALIDATION-ERROR');
-    expect(body.code).not.toBe('SEMANTIC_DIFF_BASELINE_UNAVAILABLE');
-    expect(body.error).toContain('Query parameter "since"');
+    await expectRepeatedSinceRefused(mount);
   });
 
   it('still diffs from a single ?since=', async () => {
