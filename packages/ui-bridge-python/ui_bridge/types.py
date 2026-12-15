@@ -518,6 +518,74 @@ class WaitOptions(BaseModel):
     interval: int | None = None
 
 
+# What ``wait_after`` names, as the SDK's ``ControlActionRequest.waitAfter``:
+# ``"idle"`` (every signal), one signal name (``"network"``, a scene's
+# ``"scene:<sceneId>"``), several signal names, or ``{"indicator": "<CSS
+# selector>"}`` (wait for that element to disappear).
+WaitAfterTarget = str | list[str] | dict[str, str]
+
+# The SDK's defaults for the wait after an action (``control/wait-after.ts``)
+# and for an element action's wait for its target (``DEFAULT_WAIT_OPTIONS``,
+# ``control/action-wait.ts``). Used here only to size the HTTP timeout of a
+# request that leaves them to the server.
+DEFAULT_WAIT_AFTER_TIMEOUT_MS = 10000
+DEFAULT_ELEMENT_WAIT_TIMEOUT_MS = 10000
+
+# Seconds added to a request's planned time before it becomes its HTTP
+# timeout, so the server's own answer arrives before the client gives up.
+WAIT_AFTER_HTTP_TIMEOUT_SLACK_S = 10.0
+
+
+def wait_after_fields(
+    wait_after: WaitAfterTarget | None,
+    wait_after_timeout: int | None,
+    wait_after_min_stable: int | None,
+) -> dict[str, Any]:
+    """The wire fields of the wait after an action, only those given.
+
+    ``waitAfter`` asks for the wait; ``waitAfterTimeout`` and
+    ``waitAfterMinStable`` only shape it, so the server reads them only beside
+    a ``waitAfter``. They are sent as given either way: the server, not this
+    client, decides what a modifier without a wait means.
+    """
+    fields: dict[str, Any] = {}
+    if wait_after is not None:
+        fields["waitAfter"] = wait_after
+    if wait_after_timeout is not None:
+        fields["waitAfterTimeout"] = wait_after_timeout
+    if wait_after_min_stable is not None:
+        fields["waitAfterMinStable"] = wait_after_min_stable
+    return fields
+
+
+def wait_after_http_timeout(
+    default_s: float,
+    action_ms: int | None,
+    wait_after: WaitAfterTarget | None,
+    wait_after_timeout: int | None,
+) -> float | None:
+    """The HTTP timeout, in seconds, of an action that waits after it runs.
+
+    ``None`` when ``wait_after`` asks for no wait: the client's own timeout
+    applies, as it always has. Otherwise the request may last the action's own
+    bound (``action_ms``) plus the wait's (``wait_after_timeout``, or the
+    server's default of 10 s when it is not sent), so the timeout is that sum
+    plus :data:`WAIT_AFTER_HTTP_TIMEOUT_SLACK_S`, never under ``default_s``.
+    An ``action_ms`` of ``None`` counts nothing for the action: it has no bound
+    of its own to count.
+
+    It does not promise that the app's answer arrives. Through the runner, the
+    runner gives up on a call to an app after 30 seconds whatever this says;
+    past that the reply is the runner's timeout, and the action's outcome is
+    UNKNOWN.
+    """
+    if wait_after is None:
+        return None
+    wait_ms = DEFAULT_WAIT_AFTER_TIMEOUT_MS if wait_after_timeout is None else wait_after_timeout
+    planned_ms = (action_ms or 0) + wait_ms
+    return max(default_s, planned_ms / 1000 + WAIT_AFTER_HTTP_TIMEOUT_SLACK_S)
+
+
 class ActionRequest(BaseModel):
     """Action request sent to the control API."""
 
@@ -530,6 +598,14 @@ class ActionRequest(BaseModel):
     # off. The verdict comes back as ``ActionResponse.effect_verification``
     # when a handler effect signature resolves for the action.
     verify_effect: bool | None = Field(None, alias="verifyEffect")
+    # Wait after the action succeeds until what ``wait_after`` names is idle
+    # (see ``WaitAfterTarget``); the response then carries ``idle_wait_ms``.
+    # ``wait_after_timeout`` bounds the wait (server default 10000 ms; a wire
+    # door refuses one above 29000 ms) and ``wait_after_min_stable`` is how long
+    # idle must hold (server default 300 ms).
+    wait_after: WaitAfterTarget | None = Field(None, alias="waitAfter")
+    wait_after_timeout: int | None = Field(None, alias="waitAfterTimeout")
+    wait_after_min_stable: int | None = Field(None, alias="waitAfterMinStable")
 
     model_config = {"populate_by_name": True}
 
@@ -717,6 +793,10 @@ class ActionResponse(BaseModel):
     timestamp: int
     request_id: str | None = Field(None, alias="requestId")
     wait_duration_ms: float | None = Field(None, alias="waitDurationMs")
+    # Time spent waiting for idle after the action (ms), present when the
+    # request's ``wait_after`` ran. It says how long the wait took, not why it
+    # ended: a wait that timed out answers the same success.
+    idle_wait_ms: float | None = Field(None, alias="idleWaitMs")
     # The predicted-vs-observed verdict (the SDK's ``EffectVerification``),
     # present only when verification ran. Kept as the raw wire object so a
     # new SDK field is never dropped here.
@@ -807,6 +887,13 @@ class ComponentActionRequest(BaseModel):
     # leaves the decision to the flag and the signature. The verdict comes
     # back as ``ComponentActionResponse.effect_verification``.
     verify_effect: bool | None = Field(None, alias="verifyEffect")
+    # Wait after the action succeeds, as ``ActionRequest.wait_after`` does
+    # (the same shapes and defaults). The wait is bounded by
+    # ``wait_after_timeout``, not by ``timeout_ms``, so a request may last both.
+    # A server with no idle detector refuses it by name before the action runs.
+    wait_after: WaitAfterTarget | None = Field(None, alias="waitAfter")
+    wait_after_timeout: int | None = Field(None, alias="waitAfterTimeout")
+    wait_after_min_stable: int | None = Field(None, alias="waitAfterMinStable")
 
     model_config = {"populate_by_name": True}
 
@@ -830,6 +917,10 @@ class ComponentActionResponse(BaseModel):
     # ``verify_effect=True``, the executor-wide flag, or a declared signature.
     # Kept as the raw wire object so a new SDK field is never dropped here.
     effect_verification: dict[str, Any] | None = Field(None, alias="effectVerification")
+    # Time spent waiting for idle after the action (ms), when the wait ran to
+    # its end: it settled, timed out, or lost its target. Absent when no wait
+    # was asked for, or the wait was refused or abandoned.
+    idle_wait_ms: float | None = Field(None, alias="idleWaitMs")
     duration_ms: float = Field(alias="durationMs")
     timestamp: int
     request_id: str | None = Field(None, alias="requestId")

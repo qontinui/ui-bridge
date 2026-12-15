@@ -105,6 +105,31 @@ result = login_form.action("submit", {
 result = login_form("submit", params)
 ```
 
+### Waiting after an action
+
+Element and component actions can wait, once the action has succeeded, until
+the page is idle again. `wait_after` names what to wait on: `"idle"` (every
+signal), a signal name (`"network"`, a scene's `"scene:<sceneId>"`), a list of
+signal names, or `{"indicator": "<CSS selector>"}` (until that element is gone).
+`wait_after_timeout` bounds the wait (server default 10000 ms; a wire door
+refuses one above 29000 ms) and `wait_after_min_stable` is how long idle must
+hold (server default 300 ms). The response's `idle_wait_ms` says how long the
+wait took; a wait that times out still answers success.
+
+```python
+result = client.execute_component_action(
+    "scene", "camera.set", {"x": 0}, timeout_ms=5000,
+    wait_after="scene:main", wait_after_timeout=8000,
+)
+print(result.idle_wait_ms)
+
+client.execute_action("save-btn", "click", wait_after={"indicator": ".spinner"})
+```
+
+With `wait_after`, the request's HTTP timeout grows to cover the action's own
+bound, the wait and 10 s of slack, never under the client's `timeout`. Through
+the runner, the runner still ends a call to an app after 30 s.
+
 ## Workflows
 
 Workflows are pre-defined multi-step automations:

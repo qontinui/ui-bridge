@@ -21,6 +21,7 @@ from .logging import (
 )
 from .request_logging import RequestLog
 from .types import (
+    DEFAULT_ELEMENT_WAIT_TIMEOUT_MS,
     ActionFailureDetails,
     ActionResponse,
     AnnotationConfig,
@@ -43,8 +44,11 @@ from .types import (
     UIState,
     UIStateGroup,
     UITransition,
+    WaitAfterTarget,
     WorkflowRunResponse,
     modifier_params,
+    wait_after_fields,
+    wait_after_http_timeout,
     wire_error_code,
 )
 
@@ -129,6 +133,15 @@ class ActionFailedError(UIBridgeError):
     ):
         super().__init__(message, code)
         self.failure_details = failure_details
+
+
+def timeout_kwarg(timeout: float | None) -> dict[str, Any]:
+    """``{"timeout": timeout}`` for ``_request``, or nothing when it is ``None``.
+
+    Passed only when a request sizes its own HTTP timeout, so every other call
+    reaches ``_request`` exactly as before and keeps the client's timeout.
+    """
+    return {} if timeout is None else {"timeout": timeout}
 
 
 def action_failure_code(exc: BaseException) -> str:
@@ -292,6 +305,7 @@ class UIBridgeClient:
         *,
         json: dict[str, Any] | None = None,
         params: dict[str, Any] | None = None,
+        timeout: float | None = None,
     ) -> Any:
         """Make an HTTP request and return the data."""
         start_time = time.time()
@@ -299,11 +313,14 @@ class UIBridgeClient:
         log.started()
 
         try:
+            # A per-request ``timeout`` replaces the client's own; None keeps it.
+            extra: dict[str, Any] = {} if timeout is None else {"timeout": timeout}
             response = self._client.request(
                 method,
                 self._url(path),
                 json=json,
                 params=params,
+                **extra,
             )
             duration_ms = (time.time() - start_time) * 1000
             response.raise_for_status()
@@ -797,6 +814,9 @@ class UIBridgeClient:
         wait_visible: bool = False,
         wait_enabled: bool = False,
         timeout: int | None = None,
+        wait_after: WaitAfterTarget | None = None,
+        wait_after_timeout: int | None = None,
+        wait_after_min_stable: int | None = None,
     ) -> ActionResponse:
         """
         Execute any element action by name.
@@ -822,6 +842,23 @@ class UIBridgeClient:
             wait_visible: Wait for the element to be visible first
             wait_enabled: Wait for the element to be enabled first
             timeout: Wait timeout in milliseconds
+            wait_after: Wait after the action succeeds until what it names
+                is idle: ``"idle"`` (every signal), a signal name (``"network"``,
+                a scene's ``"scene:<sceneId>"``), a list of signal names, or
+                ``{"indicator": "<CSS selector>"}`` (until that element is
+                gone). The response's ``idle_wait_ms`` says how long the wait
+                took; a wait that times out still answers success. A server with
+                no idle detector, or without the signal named, refuses the
+                request by name before the action runs.
+            wait_after_timeout: Bound on that wait in ms (server default
+                10000; a wire door refuses one above 29000).
+            wait_after_min_stable: How long idle must hold, in ms (server
+                default 300).
+
+        With ``wait_after``, the HTTP timeout of this request is sized to cover
+        the wait for the element (``timeout``, server default 10000 ms), the
+        wait after the action and some slack, and is never under the client's
+        own (``wait_after_http_timeout``).
 
         Returns:
             ActionResponse (raises ``ActionFailedError`` on failure)
@@ -834,6 +871,9 @@ class UIBridgeClient:
             wait_visible=wait_visible,
             wait_enabled=wait_enabled,
             timeout=timeout,
+            wait_after=wait_after,
+            wait_after_timeout=wait_after_timeout,
+            wait_after_min_stable=wait_after_min_stable,
         )
 
     def _execute_action(
@@ -846,6 +886,9 @@ class UIBridgeClient:
         wait_visible: bool = False,
         wait_enabled: bool = False,
         timeout: int | None = None,
+        wait_after: WaitAfterTarget | None = None,
+        wait_after_timeout: int | None = None,
+        wait_after_min_stable: int | None = None,
     ) -> ActionResponse:
         """Execute an action on an element."""
         start_time = time.time()
@@ -870,12 +913,22 @@ class UIBridgeClient:
             request["waitOptions"] = wait_options
         if verify_effect is not None:
             request["verifyEffect"] = verify_effect
+        request.update(wait_after_fields(wait_after, wait_after_timeout, wait_after_min_stable))
+        # The element waits for its target before the action (``timeout``, or
+        # the server's default), then for idle after it.
+        http_timeout = wait_after_http_timeout(
+            self.timeout,
+            DEFAULT_ELEMENT_WAIT_TIMEOUT_MS if timeout is None else timeout,
+            wait_after,
+            wait_after_timeout,
+        )
 
         try:
             data = self._request(
                 "POST",
                 f"/control/element/{element_id}/action",
                 json=request,
+                **timeout_kwarg(http_timeout),
             )
             response = ActionResponse.model_validate(data)
             duration_ms = (time.time() - start_time) * 1000
@@ -1017,6 +1070,9 @@ class UIBridgeClient:
         timeout_ms: int | None = None,
         request_id: str | None = None,
         verify_effect: bool | None = None,
+        wait_after: WaitAfterTarget | None = None,
+        wait_after_timeout: int | None = None,
+        wait_after_min_stable: int | None = None,
     ) -> ComponentActionResponse:
         """
         Execute an action on a component.
@@ -1041,6 +1097,23 @@ class UIBridgeClient:
                 signature; ``None`` (default) leaves it to the flag and the
                 signature. The verdict is ``response.effect_verification``
                 (``response.effect_outcome`` for just the outcome).
+            wait_after: Wait after the action succeeds until what it names
+                is idle: ``"idle"`` (every signal), a signal name (``"network"``,
+                a scene's ``"scene:<sceneId>"``), a list of signal names, or
+                ``{"indicator": "<CSS selector>"}`` (until that element is
+                gone). The response's ``idle_wait_ms`` says how long the wait
+                took; a wait that times out still answers success. A server with
+                no idle detector, or without the signal named, refuses the
+                request by name before the action runs.
+            wait_after_timeout: Bound on that wait in ms (server default
+                10000; a wire door refuses one above 29000).
+            wait_after_min_stable: How long idle must hold, in ms (server
+                default 300).
+
+        The wait is bounded by ``wait_after_timeout``, not ``timeout_ms``, so
+        with ``wait_after`` the HTTP timeout of this request is sized to cover
+        both, plus some slack, and is never under the client's own
+        (``wait_after_http_timeout``).
 
         Returns:
             ComponentActionResponse (raises ``ActionFailedError`` on failure;
@@ -1052,12 +1125,18 @@ class UIBridgeClient:
             request_id=request_id,
             timeout_ms=timeout_ms,
             verify_effect=verify_effect,
+            wait_after=wait_after,
+            wait_after_timeout=wait_after_timeout,
+            wait_after_min_stable=wait_after_min_stable,
         ).model_dump(by_alias=True, exclude_none=True)
 
         data = self._request(
             "POST",
             f"/control/component/{component_id}/action/{action}",
             json=request,
+            **timeout_kwarg(
+                wait_after_http_timeout(self.timeout, timeout_ms, wait_after, wait_after_timeout)
+            ),
         )
         response = ComponentActionResponse.model_validate(data)
 
@@ -1626,6 +1705,9 @@ class ComponentControl:
         timeout_ms: int | None = None,
         request_id: str | None = None,
         verify_effect: bool | None = None,
+        wait_after: WaitAfterTarget | None = None,
+        wait_after_timeout: int | None = None,
+        wait_after_min_stable: int | None = None,
     ) -> ComponentActionResponse:
         """Execute an action on the component. ``verify_effect`` is the
         per-call effect-verification override (see ``execute_component_action``)."""
@@ -1636,6 +1718,9 @@ class ComponentControl:
             timeout_ms=timeout_ms,
             request_id=request_id,
             verify_effect=verify_effect,
+            wait_after=wait_after,
+            wait_after_timeout=wait_after_timeout,
+            wait_after_min_stable=wait_after_min_stable,
         )
 
     def __call__(
