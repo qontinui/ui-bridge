@@ -188,6 +188,7 @@ import {
   readWaitAfter,
   waitAfterAction,
   waitAfterRefusal,
+  type WaitAfterResult,
 } from './wait-after';
 import { readLiveValue, resetValueTracker, setNativeValue } from './value-mutation';
 import {
@@ -203,6 +204,7 @@ import type {
   ComponentActionRequest,
   ComponentActionResponse,
   ComponentActionInvokeOptions,
+  ElementActionInvokeOptions,
   WaitResult,
   FindRequest,
   FindResponse,
@@ -1312,7 +1314,8 @@ export class DefaultActionExecutor implements ActionExecutor {
    */
   async executeAction(
     elementId: string,
-    request: ControlActionRequest
+    request: ControlActionRequest,
+    options: ElementActionInvokeOptions = {}
   ): Promise<ControlActionResponse> {
     const startTime = performance.now();
     let waitDurationMs = 0;
@@ -1799,16 +1802,18 @@ export class DefaultActionExecutor implements ActionExecutor {
       }
 
       // Wait for idle after action if requested
-      let idleWaitMs: number | undefined;
+      let idleWait: WaitAfterResult | undefined;
       // Any `waitAfter` but `null` asks (`./request-field-handling`); one this
-      // executor cannot wait on was refused above, before anything ran.
+      // executor cannot wait on was refused above, before anything ran. A wire
+      // door's deadline caps it (`./wait-after.ts`); in-process, none does.
       const wait = readWaitAfter(request);
       if (wait.ok && wait.wait !== undefined && idleDetector != null) {
-        idleWaitMs = await waitAfterAction(
+        idleWait = await waitAfterAction(
           idleDetector,
           wait.wait.target,
           wait.wait.timeoutMs,
-          wait.wait.minStableMs
+          wait.wait.minStableMs,
+          options.waitAfterDeadline
         );
       }
 
@@ -1850,7 +1855,9 @@ export class DefaultActionExecutor implements ActionExecutor {
         timestamp: Date.now(),
         requestId,
         waitDurationMs,
-        idleWaitMs,
+        ...(idleWait !== undefined
+          ? { idleWaitMs: idleWait.idleWaitMs, idleWaitOutcome: idleWait.outcome }
+          : {}),
       };
     } catch (error) {
       // For the disabled-state pre-check, surface the live element snapshot
@@ -2479,13 +2486,21 @@ export class DefaultActionExecutor implements ActionExecutor {
       // Wait for idle after the action if requested: after it succeeded and
       // after its effect was verified, in the element path's order. The
       // caller's signal abandons the wait as it abandons the handler; the
-      // wait's own bound is `waitAfterTimeout`, not `timeoutMs`.
+      // wait's own bound is `waitAfterTimeout`, not `timeoutMs`, capped by a
+      // wire door's `waitAfterDeadline` (`./wait-after.ts`).
       const wait = readWaitAfter(request);
-      let idleWaitMs: number | undefined;
+      let idleWait: WaitAfterResult | undefined;
       if (wait.ok && wait.wait !== undefined && idleDetector != null) {
         const spec = wait.wait;
         const waited = await runAbortable(
-          () => waitAfterAction(idleDetector, spec.target, spec.timeoutMs, spec.minStableMs),
+          () =>
+            waitAfterAction(
+              idleDetector,
+              spec.target,
+              spec.timeoutMs,
+              spec.minStableMs,
+              options.waitAfterDeadline
+            ),
           { signal: options.signal }
         );
         if (waited.aborted) {
@@ -2508,14 +2523,16 @@ export class DefaultActionExecutor implements ActionExecutor {
             requestId: request.requestId,
           };
         }
-        idleWaitMs = waited.result;
+        idleWait = waited.result;
       }
 
       return {
         success: true,
         result: outcome.result,
         effectVerification,
-        ...(idleWaitMs !== undefined ? { idleWaitMs } : {}),
+        ...(idleWait !== undefined
+          ? { idleWaitMs: idleWait.idleWaitMs, idleWaitOutcome: idleWait.outcome }
+          : {}),
         durationMs: performance.now() - startTime,
         timestamp: Date.now(),
         requestId: request.requestId,

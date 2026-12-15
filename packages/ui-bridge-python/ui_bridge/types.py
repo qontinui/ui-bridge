@@ -21,6 +21,20 @@ from .observation import (
 )
 
 Modifier = Literal["ctrl", "shift", "alt", "meta"]
+
+# How a wait after an action (``wait_after``) ended, answered as
+# ``idle_wait_outcome`` beside ``idle_wait_ms`` (the SDK's ``IdleWaitOutcome``):
+# ``settled`` -- what ``wait_after`` named went idle and stayed idle;
+# ``timed_out`` -- the request's own ``wait_after_timeout`` ran out;
+# ``target_gone`` -- it ended before its timeout because its target went away
+# (a signal unregistered, a scene's signal disposed at unmount);
+# ``detector_disposed`` -- the idle detector was destroyed while it ran;
+# ``budget_exhausted`` -- the wire door's deadline (the runner's command budget,
+# counted from when the request arrived) cut it short, ``idle_wait_ms == 0``
+# when nothing was left of it. Every one of them is still a successful action.
+IdleWaitOutcome = Literal[
+    "settled", "timed_out", "target_gone", "detector_disposed", "budget_exhausted"
+]
 """A modifier key a pointer verb can hold for the whole action."""
 
 _MODIFIERS: tuple[str, ...] = ("ctrl", "shift", "alt", "meta")
@@ -796,9 +810,12 @@ class ActionResponse(BaseModel):
     request_id: str | None = Field(None, alias="requestId")
     wait_duration_ms: float | None = Field(None, alias="waitDurationMs")
     # Time spent waiting for idle after the action (ms), present when the
-    # request's ``wait_after`` ran. It says how long the wait took, not why it
-    # ended: a wait that timed out answers the same success.
+    # request's ``wait_after`` ran. A wait that did not settle answers the same
+    # success; ``idle_wait_outcome`` says how it ended.
     idle_wait_ms: float | None = Field(None, alias="idleWaitMs")
+    # How the wait after the action ended (``IdleWaitOutcome``), present
+    # exactly when ``idle_wait_ms`` is.
+    idle_wait_outcome: IdleWaitOutcome | None = Field(None, alias="idleWaitOutcome")
     # The predicted-vs-observed verdict (the SDK's ``EffectVerification``),
     # present only when verification ran. Kept as the raw wire object so a
     # new SDK field is never dropped here.
@@ -920,9 +937,12 @@ class ComponentActionResponse(BaseModel):
     # Kept as the raw wire object so a new SDK field is never dropped here.
     effect_verification: dict[str, Any] | None = Field(None, alias="effectVerification")
     # Time spent waiting for idle after the action (ms), when the wait ran to
-    # its end: it settled, timed out, or lost its target. Absent when no wait
-    # was asked for, or the wait was refused or abandoned.
+    # its end. Absent when no wait was asked for, or the wait was refused or
+    # abandoned. ``idle_wait_outcome`` says how it ended.
     idle_wait_ms: float | None = Field(None, alias="idleWaitMs")
+    # How the wait after the action ended (``IdleWaitOutcome``), present
+    # exactly when ``idle_wait_ms`` is.
+    idle_wait_outcome: IdleWaitOutcome | None = Field(None, alias="idleWaitOutcome")
     duration_ms: float = Field(alias="durationMs")
     timestamp: int
     request_id: str | None = Field(None, alias="requestId")

@@ -1,0 +1,257 @@
+/**
+ * The relay leases its idle detector to every wait — plan
+ * `2026-12-14-game-bridge-residue-followups`, Phase 7, step 2.
+ *
+ * THE DEFECT: the relay rebuilds its detector when the network source changes
+ * (the app sets `__UI_BRIDGE__.networkTracker`), and the rebuild destroyed the
+ * detector a concurrent wait was polling. A destroyed detector has no signals,
+ * so an `'idle'` wait read the empty set as idle and ended early as a success.
+ *
+ * Now each relay wait (`waitAfter` on the element and component doors, and the
+ * `waitForIdle` / `waitForSignalIdle` / `waitForTargets` commands) holds a lease
+ * for its length; a rebuild parks a leased detector and destroys it on its last
+ * release.
+ *
+ * Fake time throughout (`setTimeout`, `clearTimeout`, `performance`, `Date`);
+ * {@link underFakeTime} yields a real macrotask between fake steps so the
+ * relay's dynamic import can finish.
+ */
+
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { __resetRelayForTest, executeCommand, type BridgeAccess } from './commandHandlers';
+import { getGlobalRegistry, resetGlobalRegistry } from '../core/registry';
+import { CompositeIdleDetector } from '../idle/composite-idle';
+import type { IdleSignal, SignalStatus, SignalWaitOptions } from '../idle/types';
+
+const SIGNAL = 'scene:city';
+/** How long the held signal stays busy once the action holds it. */
+const HOLD_MS = 1000;
+/** When, after the command starts, the network source changes. */
+const SWAP_AT_MS = 300;
+
+const emptyBridge: BridgeAccess = {
+  elements: [],
+  getElement: () => undefined,
+  components: [],
+  workflows: [],
+};
+
+/** A registered signal held busy for {@link HOLD_MS} from when the action holds it. */
+class HeldSignal implements IdleSignal {
+  readonly name = SIGNAL;
+  readonly weight = 0.8;
+  private idleAt = 0;
+  hold(): void {
+    this.idleAt = Date.now() + HOLD_MS;
+  }
+  isIdle(): boolean {
+    return Date.now() >= this.idleAt;
+  }
+  getStatus(): SignalStatus {
+    return { idle: this.isIdle(), timestamp: Date.now() };
+  }
+  async waitForIdle(options: SignalWaitOptions = {}): Promise<SignalStatus> {
+    const deadline = Date.now() + (options.timeout ?? 10000);
+    while (!this.isIdle()) {
+      if (Date.now() >= deadline) throw new Error(`${SIGNAL} is still busy`);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    return this.getStatus();
+  }
+  onTransition(): () => void {
+    return () => undefined;
+  }
+  install(): void {}
+  destroy(): void {}
+}
+
+/** A network source the app supplies: it reports no traffic. */
+function quietTracker(): { onEvent: () => () => void } {
+  return { onEvent: () => () => undefined };
+}
+
+function setAppTracker(tracker: { onEvent: () => () => void }): void {
+  (globalThis as { __UI_BRIDGE__?: unknown }).__UI_BRIDGE__ = { networkTracker: tracker };
+}
+
+/** Run `run`, advancing fake time in 50 ms steps until it settles. */
+async function underFakeTime<T>(run: () => Promise<T>, limitMs = 60_000): Promise<T> {
+  let settled = false;
+  const result = run().finally(() => {
+    settled = true;
+  });
+  result.catch(() => undefined);
+  for (let elapsed = 0; !settled && elapsed < limitMs; elapsed += 50) {
+    await new Promise((resolve) => setImmediate(resolve));
+    await vi.advanceTimersByTimeAsync(50);
+  }
+  return result;
+}
+
+let signal: HeldSignal;
+let created: CompositeIdleDetector[];
+
+beforeAll(async () => {
+  // Loaded before the clock is faked, so no command waits on a module load.
+  await import('../idle');
+  await import('../debug/click-highlight');
+});
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance', 'Date'] });
+  signal = new HeldSignal();
+  const registry = getGlobalRegistry();
+  registry.registerIdleSignal(signal);
+  registry.registerComponent('scene', {
+    name: 'Scene',
+    actions: [{ id: 'camera.set', handler: () => (signal.hold(), { framed: true }) }],
+  });
+  const field = document.createElement('input');
+  Object.defineProperty(field, 'offsetParent', { configurable: true, get: () => document.body });
+  document.body.appendChild(field);
+  field.addEventListener('focus', () => signal.hold());
+  registry.registerElement('field', field, { type: 'input' });
+  setAppTracker(quietTracker());
+  created = [];
+  const create = CompositeIdleDetector.create.bind(CompositeIdleDetector);
+  vi.spyOn(CompositeIdleDetector, 'create').mockImplementation((config) => {
+    const detector = create(config);
+    created.push(detector);
+    return detector;
+  });
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+  __resetRelayForTest();
+  delete (globalThis as { __UI_BRIDGE__?: unknown }).__UI_BRIDGE__;
+  resetGlobalRegistry();
+  document.body.innerHTML = '';
+});
+
+/**
+ * At {@link SWAP_AT_MS}, the app's network source changes and another command
+ * reads the relay's idle status, which rebuilds the detector over the new one.
+ * Records whether the first detector was destroyed at that moment.
+ */
+function swapSourceMidWait(): { destroyedAtSwap: boolean | undefined } {
+  const seen: { destroyedAtSwap: boolean | undefined } = { destroyedAtSwap: undefined };
+  setTimeout(() => {
+    setAppTracker(quietTracker());
+    void executeCommand('getIdleStatus', {}, emptyBridge).then(() => {
+      seen.destroyedAtSwap = created[0]?.isDestroyed();
+    });
+  }, SWAP_AT_MS);
+  return seen;
+}
+
+type Answer = Record<string, unknown> & {
+  success?: boolean;
+  error?: string;
+  idleWaitMs?: number;
+  idleWaitOutcome?: string;
+};
+
+const WAIT_AFTER_DOORS: Record<'element' | 'component', () => Promise<unknown>> = {
+  element: () =>
+    executeCommand(
+      'executeElementAction',
+      { id: 'field', request: { action: 'focus', waitAfter: 'idle', waitAfterMinStable: 0 } },
+      emptyBridge
+    ),
+  component: () =>
+    executeCommand(
+      'executeComponentAction',
+      {
+        id: 'scene',
+        request: { action: 'camera.set', waitAfter: 'idle', waitAfterMinStable: 0 },
+      },
+      emptyBridge
+    ),
+};
+
+describe("the relay's idle detector is leased to every wait", () => {
+  it.each(['element', 'component'] as const)(
+    'a network-source change during a composite %s waitAfter keeps the wait running to settled',
+    async (door) => {
+      const swap = swapSourceMidWait();
+
+      const answer = (await underFakeTime(WAIT_AFTER_DOORS[door])) as Answer;
+
+      expect(answer.success, String(answer.error)).toBe(true);
+      expect(created).toHaveLength(2);
+      expect(swap.destroyedAtSwap).toBe(false);
+      expect(answer.idleWaitOutcome).toBe('settled');
+      expect(answer.idleWaitMs).toBeGreaterThanOrEqual(HOLD_MS - 50);
+      // Its last lease released, the parked detector is destroyed; its
+      // replacement serves on.
+      expect(created[0].isDestroyed()).toBe(true);
+      expect(created[1].isDestroyed()).toBe(false);
+    }
+  );
+
+  it('a network-source change during a relayed waitForIdle keeps the wait running until idle', async () => {
+    // A detector exists, and the signal is busy, before the wait begins.
+    await underFakeTime(() => executeCommand('getIdleStatus', {}, emptyBridge));
+    signal.hold();
+    const swap = swapSourceMidWait();
+
+    const startedAt = Date.now();
+    const status = (await underFakeTime(() =>
+      executeCommand('waitForIdle', { timeout: 10000, minStableMs: 0 }, emptyBridge)
+    )) as { idle?: boolean; signals?: Record<string, unknown> };
+
+    expect(swap.destroyedAtSwap).toBe(false);
+    expect(status.idle).toBe(true);
+    expect(Object.keys(status.signals ?? {})).toContain(SIGNAL);
+    expect(Date.now() - startedAt).toBeGreaterThanOrEqual(HOLD_MS - 50);
+    expect(created[0].isDestroyed()).toBe(true);
+  });
+
+  it.each([
+    ['waitForSignalIdle', { signal: SIGNAL, timeout: 10000 }],
+    ['waitForTargets', { targets: [SIGNAL], timeout: 10000 }],
+  ] as const)(
+    'a network-source change during a relayed %s keeps the wait running until idle',
+    async (command, payload) => {
+      await underFakeTime(() => executeCommand('getIdleStatus', {}, emptyBridge));
+      signal.hold();
+      const swap = swapSourceMidWait();
+
+      const startedAt = Date.now();
+      await underFakeTime(() => executeCommand(command, { ...payload }, emptyBridge));
+
+      expect(swap.destroyedAtSwap).toBe(false);
+      expect(Date.now() - startedAt).toBeGreaterThanOrEqual(HOLD_MS - 50);
+      expect(created[0].isDestroyed()).toBe(true);
+    }
+  );
+
+  it('a detector with no open lease is destroyed at once when the source changes', async () => {
+    await underFakeTime(() => executeCommand('getIdleStatus', {}, emptyBridge));
+    setAppTracker(quietTracker());
+
+    await underFakeTime(() => executeCommand('getIdleStatus', {}, emptyBridge));
+
+    expect(created).toHaveLength(2);
+    expect(created[0].isDestroyed()).toBe(true);
+  });
+
+  it('the relay test reset destroys a parked detector', async () => {
+    await underFakeTime(() => executeCommand('getIdleStatus', {}, emptyBridge));
+    signal.hold();
+    const waiting = executeCommand('waitForIdle', { timeout: 10000, minStableMs: 0 }, emptyBridge);
+    waiting.catch(() => undefined);
+    await vi.advanceTimersByTimeAsync(100);
+    setAppTracker(quietTracker());
+    await underFakeTime(() => executeCommand('getIdleStatus', {}, emptyBridge));
+    expect(created[0].isDestroyed()).toBe(false);
+
+    __resetRelayForTest();
+
+    expect(created[0].isDestroyed()).toBe(true);
+    await vi.advanceTimersByTimeAsync(100);
+    await expect(waiting).rejects.toThrow(/destroyed/);
+  });
+});

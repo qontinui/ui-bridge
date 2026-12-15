@@ -151,6 +151,7 @@ from .types import (
     FindRequest,
     FindResponse,
     FindUnevaluated,
+    IdleWaitOutcome,
     MediaFacts,
     MediaLayoutShift,
     MediaObservation,
@@ -221,6 +222,7 @@ __all__ = [
     "ComponentActionInfo",
     "ComponentActionRequest",
     "ComponentActionResponse",
+    "IdleWaitOutcome",
     # Structured failure types
     "UiBridgeErrorCode",
     "ActionFailureDetails",

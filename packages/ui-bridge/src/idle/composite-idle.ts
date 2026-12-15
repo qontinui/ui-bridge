@@ -85,6 +85,8 @@ export class CompositeIdleDetector {
   private minIdleScore: number;
   /** Detachments from the registries `attachRegistrySignals` attached to. */
   private registryDetachments = new Set<() => void>();
+  /** Set first thing in {@link destroy}; see {@link isDestroyed}. */
+  private destroyed = false;
 
   constructor(config?: { minIdleScore?: number }) {
     this.minIdleScore = config?.minIdleScore ?? 0.7;
@@ -289,6 +291,9 @@ export class CompositeIdleDetector {
       let stableSince: number | null = null;
 
       const check = () => {
+        // A destroyed detector has no signals, and an empty set scores idle:
+        // without this a torn-down wait would read as settled.
+        if (this.destroyed) return reject(destroyedWaitError());
         const status = this.getStatus(exclude);
 
         if (status.idle) {
@@ -337,6 +342,9 @@ export class CompositeIdleDetector {
       let stableSince: number | null = null;
 
       const check = () => {
+        // As in `waitForIdle`: a destroyed detector's missing names would be
+        // skipped, and the wait would read as settled.
+        if (this.destroyed) return reject(destroyedWaitError());
         let allIdle = true;
         const results: Record<string, SignalStatus> = {};
 
@@ -391,11 +399,22 @@ export class CompositeIdleDetector {
     name: string,
     options?: { timeout?: number; minStableMs?: number }
   ): Promise<SignalStatus> {
+    if (this.destroyed) throw destroyedWaitError();
     const signal = this.signals.get(name);
     if (!signal) {
       throw new Error(`Signal not found: ${name}. Available: ${this.getSignalNames().join(', ')}`);
     }
-    return signal.waitForIdle(options);
+    return this.untilDestroyed(signal.waitForIdle(options));
+  }
+
+  /**
+   * Whether {@link destroy} has been called. A wait pending on this detector
+   * (`waitForIdle`, `waitFor`, `waitForSignal`) rejects at its next poll once
+   * it is, so a caller can tell a wait ended by the teardown from one that
+   * settled or timed out.
+   */
+  isDestroyed(): boolean {
+    return this.destroyed;
   }
 
   /**
@@ -423,6 +442,8 @@ export class CompositeIdleDetector {
    * Clean up all signals.
    */
   destroy(): void {
+    // Marked first, so a wait polling during the teardown below already sees it.
+    this.destroyed = true;
     // Listeners first: the detachments below re-evaluate, and a detector
     // being destroyed announces no transition.
     this.listeners = [];
@@ -438,6 +459,44 @@ export class CompositeIdleDetector {
   // ==========================================================================
   // Private
   // ==========================================================================
+
+  /**
+   * `wait`, or a rejection at the first poll after this detector is destroyed,
+   * whichever comes first. A single-signal wait runs on the signal itself,
+   * which does not know the detector it was reached through was destroyed.
+   */
+  private untilDestroyed<T>(wait: Promise<T>): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      let done = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const finish = () => {
+        done = true;
+        if (timer !== undefined) clearTimeout(timer);
+      };
+      const poll = () => {
+        if (done) return;
+        if (this.destroyed) {
+          finish();
+          reject(destroyedWaitError());
+          return;
+        }
+        timer = setTimeout(poll, 50);
+      };
+      wait.then(
+        (value) => {
+          if (done) return;
+          finish();
+          resolve(value);
+        },
+        (err: unknown) => {
+          if (done) return;
+          finish();
+          reject(err instanceof Error ? err : new Error(String(err)));
+        }
+      );
+      timer = setTimeout(poll, 50);
+    });
+  }
 
   private evaluate(): void {
     const status = this.getStatus();
@@ -459,4 +518,9 @@ export class CompositeIdleDetector {
     const style = getComputedStyle(el);
     return style.display !== 'none' && !isHiddenVisibility(style.visibility);
   }
+}
+
+/** The rejection of a wait whose detector was destroyed while it ran. */
+function destroyedWaitError(): Error {
+  return new Error('The idle detector was destroyed while the wait ran.');
 }

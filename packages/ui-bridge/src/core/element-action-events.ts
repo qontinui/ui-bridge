@@ -113,6 +113,8 @@ const EVENT_RESPONSE_FIELDS = [
   'retryCount',
   'waitDurationMs',
   'idleWaitMs',
+  // One of five fixed words (`IdleWaitOutcome`), never caller text.
+  'idleWaitOutcome',
 ] as const;
 
 /**
@@ -299,7 +301,11 @@ export type RecordedActionRequest = { action?: unknown } | undefined;
 
 /** The one method {@link recordingActionExecutor} wraps. */
 export interface ElementActionExecutor {
-  executeAction(elementId: string, request: RecordedActionRequest): Promise<unknown>;
+  executeAction(
+    elementId: string,
+    request: RecordedActionRequest,
+    ...rest: unknown[]
+  ): Promise<unknown>;
 }
 
 /** Is `action` a verb an event can name? */
@@ -320,11 +326,14 @@ export function recordingActionExecutor<E extends object>(
   sink: ElementActionEventSink
 ): E {
   const target = executor as unknown as ElementActionExecutor;
-  const executeAction = (elementId: string, request: RecordedActionRequest) => {
+  // Every argument after the request is handed on as it came (the in-process
+  // options, `waitAfterDeadline` among them): a wrapper that dropped one would
+  // silently undo what its caller asked of the executor.
+  const executeAction = (elementId: string, request: RecordedActionRequest, ...rest: unknown[]) => {
     const action = request?.action;
-    if (!isNamedAction(action)) return target.executeAction(elementId, request);
+    if (!isNamedAction(action)) return target.executeAction(elementId, request, ...rest);
     return withElementActionEvents(sink, elementId, action, () =>
-      target.executeAction(elementId, request)
+      target.executeAction(elementId, request, ...rest)
     );
   };
   return new Proxy(executor, {

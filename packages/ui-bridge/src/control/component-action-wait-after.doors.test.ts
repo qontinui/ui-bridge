@@ -17,7 +17,7 @@
  * door takes to answer.
  */
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getGlobalRegistry, resetGlobalRegistry } from '../core/registry';
 import { __resetRelayForTest, executeCommand, type BridgeAccess } from '../react/commandHandlers';
 import { overTheWire, relayIntoListener } from '../react/__tests__/relay-into-listener';
@@ -80,7 +80,7 @@ class BusySignal implements IdleSignal {
   }
 
   async waitForIdle(options: SignalWaitOptions = {}): Promise<SignalStatus> {
-    if (this.held && this.idleAt === undefined) this.idleAt = Date.now() + HOLD_MS;
+    if (this.held && this.idleAt === undefined) this.idleAt = Date.now() + holdMs;
     const deadline = Date.now() + (options.timeout ?? 10000);
     while (!this.isIdle()) {
       if (Date.now() >= deadline) throw new Error(`${SIGNAL} is still busy`);
@@ -99,6 +99,14 @@ class BusySignal implements IdleSignal {
 }
 
 let signal: BusySignal;
+/** How long a held signal stays busy once a wait begins: {@link HOLD_MS}, or `Infinity` for one that never settles. */
+let holdMs: number;
+/** Unregisters {@link signal} from the global registry. */
+let unregisterSignal: () => void;
+/** How long each successive run of the action's handler takes (ms); a run past the list takes none. */
+let handlerDelays: number[];
+/** When set, the action unregisters the signal it holds, so its target is gone before the wait begins. */
+let dropSignal: boolean;
 /** How many times the action's handler ran. */
 let calls: number;
 /** How many times the text field was focused, for the element-path cases. */
@@ -107,18 +115,27 @@ let focuses: number;
 beforeEach(() => {
   calls = 0;
   focuses = 0;
+  holdMs = HOLD_MS;
+  handlerDelays = [];
+  dropSignal = false;
   signal = new BusySignal();
   const registry = getGlobalRegistry();
-  registry.registerIdleSignal(signal);
+  unregisterSignal = registry.registerIdleSignal(signal);
+  const act = () => {
+    calls += 1;
+    signal.hold();
+    if (dropSignal) unregisterSignal();
+    return { framed: true };
+  };
   registry.registerComponent('scene', {
     name: 'Scene',
     actions: [
       {
         id: 'camera.set',
         handler: () => {
-          calls += 1;
-          signal.hold();
-          return { framed: true };
+          const delay = handlerDelays.shift() ?? 0;
+          if (delay === 0) return act();
+          return new Promise((resolve) => setTimeout(() => resolve(act()), delay));
         },
       },
     ],
@@ -139,6 +156,7 @@ type Answer = Record<string, unknown> & {
   error?: string;
   result?: unknown;
   idleWaitMs?: number;
+  idleWaitOutcome?: string;
   failureDetails?: { errorCode?: string; context?: { fields?: unknown } };
 };
 
@@ -996,5 +1014,427 @@ describe('a server built without idle detection defers to its executor', () => {
     expect(handlingOf(answer, 'waitAfter')).toBe('refused');
     expect(String(answer.error)).toContain('no idle detector');
     expect(calls).toBe(0);
+  });
+});
+
+/**
+ * Plan `2026-12-14-game-bridge-residue-followups`, Phase 7: a wait says how it
+ * ended (`idleWaitOutcome`), and a wire door's wait fits the runner's command
+ * budget, counted from when the request arrived (`waitAfterDeadline`).
+ *
+ * Under fake timers, so a 29 s wait takes no real time. The door's promise is
+ * driven by {@link underFakeTime}, which yields a real macrotask between fake
+ * steps so a door's own non-timer awaits (a dynamic import) can finish.
+ */
+describe('a wait says how it ended, and a wire door fits it in the command budget', () => {
+  /** Run `run`, advancing fake time in 100 ms steps until it settles. */
+  async function underFakeTime<T>(run: () => Promise<T>, limitMs = 240_000): Promise<T> {
+    let settled = false;
+    const result = run().finally(() => {
+      settled = true;
+    });
+    result.catch(() => undefined);
+    for (let elapsed = 0; !settled && elapsed < limitMs; elapsed += 100) {
+      await new Promise((resolve) => setImmediate(resolve));
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    return result;
+  }
+
+  beforeAll(async () => {
+    // Loaded before the clock is faked, so no door waits on a module load.
+    await import('../idle');
+    await import('../debug/click-highlight');
+  });
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance', 'Date'] });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  describe('idleWaitOutcome on every door', () => {
+    it.each(DOOR_NAMES)(
+      '%s: a wait on a signal that never settles answers timed_out',
+      async (door) => {
+        holdMs = Infinity;
+
+        const answer = await underFakeTime(() =>
+          DOORS[door]({ waitAfter: SIGNAL, waitAfterTimeout: 1000 })
+        );
+
+        expect(answer.success, String(answer.error)).toBe(true);
+        expect(answer.idleWaitOutcome).toBe('timed_out');
+        expect(answer.idleWaitMs).toBeGreaterThanOrEqual(999);
+      }
+    );
+
+    it.each(DOOR_NAMES)('%s: a wait that settles answers settled', async (door) => {
+      const answer = await underFakeTime(() => DOORS[door]({ waitAfter: SIGNAL }));
+
+      expect(answer.success, String(answer.error)).toBe(true);
+      expect(answer.idleWaitOutcome).toBe('settled');
+      expect(answer.idleWaitMs).toBeGreaterThanOrEqual(HOLD_MS);
+    });
+
+    it.each(DOOR_NAMES)(
+      '%s: a signal unregistered before the wait began answers target_gone',
+      async (door) => {
+        holdMs = Infinity;
+        dropSignal = true;
+
+        const answer = await underFakeTime(() =>
+          DOORS[door]({ waitAfter: SIGNAL, waitAfterTimeout: 5000 })
+        );
+
+        expect(answer.success, String(answer.error)).toBe(true);
+        expect(answer.idleWaitOutcome).toBe('target_gone');
+        expect(answer.idleWaitMs).toBeLessThan(5000);
+      }
+    );
+
+    it.each(DOOR_NAMES)('%s: without waitAfter, the answer has no outcome', async (door) => {
+      const answer = await underFakeTime(() => DOORS[door]({}));
+
+      expect(answer.success, String(answer.error)).toBe(true);
+      expect(answer.idleWaitMs).toBeUndefined();
+      expect(answer.idleWaitOutcome).toBeUndefined();
+    });
+
+    it('a refused wait answers no outcome', async () => {
+      const answer = await underFakeTime(() =>
+        DOORS['HTTP executeComponentAction']({ waitAfter: SIGNAL, waitAfterTimeout: -1 })
+      );
+
+      expect(handlingOf(answer, 'waitAfterTimeout')).toBe('refused');
+      expect(answer.idleWaitOutcome).toBeUndefined();
+    });
+
+    it('in-process, destroying the detector during the wait answers detector_disposed', async () => {
+      holdMs = Infinity;
+      const registry = getGlobalRegistry();
+      const executor = new DefaultActionExecutor(registry);
+      const detector = new CompositeIdleDetector();
+      detector.attachRegistrySignals(registry);
+      executor.setIdleDetector(detector);
+      setTimeout(() => detector.destroy(), 500);
+
+      const answer: Answer = await underFakeTime(async () => ({
+        ...(await executor.executeComponentAction('scene', {
+          action: 'camera.set',
+          waitAfter: SIGNAL,
+          waitAfterTimeout: 10000,
+        })),
+      }));
+
+      expect(answer.success, String(answer.error)).toBe(true);
+      expect(answer.idleWaitOutcome).toBe('detector_disposed');
+      expect(answer.idleWaitMs).toBeLessThan(1000);
+    });
+
+    it("in-process, an 'idle' wait whose detector is destroyed answers detector_disposed, not settled", async () => {
+      holdMs = Infinity;
+      const registry = getGlobalRegistry();
+      const executor = new DefaultActionExecutor(registry);
+      const detector = new CompositeIdleDetector();
+      detector.attachRegistrySignals(registry);
+      executor.setIdleDetector(detector);
+      setTimeout(() => detector.destroy(), 500);
+
+      const answer: Answer = await underFakeTime(async () => ({
+        ...(await executor.executeComponentAction('scene', {
+          action: 'camera.set',
+          waitAfter: 'idle',
+          waitAfterTimeout: 10000,
+        })),
+      }));
+
+      expect(answer.success, String(answer.error)).toBe(true);
+      expect(answer.idleWaitOutcome).toBe('detector_disposed');
+    });
+  });
+
+  // The HTTP batch's steps share that door's batch bound (`MAX_BATCH_TOTAL_WAIT_MS`,
+  // 60 s), not the per-request 29 s, so its budget is shown by the batch cases below.
+  const BUDGETED_DOORS = WIRE_DOORS.filter((door) => door !== 'HTTP batch');
+
+  describe("a wire door's wait fits the command budget, counted from arrival", () => {
+    it.each(BUDGETED_DOORS)(
+      `%s: a 2 s handler leaves the wait at most ${MAX_ACTION_WAIT_TIMEOUT_MS - 2000} ms, budget_exhausted`,
+      async (door) => {
+        holdMs = Infinity;
+        handlerDelays = [2000];
+
+        const answer = await underFakeTime(() =>
+          DOORS[door]({ waitAfter: SIGNAL, waitAfterTimeout: MAX_ACTION_WAIT_TIMEOUT_MS })
+        );
+
+        expect(answer.success, String(answer.error)).toBe(true);
+        expect(answer.idleWaitOutcome).toBe('budget_exhausted');
+        expect(answer.idleWaitMs).toBeLessThanOrEqual(MAX_ACTION_WAIT_TIMEOUT_MS - 2000);
+        expect(answer.idleWaitMs).toBeGreaterThan(MAX_ACTION_WAIT_TIMEOUT_MS - 2000 - 500);
+      }
+    );
+
+    it.each(BUDGETED_DOORS)(
+      '%s: a handler that takes the whole budget leaves no wait: idleWaitMs 0, budget_exhausted',
+      async (door) => {
+        holdMs = Infinity;
+        handlerDelays = [MAX_ACTION_WAIT_TIMEOUT_MS];
+
+        const answer = await underFakeTime(() =>
+          DOORS[door]({ waitAfter: SIGNAL, waitAfterTimeout: MAX_ACTION_WAIT_TIMEOUT_MS })
+        );
+
+        expect(answer.success, String(answer.error)).toBe(true);
+        expect(answer.idleWaitMs).toBe(0);
+        expect(answer.idleWaitOutcome).toBe('budget_exhausted');
+      }
+    );
+
+    it('the executor, given no deadline, waits the full waitAfterTimeout after a 2 s handler: timed_out', async () => {
+      holdMs = Infinity;
+      handlerDelays = [2000];
+
+      const answer = await underFakeTime(() =>
+        DOORS.executor({ waitAfter: SIGNAL, waitAfterTimeout: MAX_ACTION_WAIT_TIMEOUT_MS })
+      );
+
+      expect(answer.success, String(answer.error)).toBe(true);
+      expect(answer.idleWaitOutcome).toBe('timed_out');
+      expect(answer.idleWaitMs).toBeGreaterThanOrEqual(MAX_ACTION_WAIT_TIMEOUT_MS - 1);
+    });
+
+    it("the HTTP batch, whose bound is the batch's 60 s, runs a 2 s handler's 29 s wait in full", async () => {
+      holdMs = Infinity;
+      handlerDelays = [2000];
+
+      const answer = await underFakeTime(() =>
+        DOORS['HTTP batch']({ waitAfter: SIGNAL, waitAfterTimeout: MAX_ACTION_WAIT_TIMEOUT_MS })
+      );
+
+      expect(answer.success, String(answer.error)).toBe(true);
+      expect(answer.idleWaitOutcome).toBe('timed_out');
+    });
+  });
+
+  describe("a batch's steps share the batch's deadline", () => {
+    /** Each step's answer of a batch envelope. */
+    function stepsOf(envelope: unknown): Answer[] {
+      const batch = overTheWire(envelope).data as { results?: Array<{ data?: Answer }> };
+      return (batch.results ?? []).map((result) => result.data ?? {});
+    }
+
+    const cameraStep = (fields: WaitFields): ControlBatchComponentActionStep => ({
+      type: 'componentAction',
+      componentId: 'scene',
+      actionId: 'camera.set',
+      ...fields,
+    });
+
+    it("HTTP: a first step of 20 s and a 29 s wait leaves the second step's wait the batch's remaining 11 s", async () => {
+      holdMs = Infinity;
+      handlerDelays = [20000, 0];
+
+      const steps = stepsOf(
+        await underFakeTime(() =>
+          serverHandlers().controlBatch({
+            actions: [
+              cameraStep({ waitAfter: SIGNAL, waitAfterTimeout: MAX_ACTION_WAIT_TIMEOUT_MS }),
+              cameraStep({ waitAfter: SIGNAL, waitAfterTimeout: MAX_ACTION_WAIT_TIMEOUT_MS }),
+            ],
+          })
+        )
+      );
+
+      expect(steps).toHaveLength(2);
+      expect(steps[0].idleWaitOutcome).toBe('timed_out');
+      expect(steps[1].success, String(steps[1].error)).toBe(true);
+      expect(steps[1].idleWaitOutcome).toBe('budget_exhausted');
+      // 60 s, less the first step's 20 s handler and 29 s wait.
+      expect(steps[1].idleWaitMs).toBeLessThanOrEqual(11000);
+      expect(steps[1].idleWaitMs).toBeGreaterThan(10000);
+    });
+
+    it("relay: a first step of 20 s leaves the second step's wait the batch's remaining 9 s", async () => {
+      holdMs = Infinity;
+      handlerDelays = [20000, 0];
+
+      const steps = stepsOf(
+        await underFakeTime(() =>
+          relayIntoListener().controlBatch({
+            actions: [cameraStep({}), cameraStep({ waitAfter: SIGNAL, waitAfterTimeout: 14000 })],
+          })
+        )
+      );
+
+      expect(steps).toHaveLength(2);
+      expect(steps[1].success, String(steps[1].error)).toBe(true);
+      expect(steps[1].idleWaitOutcome).toBe('budget_exhausted');
+      // 29 s, less the first step's 20 s handler.
+      expect(steps[1].idleWaitMs).toBeLessThanOrEqual(MAX_ACTION_WAIT_TIMEOUT_MS - 20000);
+      expect(steps[1].idleWaitMs).toBeGreaterThan(MAX_ACTION_WAIT_TIMEOUT_MS - 20000 - 1000);
+    });
+    it("relay: an element step's wait gets the batch's remaining budget too", async () => {
+      holdMs = Infinity;
+      handlerDelays = [20000];
+      const field = document.createElement('input');
+      Object.defineProperty(field, 'offsetParent', {
+        configurable: true,
+        get: () => document.body,
+      });
+      document.body.appendChild(field);
+      field.addEventListener('focus', () => signal.hold());
+      getGlobalRegistry().registerElement('field', field, { type: 'input' });
+
+      const steps = stepsOf(
+        await underFakeTime(() =>
+          relayIntoListener().controlBatch({
+            actions: [
+              cameraStep({}),
+              {
+                type: 'action',
+                id: 'field',
+                action: 'focus',
+                waitAfter: SIGNAL,
+                waitAfterTimeout: 14000,
+              },
+            ],
+          })
+        )
+      );
+
+      expect(steps).toHaveLength(2);
+      expect(steps[1].success, String(steps[1].error)).toBe(true);
+      expect(steps[1].idleWaitOutcome).toBe('budget_exhausted');
+      expect(steps[1].idleWaitMs).toBeLessThanOrEqual(MAX_ACTION_WAIT_TIMEOUT_MS - 20000);
+    });
+  });
+
+  describe('the element doors', () => {
+    /** A visible text `<input>` registered as `field`, whose focus holds the signal busy. */
+    function heldField(): void {
+      const field = document.createElement('input');
+      Object.defineProperty(field, 'offsetParent', {
+        configurable: true,
+        get: () => document.body,
+      });
+      document.body.appendChild(field);
+      field.addEventListener('focus', () => signal.hold());
+      getGlobalRegistry().registerElement('field', field, { type: 'input' });
+    }
+
+    /** Every `action:completed` event's `response` on the global registry. */
+    function completedResponses(): Array<Record<string, unknown> | undefined> {
+      const seen: Array<Record<string, unknown> | undefined> = [];
+      getGlobalRegistry().on<{ response?: Record<string, unknown> }>(
+        'action:completed',
+        (event) => {
+          seen.push(event.data?.response);
+        }
+      );
+      return seen;
+    }
+
+    it('the server element route answers timed_out, and its event carries it', async () => {
+      heldField();
+      holdMs = Infinity;
+      const events = completedResponses();
+
+      const envelope = overTheWire(
+        await underFakeTime(() =>
+          serverHandlers().executeElementAction('field', {
+            action: 'focus',
+            waitAfter: SIGNAL,
+            waitAfterTimeout: 1000,
+          })
+        )
+      );
+      const answer = envelope.data as Answer;
+
+      expect(answer.success, String(answer.error)).toBe(true);
+      expect(answer.idleWaitOutcome).toBe('timed_out');
+      expect(events.at(-1)?.idleWaitOutcome).toBe('timed_out');
+      expect(events.at(-1)?.idleWaitMs).toBe(answer.idleWaitMs);
+    });
+
+    it('the relay element door answers timed_out through withRunFields, and its event carries it', async () => {
+      heldField();
+      holdMs = Infinity;
+      const events = completedResponses();
+
+      const envelope = overTheWire(
+        await underFakeTime(async () =>
+          relayIntoListener().executeElementAction(
+            'field',
+            // The relay round-trips it as JSON on its own (`relayIntoListener`).
+            { action: 'focus', waitAfter: SIGNAL, waitAfterTimeout: 1000 }
+          )
+        )
+      );
+      const answer = (envelope.data ?? envelope) as Answer;
+
+      expect(answer.success, String(answer.error)).toBe(true);
+      expect(answer.idleWaitOutcome).toBe('timed_out');
+      expect(events.at(-1)?.idleWaitOutcome).toBe('timed_out');
+    });
+
+    it.each(['server', 'relay'] as const)(
+      'the %s element door caps the wait at the deadline from arrival: budget_exhausted',
+      async (door) => {
+        holdMs = Infinity;
+        // A custom element action whose handler takes 2 s, then holds the signal.
+        getGlobalRegistry().registerElement(
+          'pane',
+          (() => {
+            const pane = document.createElement('div');
+            Object.defineProperty(pane, 'offsetParent', {
+              configurable: true,
+              get: () => document.body,
+            });
+            document.body.appendChild(pane);
+            return pane;
+          })(),
+          {
+            type: 'custom',
+            customActions: {
+              slowly: {
+                id: 'slowly',
+                handler: () =>
+                  new Promise((resolve) =>
+                    setTimeout(() => {
+                      signal.hold();
+                      resolve({ ok: true });
+                    }, 2000)
+                  ),
+              },
+            },
+          }
+        );
+        const request = {
+          action: 'slowly',
+          waitAfter: SIGNAL,
+          waitAfterTimeout: MAX_ACTION_WAIT_TIMEOUT_MS,
+        };
+
+        const run =
+          door === 'server'
+            ? () => serverHandlers().executeElementAction('pane', request)
+            : () =>
+                relayIntoListener().executeElementAction(
+                  'pane',
+                  // The relay round-trips it as JSON on its own (`relayIntoListener`).
+                  request
+                );
+        const envelope = overTheWire(await underFakeTime(run));
+        const answer = (envelope.data ?? envelope) as Answer;
+
+        expect(answer.success, String(answer.error)).toBe(true);
+        expect(answer.idleWaitOutcome).toBe('budget_exhausted');
+        expect(answer.idleWaitMs).toBeLessThanOrEqual(MAX_ACTION_WAIT_TIMEOUT_MS - 2000);
+      }
+    );
   });
 });

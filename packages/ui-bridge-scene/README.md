@@ -599,8 +599,10 @@ element action's. Send `{"waitAfter": "scene:<sceneId>"}` with the action, and
 it answers once the frame it asked for has rendered and the scene has then
 stayed idle for `waitAfterMinStable` (300 ms by default), or once
 `waitAfterTimeout` (10 s by default) runs out while the scene is still busy.
-Both answers are the same success, and `idleWaitMs` says how long the wait
-took, so compare it with the timeout to tell them apart. On a hidden page the
+Both answers are the same success: `idleWaitMs` says how long the wait took,
+and `idleWaitOutcome` how it ended (`settled`, `timed_out`, `target_gone`,
+`detector_disposed`, or `budget_exhausted` when the request's 29 s budget,
+counted from when it arrived, ran out first). On a hidden page the
 frame's mark can also expire unrendered (below). Core's server routes, its
 WebSocket handler and the relay all read the three fields.
 A door with no idle detector refuses `waitAfter` by name rather than run
@@ -610,7 +612,8 @@ For a change the client did not cause, wait explicitly:
 or the composite `POST /control/wait-for-idle`. A wait on the scene's signal
 that is still running when the scene unmounts fails at once, saying the signal
 was disposed. Under `waitAfter` that failure ends the wait, not the action: the
-action still answers success, and `idleWaitMs` says how long it waited.
+action still answers success, `idleWaitMs` says how long it waited, and
+`idleWaitOutcome` is `target_gone`.
 
 It is busy while any of these holds:
 

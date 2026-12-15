@@ -670,8 +670,9 @@ describe('item 5 (251b65f8): both doors read or refuse every request field', () 
     textField();
     const waitForIdle = vi.fn(async () => undefined);
     const executor = new DefaultActionExecutor(getGlobalRegistry());
-    // type-boundary: a stand-in detector with the one method a `waitAfter: 'idle'` calls.
-    executor.setIdleDetector({ waitForIdle } as never);
+    // type-boundary: a stand-in detector with the one wait a `waitAfter: 'idle'`
+    // calls, and the teardown check every wait's outcome reads.
+    executor.setIdleDetector({ waitForIdle, isDestroyed: () => false } as never);
 
     const result = await executor.executeAction('field', {
       action: 'focus',
@@ -682,6 +683,7 @@ describe('item 5 (251b65f8): both doors read or refuse every request field', () 
 
     expect(result.success, String(result.error)).toBe(true);
     expect(waitForIdle).toHaveBeenCalledWith({ timeout: 1234, minStableMs: 56 });
+    expect(result.idleWaitOutcome).toBe('settled');
   });
 
   /** A real composite detector holding one signal, `network`, busy or idle. */

@@ -155,6 +155,7 @@ import {
   readWaitAfter,
   waitAfterAction,
   waitAfterRefusal,
+  type WaitAfterResult,
   type WaitAfterSpec,
 } from '../control/wait-after';
 import {
@@ -1142,26 +1143,35 @@ function ipcActionExecutor(registry: ReturnType<typeof getGlobalRegistry>): Defa
  * when the detector fails to load, and its refusal names why. The shared
  * executor is then given the detector the pre-check read, or `null`, so its
  * wait runs on what was checked and it never keeps a detector from an earlier
- * call.
+ * call. The detector is leased until the executor answers, so a network-source
+ * change while the wait runs parks it rather than destroying it under the wait.
+ * `waitAfterDeadline` is the door's deadline (its arrival plus
+ * `MAX_ACTION_WAIT_TIMEOUT_MS`, or a batch's), which the executor caps the wait
+ * at.
  */
 async function runComponentActionViaExecutor(
   registry: ReturnType<typeof getGlobalRegistry>,
   componentId: string,
-  request: ComponentActionRequest
+  request: ComponentActionRequest,
+  waitAfterDeadline: number
 ): Promise<ComponentActionResponse> {
   const startTime = performance.now();
   const load = requestFieldAsks('value', request.waitAfter) ? await loadIdleDetector() : undefined;
-  const detector = load?.detector ?? null;
-  const executor = ipcActionExecutor(registry);
-  executor.setIdleDetector(detector);
-  const refusal = waitAfterRefusal(
-    request,
-    detector,
-    { maxTimeoutMs: MAX_ACTION_WAIT_TIMEOUT_MS },
-    load?.failure
-  );
-  if (refusal) return componentWaitAfterRefusalResponse(componentId, request, refusal, startTime);
-  return executor.executeComponentAction(componentId, request);
+  try {
+    const detector = load?.detector ?? null;
+    const executor = ipcActionExecutor(registry);
+    executor.setIdleDetector(detector);
+    const refusal = waitAfterRefusal(
+      request,
+      detector,
+      { maxTimeoutMs: MAX_ACTION_WAIT_TIMEOUT_MS },
+      load?.failure
+    );
+    if (refusal) return componentWaitAfterRefusalResponse(componentId, request, refusal, startTime);
+    return await executor.executeComponentAction(componentId, request, { waitAfterDeadline });
+  } finally {
+    load?.release();
+  }
 }
 
 /**
@@ -1315,11 +1325,16 @@ function withoutRelayTraffic(source: RelayNetworkSource): RelayNetworkSource {
 }
 
 // Idle detector (lazy), always over the currently resolved network tracker:
-// rebuilt when that tracker changes, so idle and timeline never disagree. A
-// rebuild destroys the detector a concurrent call may be waiting with: a
-// single-signal wait runs on, on the signal itself, but an 'idle' or array wait
-// then finds no signals and ends as a success once its stable window passes.
+// rebuilt when that tracker changes, so idle and timeline never disagree. Every
+// relay wait leases the detector it waits on (`loadIdleDetector`), and a rebuild
+// parks a detector that still has leases instead of destroying it under them:
+// it is destroyed when its last lease is released. A destroyed detector would
+// end an 'idle' or array wait as a success once its stable window passed.
 let idleDetector: CompositeIdleDetector | null = null;
+/** Open leases per detector; a detector with none is absent. */
+const idleDetectorLeases = new Map<CompositeIdleDetector, number>();
+/** Detectors a rebuild replaced while they had leases, destroyed on their last release. */
+const parkedIdleDetectors = new Set<CompositeIdleDetector>();
 let idleDetectorSource: RelayNetworkSource | null = null;
 // The registry whose registered idle signals the detector follows, and the
 // detachment from it. The relay serves the global registry, which can be
@@ -1340,36 +1355,96 @@ function followRegistrySignals(detector: {
   }
 }
 
+/** Destroy a detector the relay no longer serves; a failing teardown is ignored. */
+function destroyIdleDetectorQuietly(detector: CompositeIdleDetector): void {
+  try {
+    // Destroying the detector also detaches it from the registry.
+    detector.destroy();
+  } catch {
+    // A failing teardown must not block the replacement.
+  }
+}
+
+/**
+ * A lease on `detector`, taken now: the returned release gives it back (once;
+ * a second call does nothing), and the last release of a parked detector
+ * destroys it.
+ */
+function leaseIdleDetector(detector: CompositeIdleDetector): () => void {
+  idleDetectorLeases.set(detector, (idleDetectorLeases.get(detector) ?? 0) + 1);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    const open = (idleDetectorLeases.get(detector) ?? 1) - 1;
+    if (open > 0) {
+      idleDetectorLeases.set(detector, open);
+      return;
+    }
+    idleDetectorLeases.delete(detector);
+    if (parkedIdleDetectors.delete(detector)) destroyIdleDetectorQuietly(detector);
+  };
+}
+
+/** A detector the relay no longer serves: parked while leased, else destroyed. */
+function retireIdleDetector(detector: CompositeIdleDetector): void {
+  if ((idleDetectorLeases.get(detector) ?? 0) > 0) parkedIdleDetectors.add(detector);
+  else destroyIdleDetectorQuietly(detector);
+}
+
+const NO_LEASE = (): void => {};
+
 async function getIdleDetector(
   source: RelayNetworkSource = resolveRelayNetworkTracker()
 ): Promise<CompositeIdleDetector | null> {
-  return (await loadIdleDetector(source)).detector;
+  return (await resolveIdleDetector(source, false)).detector;
 }
 
 /** The relay's idle detector, or `null` and why it failed to load. */
+interface IdleDetectorLoad {
+  readonly detector: CompositeIdleDetector | null;
+  readonly failure?: string;
+  /**
+   * Give the lease back. Every relay wait holds one for as long as it runs, so
+   * a network-source change parks the detector instead of destroying it under
+   * the wait. A no-op when no detector loaded; safe to call more than once.
+   */
+  readonly release: () => void;
+}
+
+/**
+ * The relay's idle detector, leased: call `release` once the wait it is for
+ * has ended. See {@link IdleDetectorLoad}.
+ */
 async function loadIdleDetector(
   source: RelayNetworkSource = resolveRelayNetworkTracker()
-): Promise<{ detector: CompositeIdleDetector | null; failure?: string }> {
-  if (idleDetector && idleDetectorSource === source) {
-    followRegistrySignals(idleDetector);
-    return { detector: idleDetector };
-  }
+): Promise<IdleDetectorLoad> {
+  return resolveIdleDetector(source, true);
+}
+
+/**
+ * The detector over `source`, built (and its predecessor retired) when the
+ * source changed. With `lease`, the lease is taken in the same turn the
+ * detector is resolved, so no rebuild can retire it in between.
+ */
+async function resolveIdleDetector(
+  source: RelayNetworkSource,
+  lease: boolean
+): Promise<IdleDetectorLoad> {
+  const served = (detector: CompositeIdleDetector): IdleDetectorLoad => {
+    followRegistrySignals(detector);
+    return { detector, release: lease ? leaseIdleDetector(detector) : NO_LEASE };
+  };
+  if (idleDetector && idleDetectorSource === source) return served(idleDetector);
   try {
     const { CompositeIdleDetector } = await import('../idle');
-    if (idleDetector && idleDetectorSource === source) {
-      followRegistrySignals(idleDetector);
-      return { detector: idleDetector };
-    }
+    if (idleDetector && idleDetectorSource === source) return served(idleDetector);
     if (idleDetector) {
-      try {
-        // Destroying the detector also detaches it from the registry.
-        idleDetector.destroy();
-      } catch {
-        // A failing teardown must not block the replacement.
-      }
+      // Parked while a wait still holds it, destroyed otherwise.
+      retireIdleDetector(idleDetector);
       // Forgotten before the replacement is built: if building it throws, a
-      // later lookup over the old source must not get back the detector torn
-      // down here, whose own signals are destroyed with it.
+      // later lookup over the old source must not get back the detector
+      // retired here. Its registry attachment is its own, and goes with it.
       idleDetector = null;
       idleDetectorSource = null;
       idleDetectorRegistryDetach = null;
@@ -1380,11 +1455,14 @@ async function loadIdleDetector(
     });
     idleDetector = detector;
     idleDetectorSource = source;
-    followRegistrySignals(detector);
-    return { detector };
+    return served(detector);
   } catch (error) {
     console.warn('[ui-bridge] the relay could not load its idle detector:', error);
-    return { detector: null, failure: error instanceof Error ? error.message : String(error) };
+    return {
+      detector: null,
+      failure: error instanceof Error ? error.message : String(error),
+      release: NO_LEASE,
+    };
   }
 }
 
@@ -1973,7 +2051,8 @@ export function __peekRelayChangeTrackerForTest(): import('../ai').ChangeTracker
  * Test-only: tear the relay's network plumbing down — uninstall the tracker
  * the relay created (restoring fetch/XHR), destroy the idle detector, drop the
  * relay ChangeTracker and the relay's `/ai/diff` door (and its history), and
- * forget every registered relay base.
+ * forget every registered relay base. Parked idle detectors (replaced while a
+ * wait held them) are destroyed too, and every lease is forgotten.
  */
 export function __resetRelayForTest(): void {
   relayDiffDoor = null;
@@ -1985,6 +2064,9 @@ export function __resetRelayForTest(): void {
   } catch {
     // ignore
   }
+  for (const parked of parkedIdleDetectors) destroyIdleDetectorQuietly(parked);
+  parkedIdleDetectors.clear();
+  idleDetectorLeases.clear();
   idleDetector = null;
   idleDetectorSource = null;
   idleDetectorRegistry = null;
@@ -2074,10 +2156,32 @@ async function relayExecuteWithDiff(payload: P, bridge: BridgeAccess): Promise<A
  */
 class ElementActionRun {
   waitDurationMs: number | undefined;
-  /** The wait after the action the inner call checked, run by the wrapper once the action succeeds. */
-  idleWait: { detector: CompositeIdleDetector; spec: WaitAfterSpec } | undefined;
-  /** How long that wait took, once it has run. */
-  idleWaitMs: number | undefined;
+  /**
+   * The wait after the action the inner call checked, run by the wrapper once
+   * the action succeeds, with the lease on its detector, which the wrapper
+   * releases whatever the answer.
+   */
+  idleWait:
+    | { detector: CompositeIdleDetector; spec: WaitAfterSpec; release: () => void }
+    | undefined;
+  /** How long that wait took and how it ended, once it has run. */
+  idleWaitResult: WaitAfterResult | undefined;
+
+  /**
+   * @param waitAfterDeadline The door's deadline for the wait after the action
+   *   (`performance.now()` time): the command's arrival plus
+   *   `MAX_ACTION_WAIT_TIMEOUT_MS`, or the batch's own deadline.
+   */
+  constructor(readonly waitAfterDeadline: number) {}
+}
+
+/**
+ * The deadline a relayed batch gives each of its steps' waits, passed to
+ * {@link executeCommand} in-process. Not exported, and checked with
+ * `instanceof`, so no payload can set it.
+ */
+class RelayWaitDeadline {
+  constructor(readonly at: number) {}
 }
 
 /**
@@ -2090,13 +2194,17 @@ class ElementActionRun {
 function withRunFields(answer: unknown, run: ElementActionRun, requestId: unknown): unknown {
   if (answer === null || typeof answer !== 'object') return answer;
   const echoed = typeof requestId === 'string';
-  if (run.waitDurationMs === undefined && run.idleWaitMs === undefined && !echoed) return answer;
+  const idleWait = run.idleWaitResult;
+  if (run.waitDurationMs === undefined && idleWait === undefined && !echoed) return answer;
   const durationMs = Reflect.get(answer, 'durationMs');
   const waited =
-    run.idleWaitMs !== undefined
+    idleWait !== undefined
       ? {
-          idleWaitMs: run.idleWaitMs,
-          ...(typeof durationMs === 'number' ? { durationMs: durationMs + run.idleWaitMs } : {}),
+          idleWaitMs: idleWait.idleWaitMs,
+          idleWaitOutcome: idleWait.outcome,
+          ...(typeof durationMs === 'number'
+            ? { durationMs: durationMs + idleWait.idleWaitMs }
+            : {}),
           ...(typeof Reflect.get(answer, 'timestamp') === 'number'
             ? { timestamp: Date.now() }
             : {}),
@@ -2114,14 +2222,21 @@ function withRunFields(answer: unknown, run: ElementActionRun, requestId: unknow
  * Run the wait after the action the inner call checked, when the action
  * succeeded. A failed action does not wait, and a wait that times out is still
  * a success, as on the executor (`../control/action-executor.ts`). Every answer
- * the element arm gives passes through here, so no arm can skip the wait.
+ * the element arm gives passes through here, so no arm can skip the wait. The
+ * wait is capped at the run's deadline, as the executor caps it.
  */
 async function runIdleWait(answer: unknown, run: ElementActionRun): Promise<void> {
   if (run.idleWait === undefined) return;
   if (answer === null || typeof answer !== 'object') return;
   if (Reflect.get(answer, 'success') !== true) return;
   const { detector, spec } = run.idleWait;
-  run.idleWaitMs = await waitAfterAction(detector, spec.target, spec.timeoutMs, spec.minStableMs);
+  run.idleWaitResult = await waitAfterAction(
+    detector,
+    spec.target,
+    spec.timeoutMs,
+    spec.minStableMs,
+    run.waitAfterDeadline
+  );
 }
 
 /**
@@ -2173,25 +2288,38 @@ export async function executeCommand(
   action: string,
   payload: P,
   bridge: BridgeAccess,
-  elementActionRun?: ElementActionRun
+  context?: ElementActionRun | RelayWaitDeadline
 ): Promise<unknown> {
+  // When the command arrived: a wire door's wait after an action must end by
+  // this plus `MAX_ACTION_WAIT_TIMEOUT_MS`, so the handler's own run time counts
+  // (`../control/wait-after.ts`). A batch step carries its batch's deadline.
+  const waitAfterDeadline =
+    context instanceof RelayWaitDeadline
+      ? context.at
+      : performance.now() + MAX_ACTION_WAIT_TIMEOUT_MS;
+  const elementActionRun = context instanceof ElementActionRun ? context : undefined;
   // An element action runs between its `action:started` and
   // `action:completed` / `action:failed` events on the global registry, so its
   // `ElementEventLog` (and `getElementHistory`) records what was done to the
   // element (`../core/element-action-events.ts`). A payload the grammar
   // refuses names no action that ran, and records nothing.
-  if (action === 'executeElementAction' && !(elementActionRun instanceof ElementActionRun)) {
+  if (action === 'executeElementAction' && elementActionRun === undefined) {
     const parsed = readElementActionPayload(payload);
     if (parsed.ok) {
-      const run = new ElementActionRun();
+      const run = new ElementActionRun(waitAfterDeadline);
       return withElementActionEvents(
         getGlobalRegistry(),
         parsed.id,
         parsed.request.action,
         async () => {
-          const answer = await executeCommand(action, payload, bridge, run);
-          await runIdleWait(answer, run);
-          return withRunFields(answer, run, parsed.request.requestId);
+          try {
+            const answer = await executeCommand(action, payload, bridge, run);
+            await runIdleWait(answer, run);
+            return withRunFields(answer, run, parsed.request.requestId);
+          } finally {
+            // The lease the inner call took for the wait, whatever it answered.
+            run.idleWait?.release();
+          }
         }
       );
     }
@@ -2478,7 +2606,7 @@ export async function executeCommand(
       return serializeRegisteredElement(el);
     }
 
-    case 'controlBatch':
+    case 'controlBatch': {
       // One batch contract for every transport (`../control/control-batch.ts`).
       // Each step runs through THIS dispatcher's own `executeElementAction` /
       // `getControlSnapshot`, so a batched step is settled, grammar-checked,
@@ -2486,18 +2614,28 @@ export async function executeCommand(
       // batch is a RETURNED `success: false` carrying every step result.
       // A relayed batch answers inside ONE relay command, so its planned wait
       // must fit that command's budget, not the HTTP door's batch budget.
+      // Every step's wait shares the batch's one deadline (its arrival plus that
+      // same bound), never a fresh one per step.
+      const batchDeadline = new RelayWaitDeadline(waitAfterDeadline);
       return runControlBatch(
         readControlBatchRequest(payload, { maxTotalWaitMs: MAX_ACTION_WAIT_TIMEOUT_MS }),
         {
-          runAction: (step) => executeCommand('executeElementAction', { ...step }, bridge),
+          runAction: (step) =>
+            executeCommand('executeElementAction', { ...step }, bridge, batchDeadline),
           // A component action takes this dispatcher's `executeComponentAction` arm, as the
           // single command does; its request was read by the route's own reader.
           runComponentAction: ({ componentId, request }) =>
-            executeCommand('executeComponentAction', { id: componentId, request }, bridge),
+            executeCommand(
+              'executeComponentAction',
+              { id: componentId, request },
+              bridge,
+              batchDeadline
+            ),
           snapshot: () => executeCommand('getControlSnapshot', {}, bridge),
           now: () => performance.now(),
         }
       );
+    }
 
     case 'getElementReactState': {
       // The element's React props and hook state, through the one §4.6-scrubbed
@@ -2639,6 +2777,7 @@ export async function executeCommand(
         idleLoad?.failure
       );
       if (idleRefusal) {
+        idleLoad?.release();
         const failure = createActionFailure(
           id,
           'UB-VALIDATION-ERROR',
@@ -2655,7 +2794,14 @@ export async function executeCommand(
       }
       const idleReading = readWaitAfter(parsed.request, waitAfterLimits);
       if (elementActionRun && idleLoad?.detector && idleReading.ok && idleReading.wait) {
-        elementActionRun.idleWait = { detector: idleLoad.detector, spec: idleReading.wait };
+        // The lease goes with the wait: the wrapper releases it once it has run.
+        elementActionRun.idleWait = {
+          detector: idleLoad.detector,
+          spec: idleReading.wait,
+          release: idleLoad.release,
+        };
+      } else {
+        idleLoad?.release();
       }
 
       // `waitOptions` is checked here, before anything reads it: the request's
@@ -3953,10 +4099,12 @@ export async function executeCommand(
       // because they produce this channel's richer not-found prose; the
       // executor re-resolves both and would answer identically. The action
       // handed on is the id the lookup found, which is the request's own.
-      return await runComponentActionViaExecutor(registry, compId, {
-        ...request,
-        action: compAction.id,
-      });
+      return await runComponentActionViaExecutor(
+        registry,
+        compId,
+        { ...request, action: compAction.id },
+        waitAfterDeadline
+      );
     }
 
     case 'getComponentState': {
@@ -4021,7 +4169,12 @@ export async function executeCommand(
         };
       }
       // Through the executor — see `ipcActionExecutor` and the twin above.
-      return await runComponentActionViaExecutor(registry, id, { ...request, action: action.id });
+      return await runComponentActionViaExecutor(
+        registry,
+        id,
+        { ...request, action: action.id },
+        waitAfterDeadline
+      );
     }
 
     /**
@@ -6966,29 +7119,47 @@ export async function executeCommand(
       return status;
     }
 
+    // The three idle waits each lease the detector for as long as they run, as
+    // `waitAfter` does: a network-source change parks it rather than destroying
+    // it under the wait (`loadIdleDetector`).
     case 'waitForIdle': {
-      const detector = await getIdleDetector();
-      if (!detector) return noIdleDetector();
-      return detector.waitForIdle(payload);
+      const load = await loadIdleDetector();
+      try {
+        const detector = load.detector;
+        if (!detector) return noIdleDetector();
+        return await detector.waitForIdle(payload);
+      } finally {
+        load.release();
+      }
     }
 
     case 'waitForSignalIdle': {
-      const detector = await getIdleDetector();
-      if (!detector) return noIdleDetector();
-      const { signal, ...opts } = payload;
-      if (detector.waitForSignal) return detector.waitForSignal(signal as string, opts);
-      return idleDetectorLacks('waitForSignal', 'the signal is idle');
+      const load = await loadIdleDetector();
+      try {
+        const detector = load.detector;
+        if (!detector) return noIdleDetector();
+        const { signal, ...opts } = payload;
+        if (detector.waitForSignal) return await detector.waitForSignal(signal as string, opts);
+        return idleDetectorLacks('waitForSignal', 'the signal is idle');
+      } finally {
+        load.release();
+      }
     }
 
     case 'waitForTargets': {
-      const detector = await getIdleDetector();
-      if (!detector) return noIdleDetector();
-      const { targets, ...opts } = payload as { targets: unknown[]; [k: string]: unknown };
-      // type-boundary: targets is unvalidated wire JSON from the command payload, and waitFor does
-      // not validate it: depending on its shape a malformed entry is skipped, reads idle, or rejects
-      // the wait. Typing it needs a payload validator (out of scope).
-      if (detector.waitFor) return detector.waitFor(targets as WaitTarget[], opts);
-      return idleDetectorLacks('waitFor', 'the targets are idle');
+      const load = await loadIdleDetector();
+      try {
+        const detector = load.detector;
+        if (!detector) return noIdleDetector();
+        const { targets, ...opts } = payload as { targets: unknown[]; [k: string]: unknown };
+        // type-boundary: targets is unvalidated wire JSON from the command payload, and waitFor does
+        // not validate it: depending on its shape a malformed entry is skipped, reads idle, or rejects
+        // the wait. Typing it needs a payload validator (out of scope).
+        if (detector.waitFor) return await detector.waitFor(targets as WaitTarget[], opts);
+        return idleDetectorLacks('waitFor', 'the targets are idle');
+      } finally {
+        load.release();
+      }
     }
 
     // ======================================================================

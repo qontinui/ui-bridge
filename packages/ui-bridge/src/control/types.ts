@@ -147,8 +147,13 @@ export interface ControlActionResponse extends ActionResponse {
   retryCount?: number;
   /** Wait duration before action */
   waitDurationMs?: number;
-  /** Time spent waiting for idle after action (ms) */
+  /**
+   * Time spent waiting for idle after the action (ms), when the wait ran to its
+   * end. Present exactly when {@link idleWaitOutcome} is.
+   */
   idleWaitMs?: number;
+  /** How the wait after the action ended — see {@link IdleWaitOutcome}. */
+  idleWaitOutcome?: IdleWaitOutcome;
   /** DOM changes caused by the action (populated when captureAfter: true) */
   changes?: ActionChanges;
   /**
@@ -272,7 +277,52 @@ export interface ComponentActionInvokeOptions {
    * `failureDetails.invalidParams` naming each offending param.
    */
   paramValidation?: ParamValidationMode;
+  /**
+   * The wire door's deadline for the wait after the action (`waitAfter`), as a
+   * `performance.now()` time. The executor caps the wait at it when the wait
+   * starts: `min(waitAfterTimeout, waitAfterDeadline - now)`, and at or below
+   * 0 it does not wait and answers `idleWaitMs: 0` with `idleWaitOutcome:
+   * 'budget_exhausted'`. The server routes and the React relay pass their
+   * arrival plus `MAX_ACTION_WAIT_TIMEOUT_MS` (a batch, the batch's own
+   * deadline), so the handler's run time counts against the runner's command
+   * budget. In-process callers pass none and keep `waitAfterTimeout` uncapped.
+   * Never a wire field: a caller cannot set it.
+   */
+  waitAfterDeadline?: number;
 }
+
+/**
+ * Per-invocation options for `ActionExecutor.executeAction`, in-process only,
+ * like {@link ComponentActionInvokeOptions}.
+ */
+export interface ElementActionInvokeOptions {
+  /** As {@link ComponentActionInvokeOptions.waitAfterDeadline}. */
+  waitAfterDeadline?: number;
+}
+
+/**
+ * How a wait after an action (`waitAfter`) ended, answered as
+ * `idleWaitOutcome` beside `idleWaitMs`. A wait that did not settle is still
+ * not a failure: the action succeeded, and the answer is a success.
+ *
+ *   - `'settled'` — what `waitAfter` named went idle and stayed idle for
+ *     `waitAfterMinStable`.
+ *   - `'timed_out'` — the request's own `waitAfterTimeout` ran out first.
+ *   - `'target_gone'` — the wait ended before its timeout because its target
+ *     went away: a signal unregistered after the door's check and before the
+ *     wait began, or a scene's signal disposed when the scene unmounts.
+ *   - `'detector_disposed'` — the idle detector the wait ran on was destroyed
+ *     while it ran, so nothing was left to say whether the target settled.
+ *   - `'budget_exhausted'` — the door's deadline (the runner's command budget,
+ *     `waitAfterDeadline`) cut the wait shorter than `waitAfterTimeout`, and it
+ *     ran out; `idleWaitMs: 0` when nothing was left of it when the wait began.
+ */
+export type IdleWaitOutcome =
+  | 'settled'
+  | 'timed_out'
+  | 'target_gone'
+  | 'detector_disposed'
+  | 'budget_exhausted';
 
 /**
  * Component action response
@@ -315,11 +365,16 @@ export interface ComponentActionResponse {
   effectVerification?: EffectVerification;
   /**
    * Time spent waiting for idle after the action (ms), when the wait ran to its
-   * end: it settled, timed out, or lost its target. Absent when the request
-   * asked for no wait, when the wait was refused or the action failed, and
-   * when the caller's abort signal abandoned the wait.
+   * end. Absent when the request asked for no wait, when the wait was refused
+   * or the action failed, and when the caller's abort signal abandoned the
+   * wait. {@link idleWaitOutcome} says how it ended.
    */
   idleWaitMs?: number;
+  /**
+   * How the wait after the action ended ({@link IdleWaitOutcome}). Present
+   * exactly when {@link idleWaitMs} is.
+   */
+  idleWaitOutcome?: IdleWaitOutcome;
   /** Duration of the action */
   durationMs: number;
   /** Timestamp when completed */
@@ -1663,7 +1718,11 @@ export interface ActionExecutor {
    * "scroll down" as a `document` scroll, so an implementation without the
    * sentinel answers that instruction with an element-not-found failure.
    */
-  executeAction(elementId: string, action: ControlActionRequest): Promise<ControlActionResponse>;
+  executeAction(
+    elementId: string,
+    action: ControlActionRequest,
+    options?: ElementActionInvokeOptions
+  ): Promise<ControlActionResponse>;
 
   /**
    * Execute an action on a component.
