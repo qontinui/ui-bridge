@@ -575,7 +575,9 @@ def wait_after_http_timeout(
     of its own to count.
 
     It does not promise that the app's answer arrives. Through the runner, the
-    runner gives up on a call to an app after 30 seconds whatever this says;
+    runner gives up on a call to an app after 30 seconds whatever this says
+    (``HTTP_DISPATCH_TIMEOUT`` in the runner's ``mcp/app_dispatch.rs``,
+    ``DEFAULT_COMMAND_TIMEOUT`` in ``mcp/command_relay.rs``);
     past that the reply is the runner's timeout, and the action's outcome is
     UNKNOWN.
     """
