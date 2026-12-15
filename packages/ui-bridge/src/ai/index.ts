@@ -271,6 +271,7 @@ export type { SemanticSnapshotConfig } from './semantic-snapshot';
 // Semantic Diff
 export {
   computeDiff,
+  capDiff,
   SemanticDiffManager,
   createDiffManager,
   hasSignificantChanges,
@@ -288,11 +289,14 @@ export {
   semanticDiffRefusal,
   SemanticDiffBaselineUnavailableError,
   SEMANTIC_DIFF_BASELINE_UNAVAILABLE,
+  DEFAULT_MAX_RETAINED_ELEMENTS,
+  DEFAULT_MAX_RETAINED_SNAPSHOTS,
 } from './semantic-diff-door';
 export type {
   SemanticDiffBaselineUnavailableData,
   SemanticDiffDoor,
   SemanticDiffDoorOptions,
+  SnapshotAnswerOptions,
 } from './semantic-diff-door';
 
 // The four diff reads beside `/ai/diff`, shared by the in-process and relay doors

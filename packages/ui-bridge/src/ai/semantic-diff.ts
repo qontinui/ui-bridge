@@ -38,7 +38,7 @@ export interface SemanticDiffConfig {
    * still carries `appearedTotal` / `appearedTruncated`, `disappearedTotal` /
    * `disappearedTruncated` and `modifiedTotal` / `modifiedTruncated`; the
    * probable trigger, the suggested actions and the content changes are
-   * derived from the full appeared and disappeared lists; and any check that
+   * derived from the full lists; and any check that
    * must see every change (effect containment, concurrent attribution, the
    * change tracker's predicates) passes `Infinity`.
    */
@@ -111,16 +111,13 @@ export function computeDiff(
     }
   }
 
-  // Limit modifications (display only — the truncation is reported below).
-  const limitedModifications = modified.slice(0, finalConfig.maxModifications);
-  const modifiedTruncated = limitedModifications.length < modified.length;
-
-  // Detect probable trigger
-  const probableTrigger = detectTrigger(appeared, disappeared, limitedModifications);
+  // The probable trigger, the suggested actions and the content changes read
+  // the full lists; only the answer below is capped.
+  const probableTrigger = detectTrigger(appeared, disappeared, modified);
 
   // Generate suggested actions
   const suggestedActions = finalConfig.generateSuggestions
-    ? generateSuggestedActionsFromDiff(appeared, disappeared, limitedModifications, probableTrigger)
+    ? generateSuggestedActionsFromDiff(appeared, disappeared, modified, probableTrigger)
     : undefined;
 
   // Detect page changes
@@ -135,14 +132,67 @@ export function computeDiff(
     toSnapshot.contributions
   );
 
-  // Generate summary: it names at most `maxModifications` appeared and
-  // disappeared elements, and counts the rest.
+  // The display cap, applied last by `capDiff`, which also writes the summary
+  // and the six totals.
+  return capDiff(
+    {
+      summary: '',
+      fromSnapshotId: fromSnapshot.snapshotId,
+      toSnapshotId: toSnapshot.snapshotId,
+      changes: { appeared, disappeared, modified },
+      modifiedTotal: modified.length,
+      modifiedTruncated: false,
+      appearedTotal: appeared.length,
+      appearedTruncated: false,
+      disappearedTotal: disappeared.length,
+      disappearedTruncated: false,
+      contentChanges: contentChanges || undefined,
+      probableTrigger,
+      suggestedActions,
+      pageChanges,
+      ...(contributionChanges.length > 0 ? { contributionChanges } : {}),
+      durationMs: performance.now() - startTime,
+      timestamp: Date.now(),
+    },
+    finalConfig.maxModifications
+  );
+}
+
+/**
+ * `diff` as a door answers it: each of `changes.appeared`, `changes.disappeared`
+ * and `changes.modified` cut to its first `maxModifications` entries (a
+ * negative cap reads as 0, `NaN` as the default 20), the six totals and
+ * truncation flags set (a total `diff` already carries is kept, so capping an
+ * already-capped diff still counts every change), and the summary written to
+ * name at most that many appeared and disappeared elements and count the rest.
+ * Everything else is `diff`'s own. Pass `Infinity` for the full lists.
+ *
+ * `computeDiff` ends with it, and a caller that computed a diff uncapped to
+ * match or categorize against every change (`ChangeTracker`) caps the diff it
+ * answers with it.
+ */
+export function capDiff(diff: SemanticDiff, maxModifications: number): SemanticDiff {
+  const max = Number.isNaN(maxModifications)
+    ? DEFAULT_DIFF_CONFIG.maxModifications
+    : Math.max(0, maxModifications);
+  const { appeared, disappeared, modified } = diff.changes;
+  const appearedTotal = diff.appearedTotal ?? appeared.length;
+  const disappearedTotal = diff.disappearedTotal ?? disappeared.length;
+  const modifiedTotal = diff.modifiedTotal ?? modified.length;
+  const shown = {
+    appeared: appeared.slice(0, max),
+    disappeared: disappeared.slice(0, max),
+    modified: modified.slice(0, max),
+  };
+
   let summary = generateDiffSummary(
     appeared.map((e) => e.description),
     disappeared.map((e) => e.description),
-    limitedModifications,
-    finalConfig.maxModifications
+    shown.modified,
+    max,
+    { appeared: appearedTotal, disappeared: disappearedTotal, modified: modifiedTotal }
   );
+  const contributionChanges = diff.contributionChanges ?? [];
   if (contributionChanges.length > 0) {
     const lines = contributionChanges.map(
       (c) =>
@@ -154,28 +204,15 @@ export function computeDiff(
   }
 
   return {
+    ...diff,
     summary,
-    fromSnapshotId: fromSnapshot.snapshotId,
-    toSnapshotId: toSnapshot.snapshotId,
-    // The display cap, applied last: everything above read the full lists.
-    changes: {
-      appeared: appeared.slice(0, finalConfig.maxModifications),
-      disappeared: disappeared.slice(0, finalConfig.maxModifications),
-      modified: limitedModifications,
-    },
-    modifiedTotal: modified.length,
-    modifiedTruncated,
-    appearedTotal: appeared.length,
-    appearedTruncated: appeared.length > finalConfig.maxModifications,
-    disappearedTotal: disappeared.length,
-    disappearedTruncated: disappeared.length > finalConfig.maxModifications,
-    contentChanges: contentChanges || undefined,
-    probableTrigger,
-    suggestedActions,
-    pageChanges,
-    ...(contributionChanges.length > 0 ? { contributionChanges } : {}),
-    durationMs: performance.now() - startTime,
-    timestamp: Date.now(),
+    changes: shown,
+    modifiedTotal,
+    modifiedTruncated: shown.modified.length < modifiedTotal,
+    appearedTotal,
+    appearedTruncated: shown.appeared.length < appearedTotal,
+    disappearedTotal,
+    disappearedTruncated: shown.disappeared.length < disappearedTotal,
   };
 }
 
@@ -572,12 +609,12 @@ export function createDiffManager(config?: Partial<SemanticDiffConfig>): Semanti
  * How many elements appeared in `diff`: its `appearedTotal`, or the list's
  * length for a diff that carries no total (one another serializer wrote).
  */
-function appearedCount(diff: SemanticDiff): number {
+export function appearedCount(diff: SemanticDiff): number {
   return diff.appearedTotal ?? diff.changes.appeared.length;
 }
 
 /** How many elements disappeared in `diff`, read as {@link appearedCount} reads it. */
-function disappearedCount(diff: SemanticDiff): number {
+export function disappearedCount(diff: SemanticDiff): number {
   return diff.disappearedTotal ?? diff.changes.disappeared.length;
 }
 

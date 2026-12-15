@@ -154,12 +154,14 @@ export interface SemanticDiffDoorOptions {
    * The most elements the retained snapshots may hold in all (default
    * {@link DEFAULT_MAX_RETAINED_ELEMENTS}). The oldest snapshots are evicted
    * until the total fits; the newest is kept even when it alone exceeds it.
+   * A value that is not a finite number of at least 0 reads as the default.
    */
   maxRetainedElements?: number;
   /**
    * The most snapshots the door retains (default
    * {@link DEFAULT_MAX_RETAINED_SNAPSHOTS}). It bounds a small page's history,
    * which the element budget alone would not (contributions are not counted).
+   * A value that is not a finite number of at least 1 reads as the default.
    */
   maxRetainedSnapshots?: number;
 }
@@ -223,8 +225,16 @@ export interface SemanticDiffDoor {
 
 /** Build a door. Each `/ai/diff` door holds exactly one. */
 export function createSemanticDiffDoor(options: SemanticDiffDoorOptions): SemanticDiffDoor {
-  const maxRetainedElements = options.maxRetainedElements ?? DEFAULT_MAX_RETAINED_ELEMENTS;
-  const maxRetainedSnapshots = options.maxRetainedSnapshots ?? DEFAULT_MAX_RETAINED_SNAPSHOTS;
+  const maxRetainedElements = boundOr(
+    options.maxRetainedElements,
+    0,
+    DEFAULT_MAX_RETAINED_ELEMENTS
+  );
+  const maxRetainedSnapshots = boundOr(
+    options.maxRetainedSnapshots,
+    1,
+    DEFAULT_MAX_RETAINED_SNAPSHOTS
+  );
   const config = { maxElements: Infinity, contributionSource: options.contributionSource };
   // Builds every snapshot this door records, uncapped. A manager keeps no
   // history: the door's own `retained` list is the history.
@@ -344,6 +354,16 @@ export function createSemanticDiffDoor(options: SemanticDiffDoorOptions): Semant
       return snapshot;
     },
   };
+}
+
+/**
+ * A retention bound as the door applies it: `value` when it is a finite number
+ * of at least `min`, otherwise `fallback` (the default), so a bound read from
+ * configuration as `NaN`, a string or a negative number cannot switch
+ * retention off or empty the history.
+ */
+function boundOr(value: unknown, min: number, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= min ? value : fallback;
 }
 
 /** A `since` read as a timestamp in milliseconds, or `undefined` when it is not one. */

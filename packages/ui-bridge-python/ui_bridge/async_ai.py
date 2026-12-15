@@ -530,9 +530,10 @@ class AsyncAIClient:
                 millisecond) names the later one, so pass a ``snapshotId`` for
                 an exact baseline. Every ``snapshot()`` and ``diff()`` read on
                 the bridge, from any client, records one snapshot, a ``since``
-                read included, and the bridge keeps the 10 newest: a snapshot
-                can be named only while it is among them, so a loop that passes
-                the same ``since`` is refused once ten newer ones exist. To
+                read included. The bridge keeps at most 10 snapshots, holding
+                at most 50,000 elements in all, and always the newest; a
+                ``since`` is refused once its snapshot is evicted, so a loop
+                that passes the same ``since`` is refused in the end. To
                 poll, pass each answer's ``to_snapshot_id`` as the next
                 ``since``. An empty ``since`` is not read as absent: it is
                 refused like an id the bridge never issued.
@@ -544,7 +545,8 @@ class AsyncAIClient:
 
         Raises:
             UIBridgeError: with ``code`` ``"UB-VALIDATION-ERROR"`` when ``since``
-                names no snapshot the bridge still holds (it keeps the last 10).
+                names no snapshot the bridge still holds (it keeps at most 10,
+                holding at most 50,000 elements in all, and always the newest).
         """
         query: dict[str, int | str] = {}
         if since is not None:

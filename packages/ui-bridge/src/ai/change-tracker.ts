@@ -37,7 +37,14 @@ import type {
   ListChangeAnalysis,
 } from './types';
 import type { ControlSnapshot } from '../control/types';
-import { computeDiff, hasSignificantChanges } from './semantic-diff';
+import {
+  appearedCount,
+  capDiff,
+  computeDiff,
+  DEFAULT_DIFF_CONFIG,
+  disappearedCount,
+  hasSignificantChanges,
+} from './semantic-diff';
 import { truncateCodePoints } from '../core/text';
 import { answersToNamedType } from '../core/element-kind';
 import type { SemanticDiffConfig } from './semantic-diff';
@@ -164,10 +171,12 @@ export interface ChangeTrackerConfig {
    */
   timelineMaxEventsPerType: number;
   /**
-   * Diff configuration to use. Its `maxModifications` does not apply: the
-   * tracker matches predicates, categorizes and attributes against every
-   * appeared, disappeared and modified element, so each of its diffs is
-   * computed uncapped ({@link ChangeTracker.matchingDiffConfig}).
+   * Diff configuration to use. The tracker matches predicates, categorizes and
+   * attributes against every appeared, disappeared and modified element, so it
+   * computes each diff uncapped; `maxModifications` (default 20) caps only the
+   * diffs it answers (`executeWithDiff`, `waitForChange`, `computeScopedDiff`,
+   * `scopedDiffFromBookmark`, `diffFromBookmark`, `categorizeLastDiff` and the
+   * change buffer), with their totals beside each list.
    */
   diffConfig?: Partial<SemanticDiffConfig>;
 }
@@ -268,6 +277,18 @@ export class ChangeTracker {
    */
   private matchingDiffConfig(): Partial<SemanticDiffConfig> {
     return { ...this.config.diffConfig, maxModifications: Infinity };
+  }
+
+  /**
+   * An uncapped tracker diff as the tracker answers it: each list cut to the
+   * configured `maxModifications` (default 20), with its total and truncation
+   * flag, and a bounded summary ({@link capDiff}).
+   */
+  private answer(diff: SemanticDiff): SemanticDiff {
+    return capDiff(
+      diff,
+      this.config.diffConfig?.maxModifications ?? DEFAULT_DIFF_CONFIG.maxModifications
+    );
   }
 
   /**
@@ -472,7 +493,7 @@ export class ChangeTracker {
       // Fast path: push events indicate nothing changed, element count matches
       diff = computeDiff(beforeSnapshot, afterSnapshot, this.matchingDiffConfig());
     } else if (request.scope) {
-      diff = this.computeScopedDiff(beforeSnapshot, afterSnapshot, request.scope);
+      diff = this.scopedDiff(beforeSnapshot, afterSnapshot, request.scope);
     } else {
       diff = computeDiff(beforeSnapshot, afterSnapshot, this.matchingDiffConfig());
     }
@@ -501,13 +522,15 @@ export class ChangeTracker {
       ? analyzeStructuredChanges(beforeSnapshot, afterSnapshot)
       : undefined;
 
+    // Matched, categorized and summarized uncapped above; answered capped.
+    const answered = this.answer(diff);
     return {
       actionSuccess,
       actionResult,
       beforeSnapshot,
       afterSnapshot,
-      diff,
-      categorized,
+      diff: answered,
+      categorized: categorized && { ...categorized, diff: answered },
       timeline,
       settleTimedOut,
       budgetSummary,
@@ -579,7 +602,7 @@ export class ChangeTracker {
           if (this.bufferEnabled) {
             this.appendToBuffer(diff, this.categorizeChanges(diff).category);
           }
-          return diff;
+          return this.answer(diff);
         }
       }
     } finally {
@@ -610,7 +633,7 @@ export class ChangeTracker {
         if (this.bufferEnabled) {
           this.appendToBuffer(diff, this.categorizeChanges(diff).category);
         }
-        return diff;
+        return this.answer(diff);
       }
     }
 
@@ -627,7 +650,7 @@ export class ChangeTracker {
     const currentSnapshot = this.deps.snapshotManager.createSnapshot(currentControl);
 
     if (options?.scope) {
-      return this.computeScopedDiff(baselineSnapshot, currentSnapshot, options.scope);
+      return this.scopedDiff(baselineSnapshot, currentSnapshot, options.scope);
     }
     return computeDiff(baselineSnapshot, currentSnapshot, this.matchingDiffConfig());
   }
@@ -642,9 +665,9 @@ export class ChangeTracker {
     this.lastDiff = finalDiff;
     throw new Error(
       `waitForChange timed out after ${timeout}ms. ` +
-        `Changes detected: ${finalDiff.changes.appeared.length} appeared, ` +
-        `${finalDiff.changes.disappeared.length} disappeared, ` +
-        `${finalDiff.changes.modified.length} modified`
+        `Changes detected: ${appearedCount(finalDiff)} appeared, ` +
+        `${disappearedCount(finalDiff)} disappeared, ` +
+        `${finalDiff.modifiedTotal ?? finalDiff.changes.modified.length} modified`
     );
   }
 
@@ -867,7 +890,7 @@ export class ChangeTracker {
 
       // Compute incremental diff from last snapshot
       const incrementalDiff = scope
-        ? this.computeScopedDiff(lastSnapshot, currentSnapshot, scope)
+        ? this.scopedDiff(lastSnapshot, currentSnapshot, scope)
         : computeDiff(lastSnapshot, currentSnapshot, this.matchingDiffConfig());
 
       if (hasSignificantChanges(incrementalDiff, ELEMENTS_ONLY)) {
@@ -990,7 +1013,7 @@ export class ChangeTracker {
     if (diff.pageChanges?.urlChanged) {
       scores.navigation += 0.8;
     }
-    if (diff.changes.appeared.length > 10 && diff.changes.disappeared.length > 10) {
+    if (appearedCount(diff) > 10 && disappearedCount(diff) > 10) {
       scores.navigation += 0.4;
     }
     if (diff.probableTrigger === 'Page navigation') {
@@ -1115,7 +1138,8 @@ export class ChangeTracker {
    */
   categorizeLastDiff(): CategorizedDiff | null {
     if (!this.lastDiff) return null;
-    return this.categorizeChanges(this.lastDiff);
+    // Categorized from every change, answered with the capped diff.
+    return { ...this.categorizeChanges(this.lastDiff), diff: this.answer(this.lastDiff) };
   }
 
   // ==========================================================================
@@ -1168,8 +1192,8 @@ export class ChangeTracker {
     }
 
     // 3. Appeared elements
-    if (diff.changes.appeared.length > 0) {
-      const count = diff.changes.appeared.length;
+    if (appearedCount(diff) > 0) {
+      const count = appearedCount(diff);
       if (count <= 3 && remaining > 80) {
         const details = diff.changes.appeared
           .map((e) => {
@@ -1188,8 +1212,8 @@ export class ChangeTracker {
     }
 
     // 4. Disappeared elements
-    if (diff.changes.disappeared.length > 0) {
-      const count = diff.changes.disappeared.length;
+    if (disappearedCount(diff) > 0) {
+      const count = disappearedCount(diff);
       if (count <= 3 && remaining > 80) {
         const details = diff.changes.disappeared
           .map((e) => {
@@ -1251,6 +1275,14 @@ export class ChangeTracker {
       addSection(`Minor changes: ${minorMods.length}`);
     }
 
+    // A capped diff lists only its first modifications: say how many there were.
+    const modifiedTotal = diff.modifiedTotal ?? diff.changes.modified.length;
+    if (modifiedTotal > diff.changes.modified.length && remaining > 30) {
+      addSection(
+        `Modified in all: ${modifiedTotal} (first ${diff.changes.modified.length} listed)`
+      );
+    }
+
     if (sections.length === 0) {
       return 'No changes detected';
     }
@@ -1270,6 +1302,15 @@ export class ChangeTracker {
    * matching on parentContext, ID prefix, and description.
    */
   computeScopedDiff(
+    fromSnapshot: SemanticSnapshot,
+    toSnapshot: SemanticSnapshot,
+    scope: string
+  ): SemanticDiff {
+    return this.answer(this.scopedDiff(fromSnapshot, toSnapshot, scope));
+  }
+
+  /** {@link computeScopedDiff} uncapped, for matching and categorizing. */
+  private scopedDiff(
     fromSnapshot: SemanticSnapshot,
     toSnapshot: SemanticSnapshot,
     scope: string
@@ -1782,7 +1823,8 @@ export class ChangeTracker {
     if (!this.bufferEnabled) return;
 
     const entry: BufferedChange = {
-      diff,
+      // The buffer keeps what a drain answers: the capped diff.
+      diff: this.answer(diff),
       category,
       recordedAt: Date.now(),
       sequence: this.bufferSequence++,
@@ -1858,7 +1900,7 @@ export class ChangeTracker {
 
     const diff = computeDiff(bookmark.snapshot, currentSnapshot, this.matchingDiffConfig());
     this.lastDiff = diff;
-    return diff;
+    return this.answer(diff);
   }
 }
 

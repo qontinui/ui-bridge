@@ -311,33 +311,40 @@ function generateFormStateSummary(form: FormState): string {
  *
  * Names at most `maxListed` appeared and at most `maxListed` disappeared
  * elements (all of them by default) and counts the rest (`... and N more`),
- * so the summary of a diff over a large page stays bounded.
+ * so the summary of a diff over a large page stays bounded. `totals` gives
+ * the full counts when the lists passed are already cut, so the rest is
+ * counted from them rather than from the lists' lengths.
  */
 export function generateDiffSummary(
   appeared: string[],
   disappeared: string[],
   modified: Array<{ description: string; property: string; from: string; to: string }>,
-  maxListed: number = Infinity
+  maxListed: number = Infinity,
+  totals: { appeared?: number; disappeared?: number; modified?: number } = {}
 ): string {
   const lines: string[] = [];
+  const appearedTotal = Math.max(totals.appeared ?? 0, appeared.length);
+  const disappearedTotal = Math.max(totals.disappeared ?? 0, disappeared.length);
+  const modifiedTotal = Math.max(totals.modified ?? 0, modified.length);
 
-  if (appeared.length > 0) {
-    lines.push(`Appeared: ${listBounded(appeared, maxListed)}`);
+  if (appearedTotal > 0) {
+    lines.push(`Appeared: ${listBounded(appeared, maxListed, appearedTotal)}`);
   }
 
-  if (disappeared.length > 0) {
-    lines.push(`Disappeared: ${listBounded(disappeared, maxListed)}`);
+  if (disappearedTotal > 0) {
+    lines.push(`Disappeared: ${listBounded(disappeared, maxListed, disappearedTotal)}`);
   }
 
-  if (modified.length > 0) {
+  if (modifiedTotal > 0) {
     lines.push('Changed:');
-    for (const mod of modified.slice(0, 5)) {
+    const listed = modified.slice(0, 5);
+    for (const mod of listed) {
       lines.push(
         `  - ${mod.description}: ${mod.property} changed from "${mod.from}" to "${mod.to}"`
       );
     }
-    if (modified.length > 5) {
-      lines.push(`  ... and ${modified.length - 5} more changes`);
+    if (modifiedTotal > listed.length) {
+      lines.push(`  ... and ${modifiedTotal - listed.length} more changes`);
     }
   }
 
@@ -352,11 +359,14 @@ export function generateDiffSummary(
 // Helper Functions
 // ============================================================================
 
-/** The first `max` of `items` joined, then `... and N more` for the rest. */
-function listBounded(items: string[], max: number): string {
-  if (items.length <= max) return items.join(', ');
+/**
+ * The first `max` of `items` joined, then `... and N more` for the rest of
+ * `total` (the full count, which `items` may already be cut short of).
+ */
+function listBounded(items: string[], max: number, total: number = items.length): string {
   const shown = items.slice(0, Math.max(0, max));
-  const rest = `... and ${items.length - shown.length} more`;
+  if (shown.length >= total) return shown.join(', ');
+  const rest = `... and ${total - shown.length} more`;
   return shown.length > 0 ? `${shown.join(', ')}, ${rest}` : rest;
 }
 

@@ -170,7 +170,8 @@ The probable trigger, the suggested actions and the content changes are derived
 from every appeared and disappeared element, not only the listed ones. A check
 that must see every element passes `{ maxModifications: Infinity }` to
 `computeDiff`, as the change tracker's predicates (`waitForChange`) and the
-effect verifier do.
+effect verifier do; `capDiff(diff, max)` then cuts such a diff to what a caller
+is answered, as the change tracker does with its `diffConfig.maxModifications`.
 
 `diffFrom(snapshot)` diffs an arbitrary earlier snapshot against the latest one,
 and `reset()` clears the baseline. Two helpers make the result easy to gate on:

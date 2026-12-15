@@ -36,11 +36,11 @@ import type { SemanticContribution, SemanticSnapshot } from './types';
 const NOT_REDACTED = verdictOf(document.createElement('div'));
 
 /** A control snapshot of `count` buttons `prefix-1`…`prefix-<count>`. */
-function page(count: number, prefix = 'el'): ControlSnapshot {
+function page(count: number, prefix = 'el', text = 'Item'): ControlSnapshot {
   return makeControlSnapshot({
     timestamp: Date.now(),
     elements: Array.from({ length: count }, (_, i) => {
-      const label = scrubContentRequired(`Item ${i + 1}`, NOT_REDACTED);
+      const label = scrubContentRequired(`${text} ${i + 1}`, NOT_REDACTED);
       return {
         id: `${prefix}-${i + 1}`,
         type: 'button',
@@ -126,6 +126,33 @@ describe('the door owns its retention', () => {
     expect(door.diff()?.fromSnapshotId).toBe(newest);
   });
 
+  it('a retention bound that is not a finite number of at least its minimum reads as the default', () => {
+    const current = page(1);
+    for (const bad of [NaN, -1, Infinity]) {
+      const door = createSemanticDiffDoor({
+        takeControlSnapshot: () => current,
+        maxRetainedElements: bad,
+        maxRetainedSnapshots: bad,
+      });
+      for (let i = 0; i < 15; i++) door.diff();
+      expect(door.retention(), String(bad)).toEqual({ snapshots: 10, elements: 10 });
+    }
+    // 0 snapshots is below the minimum of 1, so the default holds too.
+    const zero = createSemanticDiffDoor({
+      takeControlSnapshot: () => current,
+      maxRetainedSnapshots: 0,
+    });
+    for (let i = 0; i < 15; i++) zero.diff();
+    expect(zero.retention().snapshots).toBe(10);
+    // An element budget of 0 is valid: only the newest is kept.
+    const tight = createSemanticDiffDoor({
+      takeControlSnapshot: () => current,
+      maxRetainedElements: 0,
+    });
+    for (let i = 0; i < 3; i++) tight.diff();
+    expect(tight.retention()).toEqual({ snapshots: 1, elements: 1 });
+  });
+
   it('an evicted snapshot is refused as a since; a retained one is diffed from', () => {
     const current = page(1);
     const door = createSemanticDiffDoor({
@@ -200,8 +227,54 @@ describe('the change tracker matches against every element', () => {
       { timeout: 2000, interval: 5 }
     );
 
-    expect(diff.changes.appeared.map((e) => e.elementId)).toContain('el-25');
+    // It matched, so the predicate read the 25th element; the diff it answers
+    // is capped at the default 20 like every tracker answer.
+    expect(diff.changes.appeared).toHaveLength(20);
     expect(diff.appearedTotal).toBe(25);
+    expect(diff.appearedTruncated).toBe(true);
+  });
+
+  it('executeWithDiff over 30 modifications answers 20 of them, the totals, and a bounded summary, and categorizes from all 30', async () => {
+    let calls = 0;
+    const tracker = new ChangeTracker({
+      snapshotManager: new SemanticSnapshotManager(),
+      idleDetector: null,
+      // Before the action every row reads "Item n"; after it, "Done n".
+      createControlSnapshot: () => (calls++ === 0 ? page(30) : page(30, 'el', 'Done')),
+      executeElementAction: async () => ({ success: true }),
+    });
+
+    const result = await tracker.executeWithDiff({
+      elementAction: { elementId: 'el-1', action: 'click' },
+      settleMinStable: 10,
+    });
+
+    expect(result.diff.modifiedTotal).toBeGreaterThan(20);
+    expect(result.diff.changes.modified).toHaveLength(20);
+    expect(result.diff.modifiedTruncated).toBe(true);
+    expect(result.diff.summary).toContain(`... and ${result.diff.modifiedTotal - 5} more changes`);
+    expect(result.diff.summary.split('\n').length).toBeLessThanOrEqual(8);
+    expect(result.categorized?.diff).toBe(result.diff);
+  });
+
+  it("a configured diffConfig.maxModifications caps the tracker's answers", async () => {
+    let calls = 0;
+    const tracker = new ChangeTracker(
+      {
+        snapshotManager: new SemanticSnapshotManager(),
+        idleDetector: null,
+        createControlSnapshot: () => (calls++ === 0 ? page(0) : page(12)),
+      },
+      { diffConfig: { maxModifications: 5 } }
+    );
+
+    const diff = await tracker.waitForChange(
+      { elementAppeared: 'el-12' },
+      { timeout: 2000, interval: 5 }
+    );
+
+    expect(diff.changes.appeared).toHaveLength(5);
+    expect(diff.appearedTotal).toBe(12);
   });
 });
 
