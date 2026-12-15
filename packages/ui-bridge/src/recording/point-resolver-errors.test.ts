@@ -467,8 +467,10 @@ describe('pointResolverErrors — counted once per throw, named, one registry co
     expect(first.getPointResolverErrorCount(registry)).toBe(2);
     expect(second.getPointResolverErrorCount(registry)).toBe(2);
     expect(getPointResolverErrorCount(registry)).toBe(2);
-    // The slot is not enumerable: it shows in no key listing of the registry.
-    expect(Object.keys(registry).some((k) => k.includes('resolver'))).toBe(false);
+    // The slot is not enumerable: it shows in no key listing or spread of the registry.
+    const slot = Symbol.for('@qontinui/ui-bridge/point-resolver-errors@v1');
+    expect(Object.getOwnPropertyDescriptor(registry, slot)?.enumerable).toBe(false);
+    expect(Object.getOwnPropertySymbols({ ...registry })).not.toContain(slot);
   });
 
   it("reports passive capture's own throws on its status", async () => {

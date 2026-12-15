@@ -62,32 +62,35 @@ export interface PointerAttribution {
  */
 const RESOLVER_ERRORS = Symbol.for('@qontinui/ui-bridge/point-resolver-errors@v1');
 
-type CounterSlot = { [RESOLVER_ERRORS]?: number };
-
 /**
  * How many times a point resolver on `registry` threw while attributing a
  * click, counted by every interceptor on it and every bundle copy of this
  * module.
  */
 export function getPointResolverErrorCount(registry: UIBridgeRegistry): number {
-  const count = (registry as unknown as CounterSlot)[RESOLVER_ERRORS];
+  const count: unknown = Reflect.get(registry, RESOLVER_ERRORS);
   return typeof count === 'number' ? count : 0;
 }
 
 function countResolverError(registry: UIBridgeRegistry): void {
   // Non-enumerable, so the slot shows in no key listing or serialisation of the registry.
-  Object.defineProperty(registry, RESOLVER_ERRORS, {
-    value: getPointResolverErrorCount(registry) + 1,
-    writable: true,
-    configurable: true,
-    enumerable: false,
-  });
+  try {
+    Object.defineProperty(registry, RESOLVER_ERRORS, {
+      value: getPointResolverErrorCount(registry) + 1,
+      writable: true,
+      configurable: true,
+      enumerable: false,
+    });
+  } catch {
+    // A frozen registry cannot hold the count; counting never reaches the page.
+  }
 }
 
 /**
  * Called once per resolver throw with the thrown value's constructor name
- * (`TypeError`, a custom class's name, `string` for a thrown primitive,
- * `unknown` when it cannot be read). Never the message: a message can carry
+ * (`TypeError`, a custom class's name, the `typeof` of a thrown primitive
+ * such as `string` or `number`, `null` for a thrown null, `unknown` when it
+ * cannot be read). Never the message: a message can carry
  * page content.
  */
 export type ResolverErrorCallback = (errorName: string) => void;

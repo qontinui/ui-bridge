@@ -129,7 +129,7 @@ export class InteractionInterceptor {
 
   /**
    * {@link pointResolverErrors} by the thrown value's constructor name
-   * (`TypeError`, `string` for a thrown string, `unknown` when unreadable).
+   * (`TypeError`, the `typeof` of a thrown primitive, `null` for null, `unknown` when unreadable).
    * Never the error's message, which can carry page content. At most
    * {@link POINT_RESOLVER_ERROR_NAME_CAP} names are kept; throws of any further
    * name count under `'other'`, so the record stays bounded.
