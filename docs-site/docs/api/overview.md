@@ -49,6 +49,10 @@ Error responses:
 | `TIMEOUT`         | Operation timed out           |
 | `INTERNAL_ERROR`  | Server error                  |
 
+## Query Parameters
+
+Every server adapter (Express, Next.js, standalone) reads the query the same way. A scalar parameter given more than once (`?since=a&since=b`) is refused with `400 UB-VALIDATION-ERROR` naming the key, rather than picking one value. List parameters such as `properties` and `attributes` accept a repeated key, a comma-separated value, or both. `/health` and `/status` take no query and answer whatever it holds.
+
 ## Endpoints Summary
 
 ### Control API
