@@ -121,6 +121,7 @@ const BOUNDARY_PINS: Record<string, Counts> = {
   'packages/ui-bridge-server/src/__fixtures__/registry-like.ts': { doubleCast: 1 },
   'packages/ui-bridge-server/src/component-action-request.test.ts': { asNever: 1 },
   'packages/ui-bridge-server/src/page-health.observation.test.ts': { doubleCast: 1 },
+  'packages/ui-bridge-server/src/repeated-query-key.transports.test.ts': { asNever: 1 },
   'packages/ui-bridge-server/src/semantic-search.role.test.ts': { asNever: 1 },
   'packages/ui-bridge-server/src/standalone.robustness.test.ts': { doubleCast: 1 },
   'packages/ui-bridge-wrapper/tests/live-transport-screenshot.test.ts': { partialCast: 1 },
