@@ -210,9 +210,13 @@ export class RecordingSessionManager {
 
     // Take final snapshot
     const finalCaptureId = this.takeCapture('final');
-    const unsettled = this.pendingSettleTimers;
-    this.pendingSettleTimers = [];
-    for (const pending of unsettled) pending.settle(finalCaptureId);
+    // Each entry leaves the list as it settles, so one that throws leaves
+    // itself and every later entry for a retried stop().
+    while (this.pendingSettleTimers.length > 0) {
+      const pending = this.pendingSettleTimers[0];
+      pending.settle(finalCaptureId);
+      if (this.pendingSettleTimers[0] === pending) this.pendingSettleTimers.shift();
+    }
 
     // Build export
     const exportData = this.buildExport();

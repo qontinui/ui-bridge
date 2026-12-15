@@ -173,12 +173,13 @@ threw while this session attributed a click, one per throw, counted at the
 throw: one click whose resolvers throw twice counts 2, and a throw inside a
 click a resolver itself dispatches counts once. `pointResolverErrorsByName`
 splits that count by the thrown value's constructor name (`TypeError`, a
-custom class's name, `string` for a thrown string, `unknown` when unreadable),
+custom class's name, the `typeof` of a thrown primitive such as `string`,
+`null` for a thrown null, `unknown` when unreadable),
 never by its message; it keeps 16 names and counts any further name under
 `other`. Apart from being counted, a throw is handled as the resolver answering
 that no entity is under the pointer, and it never reaches the page.
 
-Stopping loses nothing: an interaction still waiting for the page to settle
+A stop that succeeds loses nothing: an interaction still waiting for the page to settle
 (the last click, the last burst of typing) is recorded against the session's
 final capture.
 

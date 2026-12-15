@@ -58,7 +58,7 @@ export interface RecordingSessionResult {
   pointResolverErrors: number;
   /**
    * {@link pointResolverErrors} by the thrown value's constructor name
-   * (`TypeError`, `string` for a thrown string, `unknown` when unreadable),
+   * (`TypeError`, the `typeof` of a thrown primitive, `null` for null, `unknown` when unreadable),
    * never its message. At most 16 names; throws of any further name count
    * under `'other'`. The values sum to `pointResolverErrors`.
    */
