@@ -228,7 +228,7 @@ describe('relay getConsoleErrors · a live answer is the answer', () => {
 const SEMANTIC = { timestamp: 1, url: 'http://app/', title: 'App', elements: [], summary: 'live' };
 
 describe('relay getSemanticSnapshot · a live answer is the answer', () => {
-  it('a live success answers the snapshot, unmarked', async () => {
+  it('a live success answers the snapshot, marked only with the tab that answered', async () => {
     const relay = freshRelay();
     tab(relay, 'tab-a', 'getSemanticSnapshot', { kind: 'ok', value: SEMANTIC });
     const handlers = createRelayHandlers(relay);
@@ -236,6 +236,7 @@ describe('relay getSemanticSnapshot · a live answer is the answer', () => {
       success: true,
       data: SEMANTIC,
       timestamp: expect.any(Number),
+      _meta: { answeredBy: 'tab-a' },
     });
   });
 
@@ -265,6 +266,7 @@ describe('relay getSemanticSnapshot · a live answer is the answer', () => {
         fallback: true,
         reason: fallbackReason('getSemanticSnapshot', 'the last semantic snapshot'),
         cacheAgeMs: expect.any(Number),
+        answeredBy: 'tab-a',
       },
     });
   });

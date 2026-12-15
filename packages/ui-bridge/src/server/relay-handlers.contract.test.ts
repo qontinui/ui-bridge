@@ -59,6 +59,7 @@ const RELAYED_ACTION_COUNT = 156;
 const RELAY_WRAPPERS = [
   'server/relay-handlers.ts:liveRelayRead',
   'server/relay-handlers.ts:relayCommand',
+  'server/relay-handlers.ts:relayCommandNamingTab',
   'server/relay-handlers.ts:relayWithFallback',
 ];
 

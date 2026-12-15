@@ -199,6 +199,14 @@ read goes to one tab the relay picks, normally the primary, so it need not reach
 polling diff, on a diff that passes `since`, and on the `GET /ai/snapshot`
 whose id you pass.
 
+An unpinned diff comes from whichever tab answered it, and the relay names that
+tab in the response's `_meta.answeredBy` (so does `GET /ai/snapshot`): pin
+`?tabId=` to that id to keep reading the same history. `answeredBy` is absent
+when the relay cannot name the tab (a broadcast with no primary), which is
+UNKNOWN, never the tab you asked for. The Python clients take
+`ai.diff(since=..., tab_id=...)`; they return the response's `data` only, so
+they cannot read `_meta.answeredBy`.
+
 The response's `success` is the action's verdict. A failed action answers
 `{ success: false, error, code, data }`, with the inner action's error and
 code on the envelope and the full result — `actionSuccess: false`,
