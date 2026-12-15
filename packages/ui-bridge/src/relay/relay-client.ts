@@ -470,6 +470,11 @@ export function startRelayClient(config: RelayClientConfig): RelayClientHandle {
       return {
         ok: false,
         result: {
+          // A typed refusal's structured half (e.g. a diff door's
+          // `oldestRetained`), so the relay envelope's `data` carries what an
+          // in-process door answers beside the message. Spread first: the
+          // verdict fields below always win.
+          ...thrownData(e),
           success: false,
           error: errorMessage,
           failureDetails: buildActionFailureDetails(codeOfThrown(e), errorMessage),
@@ -576,4 +581,20 @@ export function startRelayClient(config: RelayClientConfig): RelayClientHandle {
       }
     },
   };
+}
+
+/**
+ * The plain-object `data` a thrown error carries (as
+ * `SemanticDiffBaselineUnavailableError` does), or nothing. Only a plain
+ * object is read, so a class instance or an array is never spread into the
+ * posted result.
+ */
+function thrownData(e: unknown): Record<string, unknown> {
+  if (e === null || typeof e !== 'object') return {};
+  const data = (e as { data?: unknown }).data;
+  if (data === null || typeof data !== 'object' || Array.isArray(data)) return {};
+  const proto = Object.getPrototypeOf(data);
+  return proto === Object.prototype || proto === null
+    ? { ...(data as Record<string, unknown>) }
+    : {};
 }

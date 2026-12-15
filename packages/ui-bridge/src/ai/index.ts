@@ -285,10 +285,25 @@ export type { SemanticDiffConfig } from './semantic-diff';
 export {
   createSemanticDiffDoor,
   semanticDiffErrorCode,
+  semanticDiffRefusal,
   SemanticDiffBaselineUnavailableError,
   SEMANTIC_DIFF_BASELINE_UNAVAILABLE,
 } from './semantic-diff-door';
-export type { SemanticDiffDoor, SemanticDiffDoorOptions } from './semantic-diff-door';
+export type {
+  SemanticDiffBaselineUnavailableData,
+  SemanticDiffDoor,
+  SemanticDiffDoorOptions,
+} from './semantic-diff-door';
+
+// The four diff reads beside `/ai/diff`, shared by the in-process and relay doors
+export {
+  categorizeLastDiffRead,
+  scopedDiffRead,
+  summarizeDiffRead,
+  structuredChangesRead,
+  registeredIdsInScope,
+} from './diff-reads';
+export type { DiffReadDeps, DiffReadResult } from './diff-reads';
 
 // Change Tracker
 export {

@@ -194,6 +194,26 @@ is refused like an id the route never issued. The route keeps its 10 newest
 semantic snapshots, each holding every registered element, for its lifetime, so
 retained memory grows with the page's element count.
 
+A refused `since` answers what the route saw as `data` beside the message:
+`{ since, oldestRetained, retained }`, where `oldestRetained` is
+`{ snapshotId, timestamp }` of the oldest snapshot the route keeps (`null`
+while it keeps none) and `retained` is how many it keeps. To recover, pass
+`data.oldestRetained.snapshotId` as `since`, or drop `since`. Every door
+answers it: the in-process server, `@qontinui/ui-bridge-server` and the relay.
+
+`GET /ai/categorize-last-diff`, `POST /ai/scoped-diff`,
+`POST /ai/summarize-diff` and `POST /ai/structured-changes` are computed by
+one module on every door, so a relayed read reports what the in-process server
+reports. With a `fromBookmark` (saved by `POST /ai/bookmarks`), the scoped,
+summary and structured reads diff from that bookmark; without one, the scoped
+and structured reads diff from the route's newest `/ai/diff` snapshot, and
+categorize and the summary read the last diff the change tracker computed (an
+`execute-with-diff`, or a summary from a bookmark). With nothing to compare,
+categorize and the scoped diff answer `null`, the summary is refused
+`NO_DIFF` and structured changes `NO_SNAPSHOT`; an unknown bookmark answers
+`null` for the scoped diff and is refused `UB-ELEM-NOT-FOUND` for the summary
+and structured changes.
+
 Over the relay, each tab's page keeps its own `/ai/diff` history. An unpinned
 read goes to one tab the relay picks, normally the primary, so it need not reach the tab an earlier read reached. Two cases instead reach several tabs, each of which can record a snapshot: while every connected tab is demoted after an unanswered command, an unscoped read reaches every open SSE tab on its relay instance (a connected WebSocket tab takes it alone); and with a relay bus, an unscoped read served by an instance holding no tab reaches every tab on the other instances. A caller scoped by `X-Caller-User-Id` reaches only its own tabs. So pin `?tabId=` on a
 polling diff, on a diff that passes `since`, and on the `GET /ai/snapshot`

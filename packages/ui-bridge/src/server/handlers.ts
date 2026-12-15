@@ -201,6 +201,8 @@ import type {
   FormDiff,
   FindResult,
   FindContext,
+  DiffReadDeps,
+  DiffReadResult,
 } from '../ai';
 import {
   isAssertionRequestError,
@@ -230,7 +232,12 @@ import {
   AssertionExecutor,
   SemanticSnapshotManager,
   createSemanticDiffDoor,
-  semanticDiffErrorCode,
+  semanticDiffRefusal,
+  categorizeLastDiffRead,
+  scopedDiffRead,
+  summarizeDiffRead,
+  structuredChangesRead,
+  registeredIdsInScope,
   ChangeTracker,
   ChangeTrackerRequestError,
   mergeNLActionWithDiff,
@@ -240,7 +247,6 @@ import {
   extractStructuredData,
   generateComparisonReport,
   captureStateVariations,
-  analyzeStructuredChanges,
   parseNLInstruction,
 } from '../ai';
 import { invalidStatesMessage } from '../ai/interaction-states';
@@ -1003,13 +1009,24 @@ function isPresent(value: unknown): boolean {
  * diagnostics mapper (plan Phase 1). Prose `message` is retained as the
  * dual-audience human field (goal #3).
  */
-function error<T = unknown>(message: string, code?: string): APIResponse<T> {
+function error<T = unknown>(message: string, code?: string, data?: unknown): APIResponse<T> {
   return {
     success: false,
     error: message,
     code: mapInternalErrorCode(code, message),
+    // A refusal's structured half (e.g. the oldest snapshot a diff door
+    // retains), beside the prose `error`.
+    ...(data !== undefined ? { data: data as T } : {}),
     timestamp: Date.now(),
   };
+}
+
+/**
+ * A diff read's answer (`../ai/diff-reads.ts`) as the HTTP envelope: its data,
+ * or its refusal under the code it names.
+ */
+function diffReadResponse<T>(result: DiffReadResult<T>): APIResponse<T> {
+  return result.ok ? success(result.data) : error(result.error, result.code);
 }
 
 /**
@@ -1730,32 +1747,13 @@ export function createHandlers(
         callback({ type: 'snapshot:changed', timestamp: event.timestamp });
       });
     },
-    resolveScope: (scope: string): Set<string> | null => {
-      // Use DOM containment when running in a browser environment
-      if (typeof document === 'undefined') return null;
-      try {
-        const container = document.querySelector(scope);
-        if (!container) return null;
-
-        // Collect IDs of all registered elements inside this container. A
-        // geometry row's `element` is the host it is drawn in: an entity lies in
-        // every scope that holds its host, as a node inside the host does.
-        const ids = new Set<string>();
-        const allElements = registry.getAllElements() as Array<{
-          id: string;
-          element?: HTMLElement;
-        }>;
-        for (const el of allElements) {
-          if (el.element && container.contains(el.element)) {
-            ids.add(el.id);
-          }
-        }
-        return ids;
-      } catch {
-        // Invalid CSS selector — fall back to string matching
-        return null;
-      }
-    },
+    // DOM containment in a browser, string matching elsewhere — the rule every
+    // door's tracker shares (`../ai/diff-reads.ts`).
+    resolveScope: (scope: string): Set<string> | null =>
+      registeredIdsInScope(
+        scope,
+        () => registry.getAllElements() as Array<{ id: string; element?: unknown }>
+      ),
 
     // Tier 3.3: hook into BrowserEventCapture for console errors via the shared broadcaster
     // Offered only when the capture feeds the broadcaster (`subscribe`). Once a
@@ -1818,6 +1816,14 @@ export function createHandlers(
     // answer `expectStates`.
     states: stateSourceFromRegistry(registry as unknown as StateRegistryLike),
   });
+
+  // What the four diff reads beside `/ai/diff` read (`../ai/diff-reads.ts`).
+  const diffReads: DiffReadDeps = {
+    door: diffDoor,
+    tracker: () => changeTracker,
+    builtTracker: () => changeTracker,
+    refresh: () => refreshElements(),
+  };
 
   // -----------------------------------------------------------------------
   // Helper to get fresh elements and update AI modules.
@@ -3742,7 +3748,8 @@ export function createHandlers(
         // `since` reaches the door unchanged: only the door parses it.
         return success(diffDoor.diff(query?.since));
       } catch (err) {
-        return error((err as Error).message, semanticDiffErrorCode(err));
+        const refusal = semanticDiffRefusal(err);
+        return error(refusal.error, refusal.code, refusal.data);
       }
     },
 
@@ -4006,10 +4013,11 @@ export function createHandlers(
       }
     },
 
+    // The four diff reads beside `/ai/diff` are `../ai/diff-reads.ts`'s, which
+    // the relay's `executeCommand` calls too, so the two doors answer alike.
     categorizeLastDiff: async (): Promise<APIResponse<CategorizedDiff | null>> => {
       try {
-        const result = changeTracker.categorizeLastDiff();
-        return success(result);
+        return diffReadResponse(categorizeLastDiffRead(diffReads));
       } catch (err) {
         return error((err as Error).message, 'CATEGORIZE_DIFF_ERROR');
       }
@@ -4020,21 +4028,7 @@ export function createHandlers(
       fromBookmark?: string;
     }): Promise<APIResponse<SemanticDiff | null>> => {
       try {
-        if (request.fromBookmark) {
-          const diff = changeTracker.scopedDiffFromBookmark(request.fromBookmark, request.scope);
-          return success(diff);
-        }
-
-        // Scoped diff from the `/ai/diff` door's newest snapshot to an uncapped
-        // capture, which does not move that door's baseline
-        const lastSnapshot = diffDoor.latest();
-        if (!lastSnapshot) {
-          return success(null);
-        }
-        refreshElements();
-        const currentSnapshot = diffDoor.capture();
-        const diff = changeTracker.computeScopedDiff(lastSnapshot, currentSnapshot, request.scope);
-        return success(diff);
+        return diffReadResponse(await scopedDiffRead(diffReads, request));
       } catch (err) {
         return error((err as Error).message, 'SCOPED_DIFF_ERROR');
       }
@@ -4047,30 +4041,7 @@ export function createHandlers(
       fromBookmark?: string;
     }): Promise<APIResponse<{ summary: string }>> => {
       try {
-        if (!request.budget || request.budget < 1) {
-          return error('Budget must be a positive number', 'VALIDATION_ERROR');
-        }
-
-        let diff: SemanticDiff | null = null;
-
-        if (request.fromBookmark) {
-          diff = changeTracker.diffFromBookmark(request.fromBookmark);
-          if (!diff) return error(`Bookmark not found: ${request.fromBookmark}`, 'NOT_FOUND');
-        } else {
-          diff = changeTracker.categorizeLastDiff()?.diff ?? null;
-          if (!diff)
-            return error(
-              'No diff available. Execute an action or diff from a bookmark first.',
-              'NO_DIFF'
-            );
-        }
-
-        const summary = changeTracker.summarizeDiff(diff, {
-          budget: request.budget,
-          includeIds: request.includeIds,
-          includeCategory: request.includeCategory,
-        });
-        return success({ summary });
+        return diffReadResponse(await summarizeDiffRead(diffReads, request));
       } catch (err) {
         return error((err as Error).message, 'SUMMARIZE_DIFF_ERROR');
       }
@@ -4080,35 +4051,11 @@ export function createHandlers(
       fromBookmark?: string;
     }): Promise<APIResponse<StructuredChangeAnalysis>> => {
       try {
-        let beforeSnapshot: SemanticSnapshot;
-        let afterSnapshot: SemanticSnapshot;
-
-        if (request?.fromBookmark) {
-          const bookmark = changeTracker.getBookmark(request.fromBookmark);
-          if (!bookmark) return error(`Bookmark not found: ${request.fromBookmark}`, 'NOT_FOUND');
-          beforeSnapshot = bookmark.snapshot;
-
-          refreshElements();
-          const controlSnapshot = registry.createSnapshot();
-          afterSnapshot = snapshotManager.createSnapshot(controlSnapshot);
-        } else {
-          // The `/ai/diff` door's newest snapshot as "before", an uncapped
-          // capture (which does not move that door's baseline) as "after"
-          const lastSnapshot = diffDoor.latest();
-          if (!lastSnapshot) {
-            return error(
-              'No previous snapshot available. Save a bookmark or take a snapshot first.',
-              'NO_SNAPSHOT'
-            );
-          }
-          beforeSnapshot = lastSnapshot;
-
-          refreshElements();
-          afterSnapshot = diffDoor.capture();
-        }
-
-        const result = analyzeStructuredChanges(beforeSnapshot, afterSnapshot);
-        return success(result);
+        return diffReadResponse(
+          await structuredChangesRead(diffReads, request, () =>
+            snapshotManager.createSnapshot(registry.createSnapshot())
+          )
+        );
       } catch (err) {
         return error((err as Error).message, 'STRUCTURED_CHANGES_ERROR');
       }
@@ -7993,10 +7940,14 @@ export function createAIHandlers(
       try {
         return { success: true, data: diffDoor.diff(query?.since), timestamp: Date.now() };
       } catch (err) {
+        const refusal = semanticDiffRefusal(err);
         return {
           success: false,
-          error: (err as Error).message,
-          code: mapInternalErrorCode(semanticDiffErrorCode(err), (err as Error).message),
+          error: refusal.error,
+          code: mapInternalErrorCode(refusal.code, refusal.error),
+          ...(refusal.data !== undefined
+            ? { data: refusal.data as unknown as SemanticDiff | null }
+            : {}),
           timestamp: Date.now(),
         };
       }

@@ -41,7 +41,10 @@
  * (`null` aside) — is refused with
  * `SEMANTIC_DIFF_BASELINE_UNAVAILABLE`, naming the oldest retained snapshot. It
  * is never answered with an empty diff. A long `since` is echoed into the
- * refusal cut to 120 characters and marked with its length.
+ * refusal cut to 120 characters and marked with its length. The refusal also
+ * carries that echo, the oldest retained snapshot and the retained count as
+ * structured `data`, which every door answers beside the message
+ * ({@link semanticDiffRefusal}).
  */
 
 import type { ControlSnapshot } from '../control/types';
@@ -62,10 +65,28 @@ export const SEMANTIC_DIFF_BASELINE_UNAVAILABLE = 'SEMANTIC_DIFF_BASELINE_UNAVAI
 export class SemanticDiffBaselineUnavailableError extends Error {
   readonly code = SEMANTIC_DIFF_BASELINE_UNAVAILABLE;
 
-  constructor(message: string) {
+  /**
+   * What the refusal saw, for a caller that reads it rather than the prose:
+   * the `since` it refused (as the message echoes it), the oldest snapshot the
+   * door still retains (`null` when it holds none), and how many it retains.
+   */
+  readonly data: SemanticDiffBaselineUnavailableData;
+
+  constructor(message: string, data: SemanticDiffBaselineUnavailableData) {
     super(message);
     this.name = 'SemanticDiffBaselineUnavailableError';
+    this.data = data;
   }
+}
+
+/** The structured half of a {@link SemanticDiffBaselineUnavailableError}. */
+export interface SemanticDiffBaselineUnavailableData {
+  /** The refused `since`, as the message echoes it (cut to 120 characters). */
+  since: string;
+  /** The oldest snapshot the door retains, or `null` when it holds none. */
+  oldestRetained: { snapshotId: string; timestamp: number } | null;
+  /** How many snapshots the door retains. */
+  retained: number;
 }
 
 /**
@@ -74,6 +95,25 @@ export class SemanticDiffBaselineUnavailableError extends Error {
  */
 export function semanticDiffErrorCode(err: unknown): string {
   return err instanceof SemanticDiffBaselineUnavailableError ? err.code : 'SEMANTIC_DIFF_ERROR';
+}
+
+/**
+ * A thrown `err` as every `/ai/diff` door answers it: its message, its
+ * internal code ({@link semanticDiffErrorCode}), and for an unheld baseline the
+ * refusal's structured `data`, so a caller can read the oldest retained
+ * snapshot instead of parsing the message. Each door maps `code` onto its own
+ * envelope.
+ */
+export function semanticDiffRefusal(err: unknown): {
+  error: string;
+  code: string;
+  data?: SemanticDiffBaselineUnavailableData;
+} {
+  const error = err instanceof Error ? err.message : String(err);
+  const code = semanticDiffErrorCode(err);
+  return err instanceof SemanticDiffBaselineUnavailableError
+    ? { error, code, data: err.data }
+    : { error, code };
 }
 
 /** What a door is built from. */
@@ -164,9 +204,17 @@ export function createSemanticDiffDoor(options: SemanticDiffDoorOptions): Semant
     const retained = oldest
       ? `the oldest of the ${held.length} retained snapshot(s) is ${oldest.snapshotId}, taken at ${oldest.timestamp} (${new Date(oldest.timestamp).toISOString()})`
       : 'this door holds no snapshot yet: read GET /ai/snapshot or GET /ai/diff first';
+    const echoed = describeSince(since);
     throw new SemanticDiffBaselineUnavailableError(
-      `No retained snapshot for since=${describeSince(since)}: ${why}; ${retained}. ` +
-        '`since` is a snapshotId or a timestamp in milliseconds.'
+      `No retained snapshot for since=${echoed}: ${why}; ${retained}. ` +
+        '`since` is a snapshotId or a timestamp in milliseconds.',
+      {
+        since: echoed,
+        oldestRetained: oldest
+          ? { snapshotId: oldest.snapshotId, timestamp: oldest.timestamp }
+          : null,
+        retained: held.length,
+      }
     );
   }
 
