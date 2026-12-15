@@ -7941,15 +7941,7 @@ export function createAIHandlers(
         return { success: true, data: diffDoor.diff(query?.since), timestamp: Date.now() };
       } catch (err) {
         const refusal = semanticDiffRefusal(err);
-        return {
-          success: false,
-          error: refusal.error,
-          code: mapInternalErrorCode(refusal.code, refusal.error),
-          ...(refusal.data !== undefined
-            ? { data: refusal.data as unknown as SemanticDiff | null }
-            : {}),
-          timestamp: Date.now(),
-        };
+        return error(refusal.error, refusal.code, refusal.data);
       }
     },
 

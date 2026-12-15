@@ -138,8 +138,8 @@ describe.each(HANDLER_SETS)('%s behind the Express route', (_name, handlersOver)
 
     const first = await get<SemanticDiff | null>(port, '/ai/diff');
     const second = await get<SemanticDiff | null>(port, '/ai/diff');
-    const refused = await get<SemanticDiff | null>(port, '/ai/diff?since=snapshot-999-1');
-    const data = refused.data as unknown as {
+    const refused = await get<unknown>(port, '/ai/diff?since=snapshot-999-1');
+    const data = refused.data as {
       since: string;
       oldestRetained: { snapshotId: string; timestamp: number } | null;
       retained: number;

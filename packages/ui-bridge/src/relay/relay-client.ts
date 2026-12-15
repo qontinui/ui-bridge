@@ -587,14 +587,22 @@ export function startRelayClient(config: RelayClientConfig): RelayClientHandle {
  * The plain-object `data` a thrown error carries (as
  * `SemanticDiffBaselineUnavailableError` does), or nothing. Only a plain
  * object is read, so a class instance or an array is never spread into the
- * posted result.
+ * posted result, and its `code`, `errorCode` and `message` are dropped.
  */
 function thrownData(e: unknown): Record<string, unknown> {
   if (e === null || typeof e !== 'object') return {};
   const data = (e as { data?: unknown }).data;
   if (data === null || typeof data !== 'object' || Array.isArray(data)) return {};
   const proto = Object.getPrototypeOf(data);
-  return proto === Object.prototype || proto === null
-    ? { ...(data as Record<string, unknown>) }
-    : {};
+  if (proto !== Object.prototype && proto !== null) return {};
+  // The fields the server reads a failure's code and message from are the
+  // verdict's own, never the data's: `code` / `errorCode` would replace the
+  // code the thrown error's type gives (`codeOfThrown`).
+  const {
+    code: _code,
+    errorCode: _errorCode,
+    message: _message,
+    ...rest
+  } = data as Record<string, unknown>;
+  return rest;
 }

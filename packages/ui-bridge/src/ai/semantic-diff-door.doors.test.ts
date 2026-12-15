@@ -611,7 +611,9 @@ describe.each(DOOR_NAMES)('%s: since names the baseline', (name) => {
  */
 async function relayClientPost(
   action: string,
-  payload: Record<string, unknown>
+  payload: Record<string, unknown>,
+  execute: (action: string, payload: unknown) => unknown = (a, p) =>
+    executeCommand(a, p as Record<string, unknown>, bridge)
 ): Promise<{ success?: boolean; error?: string; result?: Record<string, unknown> }> {
   let pushFrame: (frame: string) => void = () => {};
   const stream = new ReadableStream<Uint8Array>({
@@ -631,7 +633,7 @@ async function relayClientPost(
   });
   const client = startRelayClient({
     basePath: '/api/ui-bridge',
-    execute: (a, p) => executeCommand(a, p as Record<string, unknown>, bridge),
+    execute,
     heartbeatIntervalMs: 60_000,
   });
   try {
@@ -806,6 +808,22 @@ describe('a since the door does not hold is refused, naming the oldest retained 
       expect(answered).toMatchObject({ oldestRetained: null, retained: 0 });
     }
   );
+
+  it("the relay client never lets a thrown error's data replace the verdict's code or message", async () => {
+    const thrown = Object.assign(new Error('refused'), {
+      code: 'SEMANTIC_DIFF_BASELINE_UNAVAILABLE',
+      data: { code: 'NOT_A_CODE', errorCode: 'NOT_EITHER', message: 'not this', retained: 3 },
+    });
+
+    const posted = await relayClientPost('getSemanticDiff', {}, () => {
+      throw thrown;
+    });
+
+    expect(posted.result).toMatchObject({ success: false, error: 'refused', retained: 3 });
+    expect(posted.result).not.toHaveProperty('code');
+    expect(posted.result).not.toHaveProperty('errorCode');
+    expect(posted.result).not.toHaveProperty('message');
+  });
 
   it('relay, a non-finite number arrives as null after the JSON hop, and diffs from the newest snapshot', async () => {
     button('save', 'Save');

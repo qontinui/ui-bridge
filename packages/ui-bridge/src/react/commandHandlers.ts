@@ -1084,20 +1084,6 @@ function scrollContainerOf(
   return entry?.element ?? findElementByIdentifier(id) ?? null;
 }
 
-function elementToSnapshot(e: RegisteredElement) {
-  const state = e.getState();
-  // §4.6 CONTENT axis: `RegisteredElement.label` is stored raw (the registry
-  // scrubs it only when it serializes), and this projection is what
-  // `diffFromBookmark` counts the page with.
-  return {
-    id: e.id,
-    type: e.type,
-    label: scrubContent(e.label, e.element),
-    actions: e.actions,
-    state,
-  };
-}
-
 /**
  * The ONE `DefaultActionExecutor` behind the Tauri IPC channel.
  *
@@ -1935,7 +1921,13 @@ async function relayDiffReads(): Promise<import('../ai').DiffReadDeps> {
   return {
     door: await getRelayDiffDoor(),
     tracker: () => getRelayChangeTracker(resolveRelayNetworkTracker()),
-    builtTracker: () => relayTracker,
+    // Only the tracker the current network source would get: after a source
+    // change `tracker()` builds a new one, and the last-diff reads must read
+    // that one too (an unbuilt tracker holds no last diff).
+    builtTracker: () =>
+      relayTrackerSource === (getBridge().networkTracker ?? relayNetworkTracker)
+        ? relayTracker
+        : null,
     refresh: () => {
       try {
         getGlobalRegistry().refreshScrapedText();
@@ -5120,20 +5112,22 @@ export async function executeCommand(
     case 'getScopedDiff': {
       const { scopedDiffRead } = await import('../ai');
       return relayDiffReadAnswer(
-        await scopedDiffRead(
-          await relayDiffReads(),
-          payload as unknown as Parameters<typeof scopedDiffRead>[1]
-        )
+        await scopedDiffRead(await relayDiffReads(), {
+          scope: payload.scope as string,
+          fromBookmark: payload.fromBookmark as string | undefined,
+        })
       );
     }
 
     case 'summarizeDiff': {
       const { summarizeDiffRead } = await import('../ai');
       return relayDiffReadAnswer(
-        await summarizeDiffRead(
-          await relayDiffReads(),
-          payload as unknown as Parameters<typeof summarizeDiffRead>[1]
-        )
+        await summarizeDiffRead(await relayDiffReads(), {
+          budget: payload.budget as number,
+          includeIds: payload.includeIds as boolean | undefined,
+          includeCategory: payload.includeCategory as boolean | undefined,
+          fromBookmark: payload.fromBookmark as string | undefined,
+        })
       );
     }
 
@@ -5207,13 +5201,15 @@ export async function executeCommand(
     case 'diffFromBookmark': {
       const bm = getGlobalBookmarkStore().get(payload.name as string);
       if (!bm) return { success: false, error: `Bookmark '${payload.name}' not found` };
-      const current = elements.map(elementToSnapshot);
-      const prev = (bm.snapshot as unknown as { elements: unknown[] }).elements ?? [];
+      // Both counts from the relay tracker's snapshots: `saveBookmark` stores
+      // one, so the page now is counted the same way.
+      await getRelayChangeTracker(resolveRelayNetworkTracker());
+      const current = relayTrackerSnapshotNow();
       return {
         bookmarkTimestamp: bm.savedAt,
         currentTimestamp: Date.now(),
-        beforeCount: (prev as unknown[]).length,
-        afterCount: current.length,
+        beforeCount: bm.snapshot.elements?.length ?? 0,
+        afterCount: current.elements.length,
       };
     }
 
