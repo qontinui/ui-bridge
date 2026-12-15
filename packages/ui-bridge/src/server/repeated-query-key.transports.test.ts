@@ -16,7 +16,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { createNextRouteHandlers } from './nextjs';
+import { createControlHandlers, createNextRouteHandlers, createRenderLogHandlers } from './nextjs';
+import { CommandRelay } from './command-relay';
 import { createExpressApp } from './express';
 import { StandaloneServer } from './standalone';
 import type { APIResponse, HandlerContext, UIBridgeServerHandlers } from './types';
@@ -149,5 +150,96 @@ describe.each(ADAPTERS)('%s', (_name, mount) => {
     const pinned = await get('/ai/summary?tabId=a');
     expect(pinned.status).toBe(200);
     expect(contexts.map((context) => context?.targetTabId)).toEqual(['a']);
+  });
+});
+
+// The Next.js named helpers read the query through `requestOf`, not the
+// catch-all, so each is entered on its own.
+describe('the Next.js named helpers', () => {
+  it('the render-log helper refuses a repeated ?type= and reads a single ?limit=', async () => {
+    const queries: unknown[] = [];
+    const routes = createRenderLogHandlers(
+      makeServerHandlers({
+        getRenderLog: async (query) => {
+          queries.push(query);
+          return { success: true, data: [], timestamp: 0 };
+        },
+      })
+    );
+
+    const refused = await routes.GET(
+      makeNextRequest(`http://app.test${BASE}/render-log?type=a&type=b`) as never
+    );
+    expect(refused.status).toBe(400);
+    const body = (await refused.json()) as APIResponse<unknown>;
+    expect(body.code).toBe('UB-VALIDATION-ERROR');
+    expect(body.error).toContain('Query parameter "type"');
+    expect(queries).toEqual([]);
+
+    const answered = await routes.GET(
+      makeNextRequest(`http://app.test${BASE}/render-log?limit=5`) as never
+    );
+    expect(answered.status).toBe(200);
+    expect(queries).toEqual([expect.objectContaining({ limit: 5 })]);
+  });
+
+  it('the elements helper refuses a repeated ?targetTabId= and pins a single one', async () => {
+    const contexts: Array<HandlerContext | undefined> = [];
+    const routes = createControlHandlers(
+      makeServerHandlers({
+        getElements: async (_selector, context?: HandlerContext) => {
+          contexts.push(context);
+          return { success: true, data: [], timestamp: 0 };
+        },
+      })
+    );
+
+    const refused = await routes.elements.GET(
+      makeNextRequest(
+        `http://app.test${BASE}/control/elements?targetTabId=a&targetTabId=b`
+      ) as never
+    );
+    expect(refused.status).toBe(400);
+    expect(((await refused.json()) as APIResponse<unknown>).error).toContain(
+      'Query parameter "targetTabId"'
+    );
+    expect(contexts).toEqual([]);
+
+    const answered = await routes.elements.GET(
+      makeNextRequest(`http://app.test${BASE}/control/elements?targetTabId=a`) as never
+    );
+    expect(answered.status).toBe(200);
+    expect(contexts.map((context) => context?.targetTabId)).toEqual(['a']);
+  });
+});
+
+// The relay routes read the catch-all's one query too; `/health` takes none
+// and answers whatever the query holds, as Express and standalone do.
+describe('the Next.js catch-all with a relay', () => {
+  function relayGet(): Get {
+    const relay = new CommandRelay({
+      globalPrefix: `__uiBridgeRepeat_${Math.random().toString(36).slice(2, 10)}`,
+      proactiveSnapshot: false,
+    });
+    const routes = createNextRouteHandlers(makeServerHandlers(), { relay });
+    return async (path) => {
+      const request = makeNextRequest(`http://app.test${BASE}${path}`);
+      const pathname = request.nextUrl.pathname.slice(BASE.length + 1);
+      const response = await routes.GET(request, { params: { path: pathname.split('/') } });
+      return { status: response.status, body: (await response.json()) as APIResponse<unknown> };
+    };
+  }
+
+  it('refuses a repeated ?timeoutMs= on GET /tabs/wait', async () => {
+    const { status, body } = await relayGet()('/tabs/wait?timeoutMs=100&timeoutMs=200');
+    expect(status).toBe(400);
+    expect(body.code).toBe('UB-VALIDATION-ERROR');
+    expect(body.error).toContain('Query parameter "timeoutMs"');
+  });
+
+  it('answers GET /health with a repeated key', async () => {
+    const { status, body } = await relayGet()('/health?x=1&x=2');
+    expect(status).toBe(200);
+    expect(body.success).toBe(true);
   });
 });

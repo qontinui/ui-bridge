@@ -303,15 +303,6 @@ export class StandaloneServer {
       path = path.slice(basePath.length) || '/';
     }
 
-    // The query, read once before anything uses it. A repeated scalar key is
-    // refused, naming it (`readRouteQuery`, as every `@qontinui/ui-bridge`
-    // adapter reads it).
-    const read = readRouteQuery(url.searchParams);
-    if (!read.ok) {
-      this.sendJSON(res, wrapError(read.message, 'INVALID_REQUEST'), 400);
-      return;
-    }
-
     // P2.2 — Endpoint discovery. Served before route matching so it works
     // even if no UIBridgeServerHandlers entry registers it.
     if (method === 'GET' && path === '/_routes') {
@@ -323,6 +314,16 @@ export class StandaloneServer {
         data: { routes, count: routes.length },
         timestamp: Date.now(),
       });
+      return;
+    }
+
+    // The query, read once before anything uses it. A repeated scalar key is
+    // refused, naming it (`readRouteQuery`, as every `@qontinui/ui-bridge`
+    // adapter reads it). Read after `/_routes`, which takes no query, as
+    // the Express adapter serves it without reading the query.
+    const read = readRouteQuery(url.searchParams);
+    if (!read.ok) {
+      this.sendJSON(res, wrapError(read.message, 'INVALID_REQUEST'), 400);
       return;
     }
 
