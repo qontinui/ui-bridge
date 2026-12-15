@@ -92,7 +92,8 @@ returns one `PassiveCaptureStatus` per **live** mount (a stopped mount is
 removed; a disabled one stays listed) — its `state` (`active`, or `disabled`
 with a `disabledReason`), the runner's `admission` (`admitted` /
 `not_admitted` / `admission_unknown` / `unregistered`), and counters for
-relayed, refused, failed and skipped interactions — so "nothing is being
+relayed, refused, failed and skipped interactions, plus `pointResolverErrors`
+(how many times a point resolver threw while this mount attributed a click) — so "nothing is being
 captured" can be told apart from "nothing happened". An **empty** array means
 capture never started on this page: phone-home is off (`disablePhoneHome` or
 `enabled: false`), gated (a non-localhost host with no `runnerUrl`), or there

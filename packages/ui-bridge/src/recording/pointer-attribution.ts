@@ -53,11 +53,56 @@ export interface PointerAttribution {
   point: { x: number; y: number };
 }
 
-const resolverErrors = new WeakMap<UIBridgeRegistry, number>();
+/**
+ * The registry-wide count lives on the registry instance itself, under a
+ * global-registry symbol, rather than in a module-level map: each entry point
+ * bundles its own copy of this module, and every copy reads and writes the
+ * same slot, so `getPointResolverErrorCount` answers one count whichever entry
+ * it was imported from.
+ */
+const RESOLVER_ERRORS = Symbol.for('@qontinui/ui-bridge/point-resolver-errors@v1');
 
-/** How many times a point resolver on `registry` threw while attributing a click. */
+type CounterSlot = { [RESOLVER_ERRORS]?: number };
+
+/**
+ * How many times a point resolver on `registry` threw while attributing a
+ * click, counted by every interceptor on it and every bundle copy of this
+ * module.
+ */
 export function getPointResolverErrorCount(registry: UIBridgeRegistry): number {
-  return resolverErrors.get(registry) ?? 0;
+  const count = (registry as unknown as CounterSlot)[RESOLVER_ERRORS];
+  return typeof count === 'number' ? count : 0;
+}
+
+function countResolverError(registry: UIBridgeRegistry): void {
+  // Non-enumerable, so the slot shows in no key listing or serialisation of the registry.
+  Object.defineProperty(registry, RESOLVER_ERRORS, {
+    value: getPointResolverErrorCount(registry) + 1,
+    writable: true,
+    configurable: true,
+    enumerable: false,
+  });
+}
+
+/**
+ * Called once per resolver throw with the thrown value's constructor name
+ * (`TypeError`, a custom class's name, `string` for a thrown primitive,
+ * `unknown` when it cannot be read). Never the message: a message can carry
+ * page content.
+ */
+export type ResolverErrorCallback = (errorName: string) => void;
+
+/** The thrown value's constructor name, read without touching its message. */
+export function resolverErrorName(thrown: unknown): string {
+  if (thrown === null) return 'null';
+  if (typeof thrown !== 'object' && typeof thrown !== 'function') return typeof thrown;
+  try {
+    const name: unknown = Object.getPrototypeOf(thrown)?.constructor?.name;
+    return typeof name === 'string' && name !== '' ? name : 'unknown';
+  } catch {
+    // A revoked Proxy, or a prototype getter that throws.
+    return 'unknown';
+  }
 }
 
 /**
@@ -67,7 +112,8 @@ export function getPointResolverErrorCount(registry: UIBridgeRegistry): number {
  */
 export function resolvePointerTarget(
   event: Event,
-  registry: UIBridgeRegistry
+  registry: UIBridgeRegistry,
+  onResolverError?: ResolverErrorCallback
 ): PointerAttribution | null {
   if (typeof MouseEvent === 'undefined' || !(event instanceof MouseEvent)) return null;
   const target = event.target;
@@ -83,7 +129,7 @@ export function resolvePointerTarget(
         return null;
       }
     }
-    return attribute(event, registry, found, null, () => geometryHosts(registry));
+    return attribute(event, registry, found, null, () => geometryHosts(registry), onResolverError);
   }
   // No resolver host holds the target. When the target is itself a geometry
   // row's host holding resolver hosts (a scene's wrapper), ask those whose
@@ -95,7 +141,7 @@ export function resolvePointerTarget(
   if (!isGeometryHost(hosts, target)) return null;
   for (const inner of inners) {
     if (!holdsPoint(inner.host, event.clientX, event.clientY)) continue;
-    const attributed = attribute(event, registry, inner, target, () => hosts);
+    const attributed = attribute(event, registry, inner, target, () => hosts, onResolverError);
     if (attributed) return attributed;
   }
   return null;
@@ -146,19 +192,31 @@ function holdsPoint(el: HTMLElement, x: number, y: number): boolean {
  * over the registry's rows. On the wrapper path it answers the set read to
  * recognise the wrapper, before any resolver was asked, so a geometry row a
  * resolver registers while it is asked counts on the resolver-host path only.
+ * A throw is counted on the registry and reported to `onResolverError`, once
+ * each, at the throw: a throw inside a click the resolver itself dispatched is
+ * reported there, by the call attributing that click, and not again here.
  */
 function attribute(
   event: MouseEvent,
   registry: UIBridgeRegistry,
   found: { host: HTMLElement; resolve: (x: number, y: number) => string | null },
   rowElement: Node | null,
-  hostsOf: () => ReadonlySet<Node>
+  hostsOf: () => ReadonlySet<Node>,
+  onResolverError: ResolverErrorCallback | undefined
 ): PointerAttribution | null {
   let id: string | null;
   try {
     id = found.resolve(event.clientX, event.clientY);
-  } catch {
-    resolverErrors.set(registry, getPointResolverErrorCount(registry) + 1);
+  } catch (thrown) {
+    countResolverError(registry);
+    if (onResolverError) {
+      const name = resolverErrorName(thrown);
+      try {
+        onResolverError(name);
+      } catch {
+        // A counting callback never turns a resolver throw into a page error.
+      }
+    }
     return null;
   }
   if (typeof id !== 'string') return null;

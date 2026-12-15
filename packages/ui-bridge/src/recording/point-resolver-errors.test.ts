@@ -18,6 +18,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { UIBridgeRegistry } from '../core/registry';
 import { UIBridgeWSHandler, type WebSocketLike } from '../server/websocket-handler';
 import { InteractionInterceptor } from './interaction-interceptor';
+import { getPassiveCaptureStatuses, startPassiveCapture } from './passive-capture';
 import { getPointResolverErrorCount } from './pointer-attribution';
 import { RecordingSessionManager } from './session-manager';
 import type { RecordingSessionResult, RecordingStatus } from './types';
@@ -348,5 +349,152 @@ describe('UIBridgeWSHandler — the recording answers carry pointResolverErrors'
       interactionCount: 0,
       captureCount: 0,
     });
+  });
+});
+
+/**
+ * Each throw is counted once, at the throw, and named by its constructor, never
+ * its message; the registry-wide count is one count across module copies; and
+ * passive capture reports its own mount's throws (plan
+ * 2026-12-14-game-bridge-residue-followups, Phase 8).
+ */
+describe('pointResolverErrors — counted once per throw, named, one registry count', () => {
+  let registry: UIBridgeRegistry;
+  let canvas: HTMLCanvasElement;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    registry = new UIBridgeRegistry();
+    canvas = scene(registry);
+  });
+
+  afterEach(() => {
+    document.body.innerHTML = '';
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('counts a resolver that dispatches a nested click once per throw', async () => {
+    let nesting = false;
+    registry.registerPointResolver(canvas, () => {
+      if (!nesting) {
+        nesting = true;
+        clickAt(canvas, THROWS);
+        nesting = false;
+      }
+      throw new Error('resolver exploded');
+    });
+    const session = new RecordingSessionManager(registry);
+    session.start();
+    clickAt(canvas, THROWS);
+    await vi.advanceTimersByTimeAsync(1000);
+
+    // Two throws: the outer click's and the nested click's.
+    expect(session.getStatus().pointResolverErrors).toBe(2);
+    expect(session.stop().pointResolverErrors).toBe(2);
+    expect(getPointResolverErrorCount(registry)).toBe(2);
+  });
+
+  it("names each throw by its constructor and never carries the error's message", async () => {
+    class SceneMissError extends Error {}
+    const throws: unknown[] = [
+      new TypeError('s3cret-page-text'),
+      new SceneMissError('s3cret-page-text'),
+      new TypeError('s3cret-page-text'),
+      's3cret-page-text',
+    ];
+    registry.registerPointResolver(canvas, () => {
+      throw throws.shift();
+    });
+    const handler = new UIBridgeWSHandler({}, { log: () => {}, recording: { registry } });
+    const ws = fakeWs();
+    handler.handleConnection(ws);
+    ws.onmessage!({ data: JSON.stringify({ id: 'a', type: 'recording:start', timestamp: 1 }) });
+    await vi.advanceTimersByTimeAsync(0);
+    for (let i = 0; i < 4; i++) clickAt(canvas, THROWS);
+    await vi.advanceTimersByTimeAsync(1000);
+    ws.onmessage!({ data: JSON.stringify({ id: 'b', type: 'recording:status', timestamp: 2 }) });
+    ws.onmessage!({ data: JSON.stringify({ id: 'c', type: 'recording:stop', timestamp: 3 }) });
+    await vi.advanceTimersByTimeAsync(0);
+
+    const replies = ws.sent.map((raw) => JSON.parse(raw)).filter((m) => m.type === 'response');
+    const status = replies.find((m) => m.requestId === 'b').payload.data as RecordingStatus;
+    const stopped = replies.find((m) => m.requestId === 'c').payload.data as RecordingSessionResult;
+    const byName = { TypeError: 2, SceneMissError: 1, string: 1 };
+    expect(status.pointResolverErrorsByName).toEqual(byName);
+    expect(stopped.pointResolverErrorsByName).toEqual(byName);
+    expect(stopped.pointResolverErrors).toBe(4);
+    expect(ws.sent.join('\n')).not.toContain('s3cret');
+  });
+
+  it("keeps 16 names and counts every further name under 'other'", async () => {
+    const classes = Array.from({ length: 18 }, (_, i) => {
+      const C = class extends Error {};
+      Object.defineProperty(C, 'name', { value: `Miss${i}` });
+      return C;
+    });
+    let next = 0;
+    registry.registerPointResolver(canvas, () => {
+      throw new classes[next++]();
+    });
+    const session = new RecordingSessionManager(registry);
+    session.start();
+    for (let i = 0; i < 18; i++) clickAt(canvas, THROWS);
+    await vi.advanceTimersByTimeAsync(1000);
+
+    const byName = session.stop().pointResolverErrorsByName;
+    expect(Object.keys(byName)).toHaveLength(17);
+    expect(byName.other).toBe(2);
+    expect(Object.values(byName).reduce((a, b) => a + b, 0)).toBe(18);
+  });
+
+  it('reads one registry count from two module copies of pointer-attribution', async () => {
+    vi.resetModules();
+    const first = await import('./pointer-attribution');
+    vi.resetModules();
+    const second = await import('./pointer-attribution');
+    expect(second.getPointResolverErrorCount).not.toBe(first.getPointResolverErrorCount);
+
+    registry.registerPointResolver(canvas, () => {
+      throw new Error('resolver exploded');
+    });
+    const viaFirst = (e: Event) => first.resolvePointerTarget(e, registry);
+    const viaSecond = (e: Event) => second.resolvePointerTarget(e, registry);
+    canvas.addEventListener('click', viaFirst);
+    canvas.addEventListener('click', viaSecond);
+    clickAt(canvas, THROWS);
+
+    expect(first.getPointResolverErrorCount(registry)).toBe(2);
+    expect(second.getPointResolverErrorCount(registry)).toBe(2);
+    expect(getPointResolverErrorCount(registry)).toBe(2);
+    // The slot is not enumerable: it shows in no key listing of the registry.
+    expect(Object.keys(registry).some((k) => k.includes('resolver'))).toBe(false);
+  });
+
+  it("reports passive capture's own throws on its status", async () => {
+    registry.registerPointResolver(canvas, resolver);
+    const handle = startPassiveCapture({
+      registry,
+      runnerUrl: 'http://127.0.0.1:9876',
+      appId: 'localhost:3001',
+      admission: () => 'admitted',
+      isHumanEvent: () => true,
+      fetchImpl: vi.fn<typeof fetch>(async () => new Response('{}', { status: 202 })),
+      warn: () => {},
+    });
+    try {
+      expect(handle.status().pointResolverErrors).toBe(0);
+      clickAt(canvas, THROWS);
+      clickAt(canvas, RESOLVES);
+      clickAt(canvas, THROWS);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(handle.status().pointResolverErrors).toBe(2);
+      expect(
+        getPassiveCaptureStatuses().find((s) => s.mountId === handle.status().mountId)
+          ?.pointResolverErrors
+      ).toBe(2);
+    } finally {
+      handle.stop();
+    }
   });
 });

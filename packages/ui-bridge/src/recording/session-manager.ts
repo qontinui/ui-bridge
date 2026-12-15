@@ -44,6 +44,14 @@ import type {
 // Internal Types
 // ============================================================================
 
+/** An interaction waiting for the DOM to settle before its "after" capture. */
+interface PendingSettle {
+  timer: ReturnType<typeof setTimeout>;
+  unsubscribe?: () => void;
+  /** Records the interaction against `afterCaptureId`, or a fresh capture when omitted. */
+  settle: (afterCaptureId?: string) => void;
+}
+
 interface CaptureSnapshot {
   id: string;
   timestamp: number;
@@ -92,11 +100,9 @@ export class RecordingSessionManager {
   private lastCaptureTime = 0;
   private lastCaptureId: string | null = null;
 
-  // Pending interaction processing (queue to avoid dropping rapid interactions)
-  private pendingSettleTimers: Array<{
-    timer: ReturnType<typeof setTimeout>;
-    unsubscribe?: () => void;
-  }> = [];
+  // Pending interaction processing (queue to avoid dropping rapid interactions).
+  // `settle` records the interaction; stop() calls it with the final capture.
+  private pendingSettleTimers: PendingSettle[] = [];
 
   constructor(
     registry: UIBridgeRegistry,
@@ -180,8 +186,11 @@ export class RecordingSessionManager {
 
     // Stop interceptor. It is dropped only once the result is built, so a stop()
     // that throws below leaves its count readable to getStatus() and a retry.
+    // Its stop flushes the keystroke buffer, which arrives here as one more
+    // pending interaction, settled below with the rest.
     this.interceptor?.stop();
     const pointResolverErrors = this.interceptor?.pointResolverErrors ?? 0;
+    const pointResolverErrorsByName = this.interceptor?.pointResolverErrorsByName ?? {};
 
     // Clear auto-save interval
     if (this.autoSaveTimer !== null) {
@@ -189,15 +198,21 @@ export class RecordingSessionManager {
       this.autoSaveTimer = null;
     }
 
-    // Cancel all pending settle timers
+    // Stop waiting for the DOM to settle: the final capture below is the
+    // "after" of every interaction still in its debounce window (the last
+    // click, the last keystroke burst). Each entry leaves the list only once
+    // the capture succeeded, so a stop() that throws there keeps them for a retry.
     for (const pending of this.pendingSettleTimers) {
       clearTimeout(pending.timer);
       pending.unsubscribe?.();
+      pending.unsubscribe = undefined;
     }
-    this.pendingSettleTimers = [];
 
     // Take final snapshot
-    this.takeCapture('final');
+    const finalCaptureId = this.takeCapture('final');
+    const unsettled = this.pendingSettleTimers;
+    this.pendingSettleTimers = [];
+    for (const pending of unsettled) pending.settle(finalCaptureId);
 
     // Build export
     const exportData = this.buildExport();
@@ -212,6 +227,7 @@ export class RecordingSessionManager {
       interactionCount: this.interactions.length,
       captureCount: this.captures.length,
       pointResolverErrors,
+      pointResolverErrorsByName,
     };
 
     // Reset
@@ -229,7 +245,12 @@ export class RecordingSessionManager {
       duration: this.active ? Date.now() - this.startTime : 0,
       interactionCount: this.interactions.length,
       captureCount: this.captures.length,
-      ...(this.active ? { pointResolverErrors: this.interceptor?.pointResolverErrors ?? 0 } : {}),
+      ...(this.active
+        ? {
+            pointResolverErrors: this.interceptor?.pointResolverErrors ?? 0,
+            pointResolverErrorsByName: this.interceptor?.pointResolverErrorsByName ?? {},
+          }
+        : {}),
     };
   }
 
@@ -247,11 +268,11 @@ export class RecordingSessionManager {
     // gets its own settle timer so rapid sequences don't drop interactions.
     const capturedEvent = event;
 
-    this.waitForSettle(() => {
+    this.waitForSettle((finalCaptureId) => {
       if (!this.active) return;
 
-      // Take "after" capture
-      const afterCaptureId = this.takeCapture('action');
+      // Take "after" capture (stop() passes its final capture instead)
+      const afterCaptureId = finalCaptureId ?? this.takeCapture('action');
 
       // Get fingerprint for the target element
       const targetFingerprint = this.elementIdToHash.get(capturedEvent.targetElementId) ?? null;
@@ -314,14 +335,15 @@ export class RecordingSessionManager {
   /**
    * Wait for DOM to settle, then invoke callback.
    * Each call creates its own independent timer — no shared mutable state.
+   * stop() settles a still-pending entry early, passing its final capture id.
    */
-  private waitForSettle(callback: () => void): void {
+  private waitForSettle(callback: (finalCaptureId?: string) => void): void {
     if (this.changeObserver) {
       // Wait for ChangeObserver to report no changes for debounceMs
       let settleTimeout: ReturnType<typeof setTimeout>;
       // eslint-disable-next-line prefer-const -- reassigned on line below via changeObserver.subscribe()
       let unsubscribe: (() => void) | undefined;
-      const entry = { timer: settleTimeout!, unsubscribe: undefined as (() => void) | undefined };
+      const entry: PendingSettle = { timer: settleTimeout!, settle: callback };
 
       const complete = () => {
         unsubscribe?.();
@@ -351,7 +373,7 @@ export class RecordingSessionManager {
         if (idx >= 0) this.pendingSettleTimers.splice(idx, 1);
         callback();
       }, this.config.debounceMs);
-      this.pendingSettleTimers.push({ timer });
+      this.pendingSettleTimers.push({ timer, settle: callback });
     }
   }
 

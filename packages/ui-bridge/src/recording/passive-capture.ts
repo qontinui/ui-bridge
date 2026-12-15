@@ -212,6 +212,13 @@ export interface PassiveCaptureStatus {
   skippedNotAdmitted: number;
   /** Interactions dropped because {@link PASSIVE_CAPTURE_MAX_IN_FLIGHT} relays were pending. */
   droppedInFlightCap: number;
+  /**
+   * How many times a point resolver threw while this mount's interceptor
+   * attributed a click, one per throw (the interceptor's
+   * `pointResolverErrors`). Each throw is handled as no entity under the
+   * pointer, so the click falls back to its DOM attribution.
+   */
+  pointResolverErrors: number;
   /** The last non-2xx HTTP status the runner answered. */
   lastRefusalStatus?: number;
   /** The runner's refusal phrase (`error` / `code` of its body). */
@@ -362,6 +369,7 @@ export function startPassiveCapture(options: PassiveCaptureOptions): PassiveCapt
     droppedIds?: Array<'appVersion' | 'tabId'>;
   } = { state: 'active' };
 
+  let interceptor: InteractionInterceptor | null = null;
   const readStatus = (): PassiveCaptureStatus => {
     let current: PassiveCaptureAdmission;
     try {
@@ -375,12 +383,12 @@ export function startPassiveCapture(options: PassiveCaptureOptions): PassiveCapt
       admission: current,
       ...meta,
       ...counts,
+      pointResolverErrors: interceptor?.pointResolverErrors ?? 0,
       droppedIds: meta.droppedIds && [...meta.droppedIds],
     };
   };
   store().live.set(mountId, readStatus);
 
-  let interceptor: InteractionInterceptor | null = null;
   let stopped = false;
   const stop = () => {
     if (stopped) return;
