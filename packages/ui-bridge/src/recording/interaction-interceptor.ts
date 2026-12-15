@@ -11,12 +11,12 @@ import type { UIBridgeRegistry } from '../core/registry';
 import { findNearestRegisteredElement } from '../core/element-fingerprint';
 import { verdictOf, scrubValueByVerdict, readScrubbedValue } from '../core/redaction';
 import { resolvePointerTarget } from './pointer-attribution';
+import type { InteractionEvent, InteractionActionType } from './types';
 
 /** How many distinct error names {@link InteractionInterceptor.pointResolverErrorsByName} keeps. */
 export const POINT_RESOLVER_ERROR_NAME_CAP = 16;
 /** The key throws of any name past the cap count under. */
 export const POINT_RESOLVER_ERROR_NAME_OVERFLOW = 'other';
-import type { InteractionEvent, InteractionActionType } from './types';
 
 export interface InteractionInterceptorConfig {
   /** Only capture interactions on registered elements (default: true) */
