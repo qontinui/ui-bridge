@@ -184,7 +184,7 @@ describe('the Next.js named helpers', () => {
     );
 
     const refused = await routes.GET(
-      makeNextRequest(`http://app.test${BASE}/render-log?type=a&type=b`) as never
+      makeNextRequest(`http://app.test${BASE}/render-log?type=a&type=b`)
     );
     expect(refused.status).toBe(400);
     const body = (await refused.json()) as APIResponse<unknown>;
@@ -192,9 +192,7 @@ describe('the Next.js named helpers', () => {
     expect(body.error).toContain('Query parameter "type"');
     expect(queries).toEqual([]);
 
-    const answered = await routes.GET(
-      makeNextRequest(`http://app.test${BASE}/render-log?limit=5`) as never
-    );
+    const answered = await routes.GET(makeNextRequest(`http://app.test${BASE}/render-log?limit=5`));
     expect(answered.status).toBe(200);
     expect(queries).toEqual([expect.objectContaining({ limit: 5 })]);
   });
@@ -211,9 +209,7 @@ describe('the Next.js named helpers', () => {
     );
 
     const refused = await routes.elements.GET(
-      makeNextRequest(
-        `http://app.test${BASE}/control/elements?targetTabId=a&targetTabId=b`
-      ) as never
+      makeNextRequest(`http://app.test${BASE}/control/elements?targetTabId=a&targetTabId=b`)
     );
     expect(refused.status).toBe(400);
     expect(((await refused.json()) as APIResponse<unknown>).error).toContain(
@@ -222,7 +218,7 @@ describe('the Next.js named helpers', () => {
     expect(contexts).toEqual([]);
 
     const answered = await routes.elements.GET(
-      makeNextRequest(`http://app.test${BASE}/control/elements?targetTabId=a`) as never
+      makeNextRequest(`http://app.test${BASE}/control/elements?targetTabId=a`)
     );
     expect(answered.status).toBe(200);
     expect(contexts.map((context) => context?.targetTabId)).toEqual(['a']);

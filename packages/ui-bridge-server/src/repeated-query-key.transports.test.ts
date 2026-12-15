@@ -186,6 +186,7 @@ describe.each(ADAPTERS)('%s', (_name, mount) => {
 it("the Next.js catch-all reads a plain Request's query off its URL", async () => {
   const routes = createNextRouteHandlers(makeServerHandlers());
   const call = (query: string) =>
+    // type-boundary: a plain Request without nextUrl is this test's subject, a value NextRequest forbids
     routes.GET(new Request(`http://app.test/ui-bridge/ai/summary${query}`) as never, {
       params: { path: ['ai', 'summary'] },
     });
@@ -213,7 +214,7 @@ it('the Next.js render-log helper refuses a repeated ?type= and reads a single ?
   );
 
   const refused = await routes.GET(
-    makeNextRequest('http://app.test/ui-bridge/render-log?type=a&type=b') as never
+    makeNextRequest('http://app.test/ui-bridge/render-log?type=a&type=b')
   );
   expect(refused.status).toBe(400);
   expect(((await refused.json()) as APIResponse<unknown>).error).toContain(
@@ -222,7 +223,7 @@ it('the Next.js render-log helper refuses a repeated ?type= and reads a single ?
   expect(queries).toEqual([]);
 
   const answered = await routes.GET(
-    makeNextRequest('http://app.test/ui-bridge/render-log?limit=5') as never
+    makeNextRequest('http://app.test/ui-bridge/render-log?limit=5')
   );
   expect(answered.status).toBe(200);
   expect(queries).toEqual([expect.objectContaining({ limit: 5 })]);
