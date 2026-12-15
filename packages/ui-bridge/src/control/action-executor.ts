@@ -226,7 +226,7 @@ import type {
 } from './types';
 import {
   applyCanonicalFindFilter,
-  canMatchOnlyGeometryRows,
+  rowFamiliesFor,
   type CanonicalFindContext,
 } from '../core/find-filter';
 import { projectElement } from '../core/element-projection';
@@ -359,6 +359,12 @@ interface ForcedHoverResult {
 }
 
 const FORCED_HOVER_ACTIONS = new Set<string>(['hover', 'hoverClick', 'unhover']);
+
+/**
+ * How many ids a discovery-cache clear remembers for the stale-id answer
+ * (`DefaultActionExecutor.droppedDiscoveryIds`): the most recent 1,000.
+ */
+const MAX_DROPPED_DISCOVERY_IDS = 1000;
 
 /**
  * The caller's `holdMs` / `settleTimeoutMs` for `hover` and `hoverClick`.
@@ -946,6 +952,13 @@ export class DefaultActionExecutor implements ActionExecutor {
    */
   private discoveryCache = new Map<string, HTMLElement | SVGElement>();
   private maxDiscoveryCacheSize: number;
+  /**
+   * The ids the discovery cache dropped — by a scanning find's clear or by
+   * eviction — and no scan has handed out since, most recent last, bounded by
+   * {@link MAX_DROPPED_DISCOVERY_IDS}. A miss on one is the stale reference it
+   * is (`UB-STALE-ELEMENT`), not an id that was "never registered".
+   */
+  private droppedDiscoveryIds = new Set<string>();
 
   // ---- D3 effect calculus (opt-in; default off = zero hot-path cost) ----
   /** When true, actions with a resolvable signature run a predict-then-verify
@@ -1063,6 +1076,27 @@ export class DefaultActionExecutor implements ActionExecutor {
   }
 
   /**
+   * Clear the discovery cache before a scan refills it, remembering the ids it
+   * held so a later miss on one reports `UB-STALE-ELEMENT` rather than "never
+   * registered". An id the scan hands out again leaves that set.
+   */
+  private forgetDiscoveredIds(): void {
+    for (const id of this.discoveryCache.keys()) this.rememberDroppedId(id);
+    this.discoveryCache.clear();
+  }
+
+  /** Remember one id the discovery cache dropped (newest last, bounded). */
+  private rememberDroppedId(id: string): void {
+    // Re-inserting moves the id to the newest end.
+    this.droppedDiscoveryIds.delete(id);
+    this.droppedDiscoveryIds.add(id);
+    if (this.droppedDiscoveryIds.size > MAX_DROPPED_DISCOVERY_IDS) {
+      const oldest = this.droppedDiscoveryIds.values().next().value;
+      if (oldest !== undefined) this.droppedDiscoveryIds.delete(oldest);
+    }
+  }
+
+  /**
    * Evict oldest entries from the discovery cache when it exceeds the size limit.
    * Map iterates in insertion order, so the first entries are the oldest.
    */
@@ -1072,7 +1106,9 @@ export class DefaultActionExecutor implements ActionExecutor {
     const iter = this.discoveryCache.keys();
     for (let i = 0; i < excess; i++) {
       const key = iter.next().value;
-      if (key !== undefined) this.discoveryCache.delete(key);
+      if (key === undefined) continue;
+      this.discoveryCache.delete(key);
+      this.rememberDroppedId(key);
     }
   }
 
@@ -1533,6 +1569,7 @@ export class DefaultActionExecutor implements ActionExecutor {
         // Build diagnostic hint for AI consumers
         const wasRegistered = this.registry.getElement(elementId);
         const wasInCache = this.discoveryCache.has(elementId);
+        const wasDropped = this.droppedDiscoveryIds.has(elementId);
         let hint: string;
         // When the element *was* known to us but is gone, this is a stale
         // reference rather than a never-existed miss — report it as
@@ -1548,8 +1585,12 @@ export class DefaultActionExecutor implements ActionExecutor {
           hint = `Element '${elementId}' was previously discovered but its DOM node was detached. Run find() again to get a fresh reference.`;
           errorCode = 'UB-STALE-ELEMENT';
           staleReason = 'detached';
+        } else if (wasDropped) {
+          hint = `Element '${elementId}' was discovered by an earlier find() and has since been dropped: a later find() rescanned the page without handing it out again, or the discovery cache evicted it. Run find() again to get a fresh reference.`;
+          errorCode = 'UB-STALE-ELEMENT';
+          staleReason = 'detached';
         } else {
-          hint = `Element '${elementId}' was never registered or discovered. Check the ID is correct, ensure the page containing it is mounted, or use find()/discover() to locate it first.`;
+          hint = `Element '${elementId}' is not registered and was not discovered by a recent find(). Check the ID is correct and that the page containing it is mounted, then use find()/discover() to locate it. A find() that scans the page drops the ids earlier finds discovered, so act on ids from the latest find().`;
         }
         const message = `Element not found: ${elementId}. ${hint}`;
         return {
@@ -2564,29 +2605,15 @@ export class DefaultActionExecutor implements ActionExecutor {
     const startTime = performance.now();
     const criteria = options ?? {};
 
-    // Category pre-pruning. Exact, never semantic: a request that can only
-    // match media (or content) rows skips BUILDING the rows the filter would
-    // discard anyway — building one costs a full element-state read. The
-    // canonical filter still decides every row, and still refuses a request
-    // that contradicts itself.
-    const mediaFacts =
-      criteria.mediaType != null ||
-      criteria.brokenOnly === true ||
-      criteria.missingAltOnly === true ||
-      criteria.srcPattern != null ||
-      criteria.oversizeThreshold != null;
-    const mediaOnly = criteria.mediaOnly === true || mediaFacts;
-    const contentOnly = criteria.contentOnly === true || criteria.contentRole != null;
-    const interactiveOnly = (criteria.interactive_only ?? criteria.interactiveOnly) === true;
-    // A find by `entityKind` can only keep geometry rows, so it builds no
-    // other row: no DOM scan, and no registered non-geometry row but the media
-    // rows a media fact must see (below).
-    const geometryOnly = canMatchOnlyGeometryRows(criteria);
-    const keepInteractive = !mediaOnly && !contentOnly;
-    const scanDom = keepInteractive && !geometryOnly;
-    const keepContent = !interactiveOnly && !mediaOnly && criteria.includeContent !== false;
-    const keepMedia = !interactiveOnly && !contentOnly && criteria.includeMedia !== false;
-
+    // Category pre-pruning. Exact, never semantic: the canonical rule
+    // (`rowFamiliesFor`, the same one the server's DOM fallback reads) names
+    // the row families the filter can keep, and a family it cannot keep is not
+    // BUILT — building a row costs a full element-state read. The canonical
+    // filter still decides every row, and still refuses a request that
+    // contradicts itself. A find by `entityKind` builds geometry rows only, but
+    // the registered media rows a media fact must see.
+    const families = rowFamiliesFor(criteria);
+    const scanDom = families.dom;
     const candidates: ExecutorFindCandidate[] = [];
     const scanned = new Set<Element>();
     if (scanDom) {
@@ -2596,7 +2623,7 @@ export class DefaultActionExecutor implements ActionExecutor {
       // kind, media or content) leaves every id an earlier find handed out in
       // the cache, resolvable while its node is connected and reported stale
       // once it is not.
-      this.discoveryCache.clear();
+      this.forgetDiscoveredIds();
       for (const el of this.scanFindCandidates(criteria.root, criteria.selector)) {
         const registered = this.registry.findByDOMElement(el);
         // Registered content / media elements are projected by their own
@@ -2613,23 +2640,19 @@ export class DefaultActionExecutor implements ActionExecutor {
       if (isGeometryElement(registered)) {
         const keep =
           registered.category === 'content'
-            ? keepContent
+            ? families.geometry.content
             : registered.category === 'media'
-              ? keepMedia
-              : keepInteractive;
+              ? families.geometry.media
+              : families.geometry.dom;
         if (keep) candidates.push(this.geometryFindRow(registered));
         continue;
       }
-      // Only a geometry registration carries an `entityKind`. A media fact
-      // still sees every media row: the canonical filter refuses one it cannot
-      // evaluate, kept or not, as it does on the server door.
-      if (geometryOnly && !mediaFacts) continue;
       if (scanned.has(registered.element)) continue;
       if (registered.category === 'content') {
-        if (keepContent) candidates.push(this.contentFindRow(registered));
+        if (families.content) candidates.push(this.contentFindRow(registered));
       } else if (registered.category === 'media') {
-        if (keepMedia) candidates.push(this.mediaFindRow(registered));
-      } else if (scanDom) {
+        if (families.media) candidates.push(this.mediaFindRow(registered));
+      } else if (families.dom) {
         // Registered, but outside the selector list (a `[data-ui-bridge-id]`
         // div): the snapshot carries it, so find must too.
         candidates.push(this.scannedFindRow(registered.element, registered));
@@ -2706,6 +2729,9 @@ export class DefaultActionExecutor implements ActionExecutor {
     // Cache unregistered elements so executeAction can resolve them later
     if (!registered) {
       this.discoveryCache.set(id, el);
+      // An id a scan hands out again (possibly to another node) is no longer
+      // a dropped one.
+      this.droppedDiscoveryIds.delete(id);
       this.evictDiscoveryCache();
     }
 

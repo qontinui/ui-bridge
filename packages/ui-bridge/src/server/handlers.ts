@@ -52,9 +52,9 @@ import type {
 } from '../control';
 import {
   applyCanonicalFindFilter,
-  canMatchOnlyGeometryRows,
   isFindRefusalError,
   reportedState,
+  rowFamiliesFor,
   type CanonicalFindContext,
   type FindFilterableElement,
 } from '../core/find-filter';
@@ -1945,9 +1945,12 @@ export function createHandlers(
       // `selector` still evaluate against it. `include_hidden: false` reads
       // each row's own `state.visible` (the canonical verdict the scan already
       // computed), so the filter and the returned `state.visible` agree.
-      // A find by `entityKind` skips it: no DOM row carries a kind, so every
-      // row it built would be discarded.
-      if (elements.length === 0 && !canMatchOnlyGeometryRows(findRequest)) {
+      // A find whose request can keep no DOM row skips it (`rowFamiliesFor`,
+      // the rule the executor's pruning reads): a fallback row carries no
+      // kind, no content category and no media category, so a find by
+      // `entityKind`, or one scoped to media or content, would build every row
+      // only to discard it.
+      if (elements.length === 0 && rowFamiliesFor(findRequest).dom) {
         const domElements = scanDOMForInteractiveElementsWithRefs();
         if (domElements.length > 0) {
           const fallbackCtx: CanonicalFindContext = { transport: 'server' };

@@ -787,23 +787,84 @@ function mediaFactsVerdict(
 }
 
 /**
- * True exactly when `criteria` names an `entityKind` — any string, `''`
- * included, which is exactly when the filter applies one. Then only a geometry
- * row can be kept: no DOM row carries a kind, and the registry stores one on a
- * geometry registration only. A call site may then skip BUILDING every other
- * row (its DOM scan, its fallback scan, its registered content and media rows)
- * rather than build each one for the filter to discard — but not a media row
- * when the request asks a media fact: the filter refuses a media row whose fact
- * it cannot evaluate, kept or not, so skipping one could turn that refusal into
- * an empty answer.
- *
- * Never a refusal: `null`, an absent key, no request and a non-string are all
- * `false`, so those rows are built as usual and
- * {@link applyCanonicalFindFilter} still decides every row, and still refuses a
- * non-string naming the call site's own transport.
+ * The families of candidate row a find may keep, by category. Each flag is
+ * `false` only when the canonical filter would discard every row of that
+ * family, so a call site may skip BUILDING those rows (a DOM row costs a full
+ * element-state read) without changing the answer.
  */
-export function canMatchOnlyGeometryRows(criteria?: CanonicalFindCriteria | null): boolean {
-  return typeof criteria?.entityKind === 'string';
+export interface FindRowCategories {
+  /** A row with no `content` / `media` category: an interactive or plain row. */
+  dom: boolean;
+  /** A row with category (or kind) `content`. */
+  content: boolean;
+  /** A row with category `media`. */
+  media: boolean;
+}
+
+/**
+ * {@link FindRowCategories} for every row that is not a geometry registration
+ * (the DOM scan's rows, the server's DOM-fallback rows, and registered
+ * content, media and interactive rows), plus `geometry`: the same question for
+ * a geometry registration's row, by its own category.
+ */
+export interface FindRowFamilies extends FindRowCategories {
+  geometry: FindRowCategories;
+}
+
+const EVERY_FAMILY: FindRowCategories = { dom: true, content: true, media: true };
+const NO_FAMILY: FindRowCategories = { dom: false, content: false, media: false };
+
+/**
+ * Which row families the canonical filter can keep for `criteria` — the ONE
+ * find-row rule every door's pruning reads, so no door builds a row the
+ * filter must discard and no door skips a row another door would keep.
+ *
+ * Computed from the filter's own reading of the request (`resolveCriteria`),
+ * never re-derived: `null` is absent, the aliases resolve, and `srcPattern`
+ * reads `''` as absent (the filter applies no source predicate for it), while
+ * `mediaType`, `contentRole` and `entityKind` read `''` as a value, as
+ * `readString` returns it.
+ *
+ * - A media-scoped request (`mediaOnly`, or any media fact) keeps media rows
+ *   only; a content-scoped one (`contentOnly`, `contentRole`) content rows
+ *   only. `interactiveOnly`, `includeContent: false` and `includeMedia: false`
+ *   drop their families.
+ * - A request naming an `entityKind` keeps geometry rows only: only a
+ *   geometry registration carries a kind. One exception: a media fact still
+ *   needs every non-geometry media row, because the filter refuses a media row
+ *   whose fact it cannot evaluate, kept or not, and skipping it could turn
+ *   that refusal into an empty answer.
+ *
+ * Never a refusal. A request the filter's reading refuses keeps NO family:
+ * the filter refuses it before reading any row, so building one (and, on the
+ * executor, clearing the discovery cache for a scan) would be wasted and would
+ * change what a later action on an earlier id answers. No request (or `{}`)
+ * keeps every family.
+ */
+export function rowFamiliesFor(criteria?: CanonicalFindCriteria | null): FindRowFamilies {
+  if (!criteria) return { ...EVERY_FAMILY, geometry: { ...EVERY_FAMILY } };
+  let r: ResolvedCriteria;
+  try {
+    r = resolveCriteria(criteria, {});
+  } catch (err) {
+    if (!isFindRefusalError(err)) throw err;
+    return { ...NO_FAMILY, geometry: { ...NO_FAMILY } };
+  }
+  const mediaFact = factPredicates(r).length > 0;
+  const mediaScoped = r.mediaOnly || mediaFact;
+  const contentScoped = r.contentOnly || r.contentRole !== undefined;
+  const byCategory: FindRowCategories = {
+    dom: !mediaScoped && !contentScoped,
+    content: !r.interactiveOnly && !mediaScoped && r.includeContent,
+    media: !r.interactiveOnly && !contentScoped && r.includeMedia,
+  };
+  const geometryOnly = r.entityKind !== undefined;
+  return {
+    dom: byCategory.dom && !geometryOnly,
+    content: byCategory.content && !geometryOnly,
+    media: byCategory.media && (!geometryOnly || mediaFact),
+    geometry: byCategory,
+  };
 }
 
 /**
