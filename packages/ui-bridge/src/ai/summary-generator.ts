@@ -307,21 +307,26 @@ function generateFormStateSummary(form: FormState): string {
 }
 
 /**
- * Generate diff summary
+ * Generate diff summary.
+ *
+ * Names at most `maxListed` appeared and at most `maxListed` disappeared
+ * elements (all of them by default) and counts the rest (`... and N more`),
+ * so the summary of a diff over a large page stays bounded.
  */
 export function generateDiffSummary(
   appeared: string[],
   disappeared: string[],
-  modified: Array<{ description: string; property: string; from: string; to: string }>
+  modified: Array<{ description: string; property: string; from: string; to: string }>,
+  maxListed: number = Infinity
 ): string {
   const lines: string[] = [];
 
   if (appeared.length > 0) {
-    lines.push(`Appeared: ${appeared.join(', ')}`);
+    lines.push(`Appeared: ${listBounded(appeared, maxListed)}`);
   }
 
   if (disappeared.length > 0) {
-    lines.push(`Disappeared: ${disappeared.join(', ')}`);
+    lines.push(`Disappeared: ${listBounded(disappeared, maxListed)}`);
   }
 
   if (modified.length > 0) {
@@ -346,6 +351,14 @@ export function generateDiffSummary(
 // ============================================================================
 // Helper Functions
 // ============================================================================
+
+/** The first `max` of `items` joined, then `... and N more` for the rest. */
+function listBounded(items: string[], max: number): string {
+  if (items.length <= max) return items.join(', ');
+  const shown = items.slice(0, Math.max(0, max));
+  const rest = `... and ${items.length - shown.length} more`;
+  return shown.length > 0 ? `${shown.join(', ')}, ${rest}` : rest;
+}
 
 /**
  * Count elements by type

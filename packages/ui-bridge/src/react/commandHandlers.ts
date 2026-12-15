@@ -4423,12 +4423,6 @@ export async function executeCommand(
     }
 
     case 'getSemanticSnapshot': {
-      const { createSnapshotManager } = await import('../ai');
-      const mgr = createSnapshotManager({
-        maxTokens: typeof payload.maxTokens === 'number' ? payload.maxTokens : 0,
-        // The same registry contributors the in-process route reads.
-        contributionSource: () => getGlobalRegistry().getSemanticContributions(),
-      });
       // The door is taken first, so no await sits between taking the control
       // snapshot and recording it: a command the relay client starts meanwhile
       // cannot record a newer snapshot in between
@@ -4436,14 +4430,12 @@ export async function executeCommand(
       const door = await getRelayDiffDoor();
       // The registry's own snapshot, as the door and the in-process route take it.
       const control = getGlobalRegistry().createSnapshot();
-      const snapshot = mgr.createSnapshot(control);
-      // The relay's `/ai/diff` door records the same control snapshot,
-      // uncapped, with this view's contributions (the contributors are read
-      // once), and this view answers under its id and timestamp.
-      const recorded = door.recordSnapshot(control, snapshot.contributions);
-      snapshot.snapshotId = recorded.snapshotId;
-      snapshot.timestamp = recorded.timestamp;
-      return snapshot;
+      // The relay's `/ai/diff` door records it once, uncapped (each element
+      // converted and each contributor read once), and answers a copy capped
+      // at this request's token budget under the record's id and timestamp.
+      return door.snapshotForAnswer(control, {
+        maxTokens: typeof payload.maxTokens === 'number' ? payload.maxTokens : 0,
+      });
     }
 
     case 'getSemanticDiff':

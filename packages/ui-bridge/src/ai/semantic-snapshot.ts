@@ -90,21 +90,11 @@ export const DEFAULT_SNAPSHOT_CONFIG: SemanticSnapshotConfig = {
 };
 
 /**
- * Snapshot history for diffing
- */
-interface SnapshotHistory {
-  snapshot: SemanticSnapshot;
-  timestamp: number;
-}
-
-/**
  * Semantic Snapshot Manager
  */
 export class SemanticSnapshotManager {
   private config: SemanticSnapshotConfig;
   private searchEngine: SearchEngine;
-  private history: SnapshotHistory[] = [];
-  private readonly maxHistorySize = 10;
   private snapshotCounter = 0;
 
   constructor(config: Partial<SemanticSnapshotConfig> = {}) {
@@ -153,10 +143,11 @@ export class SemanticSnapshotManager {
     const focusedElement = aiElements.find((el) => el.state.focused)?.id;
 
     // Apply token budget pruning: prioritize elements by region importance
-    let budgetedElements = aiElements.slice(0, this.config.maxElements);
-    if (this.config.maxTokens > 0) {
-      budgetedElements = this.applyTokenBudget(budgetedElements, this.config.maxTokens);
-    }
+    const budgetedElements = this.budgetElements(
+      aiElements,
+      this.config.maxElements,
+      this.config.maxTokens
+    );
 
     const snapshot: SemanticSnapshot = {
       timestamp: Date.now(),
@@ -185,40 +176,22 @@ export class SemanticSnapshotManager {
       snapshot.formsDetail = formsResponse;
     }
 
-    // Add to history
-    this.addToHistory(snapshot);
-
     return snapshot;
   }
 
   /**
-   * Get the last snapshot
+   * The elements a capped view of a snapshot shows: the first `maxElements`,
+   * then pruned by region priority to `maxTokens` (0 = no token budget), as
+   * `createSnapshot` caps its own. Returns `elements` itself, or a new array of
+   * the same element objects: a caller that must not share them copies them.
    */
-  getLastSnapshot(): SemanticSnapshot | null {
-    if (this.history.length === 0) return null;
-    return this.history[this.history.length - 1].snapshot;
-  }
-
-  /**
-   * Get snapshot by ID
-   */
-  getSnapshot(snapshotId: string): SemanticSnapshot | null {
-    const entry = this.history.find((h) => h.snapshot.snapshotId === snapshotId);
-    return entry?.snapshot || null;
-  }
-
-  /**
-   * Get snapshot history
-   */
-  getHistory(): SemanticSnapshot[] {
-    return this.history.map((h) => h.snapshot);
-  }
-
-  /**
-   * Clear history
-   */
-  clearHistory(): void {
-    this.history = [];
+  budgetElements(
+    elements: AIDiscoveredElement[],
+    maxElements: number,
+    maxTokens: number
+  ): AIDiscoveredElement[] {
+    const capped = elements.length > maxElements ? elements.slice(0, maxElements) : elements;
+    return maxTokens > 0 ? this.applyTokenBudget(capped, maxTokens) : capped;
   }
 
   /**
@@ -700,9 +673,6 @@ export class SemanticSnapshotManager {
   }
 
   /**
-   * Add snapshot to history
-   */
-  /**
    * Region priority for token budget pruning.
    * Higher priority regions are kept; lower priority regions are pruned first.
    */
@@ -796,18 +766,6 @@ export class SemanticSnapshotManager {
     }
 
     return result;
-  }
-
-  private addToHistory(snapshot: SemanticSnapshot): void {
-    this.history.push({
-      snapshot,
-      timestamp: Date.now(),
-    });
-
-    // Trim history if needed
-    if (this.history.length > this.maxHistorySize) {
-      this.history = this.history.slice(-this.maxHistorySize);
-    }
   }
 }
 

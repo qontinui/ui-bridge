@@ -565,7 +565,11 @@ class ElementModification(BaseModel):
 
 
 class DiffChanges(BaseModel):
-    """Changes in a semantic diff."""
+    """Changes in a semantic diff.
+
+    A door answers at most ``maxModifications`` (20) entries in each list; the
+    diff's ``*_total`` / ``*_truncated`` fields say how many there were.
+    """
 
     appeared: list[ElementChange]
     disappeared: list[ElementChange]
@@ -639,6 +643,15 @@ class SemanticDiff(BaseModel):
     from_snapshot_id: str = Field(alias="fromSnapshotId")
     to_snapshot_id: str = Field(alias="toSnapshotId")
     changes: DiffChanges
+    # How many entries each `changes` list had before the door's
+    # `maxModifications` cap, and whether the list was cut. `None` from a
+    # server that predates the field.
+    modified_total: int | None = Field(None, alias="modifiedTotal")
+    modified_truncated: bool | None = Field(None, alias="modifiedTruncated")
+    appeared_total: int | None = Field(None, alias="appearedTotal")
+    appeared_truncated: bool | None = Field(None, alias="appearedTruncated")
+    disappeared_total: int | None = Field(None, alias="disappearedTotal")
+    disappeared_truncated: bool | None = Field(None, alias="disappearedTruncated")
     content_changes: ContentChanges | None = Field(None, alias="contentChanges")
     probable_trigger: str | None = Field(None, alias="probableTrigger")
     suggested_actions: list[str] | None = Field(None, alias="suggestedActions")

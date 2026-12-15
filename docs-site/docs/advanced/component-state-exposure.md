@@ -191,11 +191,15 @@ mechanism:
 - **`GET /ai/diff`** — the semantic diff since the route's newest snapshot
   (its last `GET /ai/diff` or `GET /ai/snapshot`), or, with `?since=`, since
   the snapshot that names: a `snapshotId`, or a timestamp in milliseconds. A
-  `since` naming no snapshot the route keeps (it keeps the last 10) is refused
-  `UB-VALIDATION-ERROR`, naming the oldest it keeps. Every `GET /ai/diff` and
-  `GET /ai/snapshot` records one snapshot, a `since` read included, so a loop
-  that passes the same `since` is refused once ten newer snapshots exist: to
-  poll, pass each answer's `toSnapshotId` as the next `since`. A timestamp
+  `since` naming no snapshot the route keeps (it keeps at most 10, holding at
+  most 50,000 elements in all, and always the newest) is refused
+  `UB-VALIDATION-ERROR`, naming the oldest it keeps. Its `changes.appeared`,
+  `changes.disappeared` and `changes.modified` each list at most 20 entries,
+  with `appearedTotal` / `appearedTruncated`, `disappearedTotal` /
+  `disappearedTruncated` and `modifiedTotal` / `modifiedTruncated` beside
+  them. Every `GET /ai/diff` and `GET /ai/snapshot` records one snapshot, a
+  `since` read included, so a loop that passes the same `since` is refused
+  once that snapshot is evicted: to poll, pass each answer's `toSnapshotId` as the next `since`. A timestamp
   names the newest snapshot taken at or before it, so two taken in the same
   millisecond resolve to the later one; pass a `snapshotId` for an exact
   baseline. An empty `since` is not read as absent: it is refused like an id

@@ -163,7 +163,12 @@ export interface ChangeTrackerConfig {
    * `provenance.coverage.unmeasured`.
    */
   timelineMaxEventsPerType: number;
-  /** Diff configuration to use */
+  /**
+   * Diff configuration to use. Its `maxModifications` does not apply: the
+   * tracker matches predicates, categorizes and attributes against every
+   * appeared, disappeared and modified element, so each of its diffs is
+   * computed uncapped ({@link ChangeTracker.matchingDiffConfig}).
+   */
   diffConfig?: Partial<SemanticDiffConfig>;
 }
 
@@ -253,6 +258,17 @@ export class ChangeTracker {
 
   // Last diff for categorization
   private lastDiff: SemanticDiff | null = null;
+
+  /**
+   * The configuration every tracker diff is computed with: the configured
+   * `diffConfig`, uncapped. `computeDiff` caps `appeared`, `disappeared` and
+   * `modified` at `maxModifications` for a door's answer, and a predicate such
+   * as `elementAppeared` read against a capped list would miss its target past
+   * the cap (as `effect-verifier.ts` and `workflow-engine.ts` also pass).
+   */
+  private matchingDiffConfig(): Partial<SemanticDiffConfig> {
+    return { ...this.config.diffConfig, maxModifications: Infinity };
+  }
 
   /**
    * What this webview's PerformanceObserver supports, probed once at install.
@@ -454,11 +470,11 @@ export class ChangeTracker {
       afterControl.elements?.length === beforeControl.elements?.length
     ) {
       // Fast path: push events indicate nothing changed, element count matches
-      diff = computeDiff(beforeSnapshot, afterSnapshot, this.config.diffConfig);
+      diff = computeDiff(beforeSnapshot, afterSnapshot, this.matchingDiffConfig());
     } else if (request.scope) {
       diff = this.computeScopedDiff(beforeSnapshot, afterSnapshot, request.scope);
     } else {
-      diff = computeDiff(beforeSnapshot, afterSnapshot, this.config.diffConfig);
+      diff = computeDiff(beforeSnapshot, afterSnapshot, this.matchingDiffConfig());
     }
 
     // 6. Categorize
@@ -613,7 +629,7 @@ export class ChangeTracker {
     if (options?.scope) {
       return this.computeScopedDiff(baselineSnapshot, currentSnapshot, options.scope);
     }
-    return computeDiff(baselineSnapshot, currentSnapshot, this.config.diffConfig);
+    return computeDiff(baselineSnapshot, currentSnapshot, this.matchingDiffConfig());
   }
 
   /** Handle timeout: capture final diff and throw. */
@@ -852,7 +868,7 @@ export class ChangeTracker {
       // Compute incremental diff from last snapshot
       const incrementalDiff = scope
         ? this.computeScopedDiff(lastSnapshot, currentSnapshot, scope)
-        : computeDiff(lastSnapshot, currentSnapshot, this.config.diffConfig);
+        : computeDiff(lastSnapshot, currentSnapshot, this.matchingDiffConfig());
 
       if (hasSignificantChanges(incrementalDiff, ELEMENTS_ONLY)) {
         stableMs = 0;
@@ -1295,7 +1311,7 @@ export class ChangeTracker {
       elements: filterElements(toSnapshot.elements),
     };
 
-    return computeDiff(scopedFrom, scopedTo, this.config.diffConfig);
+    return computeDiff(scopedFrom, scopedTo, this.matchingDiffConfig());
   }
 
   /**
@@ -1840,7 +1856,7 @@ export class ChangeTracker {
     const currentControl = this.deps.createControlSnapshot();
     const currentSnapshot = this.deps.snapshotManager.createSnapshot(currentControl);
 
-    const diff = computeDiff(bookmark.snapshot, currentSnapshot, this.config.diffConfig);
+    const diff = computeDiff(bookmark.snapshot, currentSnapshot, this.matchingDiffConfig());
     this.lastDiff = diff;
     return diff;
   }

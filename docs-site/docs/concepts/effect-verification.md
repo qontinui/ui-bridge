@@ -69,9 +69,10 @@ predictions: they let a change through without asserting that it happens (see
 ## The check sees every change
 
 The diff behind the check is uncapped. `computeDiff` keeps a
-`maxModifications` limit (20 by default) for its summary and suggested actions,
-and it reports `modifiedTotal` and `modifiedTruncated` when that limit cuts the
-list. The verifier always diffs with `maxModifications: Infinity`, so a change
+`maxModifications` limit (20 by default) on each of `changes.appeared`,
+`changes.disappeared` and `changes.modified`, and it reports `appearedTotal` /
+`appearedTruncated`, `disappearedTotal` / `disappearedTruncated` and
+`modifiedTotal` / `modifiedTruncated` when that limit cuts a list. The verifier always diffs with `maxModifications: Infinity`, so a change
 past the 20th still counts against O ⊆ P. Snapshots work the same way. A
 snapshot's `maxElements` (500 by default) is a display limit, reported as
 `elementsTotal` and `elementsTruncated`, and the verifier's own captures pass

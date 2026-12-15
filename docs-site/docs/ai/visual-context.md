@@ -105,14 +105,10 @@ routes, and every one of them computes `GET /ai/diff` through the same door
 
 ### Snapshot History
 
-The manager keeps a bounded history so you can diff against an earlier state:
-
-```typescript
-snapshots.getLastSnapshot(); // SemanticSnapshot | null
-snapshots.getSnapshot(snapshotId); // by id
-snapshots.getHistory(); // SemanticSnapshot[]
-snapshots.clearHistory();
-```
+The manager keeps no history: each `createSnapshot` answers a snapshot and
+forgets it. Keep the snapshots you want to diff against yourself, or let
+`GET /ai/diff` do it: its door keeps its own bounded history (see
+[Semantic Diffs](#semantic-diffs)).
 
 For a named point you want to come back to, the server exposes snapshot
 bookmarks: `POST /ai/bookmarks`, `GET /ai/bookmarks`,
@@ -161,7 +157,20 @@ await clickSomething();
 const diff = diffs.update(snapshots.createSnapshot(registry.createSnapshot()));
 console.log(diff?.summary); // prose description of the change
 console.log(diff?.changes.appeared, diff?.changes.disappeared, diff?.changes.modified);
+console.log(diff?.appearedTotal, diff?.disappearedTotal, diff?.modifiedTotal);
 ```
+
+Each of `changes.appeared`, `changes.disappeared` and `changes.modified` holds
+at most `maxModifications` entries (20 by default), in snapshot order. The diff
+says how many there were and whether the list was cut: `appearedTotal` /
+`appearedTruncated`, `disappearedTotal` / `disappearedTruncated` and
+`modifiedTotal` / `modifiedTruncated`. The summary names at most that many
+appeared and disappeared elements and counts the rest (`... and 2980 more`).
+The probable trigger, the suggested actions and the content changes are derived
+from every appeared and disappeared element, not only the listed ones. A check
+that must see every element passes `{ maxModifications: Infinity }` to
+`computeDiff`, as the change tracker's predicates (`waitForChange`) and the
+effect verifier do.
 
 `diffFrom(snapshot)` diffs an arbitrary earlier snapshot against the latest one,
 and `reset()` clears the baseline. Two helpers make the result easy to gate on:
@@ -177,22 +186,30 @@ if (hasSignificantChanges(diff)) {
 Over HTTP: `GET /ai/diff` (diff since the route's newest snapshot — its
 last `GET /ai/diff` or `GET /ai/snapshot` — or, with `?since=`, since the
 snapshot that names: a `snapshotId`, or a timestamp in milliseconds picking
-the newest retained snapshot at or before it; the route keeps its last 10,
-and a `since` naming none of them is refused `UB-VALIDATION-ERROR`, naming
-the oldest it keeps), `POST /ai/scoped-diff`, `POST /ai/summarize-diff`, and
+the newest retained snapshot at or before it; a `since` naming no snapshot the
+route still keeps is refused `UB-VALIDATION-ERROR`, naming the oldest it
+keeps), `POST /ai/scoped-diff`, `POST /ai/summarize-diff`, and
 `POST /ai/execute-with-diff` to perform an action and get its diff in one
 round trip.
 
 Every `GET /ai/diff` and `GET /ai/snapshot` the route answers records one
-snapshot, a `since` read included, so a snapshot can be named only while it is
-among the 10 newest: a loop that passes the same `since` is refused once ten
-newer snapshots exist. To poll, pass each answer's `toSnapshotId` as the next
+snapshot, a `since` read included, so a snapshot can be named only while the
+route still keeps it: a loop that passes the same `since` is refused once that
+snapshot is evicted. To poll, pass each answer's `toSnapshotId` as the next
 `since`. A timestamp names the newest retained snapshot taken at or before it,
 so two snapshots taken in the same millisecond resolve to the later one; pass a
 `snapshotId` for an exact baseline. An empty `since` is not read as absent: it
-is refused like an id the route never issued. The route keeps its 10 newest
-semantic snapshots, each holding every registered element, for its lifetime, so
-retained memory grows with the page's element count.
+is refused like an id the route never issued.
+
+The route bounds what it keeps. Each retained snapshot holds every registered
+element, so the route keeps its newest snapshots while they hold at most 50,000
+elements in all and there are at most 10 of them, evicting the oldest first,
+and it always keeps the newest one. With those defaults a page of 3,000
+elements keeps 10 snapshots, a page of 20,000 elements keeps 2, and a page of
+60,000 elements keeps only the newest. `createSemanticDiffDoor` takes both
+bounds as `maxRetainedElements` and `maxRetainedSnapshots`. A `GET /ai/snapshot`
+records its snapshot once and answers a capped copy of it, so editing an answer
+in process cannot change what a later `since` diffs from.
 
 A refused `since` answers what the route saw as `data` beside the message:
 `{ since, oldestRetained, retained }`, where `oldestRetained` is

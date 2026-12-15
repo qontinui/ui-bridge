@@ -8,19 +8,33 @@
  * A door holds its own snapshot history: every `/ai/diff` and `/ai/snapshot`
  * read on that door records into it, uncapped, so a diff never compares
  * truncated element lists and a `snapshotId` read from either route names a
- * snapshot the door holds. Retention is the snapshot manager's own: the 10
- * newest snapshots.
+ * snapshot the door holds. The door owns its retention: it keeps the newest
+ * snapshots while their elements total at most `maxRetainedElements` (default
+ * {@link DEFAULT_MAX_RETAINED_ELEMENTS}) and there are at most
+ * `maxRetainedSnapshots` of them (default {@link DEFAULT_MAX_RETAINED_SNAPSHOTS}),
+ * evicting the oldest first, and it always keeps the newest one, however large.
+ * So with the defaults a page of 3,000 elements retains its 10 newest
+ * snapshots (the count bound binds), a page of 20,000 elements its 2 newest
+ * (the element budget binds), and a page of 60,000 elements only its newest.
  *
- * An `/ai/snapshot` read reads the semantic contributors ONCE: the snapshot
- * the door records carries a copy of the contributions its handler's answer
- * carries ({@link SemanticDiffDoor.recordSnapshot}), so a later `since` naming
- * that answer diffs from the contributions the caller was given.
+ * An `/ai/snapshot` read records ONCE ({@link SemanticDiffDoor.snapshotForAnswer}):
+ * the door converts each element and reads each semantic contributor one time,
+ * records that uncapped snapshot, and answers a capped view built from it that
+ * shares no object with the record, so a later `since` naming that answer diffs
+ * from exactly what the caller was given, and an in-process caller that edits
+ * its answer cannot rewrite the history.
+ *
+ * A diff the door answers carries at most `maxModifications` (20) entries in
+ * each of `changes.appeared`, `changes.disappeared` and `changes.modified`,
+ * with `appearedTotal` / `appearedTruncated`, `disappearedTotal` /
+ * `disappearedTruncated` and `modifiedTotal` / `modifiedTruncated` saying how
+ * many there were; its summary names at most 20 appeared and 20 disappeared
+ * elements and counts the rest.
  *
  * Each of those reads records one snapshot, a `since` read included (a refused
- * one records none), so a snapshot can be named only while it is among the 10
- * newest. A loop that names the same snapshot on every read is refused once
- * ten newer ones exist: to poll, pass each answer's `toSnapshotId` as the next
- * `since`.
+ * one records none), so a snapshot can be named only while it is retained. A
+ * loop that names the same snapshot on every read is refused once it has been
+ * evicted: to poll, pass each answer's `toSnapshotId` as the next `since`.
  *
  * `since` is parsed HERE only — every forwarder passes it through unchanged:
  * - absent (or `null`): diff from the newest snapshot the door holds (taken
@@ -49,9 +63,15 @@
 
 import type { ControlSnapshot } from '../control/types';
 import { truncateCodePoints } from '../core/text';
-import type { SemanticContribution, SemanticDiff, SemanticSnapshot } from './types';
-import { SemanticSnapshotManager } from './semantic-snapshot';
+import type { FormsResponse, SemanticContribution, SemanticDiff, SemanticSnapshot } from './types';
+import { DEFAULT_SNAPSHOT_CONFIG, SemanticSnapshotManager } from './semantic-snapshot';
 import { computeDiff, copyContributions } from './semantic-diff';
+
+/** How many elements a door's retained snapshots may hold in all, by default. */
+export const DEFAULT_MAX_RETAINED_ELEMENTS = 50_000;
+
+/** How many snapshots a door retains at most, by default. */
+export const DEFAULT_MAX_RETAINED_SNAPSHOTS = 10;
 
 /** The internal code a door refuses an unheld `since` with (`UB-VALIDATION-ERROR`). */
 export const SEMANTIC_DIFF_BASELINE_UNAVAILABLE = 'SEMANTIC_DIFF_BASELINE_UNAVAILABLE';
@@ -124,12 +144,34 @@ export interface SemanticDiffDoorOptions {
    * The registry's semantic contributors, as `SemanticSnapshotConfig.contributionSource`.
    * It must answer a fresh record on each call (each contribution and its
    * `facts` included), never one it keeps and hands out again, because the
-   * door records what it returns uncopied: `diff()` keeps it in the history
-   * and `capture()` in the snapshot it answers, so an edit made through a
+   * door records what it returns uncopied: `diff()` and `snapshotForAnswer()`
+   * keep it in the history and `capture()` in the snapshot it answers, so an edit made through a
    * record handed out twice would rewrite them.
    * `UIBridgeRegistry.getSemanticContributions` answers a fresh one.
    */
   contributionSource?: () => Record<string, SemanticContribution> | undefined;
+  /**
+   * The most elements the retained snapshots may hold in all (default
+   * {@link DEFAULT_MAX_RETAINED_ELEMENTS}). The oldest snapshots are evicted
+   * until the total fits; the newest is kept even when it alone exceeds it.
+   */
+  maxRetainedElements?: number;
+  /**
+   * The most snapshots the door retains (default
+   * {@link DEFAULT_MAX_RETAINED_SNAPSHOTS}). It bounds a small page's history,
+   * which the element budget alone would not (contributions are not counted).
+   */
+  maxRetainedSnapshots?: number;
+}
+
+/** How a {@link SemanticDiffDoor.snapshotForAnswer} view is capped. */
+export interface SnapshotAnswerOptions {
+  /** The most elements the view lists (default 500, `DEFAULT_SNAPSHOT_CONFIG.maxElements`). */
+  maxElements?: number;
+  /** The view's estimated token budget, pruning by region priority (default 0 = none). */
+  maxTokens?: number;
+  /** Detailed form state the view carries as `formsDetail` (the record does not). */
+  formsResponse?: FormsResponse;
 }
 
 /** One door's diff, snapshot history and captures. */
@@ -148,26 +190,23 @@ export interface SemanticDiffDoor {
    */
   diff(since?: unknown): SemanticDiff | null;
   /**
-   * Record the control snapshot an `/ai/snapshot` handler already took into
-   * the history, uncapped, and answer it. The handler answers its own (capped)
-   * view under this snapshot's `snapshotId` and `timestamp`.
+   * Record the control snapshot an `/ai/snapshot` handler took into the
+   * history, uncapped, and answer a capped view of that record: its first
+   * `maxElements` elements, then pruned to `maxTokens`, with `elementsTotal`
+   * / `elementsTruncated` counting the record's elements, under the record's
+   * `snapshotId` and `timestamp` (so a `since` read from the answer names it),
+   * and carrying `formsResponse` as `formsDetail`.
    *
-   * `contributions` is what that view carries (its `contributions`, or
-   * `undefined` when it carries none). The recorded snapshot carries a copy of
-   * that record and the contributors are not read again, so one `/ai/snapshot`
-   * is one read of each contributor, and the snapshot a `since` names holds the
-   * contributions its caller was answered. The copy is the door's own: an
-   * in-process caller that edits the view it was answered does not rewrite the
-   * baseline a later `since` diffs from.
-   *
-   * It returns the history's own snapshot, which must not be handed on to a
-   * caller: read what the answer needs from it (as each handler reads its
-   * `snapshotId` and `timestamp`), copy it, or answer a fresh one.
+   * Each element is converted once and each contributor read once: the view is
+   * built from the record's own converted elements. It shares no object with
+   * the record — its elements are copies and its contributions are copied with
+   * `copyContributions` — so the handler may add to it (`networkActivity`) and
+   * an in-process caller may edit it without rewriting the baseline a later
+   * `since` diffs from.
    */
-  recordSnapshot(
-    control: ControlSnapshot,
-    contributions: Record<string, SemanticContribution> | undefined
-  ): SemanticSnapshot;
+  snapshotForAnswer(control: ControlSnapshot, options?: SnapshotAnswerOptions): SemanticSnapshot;
+  /** How many snapshots the door retains and how many elements they hold in all. */
+  retention(): { snapshots: number; elements: number };
   /**
    * The newest retained snapshot, or `null` when the door holds none. It is
    * the history's own snapshot, which must not be handed on to a caller: copy
@@ -184,52 +223,83 @@ export interface SemanticDiffDoor {
 
 /** Build a door. Each `/ai/diff` door holds exactly one. */
 export function createSemanticDiffDoor(options: SemanticDiffDoorOptions): SemanticDiffDoor {
-  // While `recordSnapshot` records, the contributions it was handed: the
-  // snapshot it takes carries them instead of reading the contributors again.
-  let handed: { contributions: Record<string, SemanticContribution> | undefined } | null = null;
-  const config = {
-    maxElements: Infinity,
-    contributionSource: () => (handed ? handed.contributions : options.contributionSource?.()),
-  };
-  // The history every `since` is looked up in (10 snapshots, uncapped). Its
-  // manager's search index also keeps a record per element of the newest one.
-  const history = new SemanticSnapshotManager(config);
-  // Captures are built the same way and never enter the history, but this
-  // manager's search index keeps the last capture's elements reachable.
+  const maxRetainedElements = options.maxRetainedElements ?? DEFAULT_MAX_RETAINED_ELEMENTS;
+  const maxRetainedSnapshots = options.maxRetainedSnapshots ?? DEFAULT_MAX_RETAINED_SNAPSHOTS;
+  const config = { maxElements: Infinity, contributionSource: options.contributionSource };
+  // Builds every snapshot this door records, uncapped. A manager keeps no
+  // history: the door's own `retained` list is the history.
+  const manager = new SemanticSnapshotManager(config);
+  // Captures are built the same way by their own manager, so their ids count
+  // apart from the recorded ones. Its search index keeps the last capture's
+  // elements reachable.
   const captures = new SemanticSnapshotManager(config);
+  // The history every `since` is looked up in, oldest first, and the number of
+  // elements it holds in all.
+  let retained: SemanticSnapshot[] = [];
+  let retainedElements = 0;
+
+  function retain(snapshot: SemanticSnapshot): void {
+    retained.push(snapshot);
+    retainedElements += snapshot.elements.length;
+    // Evict the oldest while either bound is exceeded, never the newest.
+    let evict = 0;
+    let elements = retainedElements;
+    while (
+      retained.length - evict > 1 &&
+      (elements > maxRetainedElements || retained.length - evict > maxRetainedSnapshots)
+    ) {
+      elements -= retained[evict].elements.length;
+      evict++;
+    }
+    if (evict > 0) {
+      retained = retained.slice(evict);
+      retainedElements = elements;
+    }
+  }
+
+  function record(control: ControlSnapshot): SemanticSnapshot {
+    const snapshot = manager.createSnapshot(control);
+    retain(snapshot);
+    return snapshot;
+  }
+
+  function newest(): SemanticSnapshot | null {
+    return retained.length > 0 ? retained[retained.length - 1] : null;
+  }
 
   function refuse(since: unknown, why: string): never {
-    const held = history.getHistory();
-    const oldest = held[0];
-    const retained = oldest
-      ? `the oldest of the ${held.length} retained snapshot(s) is ${oldest.snapshotId}, taken at ${oldest.timestamp} (${new Date(oldest.timestamp).toISOString()})`
+    const oldest = retained[0];
+    const held = oldest
+      ? `the oldest of the ${retained.length} retained snapshot(s) is ${oldest.snapshotId}, taken at ${oldest.timestamp} (${new Date(oldest.timestamp).toISOString()})`
       : 'this door holds no snapshot yet: read GET /ai/snapshot or GET /ai/diff first';
     const echoed = describeSince(since);
     throw new SemanticDiffBaselineUnavailableError(
-      `No retained snapshot for since=${echoed}: ${why}; ${retained}. ` +
+      `No retained snapshot for since=${echoed}: ${why}; ${held}. ` +
         '`since` is a snapshotId or a timestamp in milliseconds.',
       {
         since: echoed,
         oldestRetained: oldest
           ? { snapshotId: oldest.snapshotId, timestamp: oldest.timestamp }
           : null,
-        retained: held.length,
+        retained: retained.length,
       }
     );
   }
 
   function baselineFor(since: unknown): SemanticSnapshot | null {
-    if (since === undefined || since === null) return history.getLastSnapshot();
+    if (since === undefined || since === null) return newest();
     const instant = timestampOf(since);
     if (instant !== undefined) {
-      const held = history.getHistory();
-      for (let i = held.length - 1; i >= 0; i--) {
-        if (held[i].timestamp <= instant) return held[i];
+      for (let i = retained.length - 1; i >= 0; i--) {
+        if (retained[i].timestamp <= instant) return retained[i];
       }
       return refuse(since, 'no retained snapshot was taken at or before that instant');
     }
     if (typeof since === 'string') {
-      return history.getSnapshot(since) ?? refuse(since, 'no retained snapshot has that id');
+      return (
+        retained.find((s) => s.snapshotId === since) ??
+        refuse(since, 'no retained snapshot has that id')
+      );
     }
     return refuse(since, 'it is neither a snapshotId nor a timestamp');
   }
@@ -237,27 +307,39 @@ export function createSemanticDiffDoor(options: SemanticDiffDoorOptions): Semant
   return {
     diff(since) {
       const baseline = baselineFor(since);
-      const current = history.createSnapshot(options.takeControlSnapshot());
+      const current = record(options.takeControlSnapshot());
       return baseline ? computeDiff(baseline, current) : null;
     },
-    recordSnapshot(control, contributions) {
-      // The door's own copy: a caller in the same process (`createHandlers`,
-      // or `executeCommand` called in the page) holds the very record its
-      // answer carries, and a record the history shared would change whenever
-      // that caller edited its answer.
-      handed = { contributions: copyContributions(contributions) };
-      try {
-        return history.createSnapshot(control);
-      } finally {
-        handed = null;
-      }
+    snapshotForAnswer(control, answer = {}) {
+      const recorded = record(control);
+      const elements = manager.budgetElements(
+        recorded.elements,
+        answer.maxElements ?? DEFAULT_SNAPSHOT_CONFIG.maxElements,
+        answer.maxTokens ?? 0
+      );
+      // Everything but the elements and contributions is the record's own,
+      // copied: the page context, forms, modals and counts are derived from
+      // every element, as a capped `createSnapshot` derives them.
+      const { elements: all, contributions: recordedContributions, ...rest } = recorded;
+      const view: SemanticSnapshot = {
+        ...structuredClone(rest),
+        elements: elements.map((el) => structuredClone(el)),
+        elementsTotal: all.length,
+        elementsTruncated: elements.length < all.length,
+      };
+      const contributions = copyContributions(recordedContributions);
+      if (contributions) view.contributions = contributions;
+      if (answer.formsResponse) view.formsDetail = answer.formsResponse;
+      return view;
+    },
+    retention() {
+      return { snapshots: retained.length, elements: retainedElements };
     },
     latest() {
-      return history.getLastSnapshot();
+      return newest();
     },
     capture() {
       const snapshot = captures.createSnapshot(options.takeControlSnapshot());
-      captures.clearHistory();
       snapshot.snapshotId = snapshot.snapshotId.replace(/^snapshot-/, 'capture-');
       return snapshot;
     },

@@ -1119,13 +1119,10 @@ export function createHandlers(
     getSemanticSnapshot: async (): Promise<APIResponse<SemanticSnapshot>> => {
       try {
         const controlSnapshot = registry.createSnapshot();
-        const snapshot = snapshotManager.createSnapshot(controlSnapshot);
-        // Recorded into the `/ai/diff` door, uncapped, with this view's
-        // contributions (the contributors are read once); this capped view
-        // answers under its id and timestamp, so `since` can name it.
-        const recorded = diffDoor.recordSnapshot(controlSnapshot, snapshot.contributions);
-        snapshot.snapshotId = recorded.snapshotId;
-        snapshot.timestamp = recorded.timestamp;
+        // Recorded once into the `/ai/diff` door, uncapped (each element
+        // converted and each contributor read once); the capped copy answers
+        // under the record's id and timestamp, so `since` can name it.
+        const snapshot = diffDoor.snapshotForAnswer(controlSnapshot);
         return success(snapshot);
       } catch (err) {
         return error((err as Error).message, 'SEMANTIC_SNAPSHOT_ERROR');
@@ -1655,12 +1652,9 @@ export function createAIHandlers(
     getSemanticSnapshot: async (): Promise<APIResponse<SemanticSnapshot>> => {
       try {
         const controlSnapshot = registry.createSnapshot();
-        const snapshot = snapshotManager.createSnapshot(controlSnapshot);
-        // Recorded into the `/ai/diff` door with this view's contributions (one
-        // read), answered under its id and timestamp.
-        const recorded = diffDoor.recordSnapshot(controlSnapshot, snapshot.contributions);
-        snapshot.snapshotId = recorded.snapshotId;
-        snapshot.timestamp = recorded.timestamp;
+        // Recorded once into the `/ai/diff` door, answered as a capped copy
+        // under the record's id and timestamp.
+        const snapshot = diffDoor.snapshotForAnswer(controlSnapshot);
         return { success: true, data: snapshot, timestamp: Date.now() };
       } catch (err) {
         return {

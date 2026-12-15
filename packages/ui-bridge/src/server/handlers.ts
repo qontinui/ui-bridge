@@ -3705,14 +3705,11 @@ export function createHandlers(
         const formsResponse = wantForms
           ? discoverForms(registry.getAllElements() as FormDiscoveryElement[])
           : undefined;
-        const snapshot = snapshotManager.createSnapshot(controlSnapshot, undefined, formsResponse);
-        // The `/ai/diff` door records the same control snapshot, uncapped, with
-        // the contributions this view carries (the contributors are read once),
-        // and this capped view answers under its id and timestamp, so a `since`
-        // read from this answer names a snapshot the door holds.
-        const recorded = diffDoor.recordSnapshot(controlSnapshot, snapshot.contributions);
-        snapshot.snapshotId = recorded.snapshotId;
-        snapshot.timestamp = recorded.timestamp;
+        // The `/ai/diff` door records this control snapshot once, uncapped
+        // (each element converted and each contributor read once), and answers
+        // a capped copy under the record's id and timestamp, so a `since` read
+        // from this answer names a snapshot the door holds.
+        const snapshot = diffDoor.snapshotForAnswer(controlSnapshot, { formsResponse });
 
         // Enrich with network activity if network monitoring is enabled
         if (networkTracker) {
@@ -7777,7 +7774,6 @@ export function createAIHandlers(
   const searchEngine = new SearchEngine();
   const nlExecutor = new NLActionExecutor();
   const assertionExecutor = new AssertionExecutor();
-  const snapshotManager = new SemanticSnapshotManager(contributionsOf(registry));
   // As `createHandlers`: the `/ai/diff` door (`../ai/semantic-diff-door.ts`).
   const diffDoor = createSemanticDiffDoor({
     takeControlSnapshot: () => registry.createSnapshot(),
@@ -7920,12 +7916,9 @@ export function createAIHandlers(
         const formsResponse = wantForms
           ? discoverForms(registry.getAllElements() as FormDiscoveryElement[])
           : undefined;
-        const snapshot = snapshotManager.createSnapshot(controlSnapshot, undefined, formsResponse);
-        // Recorded into the `/ai/diff` door with this view's contributions (one
-        // read), answered under its id and timestamp.
-        const recorded = diffDoor.recordSnapshot(controlSnapshot, snapshot.contributions);
-        snapshot.snapshotId = recorded.snapshotId;
-        snapshot.timestamp = recorded.timestamp;
+        // Recorded once into the `/ai/diff` door, answered as a capped copy
+        // under the record's id and timestamp.
+        const snapshot = diffDoor.snapshotForAnswer(controlSnapshot, { formsResponse });
         return { success: true, data: snapshot, timestamp: Date.now() };
       } catch (err) {
         return {

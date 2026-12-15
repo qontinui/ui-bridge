@@ -810,9 +810,17 @@ export interface SemanticDiff {
   toSnapshotId: string;
   /** Detailed changes */
   changes: {
-    /** Elements that appeared */
+    /**
+     * Elements that appeared — the first `maxModifications` of them (snapshot
+     * order), like `modified`. Read {@link SemanticDiff.appearedTruncated}
+     * before treating this as the complete list; a check that must see every
+     * element calls `computeDiff` with `maxModifications: Infinity`.
+     */
     appeared: ElementChange[];
-    /** Elements that disappeared */
+    /**
+     * Elements that disappeared — the first `maxModifications` of them, like
+     * `appeared`. Read {@link SemanticDiff.disappearedTruncated}.
+     */
     disappeared: ElementChange[];
     /**
      * Elements that were modified — the first `maxModifications` of them
@@ -826,6 +834,14 @@ export interface SemanticDiff {
   modifiedTotal: number;
   /** True when `changes.modified` holds fewer than {@link modifiedTotal} entries. */
   modifiedTruncated: boolean;
+  /** How many elements appeared before the `maxModifications` cap. */
+  appearedTotal: number;
+  /** True when `changes.appeared` holds fewer than {@link appearedTotal} entries. */
+  appearedTruncated: boolean;
+  /** How many elements disappeared before the `maxModifications` cap. */
+  disappearedTotal: number;
+  /** True when `changes.disappeared` holds fewer than {@link disappearedTotal} entries. */
+  disappearedTruncated: boolean;
   /** Content-specific changes (text, metrics, statuses) */
   contentChanges?: ContentChanges;
   /** Probable trigger for the changes */
