@@ -18,7 +18,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createControlHandlers, createNextRouteHandlers, createRenderLogHandlers } from './nextjs';
 import { CommandRelay } from './command-relay';
-import { createExpressApp } from './express';
+import { createExpressApp, createExpressRouter } from './express';
 import { StandaloneServer } from './standalone';
 import type { APIResponse, HandlerContext, UIBridgeServerHandlers } from './types';
 import { makeServerHandlers } from './__fixtures__/server-handlers';
@@ -110,8 +110,24 @@ async function expectRepeatedSinceRefused(
 // The arming witness for `readRouteQuery` (plan Phase 9 Arming): ONE named test,
 // outside the parametrised block, so it can be run alone by its title.
 it('Express alone refuses a repeated ?since= on GET /ai/diff', async () => {
-  await expectRepeatedSinceRefused(viaExpress);
+  await expectRepeatedSinceRefused(viaExpressRouter);
 });
+
+/** The Express router mounted on a host app of the caller's own, as `uiBridgeMiddleware` is. */
+async function viaExpressRouter(handlers: UIBridgeServerHandlers): Promise<Get> {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const express = require('express');
+  const app = express();
+  app.use(express.json());
+  app.use(BASE, createExpressRouter(handlers, { useBodyParser: false }));
+  const server: Server = createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  close = async () => {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  };
+  return overHttp((server.address() as AddressInfo).port);
+}
 
 describe.each(ADAPTERS)('%s', (_name, mount) => {
   it('refuses GET /ai/diff?since=<id1>&since=<id2> with UB-VALIDATION-ERROR naming since', async () => {
