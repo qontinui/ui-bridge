@@ -12,6 +12,7 @@ import type {
   WebSocketMessage,
 } from './types';
 import { UI_BRIDGE_ROUTES } from './types';
+import { readRouteQuery } from '@qontinui/ui-bridge/server';
 import { mapInternalErrorCode } from './error-mapper';
 import { UIBridgeWSHandler, type WebSocketLike } from './websocket-handler';
 import {
@@ -302,6 +303,15 @@ export class StandaloneServer {
       path = path.slice(basePath.length) || '/';
     }
 
+    // The query, read once before anything uses it. A repeated scalar key is
+    // refused, naming it (`readRouteQuery`, as every `@qontinui/ui-bridge`
+    // adapter reads it).
+    const read = readRouteQuery(url.searchParams);
+    if (!read.ok) {
+      this.sendJSON(res, wrapError(read.message, 'INVALID_REQUEST'), 400);
+      return;
+    }
+
     // P2.2 — Endpoint discovery. Served before route matching so it works
     // even if no UIBridgeServerHandlers entry registers it.
     if (method === 'GET' && path === '/_routes') {
@@ -355,11 +365,8 @@ export class StandaloneServer {
         args.push(body);
       }
 
-      if (method === 'GET') {
-        const query = Object.fromEntries(url.searchParams);
-        if (Object.keys(query).length > 0) {
-          args.push(query);
-        }
+      if (method === 'GET' && Object.keys(read.query).length > 0) {
+        args.push(read.query);
       }
 
       // Call handler

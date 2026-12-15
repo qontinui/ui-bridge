@@ -13,6 +13,7 @@ import type {
   CORSOptions,
 } from './types';
 import { UI_BRIDGE_ROUTES } from './types';
+import { readRouteQuery, searchParamsOfTarget } from '@qontinui/ui-bridge/server';
 import { mapInternalErrorCode } from './error-mapper';
 import {
   MAX_BODY_BYTES,
@@ -280,6 +281,19 @@ function createRouteHandler(
   return async (req: Request, res: Response) => {
     const start = performance.now();
     try {
+      // The query, read once before anything uses it, from the request target
+      // rather than Express's parsed query object, so the host app's query
+      // parser never decides what it means. A repeated scalar key is refused,
+      // naming it (`readRouteQuery`, as every `@qontinui/ui-bridge` adapter
+      // reads it).
+      const read = readRouteQuery(searchParamsOfTarget(req.originalUrl ?? req.url ?? ''));
+      if (!read.ok) {
+        const durationMs = Math.round(performance.now() - start);
+        res.setHeader('X-Response-Time', `${durationMs}ms`);
+        res.status(400).json({ ...wrapError(read.message, 'INVALID_REQUEST'), durationMs });
+        return;
+      }
+
       // Extract params
       const args: unknown[] = [];
 
@@ -299,8 +313,8 @@ function createRouteHandler(
       }
 
       // Add query params for GET requests
-      if (route.method === 'GET' && Object.keys(req.query).length > 0) {
-        args.push(req.query);
+      if (route.method === 'GET' && Object.keys(read.query).length > 0) {
+        args.push(read.query);
       }
 
       const result = await handler(...args);

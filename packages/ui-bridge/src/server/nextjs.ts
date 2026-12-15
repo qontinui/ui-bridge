@@ -47,7 +47,7 @@ import { CDPTabDiscovery } from './cdp-tabs';
 import { queryAndContextArgs, withoutReservedCaller } from './reserved-caller';
 import { scopedCallerRefusal } from './scoped-refusal';
 import { readJsonBody } from './request-body';
-import { routeQueryOf } from './request-query';
+import { queryValue, readRouteQuery, type RouteQuery, type RouteQueryRead } from './request-query';
 
 // Define NextRequest interface locally to avoid requiring next as a dependency
 interface NextRequest extends Request {
@@ -89,6 +89,40 @@ function jsonResponse(data: unknown, status = 200): Response {
       'Content-Type': 'application/json',
     },
   });
+}
+
+/**
+ * The request's query, through the one reader (`request-query.ts`): read off
+ * `nextUrl` when Next.js supplies it, else off the request URL. A URL that
+ * does not parse carries no query.
+ */
+function readQueryOf(request: Request): RouteQueryRead {
+  const nextUrl = (request as Partial<NextRequest>).nextUrl;
+  if (nextUrl) return readRouteQuery(nextUrl.searchParams);
+  let searchParams: URLSearchParams;
+  try {
+    searchParams = new URL(request.url).searchParams;
+  } catch {
+    searchParams = new URLSearchParams();
+  }
+  return readRouteQuery(searchParams);
+}
+
+/**
+ * A read query as `URLSearchParams`, for a reader that takes them
+ * (`readStreamClient`): each key's value, every value of a list-valued key.
+ */
+function queryParams(query: RouteQuery): URLSearchParams {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) {
+    for (const item of typeof value === 'string' ? [value] : value) params.append(key, item);
+  }
+  return params;
+}
+
+/** The answer to a query the reader refused: 400 `INVALID_REQUEST`, naming the key. */
+function queryRefusal(read: { message: string }): Response {
+  return jsonResponse(wrapError(read.message, 'INVALID_REQUEST'), 400);
 }
 
 /**
@@ -164,6 +198,12 @@ export function createNextRouteHandlers(
       const path = Array.isArray(pathParam) ? '/' + pathParam.join('/') : '/' + pathParam;
       const method = request.method;
 
+      // The query, read once before anything uses it — the SSE filters, the
+      // relay routes and the tab pin included. A repeated scalar key is
+      // refused here (`request-query.ts`).
+      const read = readQueryOf(request);
+      if (!read.ok) return queryRefusal(read);
+
       // The SSE event streams and the server's CDP tabs name no tab or user:
       // a scoped caller is refused them (see scoped-refusal.ts).
       if (
@@ -183,12 +223,12 @@ export function createNextRouteHandlers(
 
       // Intercept SSE event stream before normal routing
       if (method === 'GET' && path === '/control/events/stream' && config.sseManager) {
-        return createSSEStreamResponse(request, config.sseManager);
+        return createSSEStreamResponse(request, read.query, config.sseManager);
       }
 
       // Change observation SSE stream — filters to snapshot:changed events only
       if (method === 'GET' && path === '/control/changes/stream' && config.sseManager) {
-        return createSSEStreamResponse(request, config.sseManager, 'snapshot:changed');
+        return createSSEStreamResponse(request, read.query, config.sseManager, 'snapshot:changed');
       }
 
       // CDP tab discovery routes (opt-in, works without relay)
@@ -197,7 +237,14 @@ export function createNextRouteHandlers(
 
       // Intercept relay routes before normal routing
       if (config.relay) {
-        const relayResponse = handleRelayRoute(method, path, request, config.relay, config);
+        const relayResponse = handleRelayRoute(
+          method,
+          path,
+          request,
+          read.query,
+          config.relay,
+          config
+        );
         if (relayResponse) return await relayResponse;
       }
 
@@ -233,15 +280,7 @@ export function createNextRouteHandlers(
       // body / query object below so handlers downstream can route the
       // relay command to a specific tab instead of `primaryTabId`. Body
       // takes lowest precedence — see `extractTabRouting` in relay-handlers.
-      const queryTabId =
-        request.nextUrl.searchParams.get('tabId') ||
-        request.nextUrl.searchParams.get('targetTabId') ||
-        undefined;
-      const headerTabId =
-        request.headers.get('x-ui-bridge-tab-id') ||
-        request.headers.get('X-UI-Bridge-Tab-Id') ||
-        undefined;
-      const externalTabId = queryTabId || headerTabId || undefined;
+      const externalTabId = pinnedTabOf(request, read.query);
 
       // Per-user tab scoping (§4.2): the consumer's auth gate populates
       // `X-Caller-User-Id` from the authenticated identity (NEVER from a
@@ -304,19 +343,15 @@ export function createNextRouteHandlers(
       // `context` arg (below), never spliced into the searchParams bag. The
       // `tabId` splice stays (it's a payload field many handlers read via
       // `extractTabRouting`). A repeated list-valued key
-      // (`?properties=a&properties=b`) arrives as the whole list, not its
-      // last value (`request-query.ts`).
-      let query: unknown;
+      // (`?properties=a&properties=b`) arrives as the whole list
+      // (`request-query.ts`), and the reader has already dropped any
+      // request-supplied `__callerUserId`.
+      let query: RouteQuery | undefined;
       if (route.queryRequired) {
-        const searchParams = withoutReservedCaller(routeQueryOf(request.nextUrl.searchParams));
-        if (
-          externalTabId &&
-          searchParams.tabId === undefined &&
-          searchParams.targetTabId === undefined
-        ) {
-          searchParams.tabId = externalTabId;
+        query = read.query;
+        if (externalTabId && query.tabId === undefined && query.targetTabId === undefined) {
+          query.tabId = externalTabId;
         }
-        query = searchParams;
       }
 
       // Per-user tab scoping (§4.2) — the context arg. The adapter ALWAYS
@@ -407,34 +442,34 @@ function extractParams(path: string, route: RouteDefinition): Record<string, str
 }
 
 /**
- * The context the catch-all passes every handler: the caller identity the
- * consumer's auth gate verified (`X-Caller-User-Id`), or none (the unscoped,
- * admin mode). The named helpers below pass it too, so a route mounted
- * through them keeps per-user tab scoping (§4.2).
+ * What a named helper below reads off its request before anything else: the
+ * query (through the one reader, as the catch-all reads it) and the context
+ * the catch-all passes every handler — the caller identity the consumer's
+ * auth gate verified (`X-Caller-User-Id`), or none (the unscoped, admin
+ * mode), and the tab the request is pinned to. So a route mounted through a
+ * named helper keeps per-user tab scoping (§4.2), and a query the reader
+ * refuses comes back as the 400 to answer with. A helper called with no
+ * request reads an empty query and an unscoped context.
  */
-function callerContextOf(request?: Request): HandlerContext {
+function requestOf(request?: Request): { query: RouteQuery; context: HandlerContext } | Response {
+  if (!request) return { query: {}, context: { callerUserId: undefined } };
+  const read = readQueryOf(request);
+  if (!read.ok) return queryRefusal(read);
   const callerUserId =
-    request?.headers.get('x-caller-user-id') ??
-    request?.headers.get('X-Caller-User-Id') ??
-    undefined;
-  const targetTabId = request ? pinnedTabOf(request) : undefined;
-  return { callerUserId, ...(targetTabId ? { targetTabId } : {}) };
+    request.headers.get('x-caller-user-id') ?? request.headers.get('X-Caller-User-Id') ?? undefined;
+  const targetTabId = pinnedTabOf(request, read.query);
+  return { query: read.query, context: { callerUserId, ...(targetTabId ? { targetTabId } : {}) } };
 }
 
 /**
- * The tab a request is pinned to: `?tabId=` (or `?targetTabId=`), then the
- * `X-UI-Bridge-Tab-Id` header. The catch-all reads the same three spellings.
+ * The tab a request is pinned to: `?tabId=` (or `?targetTabId=`) from its
+ * read query, then the `X-UI-Bridge-Tab-Id` header. The catch-all and the
+ * named helpers read it here, so both read the same three spellings.
  */
-function pinnedTabOf(request: Request): string | undefined {
-  let searchParams: URLSearchParams | undefined;
-  try {
-    searchParams = new URL(request.url).searchParams;
-  } catch {
-    searchParams = undefined;
-  }
+function pinnedTabOf(request: Request, query: RouteQuery): string | undefined {
   return (
-    searchParams?.get('tabId') ||
-    searchParams?.get('targetTabId') ||
+    queryValue(query, 'tabId') ||
+    queryValue(query, 'targetTabId') ||
     request.headers.get('x-ui-bridge-tab-id') ||
     undefined
   );
@@ -459,18 +494,25 @@ async function bodyOf<T>(request: Request): Promise<T | Response> {
 export function createRenderLogHandlers(handlers: UIBridgeServerHandlers) {
   return {
     async GET(request: NextRequest): Promise<Response> {
-      const searchParams = Object.fromEntries(request.nextUrl.searchParams);
-      const query: RenderLogQuery = {
-        type: searchParams.type as RenderLogQuery['type'],
-        since: searchParams.since ? parseInt(searchParams.since) : undefined,
-        until: searchParams.until ? parseInt(searchParams.until) : undefined,
-        limit: searchParams.limit ? parseInt(searchParams.limit) : undefined,
+      const read = requestOf(request);
+      if (read instanceof Response) return read;
+      const intOf = (key: string): number | undefined => {
+        const value = queryValue(read.query, key);
+        return value ? parseInt(value) : undefined;
       };
-      const result = await handlers.getRenderLog(query, callerContextOf(request));
+      const query: RenderLogQuery = {
+        type: queryValue(read.query, 'type') as RenderLogQuery['type'],
+        since: intOf('since'),
+        until: intOf('until'),
+        limit: intOf('limit'),
+      };
+      const result = await handlers.getRenderLog(query, read.context);
       return jsonResponse(result);
     },
     async DELETE(request?: NextRequest): Promise<Response> {
-      const result = await handlers.clearRenderLog(callerContextOf(request));
+      const read = requestOf(request);
+      if (read instanceof Response) return read;
+      const result = await handlers.clearRenderLog(read.context);
       return jsonResponse(result);
     },
   };
@@ -480,18 +522,15 @@ export function createControlHandlers(handlers: UIBridgeServerHandlers) {
   return {
     elements: {
       async GET(request: NextRequest): Promise<Response> {
+        const read = requestOf(request);
+        if (read instanceof Response) return read;
         // Phase 3.2: forward filter query params (`title`, `aria_label`,
         // `text`, `revealsAny`) so the handler-level matcher can apply them.
         // `windowLabel` targets a runner pop-out window (the runner reads it
         // off the `?windowLabel=` query). Empty strings are dropped so callers
         // can omit fields without tripping the "selector has at least one
         // field" check.
-        const sp = request.nextUrl.searchParams;
-        const pick = (key: string): string | undefined => {
-          const raw = sp.get(key);
-          if (raw === null) return undefined;
-          return raw.length === 0 ? undefined : raw;
-        };
+        const pick = (key: string): string | undefined => queryValue(read.query, key) || undefined;
         const result = await handlers.getElements(
           {
             recency: pick('recency'),
@@ -501,7 +540,7 @@ export function createControlHandlers(handlers: UIBridgeServerHandlers) {
             revealsAny: pick('revealsAny'),
             windowLabel: pick('windowLabel'),
           },
-          callerContextOf(request)
+          read.context
         );
         return jsonResponse(result);
       },
@@ -511,24 +550,30 @@ export function createControlHandlers(handlers: UIBridgeServerHandlers) {
         request: NextRequest,
         context: NextRouteContext<{ id: string }>
       ): Promise<Response> {
+        const read = requestOf(request);
+        if (read instanceof Response) return read;
         const { id } = await context.params;
-        const result = await handlers.getElement(id, {}, callerContextOf(request));
+        const result = await handlers.getElement(id, {}, read.context);
         return jsonResponse(result);
       },
       async POST(
         request: NextRequest,
         context: NextRouteContext<{ id: string }>
       ): Promise<Response> {
+        const read = requestOf(request);
+        if (read instanceof Response) return read;
         const body = await bodyOf<ControlActionRequest>(request);
         if (body instanceof Response) return body;
         const { id } = await context.params;
-        const result = await handlers.executeElementAction(id, body, callerContextOf(request));
+        const result = await handlers.executeElementAction(id, body, read.context);
         return jsonResponse(result);
       },
     },
     components: {
       async GET(request?: NextRequest): Promise<Response> {
-        const result = await handlers.getComponents({}, callerContextOf(request));
+        const read = requestOf(request);
+        if (read instanceof Response) return read;
+        const result = await handlers.getComponents({}, read.context);
         return jsonResponse(result);
       },
     },
@@ -537,8 +582,10 @@ export function createControlHandlers(handlers: UIBridgeServerHandlers) {
         request: NextRequest,
         context: NextRouteContext<{ id: string }>
       ): Promise<Response> {
+        const read = requestOf(request);
+        if (read instanceof Response) return read;
         const { id } = await context.params;
-        const result = await handlers.getComponent(id, {}, callerContextOf(request));
+        const result = await handlers.getComponent(id, {}, read.context);
         return jsonResponse(result);
       },
       // The same handler the catch-all route uses: the body becomes the
@@ -547,15 +594,12 @@ export function createControlHandlers(handlers: UIBridgeServerHandlers) {
         request: NextRequest,
         context: NextRouteContext<{ id: string; actionId: string }>
       ): Promise<Response> {
+        const read = requestOf(request);
+        if (read instanceof Response) return read;
         const body = await bodyOf<Record<string, unknown>>(request);
         if (body instanceof Response) return body;
         const { id, actionId } = await context.params;
-        const result = await handlers.invokeComponentAction(
-          id,
-          actionId,
-          body,
-          callerContextOf(request)
-        );
+        const result = await handlers.invokeComponentAction(id, actionId, body, read.context);
         return jsonResponse(result);
       },
     },
@@ -576,23 +620,22 @@ export function createControlHandlers(handlers: UIBridgeServerHandlers) {
         request: NextRequest,
         context: NextRouteContext<{ id: string; actionId: string }>
       ): Promise<Response> {
+        const read = requestOf(request);
+        if (read instanceof Response) return read;
         const body = await bodyOf<Record<string, unknown>>(request);
         if (body instanceof Response) return body;
         const { id, actionId } = await context.params;
-        const result = await handlers.predictComponentAction(
-          id,
-          actionId,
-          body,
-          callerContextOf(request)
-        );
+        const result = await handlers.predictComponentAction(id, actionId, body, read.context);
         return jsonResponse(result);
       },
     },
     find: {
       async POST(request: NextRequest): Promise<Response> {
+        const read = requestOf(request);
+        if (read instanceof Response) return read;
         const body = await bodyOf<FindRequest>(request);
         if (body instanceof Response) return body;
-        const result = await handlers.find(body, callerContextOf(request));
+        const result = await handlers.find(body, read.context);
         return jsonResponse(result);
       },
     },
@@ -601,28 +644,34 @@ export function createControlHandlers(handlers: UIBridgeServerHandlers) {
        * @deprecated Use /control/find instead
        */
       async POST(request: NextRequest): Promise<Response> {
+        const read = requestOf(request);
+        if (read instanceof Response) return read;
         const body = await bodyOf<FindRequest>(request);
         if (body instanceof Response) return body;
-        const result = await handlers.discover(body, callerContextOf(request));
+        const result = await handlers.discover(body, read.context);
         return jsonResponse(result);
       },
     },
     snapshot: {
       async GET(request: NextRequest): Promise<Response> {
-        const url = request.nextUrl?.searchParams?.get('url') ?? undefined;
-        const targetTabId = request.nextUrl?.searchParams?.get('targetTabId') ?? undefined;
-        const skipSettle = request.nextUrl?.searchParams?.get('skipSettle') ?? undefined;
-        const settleTimeout = request.nextUrl?.searchParams?.get('settleTimeout') ?? undefined;
+        const read = requestOf(request);
+        if (read instanceof Response) return read;
+        const url = queryValue(read.query, 'url');
+        const targetTabId = queryValue(read.query, 'targetTabId');
+        const skipSettle = queryValue(read.query, 'skipSettle');
+        const settleTimeout = queryValue(read.query, 'settleTimeout');
         const result = await handlers.getControlSnapshot(
           { targetTabId, url, skipSettle, settleTimeout },
-          callerContextOf(request)
+          read.context
         );
         return jsonResponse(result);
       },
     },
     workflows: {
       async GET(request?: NextRequest): Promise<Response> {
-        const result = await handlers.getWorkflows({}, callerContextOf(request));
+        const read = requestOf(request);
+        if (read instanceof Response) return read;
+        const result = await handlers.getWorkflows({}, read.context);
         return jsonResponse(result);
       },
     },
@@ -631,10 +680,12 @@ export function createControlHandlers(handlers: UIBridgeServerHandlers) {
         request: NextRequest,
         context: NextRouteContext<{ id: string }>
       ): Promise<Response> {
+        const read = requestOf(request);
+        if (read instanceof Response) return read;
         const body = await bodyOf<WorkflowRunRequest>(request);
         if (body instanceof Response) return body;
         const { id } = await context.params;
-        const result = await handlers.runWorkflow(id, body, callerContextOf(request));
+        const result = await handlers.runWorkflow(id, body, read.context);
         return jsonResponse(result);
       },
     },
@@ -645,11 +696,10 @@ export function createDebugHandlers(handlers: UIBridgeServerHandlers) {
   return {
     actionHistory: {
       async GET(request: NextRequest): Promise<Response> {
-        const limit = request.nextUrl.searchParams.get('limit');
-        const result = await handlers.getActionHistory(
-          limit ? { limit } : {},
-          callerContextOf(request)
-        );
+        const read = requestOf(request);
+        if (read instanceof Response) return read;
+        const limit = queryValue(read.query, 'limit');
+        const result = await handlers.getActionHistory(limit ? { limit } : {}, read.context);
         return jsonResponse(result);
       },
     },
@@ -664,8 +714,10 @@ export function createDebugHandlers(handlers: UIBridgeServerHandlers) {
         request: NextRequest,
         context: NextRouteContext<{ id: string }>
       ): Promise<Response> {
+        const read = requestOf(request);
+        if (read instanceof Response) return read;
         const { id } = await context.params;
-        const result = await handlers.highlightElement(id, callerContextOf(request));
+        const result = await handlers.highlightElement(id, read.context);
         return jsonResponse(result);
       },
     },
@@ -897,12 +949,13 @@ function handleRelayRoute(
   method: string,
   path: string,
   request: NextRequest,
+  query: RouteQuery,
   relay: CommandRelay,
   config: NextJSAdapterConfig
 ): Response | Promise<Response> | null {
   // GET /commands/stream — SSE command delivery to browser
   if (method === 'GET' && path === '/commands/stream') {
-    return createCommandStreamResponse(request, relay);
+    return createCommandStreamResponse(request, query, relay);
   }
 
   // POST /commands — browser sends command responses
@@ -1112,15 +1165,11 @@ function handleRelayRoute(
   // Response (timeout):
   //   HTTP 504 { success: false, error: 'timeout', timestamp }
   if (method === 'GET' && path === '/tabs/wait') {
-    const url = new URL(request.url);
     const timeoutMs = Math.min(
       120_000,
-      Math.max(100, Number.parseInt(url.searchParams.get('timeoutMs') ?? '30000', 10) || 30_000)
+      Math.max(100, Number.parseInt(queryValue(query, 'timeoutMs') ?? '30000', 10) || 30_000)
     );
-    const pollMs = Math.max(
-      50,
-      Number.parseInt(url.searchParams.get('pollMs') ?? '250', 10) || 250
-    );
+    const pollMs = Math.max(50, Number.parseInt(queryValue(query, 'pollMs') ?? '250', 10) || 250);
     const callerUserId =
       request.headers.get('x-caller-user-id') ?? request.headers.get('X-Caller-User-Id') ?? null;
     return (async () => {
@@ -1183,9 +1232,8 @@ function handleRelayRoute(
   // consumer's auth gate from the authenticated identity — NEVER trust a
   // value forwarded from the browser.
   if (method === 'GET' && path === '/tabs') {
-    const url = new URL(request.url);
-    const detailed = url.searchParams.get('detailed') === 'true';
-    const activeOnly = url.searchParams.get('activeOnly') === 'true';
+    const detailed = queryValue(query, 'detailed') === 'true';
+    const activeOnly = queryValue(query, 'activeOnly') === 'true';
     const callerUserId =
       request.headers.get('x-caller-user-id') ?? request.headers.get('X-Caller-User-Id') ?? null;
     const diag = relay.getTransportDiagnostics();
@@ -1286,11 +1334,11 @@ function handleRelayRoute(
  */
 async function createCommandStreamResponse(
   request: NextRequest,
+  query: RouteQuery,
   relay: CommandRelay
 ): Promise<Response> {
-  const url = new URL(request.url);
-  const tabId = url.searchParams.get('tabId') ?? undefined;
-  const client = readStreamClient(url.searchParams);
+  const tabId = queryValue(query, 'tabId');
+  const client = readStreamClient(queryParams(query));
   const encoder = new TextEncoder();
   const callerUserId = relayCallerUserId(request);
 
@@ -1513,12 +1561,12 @@ async function handleCommandResponse(request: NextRequest, relay: CommandRelay):
  */
 function createSSEStreamResponse(
   request: NextRequest,
+  query: RouteQuery,
   sseManager: SSEManager,
   typeFilterOverride?: string
 ): Response {
-  const url = new URL(request.url);
-  const typeFilter = typeFilterOverride ?? url.searchParams.get('types') ?? undefined;
-  const elementFilter = url.searchParams.get('elements') ?? undefined;
+  const typeFilter = typeFilterOverride ?? queryValue(query, 'types');
+  const elementFilter = queryValue(query, 'elements');
   const encoder = new TextEncoder();
 
   const stream = new ReadableStream({

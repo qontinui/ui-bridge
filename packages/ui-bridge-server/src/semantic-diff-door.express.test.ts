@@ -116,17 +116,18 @@ describe.each(HANDLER_SETS)('%s behind the Express route', (_name, handlersOver)
     expect(refused.error).toContain('"snapshot-999-1"');
   });
 
-  it('GET /ai/diff with a repeated ?since= is refused UB-VALIDATION-ERROR, naming both values', async () => {
+  it('GET /ai/diff with a repeated ?since= is refused UB-VALIDATION-ERROR, naming the key', async () => {
     const port = await listen(handlersOver(fakeRegistryLike({ findElements: () => [] })));
 
     await get<SemanticDiff | null>(port, '/ai/diff');
-    // Express hands a repeated key on as an array, which is neither a
-    // snapshotId nor a timestamp.
+    // The adapter reads the query through `readRouteQuery`, which refuses a
+    // repeated scalar key before the door is reached
+    // (`repeated-query-key.transports.test.ts` pins it on every adapter).
     const refused = await get<SemanticDiff | null>(port, '/ai/diff?since=a&since=b');
 
     expect(refused.success).toBe(false);
     expect(refused.code).toBe('UB-VALIDATION-ERROR');
-    expect(refused.error).toContain('since=["a","b"]: it is neither a snapshotId nor a timestamp');
+    expect(refused.error).toContain('Query parameter "since"');
   });
 
   it('GET /ai/diff?since=<a refused since> answers the oldest retained snapshot as data', async () => {
