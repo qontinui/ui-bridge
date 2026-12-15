@@ -61,6 +61,7 @@ export { SSEManager } from './sse-handler';
 // The one query reader every HTTP adapter answers a request's query string with
 export {
   readRouteQuery,
+  queryValue,
   searchParamsOfTarget,
   LIST_QUERY_KEYS,
   type RouteQuery,

@@ -200,9 +200,15 @@ export function createNextRouteHandlers(
 
       // The query, read once before anything uses it — the SSE filters, the
       // relay routes and the tab pin included. A repeated scalar key is
-      // refused here (`request-query.ts`).
+      // refused here (`request-query.ts`) — except on `/health` and
+      // `/status`, which take no query and answer whatever it holds on every
+      // adapter: Express serves them beside the router and the standalone
+      // server before it reads the query.
       const read = readQueryOf(request);
-      if (!read.ok) return queryRefusal(read);
+      if (!read.ok && !(method === 'GET' && (path === '/health' || path === '/status'))) {
+        return queryRefusal(read);
+      }
+      const routeQuery: RouteQuery = read.ok ? read.query : {};
 
       // The SSE event streams and the server's CDP tabs name no tab or user:
       // a scoped caller is refused them (see scoped-refusal.ts).
@@ -223,12 +229,12 @@ export function createNextRouteHandlers(
 
       // Intercept SSE event stream before normal routing
       if (method === 'GET' && path === '/control/events/stream' && config.sseManager) {
-        return createSSEStreamResponse(request, read.query, config.sseManager);
+        return createSSEStreamResponse(request, routeQuery, config.sseManager);
       }
 
       // Change observation SSE stream — filters to snapshot:changed events only
       if (method === 'GET' && path === '/control/changes/stream' && config.sseManager) {
-        return createSSEStreamResponse(request, read.query, config.sseManager, 'snapshot:changed');
+        return createSSEStreamResponse(request, routeQuery, config.sseManager, 'snapshot:changed');
       }
 
       // CDP tab discovery routes (opt-in, works without relay)
@@ -241,7 +247,7 @@ export function createNextRouteHandlers(
           method,
           path,
           request,
-          read.query,
+          routeQuery,
           config.relay,
           config
         );
@@ -280,7 +286,7 @@ export function createNextRouteHandlers(
       // body / query object below so handlers downstream can route the
       // relay command to a specific tab instead of `primaryTabId`. Body
       // takes lowest precedence — see `extractTabRouting` in relay-handlers.
-      const externalTabId = pinnedTabOf(request, read.query);
+      const externalTabId = pinnedTabOf(request, routeQuery);
 
       // Per-user tab scoping (§4.2): the consumer's auth gate populates
       // `X-Caller-User-Id` from the authenticated identity (NEVER from a
@@ -348,7 +354,7 @@ export function createNextRouteHandlers(
       // request-supplied `__callerUserId`.
       let query: RouteQuery | undefined;
       if (route.queryRequired) {
-        query = read.query;
+        query = routeQuery;
         if (externalTabId && query.tabId === undefined && query.targetTabId === undefined) {
           query.tabId = externalTabId;
         }

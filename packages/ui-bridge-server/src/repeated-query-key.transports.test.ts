@@ -28,8 +28,16 @@ import { makeNextRequest } from './__fixtures__/next-request';
 
 const BASE = '/ui-bridge';
 
-/** GET `path` (under the base) from one adapter, answering its status and body. */
-type Get = (path: string) => Promise<{ status: number; body: APIResponse<unknown> }>;
+/**
+ * GET `path` from one adapter, answering its status and body: under the base,
+ * or — with `{ health: true }` — where the adapter serves `/health` (the
+ * server root on Express and standalone, inside the mount on Next.js, which is
+ * reachable only through its catch-all).
+ */
+type Get = (
+  path: string,
+  where?: { health: true }
+) => Promise<{ status: number; body: APIResponse<unknown> }>;
 
 let close: (() => Promise<void>) | undefined;
 
@@ -50,8 +58,8 @@ async function viaNext(handlers: UIBridgeServerHandlers): Promise<Get> {
 }
 
 async function overHttp(port: number): Promise<Get> {
-  return async (path) => {
-    const response = await fetch(`http://127.0.0.1:${port}${BASE}${path}`);
+  return async (path, where) => {
+    const response = await fetch(`http://127.0.0.1:${port}${where?.health ? '' : BASE}${path}`);
     return { status: response.status, body: (await response.json()) as APIResponse<unknown> };
   };
 }
@@ -138,6 +146,18 @@ describe.each(ADAPTERS)('%s', (_name, mount) => {
     expect((body.data as { fromSnapshotId?: string } | null)?.fromSnapshotId).toBe(id);
   });
 
+  it('answers GET /health and GET /_routes whatever the query holds', async () => {
+    const get = await mount(makeServerHandlers());
+    for (const [path, where] of [
+      ['/health?x=1&x=2', { health: true }],
+      ['/_routes?x=1&x=2', undefined],
+    ] as const) {
+      const { status, body } = await get(path, where);
+      expect(status, path).toBe(200);
+      expect(body.code, path).toBeUndefined();
+    }
+  });
+
   it('refuses a repeated ?tabId=, and answers a single one', async () => {
     let calls = 0;
     const get = await mount(
@@ -159,4 +179,23 @@ describe.each(ADAPTERS)('%s', (_name, mount) => {
     expect(answered.status).toBe(200);
     expect(calls).toBe(1);
   });
+});
+
+// A plain `Request` (no `nextUrl`) reads its query off the request URL, as
+// `@qontinui/ui-bridge`'s catch-all does, rather than failing as a 500.
+it("the Next.js catch-all reads a plain Request's query off its URL", async () => {
+  const routes = createNextRouteHandlers(makeServerHandlers());
+  const call = (query: string) =>
+    routes.GET(new Request(`http://app.test/ui-bridge/ai/summary${query}`) as never, {
+      params: { path: ['ai', 'summary'] },
+    });
+
+  const refused = await call('?tabId=a&tabId=b');
+  expect(refused.status).toBe(400);
+  expect(((await refused.json()) as APIResponse<unknown>).error).toContain(
+    'Query parameter "tabId"'
+  );
+
+  const answered = await call('?tabId=a');
+  expect(answered.status).toBe(200);
 });

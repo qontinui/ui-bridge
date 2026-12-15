@@ -8,4 +8,4 @@ A repeated query key reads one way on every HTTP adapter. Each adapter of both p
 Breaking in this release:
 
 - A repeated scalar query key, `tabId` included, is refused `UB-VALIDATION-ERROR` (HTTP 400) on every adapter of `@qontinui/ui-bridge` and `@qontinui/ui-bridge-server`.
-- The Express adapters no longer apply the host app's query parser: they read the query from the request URL rather than `req.query`, so `?a[b]=1` and `?k[]=1` stay literal keys (`a[b]`, `k[]`) whatever `query parser` the app sets.
+- The Express adapters no longer apply the host app's query parser: they read the query from the request URL rather than `req.query`, so `?a[b]=1` and `?k[]=1` stay literal keys (`a[b]`, `k[]`) whatever `query parser` the app sets. A qs-style array (`?k[]=a&k[]=b`), which Express used to read as a list, is therefore the key `k[]` given twice, and is refused.

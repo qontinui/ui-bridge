@@ -20,7 +20,7 @@ import type {
 } from '@qontinui/ui-bridge/control';
 import { createHandlers, type RegistryLike, type ActionExecutorLike } from './handlers';
 import { readJsonBody } from './request-body';
-import { readRouteQuery, type RouteQueryRead } from '@qontinui/ui-bridge/server';
+import { queryValue, readRouteQuery, type RouteQueryRead } from '@qontinui/ui-bridge/server';
 
 // Define NextRequest interface locally to avoid requiring next as a dependency
 interface NextRequest extends Request {
@@ -99,14 +99,21 @@ export type NextRouteHandler = (
   context: NextRouteContext
 ) => Promise<Response>;
 
-/** The request's query, through `@qontinui/ui-bridge`'s one reader (`readRouteQuery`). */
+/**
+ * The request's query, through `@qontinui/ui-bridge`'s one reader
+ * (`readRouteQuery`): off `nextUrl` on a real App Router request, else off
+ * the request URL, so a plain `Request` reads the same way.
+ */
 function readQueryOf(request: NextRequest): RouteQueryRead {
-  return readRouteQuery(request.nextUrl.searchParams);
-}
-
-/** A read query value when it is one string; a list-valued key's list is not. */
-function scalarOf(value: string | string[] | undefined): string | undefined {
-  return typeof value === 'string' ? value : undefined;
+  const nextUrl = (request as Partial<NextRequest>).nextUrl;
+  if (nextUrl) return readRouteQuery(nextUrl.searchParams);
+  let searchParams: URLSearchParams;
+  try {
+    searchParams = new URL(request.url).searchParams;
+  } catch {
+    searchParams = new URLSearchParams();
+  }
+  return readRouteQuery(searchParams);
 }
 
 /**
@@ -149,12 +156,6 @@ export function createNextRouteHandlers(
       const path = Array.isArray(pathParam) ? '/' + pathParam.join('/') : '/' + pathParam;
       const method = request.method;
 
-      // The query, read once before anything uses it. A repeated scalar key is
-      // refused, naming it (`readRouteQuery`, as every `@qontinui/ui-bridge`
-      // adapter reads it).
-      const read = readQueryOf(request);
-      if (!read.ok) return jsonResponse(wrapError(read.message, 'INVALID_REQUEST'), 400);
-
       // Health check. Served here for parity with the other two adapters —
       // `standalone.ts` answers `/health` before it strips the base path and
       // `express.ts` mounts `app.get('/health')` beside the router, so a caller
@@ -178,6 +179,13 @@ export function createNextRouteHandlers(
           timestamp: Date.now(),
         });
       }
+
+      // The query, read once before anything uses it. A repeated scalar key is
+      // refused, naming it (`readRouteQuery`, as every `@qontinui/ui-bridge`
+      // adapter reads it). Read after `/health` and `/_routes`, which take no
+      // query: Express serves both without reading it, and so does standalone.
+      const read = readQueryOf(request);
+      if (!read.ok) return jsonResponse(wrapError(read.message, 'INVALID_REQUEST'), 400);
 
       // Find matching route
       const route = findMatchingRoute(path, method);
@@ -287,11 +295,11 @@ export function createRenderLogHandlers(handlers: UIBridgeServerHandlers) {
       const read = readQueryOf(request);
       if (!read.ok) return jsonResponse(wrapError(read.message, 'INVALID_REQUEST'), 400);
       const intOf = (key: string): number | undefined => {
-        const value = scalarOf(read.query[key]);
+        const value = queryValue(read.query, key);
         return value ? parseInt(value) : undefined;
       };
       const query: RenderLogQuery = {
-        type: scalarOf(read.query.type) as RenderLogQuery['type'],
+        type: queryValue(read.query, 'type') as RenderLogQuery['type'],
         since: intOf('since'),
         until: intOf('until'),
         limit: intOf('limit'),
@@ -414,7 +422,7 @@ export function createDebugHandlers(handlers: UIBridgeServerHandlers) {
       async GET(request: NextRequest): Promise<Response> {
         const read = readQueryOf(request);
         if (!read.ok) return jsonResponse(wrapError(read.message, 'INVALID_REQUEST'), 400);
-        const limit = scalarOf(read.query.limit);
+        const limit = queryValue(read.query, 'limit');
         const result = await handlers.getActionHistory(limit ? parseInt(limit) : undefined);
         return jsonResponse(result);
       },
