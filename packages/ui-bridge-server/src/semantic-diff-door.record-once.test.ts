@@ -14,38 +14,18 @@ import { SemanticSnapshotManager, type SemanticContribution } from '@qontinui/ui
 import { createAIHandlers, createHandlers, type RegistryLike } from './handlers';
 import { fakeRegistryLike, makeControlSnapshot } from './__fixtures__/registry-like';
 import { makeActionExecutorLike } from './__fixtures__/action-executor';
+import { makeElementRow, makeElementState, scrubbedText } from './__fixtures__/element-rows';
 
 /** A control snapshot of `count` buttons `el-1`…`el-<count>`. */
 function page(count: number): ControlSnapshot {
   return makeControlSnapshot({
     timestamp: Date.now(),
-    elements: Array.from({ length: count }, (_, i) => ({
-      id: `el-${i + 1}`,
-      type: 'button',
-      label: `Item ${i + 1}`,
-      actions: ['click'],
-      state: {
-        visible: true,
-        enabled: true,
-        disabled: false,
-        ariaDisabled: false,
-        ariaBusy: false,
-        focused: false,
-        textContent: `Item ${i + 1}`,
-        rect: {
-          x: 0,
-          y: i * 20,
-          width: 100,
-          height: 16,
-          top: i * 20,
-          right: 100,
-          bottom: i * 20 + 16,
-          left: 0,
-        },
-      },
-      registeredAt: 0,
-      mounted: true,
-    })) as unknown as ControlSnapshot['elements'],
+    elements: Array.from({ length: count }, (_, i) =>
+      makeElementRow(`el-${i + 1}`, {
+        label: scrubbedText(`Item ${i + 1}`),
+        state: makeElementState({ textContent: scrubbedText(`Item ${i + 1}`) }),
+      })
+    ),
   });
 }
 
@@ -94,7 +74,7 @@ describe('GET /ai/snapshot records once on both handler sets', () => {
 
       const snap = (await handlers.getSemanticSnapshot!()).data!;
       for (const el of snap.elements) {
-        el.state.textContent = 'edited' as typeof el.state.textContent;
+        el.state.textContent = scrubbedText('edited');
         el.state.visible = false;
       }
       snap.contributions!['scene:main'].digest = 'edited';
