@@ -232,11 +232,17 @@ describe('the Next.js named helpers', () => {
 // The relay routes read the catch-all's one query too; `/health` takes none
 // and answers whatever the query holds, as Express and standalone do.
 describe('the Next.js catch-all with a relay', () => {
+  const relays: CommandRelay[] = [];
+  afterEach(() => {
+    for (const relay of relays.splice(0)) relay.destroy();
+  });
+
   function relayGet(): Get {
     const relay = new CommandRelay({
       globalPrefix: `__uiBridgeRepeat_${Math.random().toString(36).slice(2, 10)}`,
       proactiveSnapshot: false,
     });
+    relays.push(relay);
     const routes = createNextRouteHandlers(makeServerHandlers(), { relay });
     return async (path) => {
       const request = makeNextRequest(`http://app.test${BASE}${path}`);
@@ -253,9 +259,12 @@ describe('the Next.js catch-all with a relay', () => {
     expect(body.error).toContain('Query parameter "timeoutMs"');
   });
 
-  it('answers GET /health with a repeated key', async () => {
-    const { status, body } = await relayGet()('/health?x=1&x=2');
-    expect(status).toBe(200);
-    expect(body.success).toBe(true);
+  it('answers GET /health and GET /status with a repeated key', async () => {
+    const get = relayGet();
+    for (const path of ['/health?x=1&x=2', '/status?x=1&x=2']) {
+      const { status, body } = await get(path);
+      expect(status, path).toBe(200);
+      expect(body.success, path).toBe(true);
+    }
   });
 });
