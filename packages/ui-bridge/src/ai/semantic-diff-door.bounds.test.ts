@@ -27,6 +27,7 @@ import type { APIResponse } from '../server/types';
 import { ChangeTracker } from './change-tracker';
 import { __resetGlobalBookmarkStoreForTest } from './bookmarks';
 import { categorizeLastDiffRead, summarizeDiffRead } from './diff-reads';
+import { computeDiff, describeDiff } from './semantic-diff';
 import {
   createSemanticDiffDoor,
   DEFAULT_MAX_RETAINED_ELEMENTS,
@@ -211,6 +212,13 @@ describe('a door answers capped appeared and disappeared lists with their totals
     expect(diff.appearedTotal).toBe(3);
     expect(diff.appearedTruncated).toBe(false);
     expect(diff.summary).not.toContain('more');
+  });
+
+  it('describeDiff counts every appeared element, not the 20 a capped diff lists', () => {
+    const manager = new SemanticSnapshotManager();
+    const capped = computeDiff(manager.createSnapshot(page(0)), manager.createSnapshot(page(25)));
+    expect(capped.changes.appeared).toHaveLength(20);
+    expect(describeDiff(capped)).toContain('25 elements appeared');
   });
 });
 
@@ -578,6 +586,23 @@ describe('GET /ai/diff through the core handler set', () => {
       expect(entry.diff.appearedTruncated).toBe(true);
     } finally {
       okData(await handlers.disableChangeBuffer());
+    }
+  });
+
+  it('the core bookmark diff handler answers a diff past the cap with totals', async () => {
+    const registry = getGlobalRegistry();
+    const handlers = createHandlers(registry, createActionExecutor(registry));
+    try {
+      okData(await handlers.saveBookmark({ name: 'arm-before' }));
+      for (let i = 1; i <= 25; i++) button(`marked-${i}`, `Marked ${i}`);
+
+      const result = okData(await handlers.diffFromBookmark('arm-before'))!;
+
+      expect(result.changes.appeared).toHaveLength(20);
+      expect(result.appearedTotal).toBe(25);
+      expect(result.appearedTruncated).toBe(true);
+    } finally {
+      __resetGlobalBookmarkStoreForTest();
     }
   });
 });
