@@ -2696,7 +2696,9 @@ export async function executeCommand(
         const waitResult = await waitForActionTarget(target, waitOptions, {
           action,
           rendered: (node) =>
-            action === 'unhover' || takesFilesUnrendered(node, action) || isRenderedForAction(node),
+            action === 'unhover' ||
+            takesFilesUnrendered(node, action, custom) ||
+            isRenderedForAction(node),
           enabled: (node) => actionAcceptsAsEnabled(node, action, custom),
         });
         // Reported on the answer, success or failure, as the executor does.
@@ -2792,7 +2794,15 @@ export async function executeCommand(
         // it names, and that element is often the one the release just hid
         // again: it is never refused for visibility or `disabled`.
         const isUnhover = request.action === 'unhover';
-        if (!isVis && !isUnhover && !takesFilesUnrendered(domEl, request.action))
+        if (
+          !isVis &&
+          !isUnhover &&
+          !takesFilesUnrendered(
+            domEl,
+            request.action,
+            el.customActions?.[request.action] !== undefined
+          )
+        )
           return createActionFailure(
             id,
             'ELEMENT_NOT_VISIBLE',

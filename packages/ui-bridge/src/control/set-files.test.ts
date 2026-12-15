@@ -185,6 +185,24 @@ describe.each(DOORS)('setFiles on the %s door', (door) => {
       }
     );
 
+    it('a custom setFiles handler on a hidden file input keeps the rendered gate: its effect is unknown', async () => {
+      const input = fileInput();
+      input.setAttribute('hidden', '');
+      Object.defineProperty(input, 'offsetParent', { configurable: true, get: () => null });
+      let ran = 0;
+      getGlobalRegistry().registerElement('upload', input, {
+        type: 'input',
+        label: 'upload',
+        customActions: { setFiles: { id: 'setFiles', handler: () => void (ran += 1) } },
+      });
+      const answer = await drive(door, 'upload', {
+        action: 'setFiles',
+        params: { files: [{ name: 'muster.txt', base64: TEXT_BASE64 }] },
+      });
+      expect(answer.success).toBe(false);
+      expect(ran).toBe(0);
+    });
+
     it('refuses several files on an input without `multiple`, and dispatches nothing', async () => {
       const input = fileInput(false);
       const answer = await drive(door, 'upload', {

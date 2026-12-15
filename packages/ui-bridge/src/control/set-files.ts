@@ -219,8 +219,10 @@ export function readSetFiles(
  * rendering, as Playwright's `setInputFiles` does not. A natively `disabled`
  * input is still refused, and a drop target is still gated.
  */
-export function takesFilesUnrendered(element: Element, action: string): boolean {
-  return action === 'setFiles' && fileInput(element) !== undefined;
+export function takesFilesUnrendered(element: Element, action: string, custom: boolean): boolean {
+  // A custom `setFiles` handler the element registered runs instead of the
+  // built-in, and its effect is unknown: it keeps the gate.
+  return !custom && action === 'setFiles' && fileInput(element) !== undefined;
 }
 
 function fileInput(element: Element): HTMLInputElement | undefined {

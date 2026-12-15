@@ -515,7 +515,7 @@ function assertActionable(
   custom: boolean
 ): void {
   const clickLike = CLICK_LIKE_ACTIONS.has(action);
-  const visibilityReason = takesFilesUnrendered(element, action)
+  const visibilityReason = takesFilesUnrendered(element, action, custom)
     ? null
     : actionVisibilityReason(element, action);
   if (visibilityReason) {
@@ -1579,7 +1579,7 @@ export class DefaultActionExecutor implements ActionExecutor {
           action,
           rendered: (node) =>
             action === 'unhover' ||
-            takesFilesUnrendered(node, action) ||
+            takesFilesUnrendered(node, action, custom) ||
             actionVisibilityReason(node, action) === null,
           enabled: (node) => actionAcceptsAsEnabled(node, action, custom),
         });
