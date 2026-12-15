@@ -12,9 +12,10 @@
  * after the snapshot was taken, changes neither that snapshot nor the
  * `GET /ai/diff` that compares it, and a `-0` fact is carried as `0`. The
  * verbose warning names the defect that same read found; an answer that
- * throws while it is read (a revoked Proxy as the answer or as `facts`, a
- * getter that throws) is left out and warned about as a throw. A contributor registered as `__proto__` is
- * served under that name. `GET /ai/diff` reads each snapshot by its own keys,
+ * throws while it is read (a revoked Proxy of anything but a function as the
+ * answer or as `facts`, a getter that throws) is left out and warned about as
+ * a throw. A contributor registered as `__proto__` is served under that name.
+ * `GET /ai/diff` reads each snapshot by its own keys,
  * so a contributor named like an `Object.prototype` member that appears or
  * disappears is `null` on the side where it was absent, and `computeDiff`
  * reads a snapshot whose `contributions` is `null`, as JSON another serializer

@@ -78,24 +78,24 @@ manager you build yourself reads them only when given a `contributionSource`:
 `createSnapshotManager({ contributionSource: () => registry.getSemanticContributions() })`.
 The key is absent when no contributor answered. A contributor that throws,
 whose answer throws while it is read (a getter that throws, or a revoked Proxy
-as the answer or as `facts`), or whose answer is malformed (a `summary` or
-`digest` that is not a string, `facts` that is not a plain object, or a fact
-that is not a string, a finite number, a boolean or `null`), is left out
-whole. A plain object is one whose
-prototype is this realm's `Object.prototype` or `null`, so a `Map`, a class
-instance or an object built in another realm (an iframe's) is not one. A
-well-formed answer is served as a copy of its `summary`, `digest` and
-`facts`, made by the one read that checked it, so a contributor that later
-edits the object it answered changes no snapshot already taken; a `-0` fact
-is served as `0`, the number
-JSON carries. The diff lists `contributionChanges: [{ name, before, after, changedFacts }]`
-for each contributor whose `digest` changed (or that appeared or disappeared),
-and `hasSignificantChanges` counts them unless called with
-`{ contributions: false }`. The change tracker (action settle, `waitForChange`,
-the timeline) and the background observer pass `false`: a running scene's
-digest moves every tick, and counting it would keep an action from settling.
-Core redacts nothing a contributor
-answers: redacting its own content is the contributor's job.
+of anything but a function as the answer or as `facts`), or whose answer is
+malformed (a `summary` or `digest` that is not a string, `facts` that is not a
+plain object, or a fact that is not a string, a finite number, a boolean or
+`null`), is left out whole. A plain object is one whose prototype is this
+realm's `Object.prototype` or `null`, so a `Map`, a class instance or an
+object built in another realm (an iframe's) is not one. A well-formed answer
+is served as a copy of its `summary`, `digest` and `facts`, made by the one
+read that checked it, so a contributor that later edits the object it
+answered changes no snapshot already taken; a `-0` fact is served as `0`, the
+number JSON carries. The diff lists
+`contributionChanges: [{ name, before, after, changedFacts }]` for each
+contributor whose `digest` changed (or that appeared or disappeared), and
+`hasSignificantChanges` counts them unless called with
+`{ contributions: false }`. The change tracker (action settle,
+`waitForChange`, the timeline) and the background observer pass `false`: a
+running scene's digest moves every tick, and counting it would keep an action
+from settling. Core redacts nothing a contributor answers: redacting its own
+content is the contributor's job.
 
 Transports: the in-process server (`createHandlers`, `createAIHandlers`),
 `@qontinui/ui-bridge-server` and the relay carry contributions on both

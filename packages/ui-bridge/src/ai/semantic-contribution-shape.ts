@@ -48,11 +48,10 @@ export type ContributionRead = { contribution: SemanticContribution } | { defect
  * `summary`, `digest` and `facts`, without any key the type does not declare,
  * and with a `-0` fact copied as `0`. A malformed one comes back as the first
  * thing wrong with it (`defect`), naming the first bad fact's key. A read
- * that throws (a getter or a Proxy trap that throws, or a revoked Proxy as
- * the answer or as `facts`) throws out of `readContribution`, which then
- * answers neither;
- * `getSemanticContributions` leaves that answer out as it leaves out a
- * contributor that threw.
+ * that throws (a getter or a Proxy trap that throws, or a revoked Proxy of
+ * anything but a function as the answer or as `facts`) throws out of
+ * `readContribution`, which then answers neither; `getSemanticContributions`
+ * leaves that answer out as it leaves out a contributor that threw.
  */
 export function readContribution(value: unknown): ContributionRead {
   if (typeof value !== 'object' || value === null) {

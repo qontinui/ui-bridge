@@ -820,8 +820,9 @@ export class UIBridgeRegistry {
    * edits the object it answered changes a snapshot already taken; a `-0` fact
    * is served as `0`, the number JSON carries. With `verbose` on, the warning
    * names the defect that read found. An answer that throws while it is read
-   * (a getter or a Proxy trap that throws, or a revoked Proxy as the answer or
-   * as `facts`) is left out, and warned about, as a contributor that threw.
+   * (a getter or a Proxy trap that throws, or a revoked Proxy of anything but a
+   * function as the answer or as `facts`) is left out, and warned about, as a
+   * contributor that threw.
    */
   getSemanticContributions(): Record<string, SemanticContribution> | undefined {
     const served: Array<[string, SemanticContribution]> = [];
