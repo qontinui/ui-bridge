@@ -1136,9 +1136,6 @@ export class ChangeTracker {
   }
 
   /**
-   * Categorize the last computed diff (convenience for the server handler).
-   */
-  /**
    * A budgeted summary ({@link summarizeDiff}) of the last diff the tracker
    * computed, read uncapped so its category is `categorizeLastDiff`'s.
    * `null` when no diff has been computed yet.
@@ -1147,6 +1144,9 @@ export class ChangeTracker {
     return this.lastDiff ? this.summarizeDiff(this.lastDiff, options) : null;
   }
 
+  /**
+   * Categorize the last computed diff (convenience for the server handler).
+   */
   categorizeLastDiff(): CategorizedDiff | null {
     if (!this.lastDiff) return null;
     // Categorized from every change, answered with the capped diff.
@@ -1742,6 +1742,7 @@ export class ChangeTracker {
    * Unlike `drainBuffer`, the diffs are the UNCAPPED ones the buffer keeps
    * (every appeared, disappeared and modified element), so a filter by
    * element id sees every change: cap what you answer with `capDiff`.
+   * Their `summary` is `''` until `capDiff` writes it.
    */
   peekBuffer(): BufferEntry[] {
     return [...this.changeBuffer];
