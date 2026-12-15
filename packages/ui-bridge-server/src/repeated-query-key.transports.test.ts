@@ -17,7 +17,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createExpressApp } from './express';
-import { createNextRouteHandlers } from './nextjs';
+import { createNextRouteHandlers, createRenderLogHandlers } from './nextjs';
 import { StandaloneServer } from './standalone';
 import { createHandlers } from './handlers';
 import type { APIResponse, UIBridgeServerHandlers } from './types';
@@ -198,4 +198,32 @@ it("the Next.js catch-all reads a plain Request's query off its URL", async () =
 
   const answered = await call('?tabId=a');
   expect(answered.status).toBe(200);
+});
+
+// The named render-log helper reads the query through the same reader.
+it('the Next.js render-log helper refuses a repeated ?type= and reads a single ?limit=', async () => {
+  const queries: unknown[] = [];
+  const routes = createRenderLogHandlers(
+    makeServerHandlers({
+      getRenderLog: async (query) => {
+        queries.push(query);
+        return { success: true, data: [], timestamp: 0 };
+      },
+    })
+  );
+
+  const refused = await routes.GET(
+    makeNextRequest('http://app.test/ui-bridge/render-log?type=a&type=b') as never
+  );
+  expect(refused.status).toBe(400);
+  expect(((await refused.json()) as APIResponse<unknown>).error).toContain(
+    'Query parameter "type"'
+  );
+  expect(queries).toEqual([]);
+
+  const answered = await routes.GET(
+    makeNextRequest('http://app.test/ui-bridge/render-log?limit=5') as never
+  );
+  expect(answered.status).toBe(200);
+  expect(queries).toEqual([expect.objectContaining({ limit: 5 })]);
 });
