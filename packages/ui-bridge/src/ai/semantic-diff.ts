@@ -40,7 +40,9 @@ export interface SemanticDiffConfig {
    * probable trigger, the suggested actions and the content changes are
    * derived from the full lists; and any check that
    * must see every change (effect containment, concurrent attribution, the
-   * change tracker's predicates) passes `Infinity`.
+   * change tracker's predicates) passes `Infinity`. With `Infinity` the
+   * summary is left empty (`''`): such a diff is matched, not answered, and
+   * `capDiff` writes the summary of the diff that is answered.
    */
   maxModifications: number;
 }
@@ -134,7 +136,7 @@ export function computeDiff(
 
   // The display cap, applied last by `capDiff`, which also writes the summary
   // and the six totals.
-  return capDiff(
+  return cutDiff(
     {
       summary: '',
       fromSnapshotId: fromSnapshot.snapshotId,
@@ -154,7 +156,11 @@ export function computeDiff(
       durationMs: performance.now() - startTime,
       timestamp: Date.now(),
     },
-    finalConfig.maxModifications
+    finalConfig.maxModifications,
+    // An uncapped diff is matched or categorized, never answered as it is: its
+    // summary is written by the `capDiff` that answers it, so building one
+    // here would be thrown away.
+    finalConfig.maxModifications !== Infinity
   );
 }
 
@@ -169,9 +175,20 @@ export function computeDiff(
  *
  * `computeDiff` ends with it, and a caller that computed a diff uncapped to
  * match or categorize against every change (`ChangeTracker`) caps the diff it
- * answers with it.
+ * answers with it. `computeDiff` with `maxModifications: Infinity` leaves the
+ * summary empty, so `capDiff(diff, Infinity)` is how to answer such a diff
+ * whole, summary included.
  */
 export function capDiff(diff: SemanticDiff, maxModifications: number): SemanticDiff {
+  return cutDiff(diff, maxModifications, true);
+}
+
+/** {@link capDiff}, writing the summary only when `writeSummary` (else `''`). */
+function cutDiff(
+  diff: SemanticDiff,
+  maxModifications: number,
+  writeSummary: boolean
+): SemanticDiff {
   const max = Number.isNaN(maxModifications)
     ? DEFAULT_DIFF_CONFIG.maxModifications
     : Math.max(0, maxModifications);
@@ -185,10 +202,35 @@ export function capDiff(diff: SemanticDiff, maxModifications: number): SemanticD
     modified: modified.slice(0, max),
   };
 
+  return {
+    ...diff,
+    summary: writeSummary
+      ? diffSummary(diff, shown.modified, max, appearedTotal, disappearedTotal, modifiedTotal)
+      : '',
+    changes: shown,
+    modifiedTotal,
+    modifiedTruncated: shown.modified.length < modifiedTotal,
+    appearedTotal,
+    appearedTruncated: shown.appeared.length < appearedTotal,
+    disappearedTotal,
+    disappearedTruncated: shown.disappeared.length < disappearedTotal,
+  };
+}
+
+/** The summary {@link capDiff} writes for `diff` cut to `max`. */
+function diffSummary(
+  diff: SemanticDiff,
+  shownModified: ElementModification[],
+  max: number,
+  appearedTotal: number,
+  disappearedTotal: number,
+  modifiedTotal: number
+): string {
+  const { appeared, disappeared } = diff.changes;
   let summary = generateDiffSummary(
     appeared.map((e) => e.description),
     disappeared.map((e) => e.description),
-    shown.modified,
+    shownModified,
     max,
     { appeared: appearedTotal, disappeared: disappearedTotal, modified: modifiedTotal }
   );
@@ -202,18 +244,7 @@ export function capDiff(diff: SemanticDiff, maxModifications: number): SemanticD
     const block = ['Contributions changed:', ...lines].join('\n');
     summary = summary === 'No changes detected' ? block : `${summary}\n${block}`;
   }
-
-  return {
-    ...diff,
-    summary,
-    changes: shown,
-    modifiedTotal,
-    modifiedTruncated: shown.modified.length < modifiedTotal,
-    appearedTotal,
-    appearedTruncated: shown.appeared.length < appearedTotal,
-    disappearedTotal,
-    disappearedTruncated: shown.disappeared.length < disappearedTotal,
-  };
+  return summary;
 }
 
 /**

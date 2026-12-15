@@ -104,27 +104,28 @@ export async function summarizeDiffRead(
   if (!request.budget || request.budget < 1) {
     return refused('Budget must be a positive number', 'VALIDATION_ERROR');
   }
-  let tracker: ChangeTracker | null;
-  let diff: SemanticDiff | null;
-  if (request.fromBookmark) {
-    tracker = await deps.tracker();
-    diff = tracker.diffFromBookmark(request.fromBookmark);
-    if (!diff) return refused(`Bookmark not found: ${request.fromBookmark}`, 'NOT_FOUND');
-  } else {
-    tracker = deps.builtTracker();
-    diff = tracker?.categorizeLastDiff()?.diff ?? null;
-    if (!tracker || !diff) {
-      return refused(
-        'No diff available. Execute an action or diff from a bookmark first.',
-        'NO_DIFF'
-      );
-    }
-  }
-  const summary = tracker.summarizeDiff(diff, {
+  const options = {
     budget: request.budget,
     includeIds: request.includeIds,
     includeCategory: request.includeCategory,
-  });
+  };
+  // Both arms summarize the tracker's UNCAPPED diff, so the category printed
+  // is the one `categorizeLastDiff` answers even past the answer cap.
+  if (request.fromBookmark) {
+    const tracker = await deps.tracker();
+    const summary = tracker.summarizeDiffFromBookmark(request.fromBookmark, options);
+    if (summary === null) {
+      return refused(`Bookmark not found: ${request.fromBookmark}`, 'NOT_FOUND');
+    }
+    return ok({ summary });
+  }
+  const summary = deps.builtTracker()?.summarizeLastDiff(options) ?? null;
+  if (summary === null) {
+    return refused(
+      'No diff available. Execute an action or diff from a bookmark first.',
+      'NO_DIFF'
+    );
+  }
   return ok({ summary });
 }
 

@@ -25,6 +25,8 @@ import { executeCommand, __resetRelayForTest, type BridgeAccess } from '../react
 import { createAIHandlers, createHandlers } from '../server/handlers';
 import type { APIResponse } from '../server/types';
 import { ChangeTracker } from './change-tracker';
+import { __resetGlobalBookmarkStoreForTest } from './bookmarks';
+import { categorizeLastDiffRead, summarizeDiffRead } from './diff-reads';
 import {
   createSemanticDiffDoor,
   DEFAULT_MAX_RETAINED_ELEMENTS,
@@ -212,6 +214,23 @@ describe('a door answers capped appeared and disappeared lists with their totals
   });
 });
 
+/** The category header `summarizeDiff` prints for `cat`. */
+function header(cat: { category: string; confidence: number }): string {
+  return `[${cat.category}] (${Math.round(cat.confidence * 100)}% confidence)`;
+}
+
+/** {@link page} whose elements past the 20th are success toasts. */
+function pageWithToasts(count: number): ControlSnapshot {
+  const snapshot = page(count);
+  snapshot.elements.forEach((el, i) => {
+    if (i < 20) return;
+    const text = scrubContentRequired(`Success toast ${i + 1}`, NOT_REDACTED);
+    el.label = text;
+    el.state = { ...el.state, textContent: text };
+  });
+  return snapshot;
+}
+
 describe('the change tracker matches against every element', () => {
   it('an in-process waitForChange({ elementAppeared }) whose target is the 25th of 25 appeared elements matches', async () => {
     let calls = 0;
@@ -255,6 +274,87 @@ describe('the change tracker matches against every element', () => {
     expect(result.diff.summary).toContain(`... and ${result.diff.modifiedTotal - 5} more changes`);
     expect(result.diff.summary.split('\n').length).toBeLessThanOrEqual(8);
     expect(result.categorized?.diff).toBe(result.diff);
+  });
+
+  it('summarize reads the uncapped diff: toasts past the 20th appeared element give summarize the category categorize answers', async () => {
+    let calls = 0;
+    const tracker = new ChangeTracker({
+      snapshotManager: new SemanticSnapshotManager(),
+      idleDetector: null,
+      createControlSnapshot: () => (calls++ === 0 ? page(0) : pageWithToasts(25)),
+    });
+    const deps = {
+      door: createSemanticDiffDoor({ takeControlSnapshot: () => page(0) }),
+      tracker: () => tracker,
+      builtTracker: () => tracker,
+      refresh: () => {},
+    };
+
+    await tracker.waitForChange({ elementAppeared: 'el-25' }, { timeout: 2000, interval: 5 });
+    const categorized = categorizeLastDiffRead(deps);
+    const summarized = await summarizeDiffRead(deps, { budget: 2000 });
+
+    if (!categorized.ok || !categorized.data || !summarized.ok) throw new Error('no diff');
+    const cat = categorized.data;
+    // The toasts score as feedback, read from the uncapped diff.
+    expect(cat.category).toBe('feedback');
+    // The answered diff is capped, and the toast is past the cap.
+    expect(
+      categorized.ok && categorized.data?.diff.changes.appeared.map((e) => e.elementId)
+    ).not.toContain('el-25');
+    expect(summarized.ok && summarized.data.summary.split('\n')[0]).toBe(header(cat));
+    // Categorized from the capped answer instead, the header would differ.
+    expect(header(tracker.categorizeChanges(cat.diff))).not.toBe(header(cat));
+  });
+
+  it('summarize from a bookmark reads the uncapped diff too', async () => {
+    __resetGlobalBookmarkStoreForTest();
+    let calls = 0;
+    const tracker = new ChangeTracker({
+      snapshotManager: new SemanticSnapshotManager(),
+      idleDetector: null,
+      createControlSnapshot: () => (calls++ === 0 ? page(0) : pageWithToasts(25)),
+    });
+    tracker.saveBookmark('before');
+    const deps = {
+      door: createSemanticDiffDoor({ takeControlSnapshot: () => page(0) }),
+      tracker: () => tracker,
+      builtTracker: () => tracker,
+      refresh: () => {},
+    };
+
+    const summarized = await summarizeDiffRead(deps, { budget: 2000, fromBookmark: 'before' });
+    const categorized = categorizeLastDiffRead(deps);
+
+    if (!categorized.ok || !categorized.data || !summarized.ok) throw new Error('no diff');
+    expect(summarized.data.summary.split('\n')[0]).toBe(header(categorized.data));
+    expect(header(tracker.categorizeChanges(categorized.data.diff))).not.toBe(
+      header(categorized.data)
+    );
+    __resetGlobalBookmarkStoreForTest();
+  });
+
+  it('the change buffer keeps uncapped diffs: peekBuffer sees every element, drainBuffer answers them capped', async () => {
+    let calls = 0;
+    const tracker = new ChangeTracker({
+      snapshotManager: new SemanticSnapshotManager(),
+      idleDetector: null,
+      createControlSnapshot: () => (calls++ === 0 ? page(0) : page(25)),
+    });
+    await tracker.enableBuffer();
+    try {
+      await tracker.waitForChange({ elementAppeared: 'el-25' }, { timeout: 2000, interval: 5 });
+
+      const peeked = tracker.peekBuffer().filter((e) => 'diff' in e);
+      expect(peeked).toHaveLength(1);
+      expect('diff' in peeked[0] && peeked[0].diff.changes.appeared).toHaveLength(25);
+
+      const drained = tracker.drainBuffer().changes.filter((e) => 'diff' in e);
+      expect('diff' in drained[0] && drained[0].diff.changes.appeared).toHaveLength(20);
+      expect('diff' in drained[0] && drained[0].diff.appearedTotal).toBe(25);
+    } finally {
+      tracker.disableBuffer();
+    }
   });
 
   it("a configured diffConfig.maxModifications caps the tracker's answers", async () => {

@@ -175,8 +175,10 @@ export interface ChangeTrackerConfig {
    * attributes against every appeared, disappeared and modified element, so it
    * computes each diff uncapped; `maxModifications` (default 20) caps only the
    * diffs it answers (`executeWithDiff`, `waitForChange`, `computeScopedDiff`,
-   * `scopedDiffFromBookmark`, `diffFromBookmark`, `categorizeLastDiff` and the
-   * change buffer), with their totals beside each list.
+   * `scopedDiffFromBookmark`, `diffFromBookmark`, `categorizeLastDiff` and
+   * `drainBuffer`), with their totals beside each list. `summarizeLastDiff`
+   * and `summarizeDiffFromBookmark` summarize the uncapped diff, so their
+   * category matches `categorizeLastDiff`'s.
    */
   diffConfig?: Partial<SemanticDiffConfig>;
 }
@@ -1136,6 +1138,15 @@ export class ChangeTracker {
   /**
    * Categorize the last computed diff (convenience for the server handler).
    */
+  /**
+   * A budgeted summary ({@link summarizeDiff}) of the last diff the tracker
+   * computed, read uncapped so its category is `categorizeLastDiff`'s.
+   * `null` when no diff has been computed yet.
+   */
+  summarizeLastDiff(options: DiffSummaryOptions): string | null {
+    return this.lastDiff ? this.summarizeDiff(this.lastDiff, options) : null;
+  }
+
   categorizeLastDiff(): CategorizedDiff | null {
     if (!this.lastDiff) return null;
     // Categorized from every change, answered with the capped diff.
@@ -1674,7 +1685,11 @@ export class ChangeTracker {
    * in separate typed lists.
    */
   drainBuffer(): ChangeBufferDrainResult {
-    const changes = [...this.changeBuffer];
+    // Each registry diff is answered capped at `diffConfig.maxModifications`,
+    // with its totals; the buffer itself keeps the uncapped diffs.
+    const changes = this.changeBuffer.map((entry) =>
+      'diff' in entry ? { ...entry, diff: this.answer(entry.diff) } : entry
+    );
     this.changeBuffer = [];
     // Defensive sort in case route-change events were pushed slightly out
     // of order (e.g. queued microtask ran after a synchronous DOM mutation
@@ -1723,6 +1738,10 @@ export class ChangeTracker {
    * console errors, network requests, Tauri events) intentionally
    * remain drain-only — peek is for the change/route-change feed that
    * external HTTP endpoints filter against.
+   *
+   * Unlike `drainBuffer`, the diffs are the UNCAPPED ones the buffer keeps
+   * (every appeared, disappeared and modified element), so a filter by
+   * element id sees every change: cap what you answer with `capDiff`.
    */
   peekBuffer(): BufferEntry[] {
     return [...this.changeBuffer];
@@ -1823,8 +1842,9 @@ export class ChangeTracker {
     if (!this.bufferEnabled) return;
 
     const entry: BufferedChange = {
-      // The buffer keeps what a drain answers: the capped diff.
-      diff: this.answer(diff),
+      // Kept uncapped, so a reader filtering by element id sees every change;
+      // `drainBuffer` caps each diff it answers.
+      diff,
       category,
       recordedAt: Date.now(),
       sequence: this.bufferSequence++,
@@ -1891,6 +1911,22 @@ export class ChangeTracker {
    * Compute a diff from a named bookmark to the current state.
    */
   diffFromBookmark(name: string): SemanticDiff | null {
+    const diff = this.uncappedDiffFromBookmark(name);
+    return diff ? this.answer(diff) : null;
+  }
+
+  /**
+   * A budgeted summary ({@link summarizeDiff}) of the diff from a named
+   * bookmark to the current state, read uncapped, so its category is the one
+   * `categorizeLastDiff` answers next. `null` when no such bookmark exists.
+   */
+  summarizeDiffFromBookmark(name: string, options: DiffSummaryOptions): string | null {
+    const diff = this.uncappedDiffFromBookmark(name);
+    return diff ? this.summarizeDiff(diff, options) : null;
+  }
+
+  /** The diff from a named bookmark to the current state, uncapped; it becomes the last diff. */
+  private uncappedDiffFromBookmark(name: string): SemanticDiff | null {
     const bookmark = getGlobalBookmarkStore().get(name);
     if (!bookmark) return null;
 
@@ -1900,7 +1936,7 @@ export class ChangeTracker {
 
     const diff = computeDiff(bookmark.snapshot, currentSnapshot, this.matchingDiffConfig());
     this.lastDiff = diff;
-    return this.answer(diff);
+    return diff;
   }
 }
 

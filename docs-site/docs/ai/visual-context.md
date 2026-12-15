@@ -167,11 +167,13 @@ says how many there were and whether the list was cut: `appearedTotal` /
 `modifiedTotal` / `modifiedTruncated`. The summary names at most that many
 appeared and disappeared elements and counts the rest (`... and 2980 more`).
 The probable trigger, the suggested actions and the content changes are derived
-from every appeared and disappeared element, not only the listed ones. A check
+from every appeared, disappeared and modified element, not only the listed ones. A check
 that must see every element passes `{ maxModifications: Infinity }` to
 `computeDiff`, as the change tracker's predicates (`waitForChange`) and the
-effect verifier do; `capDiff(diff, max)` then cuts such a diff to what a caller
-is answered, as the change tracker does with its `diffConfig.maxModifications`.
+effect verifier do. Such an uncapped diff carries an empty `summary`;
+`capDiff(diff, max)` cuts it to what a caller is answered and writes the
+summary, as the change tracker does with its `diffConfig.maxModifications`
+(`capDiff(diff, Infinity)` answers it whole).
 
 `diffFrom(snapshot)` diffs an arbitrary earlier snapshot against the latest one,
 and `reset()` clears the baseline. Two helpers make the result easy to gate on:

@@ -11,6 +11,8 @@ Breaking in this release:
 - `SemanticDiff.changes.appeared` and `changes.disappeared` hold at most `maxModifications` entries; read `appearedTotal` / `disappearedTotal` for the count, or call `computeDiff` with `{ maxModifications: Infinity }` for every entry. `SemanticDiff` gains four required fields, so code that builds one by hand must set them.
 - `generateDiffSummary` takes a fourth argument, `maxListed` (default: all), and a fifth, `totals`, the full counts when the lists passed are already cut; its `... and N more changes` counts from the modified total.
 - The probable trigger and suggested actions of a diff are derived from every modification, not only the first `maxModifications`.
+- `computeDiff` with `maxModifications: Infinity` leaves `summary` empty (`''`); answer such a diff through `capDiff(diff, max)`, or `capDiff(diff, Infinity)` for every entry, which writes it.
+- `ChangeTracker.peekBuffer()` returns the buffer's uncapped diffs, while `drainBuffer()` answers each capped at `diffConfig.maxModifications`. `POST /ai/summarize-diff` summarizes the tracker's uncapped diff (new `ChangeTracker.summarizeLastDiff` and `summarizeDiffFromBookmark`), so its category is the one `GET /ai/categorize-last-diff` answers.
 - `SemanticSnapshotManager` keeps no history: `getLastSnapshot`, `getSnapshot`, `getHistory` and `clearHistory` are removed. Keep the snapshots you diff against yourself.
 - `SemanticDiffDoor.recordSnapshot` is replaced by `snapshotForAnswer`.
 - A door that held its 10 newest snapshots now holds fewer on a page past 5,000 elements (50,000 / 10), so a `since` naming an older snapshot is refused sooner there.
