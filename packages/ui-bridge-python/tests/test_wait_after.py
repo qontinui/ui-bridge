@@ -134,9 +134,17 @@ class TestElementActionSync:
         )
         assert response.idle_wait_ms == 80
 
-    def test_counts_the_default_target_wait(self, client: UIBridgeClient) -> None:
+    def test_counts_the_default_target_wait_only_when_it_runs(self, client: UIBridgeClient) -> None:
+        # The server waits for the target only when ``waitOptions`` is sent.
         with patch.object(client._client, "request", return_value=_answer()) as req:
             client.execute_action("save-btn", "click", wait_after="idle", wait_after_timeout=25000)
+        assert req.call_args.kwargs["timeout"] == pytest.approx(
+            25 + WAIT_AFTER_HTTP_TIMEOUT_SLACK_S
+        )
+        with patch.object(client._client, "request", return_value=_answer()) as req:
+            client.execute_action(
+                "save-btn", "click", wait_visible=True, wait_after="idle", wait_after_timeout=25000
+            )
         assert req.call_args.kwargs["timeout"] == pytest.approx(
             35 + WAIT_AFTER_HTTP_TIMEOUT_SLACK_S
         )
@@ -180,6 +188,35 @@ class TestAsync:
         assert call.kwargs["json"]["waitAfterMinStable"] == 200
         assert call.kwargs["timeout"] == pytest.approx(20 + WAIT_AFTER_HTTP_TIMEOUT_SLACK_S)
         assert response.idle_wait_ms == 3
+
+    @pytest.mark.asyncio
+    async def test_element_action_without_a_wait(self, async_client: AsyncUIBridgeClient) -> None:
+        async_client._client.request = AsyncMock(return_value=_answer())
+        await async_client.execute_action("save-btn", "click")
+        call = async_client._client.request.call_args
+        assert call.kwargs["json"] == {"action": "click"}
+        assert "timeout" not in call.kwargs
+
+    @pytest.mark.asyncio
+    async def test_component_action_counts_the_default_wait(
+        self, async_client: AsyncUIBridgeClient
+    ) -> None:
+        async_client._client.request = AsyncMock(return_value=_answer())
+        await async_client.execute_component_action(
+            "scene", "time.resume", timeout_ms=25000, wait_after="idle"
+        )
+        call = async_client._client.request.call_args
+        assert call.kwargs["timeout"] == pytest.approx(35 + WAIT_AFTER_HTTP_TIMEOUT_SLACK_S)
+
+    @pytest.mark.asyncio
+    async def test_modifier_without_a_wait_is_sent_and_sizes_nothing(
+        self, async_client: AsyncUIBridgeClient
+    ) -> None:
+        async_client._client.request = AsyncMock(return_value=_answer())
+        await async_client.execute_component_action("scene", "camera.set", wait_after_timeout=5000)
+        call = async_client._client.request.call_args
+        assert call.kwargs["json"]["waitAfterTimeout"] == 5000
+        assert "timeout" not in call.kwargs
 
 
 class TestModels:

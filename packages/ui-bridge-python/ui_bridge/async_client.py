@@ -21,6 +21,7 @@ from .client import (
     ElementNotFoundError,
     UIBridgeError,
     action_failure_code,
+    element_wait_ms,
     pointer_params,
     timeout_kwarg,
 )
@@ -30,7 +31,6 @@ from .logging import (
 )
 from .request_logging import RequestLog
 from .types import (
-    DEFAULT_ELEMENT_WAIT_TIMEOUT_MS,
     ActionResponse,
     AnnotationConfig,
     AnnotationCoverage,
@@ -197,13 +197,12 @@ class AsyncUIBridgeClient:
 
         try:
             # A per-request ``timeout`` replaces the client's own; None keeps it.
-            extra: dict[str, Any] = {} if timeout is None else {"timeout": timeout}
             response = await self._client.request(
                 method,
                 self._url(path),
                 json=json,
                 params=params,
-                **extra,
+                **timeout_kwarg(timeout),
             )
             duration_ms = (time.time() - start_time) * 1000
             response.raise_for_status()
@@ -631,8 +630,9 @@ class AsyncUIBridgeClient:
                 default 300).
 
         With ``wait_after``, the HTTP timeout of this request is sized to cover
-        the wait for the element (``timeout``, server default 10000 ms), the
-        wait after the action and some slack, and is never under the client's
+        the wait for the element (``timeout``, server default 10000 ms, counted
+        only when ``wait_visible``, ``wait_enabled`` or ``timeout`` asks for
+        that wait), the wait after the action and some slack, and is never under the client's
         own (``wait_after_http_timeout``).
 
         Returns:
@@ -688,11 +688,11 @@ class AsyncUIBridgeClient:
         if verify_effect is not None:
             request["verifyEffect"] = verify_effect
         request.update(wait_after_fields(wait_after, wait_after_timeout, wait_after_min_stable))
-        # The element waits for its target before the action (``timeout``, or
-        # the server's default), then for idle after it.
+        # The element waits for its target before the action (only when
+        # ``waitOptions`` is sent), then for idle after it.
         http_timeout = wait_after_http_timeout(
             self.timeout,
-            DEFAULT_ELEMENT_WAIT_TIMEOUT_MS if timeout is None else timeout,
+            element_wait_ms(wait_options),
             wait_after,
             wait_after_timeout,
         )
