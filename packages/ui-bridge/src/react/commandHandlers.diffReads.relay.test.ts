@@ -260,6 +260,19 @@ describe.each(DOOR_NAMES)('%s: each diff read reports a change to the page', (do
     expect(modifiedOf(scoped)).toEqual([]);
   });
 
+  it('a scope only DOM containment can match (no id, label or context names it) reports the row inside it', async () => {
+    const door = DOORS[doorName]();
+    const page = rows();
+
+    await door.diff();
+    page[0].textContent = 'Apples, on sale';
+    // `section` is the tag of `#cart`; no row's id, description or context
+    // contains it, so string matching alone would scope out every row.
+    const scoped = data(await door.scoped({ scope: 'section' }));
+
+    expect(modifiedOf(scoped)).toEqual([['row-1', 'textContent', 'Apples, on sale']]);
+  });
+
   it('control: an unchanged page reports no change on every read', async () => {
     const door = DOORS[doorName]();
     rows();
@@ -314,12 +327,16 @@ describe('with nothing to compare, the relay answers what the in-process door an
     expect(shape(inProcess.categorize)).toEqual({ ok: true, data: null });
     expect(shape(inProcess.scoped)).toEqual({ ok: true, data: null });
     expect(shape(inProcess.scopedUnknownBookmark)).toEqual({ ok: true, data: null });
+    // Neither internal code has a canonical mapping, so both doors put
+    // UB-UNKNOWN-ERROR on the wire and name the cause in the message.
     expect(inProcess.summarize).toMatchObject({
       ok: false,
-      error: expect.stringContaining('No diff'),
+      code: 'UB-UNKNOWN-ERROR',
+      error: expect.stringContaining('No diff available'),
     });
     expect(inProcess.structured).toMatchObject({
       ok: false,
+      code: 'UB-UNKNOWN-ERROR',
       error: expect.stringContaining('No previous snapshot'),
     });
   });
@@ -365,6 +382,22 @@ describe('the relay saves a real SemanticSnapshot as a bookmark', () => {
       direct?.elements.map((e) => [e.id, e.label])
     );
     expect(relayed?.elementCounts).toEqual(direct?.elementCounts);
+  });
+});
+
+describe('the relay diffFromBookmark counts both ends the same way', () => {
+  it('an unchanged page counts as many elements now as the bookmark holds', async () => {
+    rows();
+
+    data(await relayDoor().saveBookmark('before'));
+    const counted = data(
+      await relay<{ beforeCount: number; afterCount: number }>('diffFromBookmark', {
+        name: 'before',
+      })
+    );
+
+    expect(counted.beforeCount).toBeGreaterThan(0);
+    expect(counted.afterCount).toBe(counted.beforeCount);
   });
 });
 

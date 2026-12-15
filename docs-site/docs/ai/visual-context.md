@@ -209,8 +209,9 @@ summary and structured reads diff from that bookmark; without one, the scoped
 and structured reads diff from the route's newest `/ai/diff` snapshot, and
 categorize and the summary read the last diff the change tracker computed (an
 `execute-with-diff`, or a summary from a bookmark). With nothing to compare,
-categorize and the scoped diff answer `null`, the summary is refused
-`NO_DIFF` and structured changes `NO_SNAPSHOT`; an unknown bookmark answers
+categorize and the scoped diff answer `null`, and the summary and structured
+changes are refused (wire code `UB-UNKNOWN-ERROR`, internal codes `NO_DIFF` and
+`NO_SNAPSHOT`, the cause in the message); an unknown bookmark answers
 `null` for the scoped diff and is refused `UB-ELEM-NOT-FOUND` for the summary
 and structured changes.
 
