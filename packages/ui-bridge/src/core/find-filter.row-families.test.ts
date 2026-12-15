@@ -256,17 +256,21 @@ describe('server find: a find that can keep no DOM row builds no fallback row', 
     registerGeometry();
   });
 
-  for (const request of [
-    { mediaOnly: true },
-    { contentOnly: true },
-    { contentRole: 'x' },
-  ] satisfies FindRequest[]) {
-    it(`${JSON.stringify(request)} builds no DOM row and answers nothing`, async () => {
-      const { result, built } = await counting(() => viaServer(request));
-      expect(result).toEqual({ refused: false, elements: [], total: 0 });
-      expect(built).toBe(0);
-    });
+  /** The server's find builds no DOM row for `request` and answers nothing. */
+  async function expectNoFallbackRow(request: FindRequest): Promise<void> {
+    const { result, built } = await counting(() => viaServer(request));
+    expect(result).toEqual({ refused: false, elements: [], total: 0 });
+    expect(built).toBe(0);
   }
+
+  it('mediaOnly builds no DOM row and answers nothing', () =>
+    expectNoFallbackRow({ mediaOnly: true }));
+
+  it('contentOnly builds no DOM row and answers nothing', () =>
+    expectNoFallbackRow({ contentOnly: true }));
+
+  it('contentRole builds no DOM row and answers nothing', () =>
+    expectNoFallbackRow({ contentRole: 'x' }));
 
   it('{ exact_text }, which only the fallback can answer, still reaches it', async () => {
     const { result, built } = await counting(() => viaServer({ exact_text: 'Item 7' }));
