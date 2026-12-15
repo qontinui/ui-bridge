@@ -47,7 +47,8 @@ Returns all registered elements.
         "unhover",
         "scroll",
         "scrollIntoView",
-        "drag"
+        "drag",
+        "setFiles"
       ],
       "state": {
         "visible": true,
@@ -93,7 +94,8 @@ Get details for a specific element.
       "scrollIntoView",
       "setValue",
       "drag",
-      "autocomplete"
+      "autocomplete",
+      "setFiles"
     ],
     "identifier": {
       "uiId": "email-input",
@@ -485,6 +487,53 @@ included (an `auto` or `scroll` overflow whose content overflows it), else the
 page's own scroll container, whether or not the page overflows. Both then wait,
 bounded, for the scroll position to settle, on timers rather than animation
 frames, so a scroll in a backgrounded tab still answers.
+
+**setFiles**
+
+```json
+{
+  "action": "setFiles",
+  "params": {
+    "files": [{ "name": "antrag.pdf", "mimeType": "application/pdf", "base64": "JVBERi0xLjcK..." }]
+  }
+}
+```
+
+`setFiles` hands the page files as their BYTES: each entry is a bare `name`,
+an optional `mimeType`, an optional `lastModified`, and exactly one of
+`base64` (RFC 4648, padded) or `bytes` (integers 0-255). It never takes a
+path, a URL or a script: the page cannot read a file of the caller's, so the
+caller reads it and sends the contents. The files are built into a
+`DataTransfer`, the one way a page can be handed the `FileList` a real pick or
+drop gives it.
+
+- On an `<input type="file">` they become its `files`, followed by a bubbling,
+  composed `input` and a bubbling `change`, as a user's pick fires them. An
+  input without `multiple` takes exactly one file. A file input hidden with
+  `hidden` or `display: none` (behind a styled upload button) still takes
+  them: assigning `files` needs no rendering, so `setFiles` on a file input
+  skips the "is it rendered" gate every other action meets. A natively
+  `disabled` one is still refused.
+- On any other element they are dropped: `dragenter`, `dragover` and `drop`,
+  each bubbling, cancelable and composed and carrying the `DataTransfer`, at
+  the element's centre. A browser fires `drop` only when a `dragover` listener
+  called `preventDefault()`; `setFiles` fires it either way and answers
+  whether one did. The `DataTransfer` carries `effectAllowed: "all"` and
+  `dropEffect: "copy"`, as an OS file drag does. A drop target that is not
+  rendered is refused.
+
+The answer's `result` is
+`{ "mode": "input" | "drop", "files": [{ "name", "type", "size" }] }`, plus
+`dragoverPrevented` and `dropPrevented` on a drop. `files` missing, empty or a
+string, a file entry that is a string or carries any other key (`path`,
+`url` …), a param naming a path, a URL or a script (`path`, `paths`,
+`filePath`, `filePaths`, `file`, `fileName`, `url`, `urls`, `uri`, `src`,
+`script`, matched ignoring case, `_` and `-`), a name containing `/` or `\`, both or neither of `base64` and
+`bytes`, malformed base64 or an out-of-range byte, more than one file on an
+input without `multiple`, and a runtime without the `DataTransfer` constructor
+(jsdom) are refused with `UB-ACTION-FAILED`, on the HTTP executor and the
+React relay alike, before any event is dispatched. A natively `disabled`
+input refuses it like every other mutating verb.
 
 ### Click by Text / Selector
 

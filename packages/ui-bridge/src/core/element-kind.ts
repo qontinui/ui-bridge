@@ -70,6 +70,7 @@ const ACTION_ORDER: Record<StandardAction, number> = {
   submit: 20,
   reset: 21,
   autocomplete: 22,
+  setFiles: 23,
 };
 
 /**
@@ -77,8 +78,11 @@ const ACTION_ORDER: Record<StandardAction, number> = {
  * ones pre-check visibility and `disabled`, which is state, not kind), blur,
  * scrolling, drag, and keyboard input. `sendKeys` is on every kind: keyboard
  * input to a canvas, a dialog or a terminal pane is a documented use, and the
- * runner gates it on this list. `focus` is not here: only a focusable node
- * takes it, which is its structure ({@link focusable}), not its kind.
+ * runner gates it on this list. `setFiles` is on every kind too: it sets the
+ * files of an `<input type="file">` and drops them on any other element
+ * (`control/set-files.ts`), and a drop zone is whatever element the page
+ * listens on. `focus` is not here: only a focusable node takes it, which is
+ * its structure ({@link focusable}), not its kind.
  */
 const EVERY_ELEMENT: readonly StandardAction[] = [
   'click',
@@ -93,6 +97,7 @@ const EVERY_ELEMENT: readonly StandardAction[] = [
   'scroll',
   'scrollIntoView',
   'drag',
+  'setFiles',
 ];
 
 /** The text verbs: typing into, clearing, setting and autocompleting a text field. */

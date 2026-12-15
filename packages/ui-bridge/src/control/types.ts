@@ -1272,6 +1272,54 @@ export interface DragAction {
 }
 
 /**
+ * One file a `setFiles` action hands to the page, given as its BYTES. Never a
+ * path, a URL or a script: the page receives exactly these bytes, wherever the
+ * caller read them from.
+ */
+export interface SetFilesFile {
+  /** The file's name, as `File.name` reads it: a bare name, no `/` or `\`. */
+  name: string;
+  /** The file's MIME type, as `File.type` reads it (`''` when unset). */
+  mimeType?: string;
+  /** The bytes, base64-encoded (RFC 4648, with padding). Exactly one of `base64` and `bytes`. */
+  base64?: string;
+  /** The bytes, as integers 0-255 (the JSON spelling) or a `Uint8Array` (in-process). */
+  bytes?: readonly number[] | Uint8Array;
+  /** `File.lastModified`, in ms since the epoch; the time of the action when unset. */
+  lastModified?: number;
+}
+
+/**
+ * `setFiles` action parameters.
+ *
+ * On an `<input type="file">` the files become its `files` (through a
+ * `DataTransfer`), followed by a bubbling `input` and `change`, as a user's
+ * pick fires them. On any other element they are dropped: `dragenter`,
+ * `dragover` and `drop`, each carrying a `DataTransfer` holding the files, at
+ * the element's centre.
+ */
+export interface SetFilesAction {
+  /** At least one file. An `<input type="file">` without `multiple` takes exactly one. */
+  files: SetFilesFile[];
+}
+
+/** What a `setFiles` action answers as its `result`. */
+export interface SetFilesResult {
+  /** `input`: set on an `<input type="file">`; `drop`: dropped on the element. */
+  mode: 'input' | 'drop';
+  /** The files the page received, as `File` reads them back. */
+  files: Array<{ name: string; type: string; size: number }>;
+  /**
+   * Drop only: whether a `dragover` listener called `preventDefault()`, which
+   * is how a page accepts a drop. A browser fires `drop` only when it did; the
+   * SDK fires it either way and reports this instead.
+   */
+  dragoverPrevented?: boolean;
+  /** Drop only: whether a `drop` listener called `preventDefault()`, as a drop handler does. */
+  dropPrevented?: boolean;
+}
+
+/**
  * Action types for mouse input: the parameters of the pointer verbs (`click`,
  * `doubleClick`, `rightClick`, `middleClick`, `hover`, `hoverClick`), which
  * `control/pointer-input.ts` dispatches. `ActionRequest.params` (`core/types`)

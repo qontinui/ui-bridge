@@ -112,6 +112,7 @@ export const STANDARD_ACTION_EFFECTS: Record<StandardAction, IREffect> = {
   setValue: 'write',
   autocomplete: 'write',
   drag: 'write',
+  setFiles: 'write',
   submit: 'write',
   reset: 'write',
 };

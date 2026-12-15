@@ -772,7 +772,8 @@ export type StandardAction =
   | 'drag'
   | 'submit'
   | 'reset'
-  | 'autocomplete';
+  | 'autocomplete'
+  | 'setFiles';
 
 /**
  * Second argument handed to every {@link ActionHandler} (plan

@@ -56,6 +56,7 @@ import type { UIBridgeContextValue } from '../react/UIBridgeProvider';
 import { makeUIBridgeContextValue } from '../react/__fixtures__/bridge-context';
 import { scanDOMForInteractiveElementsWithRefs } from '../server/dom-fallback';
 import { movingScrollIntoView } from '../control/scroll-test-fixture';
+import { installDataTransferFixture } from '../control/set-files-test-fixture';
 
 let bridge: UIBridgeContextValue | null = null;
 vi.mock('../react/UIBridgeProvider', () => ({ useUIBridgeOptional: () => bridge }));
@@ -90,6 +91,7 @@ const VERB_PARAMS: Record<StandardAction, Record<string, unknown>> = {
   submit: {},
   reset: {},
   autocomplete: { searchText: 'a', suggestionTimeout: 150 },
+  setFiles: { files: [{ name: 'a.txt', mimeType: 'text/plain', base64: 'YQ==' }] },
 };
 const VERBS = Object.keys(VERB_PARAMS) as StandardAction[];
 
@@ -343,6 +345,9 @@ let suggestions: HTMLDivElement;
 /** Submitting in jsdom would navigate; every submit the oracle causes is cancelled. */
 const cancelSubmit = (e: Event): void => e.preventDefault();
 
+/** jsdom has no `DataTransfer`, which `setFiles` builds its files into. */
+let restoreDataTransfer: () => void = () => undefined;
+
 beforeAll(() => {
   // jsdom gaps, not kind facts: scrolling APIs it does not implement, and the
   // <dialog> methods (jsdom 23 reflects `open` but has no show/close).
@@ -387,9 +392,11 @@ beforeAll(() => {
   host = document.createElement('div');
   document.body.appendChild(host);
   document.addEventListener('submit', cancelSubmit, true);
+  restoreDataTransfer = installDataTransferFixture();
 });
 
 afterAll(() => {
+  restoreDataTransfer();
   document.removeEventListener('submit', cancelSubmit, true);
   suggestions.remove();
   host.remove();

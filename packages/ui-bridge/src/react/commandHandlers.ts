@@ -116,6 +116,7 @@ import type {
   ComponentActionResponse,
   DragAction,
   MouseAction,
+  SetFilesResult,
 } from '../control/types';
 import { workflowCommandAnswer } from '../control/workflow-command-answer';
 import { autocompleteSelect, comboboxSelect } from '../control/combobox-select';
@@ -146,6 +147,7 @@ import {
   type GeometryRegisteredElement,
 } from '../core/geometry-element';
 import { performDragSequence } from '../control/drag-sequence';
+import { performSetFiles, takesFilesUnrendered } from '../control/set-files';
 import { elementActionParams } from '../control/element-action-params';
 import { requestFieldAsks, unhonouredRequestFields } from '../control/request-field-handling';
 import {
@@ -394,6 +396,7 @@ const RELAY_ELEMENT_ACTIONS: readonly string[] = [
   'sendKeys',
   'drag',
   'autocomplete',
+  'setFiles',
 ];
 
 /**
@@ -2692,7 +2695,8 @@ export async function executeCommand(
         const custom = getElement(id)?.customActions?.[action] !== undefined;
         const waitResult = await waitForActionTarget(target, waitOptions, {
           action,
-          rendered: (node) => action === 'unhover' || isRenderedForAction(node),
+          rendered: (node) =>
+            action === 'unhover' || takesFilesUnrendered(node, action) || isRenderedForAction(node),
           enabled: (node) => actionAcceptsAsEnabled(node, action, custom),
         });
         // Reported on the answer, success or failure, as the executor does.
@@ -2788,7 +2792,7 @@ export async function executeCommand(
         // it names, and that element is often the one the release just hid
         // again: it is never refused for visibility or `disabled`.
         const isUnhover = request.action === 'unhover';
-        if (!isVis && !isUnhover)
+        if (!isVis && !isUnhover && !takesFilesUnrendered(domEl, request.action))
           return createActionFailure(
             id,
             'ELEMENT_NOT_VISIBLE',
@@ -2848,6 +2852,9 @@ export async function executeCommand(
       // A drag's sequence warning, answered as `result: { warning }`, where the
       // executor answers its `performDrag` result.
       let dragWarning: string | undefined;
+      // A `setFiles`'s `{ mode, files, … }`, answered as `result`, where the
+      // executor answers its `performSetFiles` result.
+      let setFilesResult: SetFilesResult | undefined;
       let relayDispatched = true;
       let releaseSettled = false;
       const refuse = <T>(failure: T): T => {
@@ -3398,6 +3405,18 @@ export async function executeCommand(
             dragWarning = dragOutcome.warning;
             break;
           }
+          case 'setFiles': {
+            // The executor's verb, shared (`control/set-files.ts`): every
+            // refusal is decided before an event is dispatched, so it keeps a
+            // held hover like the refusals above.
+            const outcome = performSetFiles(dom, request.params);
+            if (!outcome.ok)
+              return refuse(
+                createActionFailure(id, 'UB-ACTION-FAILED', outcome.message, startTime)
+              );
+            setFilesResult = outcome.result;
+            break;
+          }
           default: {
             const hint = describeUnknownAction(request.action, {
               elementId: registered?.id,
@@ -3462,6 +3481,7 @@ export async function executeCommand(
         // A drag whose source does not look draggable: the sequence's warning,
         // as the executor answers it.
         ...(dragWarning !== undefined ? { result: { warning: dragWarning } } : {}),
+        ...(setFilesResult !== undefined ? { result: setFilesResult } : {}),
         durationMs: performance.now() - startTime,
         timestamp: Date.now(),
       };

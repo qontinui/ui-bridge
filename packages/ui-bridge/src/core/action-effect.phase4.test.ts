@@ -19,7 +19,7 @@ import {
 } from './action-effect';
 
 describe('Phase 4 — STANDARD_ACTION_EFFECTS', () => {
-  it('classifies all 23 standard verbs exactly as written here', () => {
+  it('classifies all 24 standard verbs exactly as written here', () => {
     expect(STANDARD_ACTION_EFFECTS).toEqual({
       click: 'write',
       hoverClick: 'write',
@@ -41,14 +41,15 @@ describe('Phase 4 — STANDARD_ACTION_EFFECTS', () => {
       toggle: 'write',
       setValue: 'write',
       drag: 'write',
+      setFiles: 'write',
       submit: 'write',
       reset: 'write',
       autocomplete: 'write',
     });
   });
 
-  it('covers exactly 23 verbs', () => {
-    expect(Object.keys(STANDARD_ACTION_EFFECTS)).toHaveLength(23);
+  it('covers exactly 24 verbs', () => {
+    expect(Object.keys(STANDARD_ACTION_EFFECTS)).toHaveLength(24);
   });
 
   it('never defaults a verb to destructive — that value is declaration-only', () => {

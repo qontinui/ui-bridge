@@ -178,6 +178,7 @@ import type { SemanticSnapshotManager } from '../ai/semantic-snapshot';
 import type { SemanticSnapshot } from '../ai/types';
 import type { ComponentSignatureArms, SignatureLookup } from './effect-signatures';
 import { performDragSequence } from './drag-sequence';
+import { performSetFiles, takesFilesUnrendered } from './set-files';
 import { elementActionParams } from './element-action-params';
 import { typeTextRequiredMessage } from './type-text-message';
 import { readTypeDelay } from './type-delay';
@@ -214,6 +215,7 @@ import type {
   ScrollAction,
   MouseAction,
   DragAction,
+  SetFilesResult,
   ScrollIntoViewAction,
   FillFormRequest,
   ServerBatchOperation,
@@ -513,7 +515,9 @@ function assertActionable(
   custom: boolean
 ): void {
   const clickLike = CLICK_LIKE_ACTIONS.has(action);
-  const visibilityReason = actionVisibilityReason(element, action);
+  const visibilityReason = takesFilesUnrendered(element, action)
+    ? null
+    : actionVisibilityReason(element, action);
   if (visibilityReason) {
     throw new ElementNotVisibleError(
       `element is not visible (${visibilityReason}); ${action} was not dispatched`,
@@ -881,6 +885,7 @@ const MUTATION_ACTIONS = new Set<string>([
   'submit',
   'reset',
   'autocomplete',
+  'setFiles',
 ]);
 
 /**
@@ -1572,7 +1577,10 @@ export class DefaultActionExecutor implements ActionExecutor {
         const custom = owner?.customActions?.[action] !== undefined;
         const waitResult = await waitForActionTarget(target, waitOptions, {
           action,
-          rendered: (node) => action === 'unhover' || actionVisibilityReason(node, action) === null,
+          rendered: (node) =>
+            action === 'unhover' ||
+            takesFilesUnrendered(node, action) ||
+            actionVisibilityReason(node, action) === null,
           enabled: (node) => actionAcceptsAsEnabled(node, action, custom),
         });
         waitDurationMs = waitResult.waitedMs;
@@ -3182,6 +3190,8 @@ export class DefaultActionExecutor implements ActionExecutor {
         return this.performSubmit(element);
       case 'reset':
         return this.performReset(element);
+      case 'setFiles':
+        return this.performSetFiles(element, params);
       default: {
         // Check for custom actions
         const registered = this.registry.findByDOMElement(element);
@@ -3708,6 +3718,19 @@ export class DefaultActionExecutor implements ActionExecutor {
     // `reset()` fires the `reset` event itself; dispatching another made every
     // handler run twice.
     arm.form.reset();
+  }
+
+  /**
+   * `setFiles`: the files' bytes, set on a file `<input>` or dropped on the
+   * element (`./set-files`). Its `{ mode, files, … }` is the action's `result`.
+   */
+  private performSetFiles(
+    element: HTMLElement | SVGElement,
+    params?: Record<string, unknown>
+  ): SetFilesResult {
+    const outcome = performSetFiles(element, params);
+    if (!outcome.ok) throw new ActionValidationError(outcome.message);
+    return outcome.result;
   }
 
   private performDrag(

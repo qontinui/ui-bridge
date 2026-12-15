@@ -30,4 +30,5 @@ export const BUILT_IN_ACTION_VERBS: ReadonlySet<string> = new Set<string>([
   'submit',
   'reset',
   'autocomplete',
+  'setFiles',
 ]);

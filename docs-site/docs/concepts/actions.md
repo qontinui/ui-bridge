@@ -27,6 +27,7 @@ fallback.
 | `scroll`, `scrollIntoView`                          | Scroll the element's container / bring the element on screen     |
 | `sendKeys`                                          | Key events to the element: a canvas, a terminal pane, an editor  |
 | `drag`                                              | Drag to a position or onto another element                       |
+| `setFiles`                                          | Files, as bytes: set on a file `<input>`, else dropped on it     |
 
 ### By what the element is
 
