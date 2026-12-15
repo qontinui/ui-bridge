@@ -25,7 +25,7 @@ import {
   dropIfConnectionEnded,
   interpretJsonBody,
 } from './request-body';
-import { routeQueryOf } from './request-query';
+import { queryValue, readRouteQuery } from './request-query';
 import type { BridgeEvent } from '../core';
 
 /**
@@ -374,6 +374,15 @@ export class StandaloneServer {
       path = path.slice(basePath.length) || '/';
     }
 
+    // The query, read once before anything uses it — the SSE filters and the
+    // tab pin included. A repeated scalar key is refused here
+    // (`request-query.ts`).
+    const read = readRouteQuery(url.searchParams);
+    if (!read.ok) {
+      this.sendJSON(res, wrapError(read.message, 'INVALID_REQUEST'), 400);
+      return;
+    }
+
     // The SSE event streams name no tab or user: refused to a scoped caller
     // (scoped-refusal.ts).
     if (
@@ -394,8 +403,8 @@ export class StandaloneServer {
         'X-Accel-Buffering': 'no',
       });
 
-      const types = url.searchParams.get('types') || undefined;
-      const elements = url.searchParams.get('elements') || undefined;
+      const types = queryValue(read.query, 'types') || undefined;
+      const elements = queryValue(read.query, 'elements') || undefined;
 
       const clientId = this.sseManager.addClient(
         (data: string) => {
@@ -488,8 +497,8 @@ export class StandaloneServer {
       // it: `?tabId=` (or `?targetTabId=`), then `X-UI-Bridge-Tab-Id`. A
       // body that names its own tab keeps it.
       const externalTabId =
-        url.searchParams.get('tabId') ||
-        url.searchParams.get('targetTabId') ||
+        queryValue(read.query, 'tabId') ||
+        queryValue(read.query, 'targetTabId') ||
         (typeof req.headers['x-ui-bridge-tab-id'] === 'string'
           ? (req.headers['x-ui-bridge-tab-id'] as string)
           : undefined) ||
@@ -522,10 +531,9 @@ export class StandaloneServer {
 
       // The query object goes to a handler that takes one, EMPTY included,
       // and to no other (see nextjs.ts). A repeated list-valued key arrives as
-      // the whole list, not its last value (`request-query.ts`).
-      const query = route.queryRequired
-        ? (withoutReservedCaller(routeQueryOf(url.searchParams)) as Record<string, unknown>)
-        : undefined;
+      // the whole list, and the reader has already dropped any
+      // request-supplied `__callerUserId` (`request-query.ts`).
+      const query = route.queryRequired ? read.query : undefined;
       if (query && externalTabId && query.tabId === undefined && query.targetTabId === undefined) {
         query.tabId = externalTabId;
       }

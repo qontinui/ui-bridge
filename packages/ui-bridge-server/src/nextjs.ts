@@ -20,6 +20,7 @@ import type {
 } from '@qontinui/ui-bridge/control';
 import { createHandlers, type RegistryLike, type ActionExecutorLike } from './handlers';
 import { readJsonBody } from './request-body';
+import { readRouteQuery, type RouteQueryRead } from '@qontinui/ui-bridge/server';
 
 // Define NextRequest interface locally to avoid requiring next as a dependency
 interface NextRequest extends Request {
@@ -98,6 +99,16 @@ export type NextRouteHandler = (
   context: NextRouteContext
 ) => Promise<Response>;
 
+/** The request's query, through `@qontinui/ui-bridge`'s one reader (`readRouteQuery`). */
+function readQueryOf(request: NextRequest): RouteQueryRead {
+  return readRouteQuery(request.nextUrl.searchParams);
+}
+
+/** A read query value when it is one string; a list-valued key's list is not. */
+function scalarOf(value: string | string[] | undefined): string | undefined {
+  return typeof value === 'string' ? value : undefined;
+}
+
 /**
  * Create Next.js route handlers for UI Bridge
  *
@@ -137,6 +148,12 @@ export function createNextRouteHandlers(
       const pathParam = (await context.params).path;
       const path = Array.isArray(pathParam) ? '/' + pathParam.join('/') : '/' + pathParam;
       const method = request.method;
+
+      // The query, read once before anything uses it. A repeated scalar key is
+      // refused, naming it (`readRouteQuery`, as every `@qontinui/ui-bridge`
+      // adapter reads it).
+      const read = readQueryOf(request);
+      if (!read.ok) return jsonResponse(wrapError(read.message, 'INVALID_REQUEST'), 400);
 
       // Health check. Served here for parity with the other two adapters —
       // `standalone.ts` answers `/health` before it strips the base path and
@@ -199,11 +216,8 @@ export function createNextRouteHandlers(
       }
 
       // Add query params for GET requests
-      if (method === 'GET') {
-        const searchParams = Object.fromEntries(request.nextUrl.searchParams);
-        if (Object.keys(searchParams).length > 0) {
-          args.push(searchParams);
-        }
+      if (method === 'GET' && Object.keys(read.query).length > 0) {
+        args.push(read.query);
       }
 
       // Call handler
@@ -270,12 +284,17 @@ function extractParams(path: string, route: RouteDefinition): Record<string, str
 export function createRenderLogHandlers(handlers: UIBridgeServerHandlers) {
   return {
     async GET(request: NextRequest): Promise<Response> {
-      const searchParams = Object.fromEntries(request.nextUrl.searchParams);
+      const read = readQueryOf(request);
+      if (!read.ok) return jsonResponse(wrapError(read.message, 'INVALID_REQUEST'), 400);
+      const intOf = (key: string): number | undefined => {
+        const value = scalarOf(read.query[key]);
+        return value ? parseInt(value) : undefined;
+      };
       const query: RenderLogQuery = {
-        type: searchParams.type as RenderLogQuery['type'],
-        since: searchParams.since ? parseInt(searchParams.since) : undefined,
-        until: searchParams.until ? parseInt(searchParams.until) : undefined,
-        limit: searchParams.limit ? parseInt(searchParams.limit) : undefined,
+        type: scalarOf(read.query.type) as RenderLogQuery['type'],
+        since: intOf('since'),
+        until: intOf('until'),
+        limit: intOf('limit'),
       };
       const result = await handlers.getRenderLog(query);
       return jsonResponse(result);
@@ -393,7 +412,9 @@ export function createDebugHandlers(handlers: UIBridgeServerHandlers) {
   return {
     actionHistory: {
       async GET(request: NextRequest): Promise<Response> {
-        const limit = request.nextUrl.searchParams.get('limit');
+        const read = readQueryOf(request);
+        if (!read.ok) return jsonResponse(wrapError(read.message, 'INVALID_REQUEST'), 400);
+        const limit = scalarOf(read.query.limit);
         const result = await handlers.getActionHistory(limit ? parseInt(limit) : undefined);
         return jsonResponse(result);
       },

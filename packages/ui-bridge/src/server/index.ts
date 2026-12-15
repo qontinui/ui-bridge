@@ -58,6 +58,15 @@ export {
 // SSE handler
 export { SSEManager } from './sse-handler';
 
+// The one query reader every HTTP adapter answers a request's query string with
+export {
+  readRouteQuery,
+  searchParamsOfTarget,
+  LIST_QUERY_KEYS,
+  type RouteQuery,
+  type RouteQueryRead,
+} from './request-query';
+
 // Command relay
 export {
   CommandRelay,

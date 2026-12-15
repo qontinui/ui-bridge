@@ -18,6 +18,12 @@ import { scopedCallerRefusal } from './scoped-refusal';
 import { mapInternalErrorCode } from '../diagnostics';
 import type { SSEManager } from './sse-handler';
 import {
+  queryValue,
+  readRouteQuery,
+  searchParamsOfTarget,
+  type RouteQueryRead,
+} from './request-query';
+import {
   MAX_BODY_BYTES,
   discardRest,
   dropIfConnectionEnded,
@@ -102,6 +108,22 @@ function wrapError(error: Error | string, code?: string): APIResponse<never> {
     code: mapInternalErrorCode(code, message),
     timestamp: Date.now(),
   };
+}
+
+/**
+ * The request's query, through the one reader (`request-query.ts`). It reads
+ * the request target itself rather than Express's parsed query object, so the
+ * host app's query parser (qs on Express 4, `query parser` settings) never
+ * decides what a query means: `?a[b]=1` and `?k[]=1` stay literal keys, as on
+ * every adapter.
+ */
+function readQueryOf(req: Request): RouteQueryRead {
+  return readRouteQuery(searchParamsOfTarget(req.originalUrl ?? req.url ?? ''));
+}
+
+/** Answer a query the reader refused: 400 `INVALID_REQUEST`, naming the key. */
+function refuseQuery(res: Response, read: { message: string }): void {
+  res.status(400).json(wrapError(read.message, 'INVALID_REQUEST'));
 }
 
 /**
@@ -260,6 +282,11 @@ export function createExpressRouter(
   if (config.sseManager) {
     const sse = config.sseManager;
     router.get('/control/events/stream', (req: Request, res: Response) => {
+      const read = readQueryOf(req);
+      if (!read.ok) {
+        refuseQuery(res, read);
+        return;
+      }
       // Events name no tab or user: refused to a scoped caller (scoped-refusal.ts).
       if (typeof req.headers['x-caller-user-id'] === 'string') {
         res.status(403).json(scopedCallerRefusal('This event stream'));
@@ -272,8 +299,8 @@ export function createExpressRouter(
       res.setHeader('X-Accel-Buffering', 'no'); // Disable nginx buffering
       res.flushHeaders();
 
-      const types = req.query.types as string | undefined;
-      const elements = req.query.elements as string | undefined;
+      const types = queryValue(read.query, 'types');
+      const elements = queryValue(read.query, 'elements');
 
       const clientId = sse.addClient(
         (data: string) => res.write(data),
@@ -292,6 +319,11 @@ export function createExpressRouter(
 
     // Change observation SSE stream — filters to snapshot:changed events only
     router.get('/control/changes/stream', (changesReq: Request, changesRes: Response) => {
+      const read = readQueryOf(changesReq);
+      if (!read.ok) {
+        refuseQuery(changesRes, read);
+        return;
+      }
       if (typeof changesReq.headers['x-caller-user-id'] === 'string') {
         changesRes.status(403).json(scopedCallerRefusal('This event stream'));
         return;
@@ -328,6 +360,14 @@ function createRouteHandler(
 ) {
   return async (req: Request, res: Response) => {
     try {
+      // The query, read once before anything uses it, the tab pin included.
+      // A repeated scalar key is refused here (`request-query.ts`).
+      const read = readQueryOf(req);
+      if (!read.ok) {
+        refuseQuery(res, read);
+        return;
+      }
+
       // Extract params
       const args: unknown[] = [];
 
@@ -342,9 +382,7 @@ function createRouteHandler(
       // wins if it already has `tabId` (caller knew what they wanted);
       // otherwise query > header. Header name matches the Next.js adapter.
       const queryTabId =
-        (typeof req.query.tabId === 'string' && req.query.tabId) ||
-        (typeof req.query.targetTabId === 'string' && req.query.targetTabId) ||
-        undefined;
+        queryValue(read.query, 'tabId') || queryValue(read.query, 'targetTabId') || undefined;
       const headerTabId =
         (typeof req.headers['x-ui-bridge-tab-id'] === 'string'
           ? (req.headers['x-ui-bridge-tab-id'] as string)
@@ -402,7 +440,7 @@ function createRouteHandler(
       // `__callerUserId` is NOT spliced into the query).
       let query: Record<string, unknown> | undefined;
       if (route.queryRequired) {
-        query = withoutReservedCaller({ ...req.query }) as Record<string, unknown>;
+        query = read.query;
         if (externalTabId && query.tabId === undefined && query.targetTabId === undefined) {
           query.tabId = externalTabId;
         }
