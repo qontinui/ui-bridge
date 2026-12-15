@@ -858,6 +858,15 @@ no primary tab, or an older relay). A reader treats that absence as UNKNOWN,
 the requested one. `GET /control/state-summary` carries the same `answeredBy`
 for the snapshot it summarises.
 
+The relay's AI reads carry the same `answeredBy`: `GET /ai/snapshot` (live, or
+from its cache), and the diff reads `GET /ai/diff`,
+`GET /ai/categorize-last-diff`, `POST /ai/scoped-diff`,
+`POST /ai/summarize-diff` and `POST /ai/structured-changes`, on a success and
+on the tab's own refusal (such as a `since` its history no longer holds). Each
+tab's page keeps its own `/ai/diff` history, so `answeredBy` says whose history
+a diff is; pin `?tabId=<answeredBy>` on the next diff to stay on that history.
+A read no tab answered names no tab.
+
 When the registry has no elements, the snapshot (and the DOM fallback of
 `POST /control/find`) lists DOM-fallback rows (`_domFallback: true`). A fallback
 row's `visible` and `state.visible` are the same verdict every other path

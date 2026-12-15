@@ -200,10 +200,11 @@ export interface APIResponse<T = unknown> {
     fallback?: boolean;
     reason?: string;
     /**
-     * The tab whose answer `data` is (the snapshot routes): the pinned tab,
-     * the primary, or the tab a failover settled on. Absent when the relay
-     * could not name one, which a reader holds as UNKNOWN — never as the tab
-     * it asked for.
+     * The tab whose answer `data` is (over the relay: the control and
+     * semantic snapshot routes, and the `/ai/*` diff reads, whose answer is
+     * one tab's diff history): the pinned tab, the primary, or the tab a
+     * failover settled on. Absent when the relay could not name one, which a
+     * reader holds as UNKNOWN — never as the tab it asked for.
      */
     answeredBy?: string;
     /**

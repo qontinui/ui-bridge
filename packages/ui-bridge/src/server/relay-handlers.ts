@@ -162,6 +162,16 @@ function answeredByMeta(tabId: string | null): { answeredBy?: string } {
   return tabId === null ? {} : { answeredBy: tabId };
 }
 
+/**
+ * `response` with `_meta.answeredBy` naming `tabId`, the tab whose answer it
+ * is — a success or the tab's own failure. Unchanged when `tabId` is `null`:
+ * the relay named no tab, and the reader holds the answering tab as UNKNOWN.
+ */
+function withAnsweredBy<T>(response: APIResponse<T>, tabId: string | null): APIResponse<T> {
+  if (tabId === null) return response;
+  return { ...response, _meta: { ...response._meta, answeredBy: tabId } };
+}
+
 function error(message: string, code?: string, suggestions?: string[]): APIResponse<never> {
   return {
     success: false,
@@ -606,7 +616,12 @@ export function createRelayHandlers(
      * Served, marked as the cache's with its age, only when a later read got
      * no live answer.
      */
-    semanticSnapshot: { data: SemanticSnapshot; readAt: number } | null;
+    semanticSnapshot: {
+      data: SemanticSnapshot;
+      readAt: number;
+      /** The tab that answered it, or `null` when the relay named none. */
+      answeredBy: string | null;
+    } | null;
     /**
      * The last ungrouped console-errors DATA a tab answered, and when it was
      * read. Served, marked as the cache's (`cacheFallbackMeta`) with its age,
@@ -906,6 +921,40 @@ export function createRelayHandlers(
       return success(result);
     } catch (e) {
       return relayErrorResponse<T>(e, ownerCheck);
+    }
+  }
+
+  /**
+   * `relayCommand`, with the answer naming the tab whose answer it is in
+   * `_meta.answeredBy`: the tab that settled the command (`onAnsweredBy`) on a
+   * success or a resolved inner failure, and the tab that ran it and reported
+   * its failure (`TabReportedFailure.tabId` — a diff door's baseline refusal
+   * crosses the relay this way). Each tab's page keeps its own `/ai/diff`
+   * history, so a diff read is only as meaningful as the tab it came from. Any
+   * other rejection (no live answer, a routing or owner refusal) names no tab.
+   */
+  async function relayCommandNamingTab<T>(
+    action: string,
+    payload: unknown,
+    opts?: RelayDispatchOpts
+  ): Promise<APIResponse<T>> {
+    let answeringTab: string | null = null;
+    const { cleaned, relayOpts, ownerCheck } = relayDispatch(payload, {
+      ...opts,
+      onAnsweredBy: (tabId) => {
+        answeringTab = tabId;
+      },
+    });
+    try {
+      const result = await relay.queueCommand<T>(action, cleaned, relayOpts);
+      const innerFailure = readRelayInnerFailure(result);
+      const response = innerFailure
+        ? relayInnerFailureResponse<T>(innerFailure, result)
+        : success(result);
+      return withAnsweredBy(response, answeringTab);
+    } catch (e) {
+      const reportingTab = isTabReportedFailure(e) && e.tabId ? e.tabId : null;
+      return withAnsweredBy(relayErrorResponse<T>(e, ownerCheck), reportingTab);
     }
   }
 
@@ -2520,13 +2569,26 @@ export function createRelayHandlers(
       const routing = routedTo(scope.userId, scope.tabId);
       // A live answer is the answer (D5); the cache answers only when there
       // was none, marked as the cache's. A pinned scope's cache is empty.
+      // The answer names its tab (`_meta.answeredBy`), so a caller can pin
+      // the `GET /ai/diff` that passes this snapshot's id to the tab whose
+      // history holds it.
+      let answeringTab: string | null = null;
       const live = await liveRelayRead<SemanticSnapshot>(
         'getSemanticSnapshot',
         cleaned,
-        routing,
+        {
+          ...routing,
+          onAnsweredBy: (tabId) => {
+            answeringTab = tabId;
+          },
+        },
         (result) => {
-          scope.cache.semanticSnapshot = { data: result as SemanticSnapshot, readAt: Date.now() };
-          return success(result as SemanticSnapshot);
+          scope.cache.semanticSnapshot = {
+            data: result as SemanticSnapshot,
+            readAt: Date.now(),
+            answeredBy: answeringTab,
+          };
+          return success(result as SemanticSnapshot, answeredByMeta(answeringTab));
         }
       );
       if (live.kind === 'answer') return live.response;
@@ -2535,15 +2597,17 @@ export function createRelayHandlers(
         return success(cachedSemantic.data, {
           ...cacheFallbackMeta('getSemanticSnapshot', live.cause, 'the last semantic snapshot'),
           cacheAgeMs: Date.now() - cachedSemantic.readAt,
+          ...answeredByMeta(cachedSemantic.answeredBy),
         });
       }
       return noLiveAnswerResponse(live, routing?.ownerCheck);
     },
 
     async getSemanticDiff(query, context) {
-      // Unchanged: the page's diff door is the only reader of `since`
-      // (`../ai/semantic-diff-door.ts`).
-      return relayCommand('getSemanticDiff', { since: query?.since }, ctxOpts(context));
+      // The page's diff door is the only reader of `since`
+      // (`../ai/semantic-diff-door.ts`). The answer names the tab whose
+      // history it is (`relayCommandNamingTab`).
+      return relayCommandNamingTab('getSemanticDiff', { since: query?.since }, ctxOpts(context));
     },
 
     async getPageSummary(context) {
@@ -2563,19 +2627,19 @@ export function createRelayHandlers(
     },
 
     async categorizeLastDiff(context) {
-      return relayCommand('categorizeLastDiff', {}, ctxOpts(context));
+      return relayCommandNamingTab('categorizeLastDiff', {}, ctxOpts(context));
     },
 
     async getScopedDiff(request, context) {
-      return relayCommand('getScopedDiff', request, ctxOpts(context));
+      return relayCommandNamingTab('getScopedDiff', request, ctxOpts(context));
     },
 
     async summarizeDiff(request, context) {
-      return relayCommand('summarizeDiff', request, ctxOpts(context));
+      return relayCommandNamingTab('summarizeDiff', request, ctxOpts(context));
     },
 
     async analyzeStructuredChanges(request, context) {
-      return relayCommand('analyzeStructuredChanges', request, ctxOpts(context));
+      return relayCommandNamingTab('analyzeStructuredChanges', request, ctxOpts(context));
     },
 
     // ========================================================================

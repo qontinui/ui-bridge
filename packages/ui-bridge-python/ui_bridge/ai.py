@@ -578,21 +578,29 @@ class AIClient:
         data = self._client._request("GET", "/ai/snapshot")
         return SemanticSnapshot.model_validate(data)
 
-    def diff(self, since: int | str | None = None) -> SemanticDiff | None:
+    def diff(
+        self, since: int | str | None = None, tab_id: str | None = None
+    ) -> SemanticDiff | None:
         """
         Get changes since a previous snapshot.
 
         Over a relay with several tabs, each tab's page keeps its own
-        snapshot history, and this client sends no tab pin. The relay sends
-        each read to one tab it picks, normally the primary, so a diff can come
-        from a different tab's history than an earlier read. Two cases instead
-        reach several tabs, each of which can record a snapshot, for a read not
-        scoped to its caller's own tabs (this client sends no
-        ``X-Caller-User-Id``): while every connected tab is demoted after an
-        unanswered command, it reaches every open SSE tab on its relay instance
-        (a connected WebSocket tab takes it alone); and with a relay bus, one
-        served by an instance holding no tab reaches every tab on the other
-        instances.
+        snapshot history, so a ``since`` names a snapshot in one tab's history.
+        Without ``tab_id`` the relay sends the read to one tab it picks,
+        normally the primary, so a diff can come from a different tab's history
+        than an earlier read. Two cases instead reach several tabs, each of
+        which can record a snapshot, for a read not scoped to its caller's own
+        tabs (this client sends no ``X-Caller-User-Id``): while every connected
+        tab is demoted after an unanswered command, it reaches every open SSE
+        tab on its relay instance (a connected WebSocket tab takes it alone);
+        and with a relay bus, one served by an instance holding no tab reaches
+        every tab on the other instances. So pass ``tab_id`` on a polling diff
+        and on a diff that passes ``since``.
+
+        The relay names the tab that answered in the response's
+        ``_meta.answeredBy``, but this client returns the response's ``data``
+        only, so it cannot read it: list the tabs with ``GET /tabs``, or read
+        ``GET /ai/diff`` over HTTP, to learn it.
 
         Args:
             since: The snapshot to diff from (optional). Either a timestamp in
@@ -611,6 +619,8 @@ class AIClient:
                 poll, pass each answer's ``to_snapshot_id`` as the next
                 ``since``. An empty ``since`` is not read as absent: it is
                 refused like an id the bridge never issued.
+            tab_id: The relay tab to read (optional), sent as ``tabId``. An
+                empty string is no pin, as the relay reads it, and is not sent.
 
         Returns:
             SemanticDiff describing changes, or None if no previous snapshot
@@ -619,7 +629,12 @@ class AIClient:
             UIBridgeError: with ``code`` ``"UB-VALIDATION-ERROR"`` when ``since``
                 names no snapshot the bridge still holds (it keeps the last 10).
         """
-        params = {"since": since} if since is not None else None
+        query: dict[str, int | str] = {}
+        if since is not None:
+            query["since"] = since
+        if isinstance(tab_id, str) and tab_id:
+            query["tabId"] = tab_id
+        params = query or None
         data = self._client._request("GET", "/ai/diff", params=params)
         if data is None:
             return None
