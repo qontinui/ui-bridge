@@ -21,6 +21,8 @@ import type { APIResponse } from '../server/types';
 import { executeCommand, __resetRelayForTest, type BridgeAccess } from '../react/commandHandlers';
 import { overTheWire } from '../react/__tests__/relay-into-listener';
 import { codeOfThrown } from '../diagnostics';
+import { startRelayClient } from '../relay/relay-client';
+import { TabReportedFailure } from '../server/live-answer';
 import type { SemanticContribution, SemanticDiff, SemanticSnapshot } from './types';
 
 const bridge: BridgeAccess = {
@@ -602,6 +604,46 @@ describe.each(DOOR_NAMES)('%s: since names the baseline', (name) => {
   });
 });
 
+/**
+ * What a relay client posts for one command its page runs: the body of its
+ * `POST {basePath}/commands`, through `startRelayClient` itself, the page
+ * running the command with `executeCommand`.
+ */
+async function relayClientPost(
+  action: string,
+  payload: Record<string, unknown>
+): Promise<{ success?: boolean; error?: string; result?: Record<string, unknown> }> {
+  let pushFrame: (frame: string) => void = () => {};
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      pushFrame = (frame) => controller.enqueue(new TextEncoder().encode(frame));
+    },
+  });
+  let resolvePost: (body: Record<string, unknown>) => void = () => {};
+  const post = new Promise<Record<string, unknown>>((resolve) => (resolvePost = resolve));
+  vi.stubGlobal('fetch', async (input: unknown, init?: RequestInit) => {
+    const url = String(input);
+    if (url.includes('/commands/stream')) return new Response(stream);
+    if (url.endsWith('/commands') && init?.method === 'POST') {
+      resolvePost(JSON.parse(String(init.body)) as Record<string, unknown>);
+    }
+    return new Response('{}', { status: 200 });
+  });
+  const client = startRelayClient({
+    basePath: '/api/ui-bridge',
+    execute: (a, p) => executeCommand(a, p as Record<string, unknown>, bridge),
+    heartbeatIntervalMs: 60_000,
+  });
+  try {
+    pushFrame(`data: ${JSON.stringify({ type: 'connected', streamId: 's-1' })}\n\n`);
+    pushFrame(`data: ${JSON.stringify({ commandId: 'cmd-1', action, payload })}\n\n`);
+    return await post;
+  } finally {
+    client.stop();
+    vi.unstubAllGlobals();
+  }
+}
+
 describe('a since the door does not hold is refused, naming the oldest retained snapshot', () => {
   /**
    * Eleven diffs one second apart: the door keeps the newest ten, so the first
@@ -684,6 +726,84 @@ describe('a since the door does not hold is refused, naming the oldest retained 
       expect(codeOfThrown(thrown)).toBe('UB-VALIDATION-ERROR');
       expect((thrown as Error).message).toContain(ids.oldest);
       expect(next?.fromSnapshotId).toBe(ids.newest);
+    }
+  );
+
+  /**
+   * The refusal's structured half on one door: what a caller reads instead of
+   * parsing the message (plan `2026-12-14-game-bridge-residue-followups`,
+   * Phase 1). In-process doors answer it as the envelope's `data`; the relay
+   * throws it on the refusal, the relay client posts it in the failed result,
+   * and `createRelayHandlers` answers that result as `data`.
+   */
+  const REFUSAL_DATA: Record<
+    DoorName,
+    (since: string) => Promise<{ answered: unknown; oldest: string }>
+  > = {
+    'in-process': async (since) => {
+      const handlers = inProcessHandlers();
+      const { oldest } = await fill(inProcessDoor(handlers));
+      return { answered: (await handlers.getSemanticDiff({ since })).data, oldest };
+    },
+    'in-process createAIHandlers': async (since) => {
+      const registry = getGlobalRegistry();
+      const handlers = createAIHandlers(registry, createActionExecutor(registry));
+      const { oldest } = await fill(inProcessDoor(handlers));
+      return { answered: (await handlers.getSemanticDiff({ since })).data, oldest };
+    },
+    relay: async (since) => {
+      const { oldest } = await fill(DOORS.relay());
+      // The page half: the relay client runs the command and posts its result.
+      const posted = await relayClientPost('getSemanticDiff', { since });
+      // The server half: the post settles the command as a tab-reported
+      // failure, which `createRelayHandlers` answers.
+      const relay = freshRelay();
+      vi.spyOn(relay, 'queueCommand').mockRejectedValue(
+        new TabReportedFailure(posted.error as string, posted.result)
+      );
+      return {
+        answered: (await createRelayHandlers(relay).getSemanticDiff({ since })).data,
+        oldest,
+      };
+    },
+  };
+
+  it.each(DOOR_NAMES)(
+    '%s: a refused since answers the oldest retained snapshot as data',
+    async (doorName) => {
+      button('save', 'Save');
+      const refusal = await REFUSAL_DATA[doorName]('snapshot-999-1');
+      const answered = refusal.answered as {
+        oldestRetained?: { snapshotId?: string; timestamp?: number } | null;
+        retained?: number;
+        since?: string;
+      };
+      // The oldest the door retains after `fill`: the second of its eleven
+      // snapshots, taken at T0 + 1 s.
+      expect(refusal.oldest).toMatch(/^snapshot-/);
+      expect(answered?.oldestRetained?.snapshotId).toBe(refusal.oldest);
+      expect(answered?.oldestRetained?.timestamp).toBe(T0 + 1000);
+      expect(answered?.retained).toBe(10);
+      expect(answered?.since).toBe('"snapshot-999-1"');
+    }
+  );
+
+  it.each(DOOR_NAMES)(
+    '%s: a refusal before the door holds a snapshot answers oldestRetained null',
+    async (doorName) => {
+      button('save', 'Save');
+      let answered: unknown;
+      if (doorName === 'relay') {
+        answered = (await relayClientPost('getSemanticDiff', { since: 'snapshot-1-1' })).result;
+      } else {
+        const registry = getGlobalRegistry();
+        const handlers =
+          doorName === 'in-process'
+            ? inProcessHandlers()
+            : createAIHandlers(registry, createActionExecutor(registry));
+        answered = (await handlers.getSemanticDiff({ since: 'snapshot-1-1' })).data;
+      }
+      expect(answered).toMatchObject({ oldestRetained: null, retained: 0 });
     }
   );
 

@@ -128,4 +128,40 @@ describe.each(HANDLER_SETS)('%s behind the Express route', (_name, handlersOver)
     expect(refused.code).toBe('UB-VALIDATION-ERROR');
     expect(refused.error).toContain('since=["a","b"]: it is neither a snapshotId nor a timestamp');
   });
+
+  it('GET /ai/diff?since=<a refused since> answers the oldest retained snapshot as data', async () => {
+    // Plan `2026-12-14-game-bridge-residue-followups`, Phase 1: the refusal
+    // carries what it saw, so a caller reads the oldest retained snapshot
+    // instead of parsing the message.
+    tickOnEveryRead();
+    const port = await listen(handlersOver(fakeRegistryLike({ findElements: () => [] })));
+
+    const first = await get<SemanticDiff | null>(port, '/ai/diff');
+    const second = await get<SemanticDiff | null>(port, '/ai/diff');
+    const refused = await get<SemanticDiff | null>(port, '/ai/diff?since=snapshot-999-1');
+    const data = refused.data as unknown as {
+      since: string;
+      oldestRetained: { snapshotId: string; timestamp: number } | null;
+      retained: number;
+    };
+
+    expect(first).toMatchObject({ success: true, data: null });
+    // The first read recorded the oldest snapshot the door retains; the second
+    // diffed from it.
+    expect(second.data?.fromSnapshotId).toMatch(/^snapshot-/);
+    expect(refused.success).toBe(false);
+    expect(refused.code).toBe('UB-VALIDATION-ERROR');
+    expect(data.oldestRetained?.snapshotId).toBe(second.data?.fromSnapshotId);
+    expect(data.retained).toBe(2);
+    expect(data.since).toBe('"snapshot-999-1"');
+  });
+
+  it('GET /ai/diff?since=<an id> before the door holds a snapshot answers oldestRetained null', async () => {
+    const port = await listen(handlersOver(fakeRegistryLike({ findElements: () => [] })));
+
+    const refused = await get<SemanticDiff | null>(port, '/ai/diff?since=snapshot-1-1');
+
+    expect(refused.success).toBe(false);
+    expect(refused.data).toMatchObject({ oldestRetained: null, retained: 0 });
+  });
 });

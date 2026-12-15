@@ -32,9 +32,15 @@ describe('SEMANTIC_DIFF_BASELINE_UNAVAILABLE', () => {
       )
     ).toBe('UB-VALIDATION-ERROR');
     // The relay client's thrown-error arm reads the code alone.
-    expect(codeOfThrown(new SemanticDiffBaselineUnavailableError('any wording'))).toBe(
-      'UB-VALIDATION-ERROR'
-    );
+    expect(
+      codeOfThrown(
+        new SemanticDiffBaselineUnavailableError('any wording', {
+          since: '"x"',
+          oldestRetained: null,
+          retained: 0,
+        })
+      )
+    ).toBe('UB-VALIDATION-ERROR');
   });
 
   it.each([

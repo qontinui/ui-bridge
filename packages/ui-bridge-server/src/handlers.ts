@@ -70,7 +70,7 @@ import {
   AssertionExecutor,
   SemanticSnapshotManager,
   createSemanticDiffDoor,
-  semanticDiffErrorCode,
+  semanticDiffRefusal,
   assertSemanticSearchCriteria,
   isSemanticSearchRequestError,
 } from '@qontinui/ui-bridge/ai';
@@ -200,11 +200,14 @@ function success<T>(data: T): APIResponse<T> {
  * single-source error mapper (plan Phase 1). The prose `message` is
  * retained as the dual-audience human field (goal #3).
  */
-function error<T = unknown>(message: string, code?: string): APIResponse<T> {
+function error<T = unknown>(message: string, code?: string, data?: unknown): APIResponse<T> {
   return {
     success: false,
     error: message,
     code: mapInternalErrorCode(code, message),
+    // A refusal's structured half (e.g. the oldest snapshot a diff door
+    // retains), beside the prose `error`.
+    ...(data !== undefined ? { data: data as T } : {}),
     timestamp: Date.now(),
   };
 }
@@ -1136,7 +1139,8 @@ export function createHandlers(
         // `since` reaches the door unchanged: only the door parses it.
         return success(diffDoor.diff(query?.since));
       } catch (err) {
-        return error((err as Error).message, semanticDiffErrorCode(err));
+        const refusal = semanticDiffRefusal(err);
+        return error(refusal.error, refusal.code, refusal.data);
       }
     },
 
@@ -1674,10 +1678,14 @@ export function createAIHandlers(
       try {
         return { success: true, data: diffDoor.diff(query?.since), timestamp: Date.now() };
       } catch (err) {
+        const refusal = semanticDiffRefusal(err);
         return {
           success: false,
-          error: (err as Error).message,
-          code: mapInternalErrorCode(semanticDiffErrorCode(err), (err as Error).message),
+          error: refusal.error,
+          code: mapInternalErrorCode(refusal.code, refusal.error),
+          ...(refusal.data !== undefined
+            ? { data: refusal.data as unknown as SemanticDiff | null }
+            : {}),
           timestamp: Date.now(),
         };
       }

@@ -1087,8 +1087,8 @@ function scrollContainerOf(
 function elementToSnapshot(e: RegisteredElement) {
   const state = e.getState();
   // §4.6 CONTENT axis: `RegisteredElement.label` is stored raw (the registry
-  // scrubs it only when it serializes), and this projection is stored by
-  // `saveBookmark` and handed back verbatim by `getBookmark`.
+  // scrubs it only when it serializes), and this projection is what
+  // `diffFromBookmark` counts the page with.
   return {
     id: e.id,
     type: e.type,
@@ -1775,6 +1775,14 @@ const LABEL_REFRESH_ACTIONS: ReadonlySet<string> = new Set([
 let relayTracker: import('../ai').ChangeTracker | null = null;
 let relayTrackerSource: RelayNetworkSource | null = null;
 let relayTrackerBridge: BridgeAccess | null = null;
+/**
+ * The snapshot manager the relay ChangeTracker takes its snapshots (and saves
+ * its bookmarks) with, beside the tracker it belongs to.
+ */
+let relayTrackerSnapshots: {
+  manager: ReturnType<typeof import('../ai').createSnapshotManager>;
+  tracker: import('../ai').ChangeTracker;
+} | null = null;
 
 /** A declared-state view that always reads the CURRENT global registry. */
 function liveRegistryView(): StateRegistryLike {
@@ -1807,7 +1815,7 @@ async function buildRelayChangeTracker(
   source: RelayNetworkSource
 ): Promise<import('../ai').ChangeTracker> {
   relayTrackerBuildCount++;
-  const { ChangeTracker, createSnapshotManager } = await import('../ai');
+  const { ChangeTracker, createSnapshotManager, registeredIdsInScope } = await import('../ai');
   const idle = await getIdleDetector(source);
   // Re-check after the awaits: another call may have finished a build.
   if (relayTracker && relayTrackerSource === source) return relayTracker;
@@ -1816,9 +1824,16 @@ async function buildRelayChangeTracker(
     if (!relayTrackerBridge) throw new Error('relay ChangeTracker used outside a command');
     return relayTrackerBridge;
   };
+  const snapshotManager = createSnapshotManager();
   const tracker = new ChangeTracker({
-    snapshotManager: createSnapshotManager(),
+    snapshotManager,
     idleDetector: idle,
+    // DOM containment, the rule the in-process tracker scopes by.
+    resolveScope: (scope) =>
+      registeredIdsInScope(
+        scope,
+        () => getGlobalRegistry().getAllElements() as Array<{ id: string; element?: unknown }>
+      ),
     // The registry snapshot carries no workflow-run plane on this
     // transport; the diff never reads it. Read the CURRENT global
     // registry each time (it can be replaced, e.g. by the injected runtime).
@@ -1891,7 +1906,52 @@ async function buildRelayChangeTracker(
   });
   relayTracker = tracker;
   relayTrackerSource = source;
+  relayTrackerSnapshots = { manager: snapshotManager, tracker };
   return tracker;
+}
+
+/**
+ * The page now, as the relay ChangeTracker snapshots it — the "after" of a
+ * structured diff from a bookmark that tracker saved. Read once the tracker is
+ * built (`structuredChangesRead` builds it first).
+ */
+function relayTrackerSnapshotNow(): SemanticSnapshot {
+  if (!relayTrackerSnapshots || relayTrackerSnapshots.tracker !== relayTracker) {
+    throw new Error('relay ChangeTracker snapshot taken before the tracker was built');
+  }
+  return relayTrackerSnapshots.manager.createSnapshot({
+    ...getGlobalRegistry().createSnapshot(),
+    activeRuns: [],
+  });
+}
+
+/**
+ * What this page's diff reads read (`../ai/diff-reads.ts`): its `/ai/diff`
+ * door, and its relay ChangeTracker — built on first use for the reads that
+ * compute through it, never for the last-diff reads (an unbuilt tracker
+ * holds no last diff).
+ */
+async function relayDiffReads(): Promise<import('../ai').DiffReadDeps> {
+  return {
+    door: await getRelayDiffDoor(),
+    tracker: () => getRelayChangeTracker(resolveRelayNetworkTracker()),
+    builtTracker: () => relayTracker,
+    refresh: () => {
+      try {
+        getGlobalRegistry().refreshScrapedText();
+      } catch {
+        // A failing label refresh must not fail the diff.
+      }
+    },
+  };
+}
+
+/**
+ * A diff read's answer as a relay command answers: its data, or a failed
+ * command under the code the in-process route answers it with.
+ */
+function relayDiffReadAnswer<T>(result: import('../ai').DiffReadResult<T>): unknown {
+  return result.ok ? result.data : sharedRouteFailure(result.error, result.code);
 }
 
 /** Test-only: how many relay ChangeTracker builds have started. */
@@ -1931,6 +1991,7 @@ export function __resetRelayForTest(): void {
   idleDetectorRegistryDetach = null;
   relayTracker = null;
   relayTrackerSource = null;
+  relayTrackerSnapshots = null;
   relayTrackerBuilds.clear();
   __clearRelayTrafficForTest();
 }
@@ -5048,17 +5109,46 @@ export async function executeCommand(
       });
     }
 
-    case 'categorizeLastDiff':
-      return { category: 'unknown', timestamp: Date.now() };
+    // The four diff reads beside `/ai/diff`: the SAME module the in-process
+    // `createHandlers` answers them through (`../ai/diff-reads.ts`), over this
+    // page's `/ai/diff` door and relay ChangeTracker.
+    case 'categorizeLastDiff': {
+      const { categorizeLastDiffRead } = await import('../ai');
+      return relayDiffReadAnswer(categorizeLastDiffRead(await relayDiffReads()));
+    }
 
-    case 'getScopedDiff':
-      return { changes: [], scope: payload.scope, timestamp: Date.now() };
+    case 'getScopedDiff': {
+      const { scopedDiffRead } = await import('../ai');
+      return relayDiffReadAnswer(
+        await scopedDiffRead(
+          await relayDiffReads(),
+          payload as unknown as Parameters<typeof scopedDiffRead>[1]
+        )
+      );
+    }
 
-    case 'summarizeDiff':
-      return { summary: 'No diff data available', timestamp: Date.now() };
+    case 'summarizeDiff': {
+      const { summarizeDiffRead } = await import('../ai');
+      return relayDiffReadAnswer(
+        await summarizeDiffRead(
+          await relayDiffReads(),
+          payload as unknown as Parameters<typeof summarizeDiffRead>[1]
+        )
+      );
+    }
 
-    case 'analyzeStructuredChanges':
-      return { changes: [], timestamp: Date.now() };
+    case 'analyzeStructuredChanges': {
+      const { structuredChangesRead } = await import('../ai');
+      const deps = await relayDiffReads();
+      return relayDiffReadAnswer(
+        await structuredChangesRead(
+          deps,
+          payload as Parameters<typeof structuredChangesRead>[1],
+          // A bookmark's "after" is taken the way the tracker took the bookmark.
+          relayTrackerSnapshotNow
+        )
+      );
+    }
 
     case 'enableChangeBuffer':
       changeBufferEnabled = true;
@@ -5084,17 +5174,12 @@ export async function executeCommand(
 
     case 'saveBookmark': {
       const { name } = payload as { name: string };
-      // Build a minimal snapshot shaped to fit `SnapshotBookmarkEntry`. The
-      // browser dispatcher doesn't have full `SemanticSnapshot` data
-      // (no diff manager / page context), so we cast through the loose
-      // contract. The store treats the snapshot as opaque and only the
-      // diff endpoints actually inspect its structure.
-      const snapshot = {
-        timestamp: Date.now(),
-        elements: elements.map(elementToSnapshot),
-      } as unknown as SemanticSnapshot;
-      const savedAt = Date.now();
-      getGlobalBookmarkStore().save({ name, snapshot, savedAt });
+      // A real `SemanticSnapshot`, saved by the relay ChangeTracker exactly as
+      // the in-process route saves one, so the scoped, summary and structured
+      // diffs `fromBookmark` read it as they read an in-process bookmark
+      // (`../ai/diff-reads.ts`).
+      const tracker = await getRelayChangeTracker(resolveRelayNetworkTracker());
+      const { savedAt } = tracker.saveBookmark(name);
       return { success: true, name, timestamp: savedAt, savedAt };
     }
 
