@@ -186,3 +186,84 @@ describe('RecordingSessionManager', () => {
     expect(got.param).not.toContain('secret');
   });
 });
+
+/**
+ * stop() loses nothing a user did and leaks no listener (plan
+ * 2026-12-14-game-bridge-residue-followups, Phase 8).
+ *
+ * An interaction waits `debounceMs` for the DOM to settle before it is
+ * recorded, and a keystroke burst waits `keystrokeCoalesceMs` before it is even
+ * an interaction. stop() inside either window records it against the final
+ * capture rather than dropping it.
+ */
+describe('RecordingSessionManager.stop()', () => {
+  afterEach(() => {
+    document.body.innerHTML = '';
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  function page(registry: UIBridgeRegistry): {
+    button: HTMLButtonElement;
+    input: HTMLInputElement;
+  } {
+    const button = document.createElement('button');
+    const input = document.createElement('input');
+    input.type = 'text';
+    document.body.append(button, input);
+    registry.registerElement('save', button);
+    registry.registerElement('name', input, { type: 'input' });
+    return { button, input };
+  }
+
+  it('records the last click and the last keystroke burst when stopped inside their windows', async () => {
+    vi.useFakeTimers();
+    const registry = new UIBridgeRegistry();
+    const { button, input } = page(registry);
+    const session = new RecordingSessionManager(registry);
+    session.start();
+    button.click();
+    await vi.advanceTimersByTimeAsync(10);
+    input.value = 'Ada';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await vi.advanceTimersByTimeAsync(10);
+
+    // Inside the click's 300 ms settle window and the burst's 100 ms window.
+    const result = session.stop();
+
+    expect(result.interactions.map((i) => [i.actionType, i.targetElementId, i.value])).toEqual([
+      ['click', 'save', undefined],
+      ['type', 'name', 'Ada'],
+    ]);
+    const finalCapture = result.exportData.presenceMatrix.at(-1)!.captureId;
+    expect(result.interactions.map((i) => i.afterCaptureId)).toEqual([finalCapture, finalCapture]);
+    expect(result.variables.map((v) => v.elementId)).toEqual(['name']);
+  });
+
+  it('records each click once in a new session after a stop() whose keystroke flush threw', async () => {
+    vi.useFakeTimers();
+    const registry = new UIBridgeRegistry();
+    const { button, input } = page(registry);
+    const session = new RecordingSessionManager(registry);
+    session.start();
+    // Age the cached capture past 200 ms, so the flushed burst takes a fresh
+    // "before" capture inside the interceptor's stop().
+    await vi.advanceTimersByTimeAsync(500);
+    input.value = 'Ada';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+
+    const capture = vi.spyOn(registry, 'getAllElements').mockImplementationOnce(() => {
+      throw new Error('capture failed');
+    });
+    expect(() => session.stop()).toThrow('capture failed');
+    capture.mockRestore();
+    session.stop();
+
+    session.start();
+    button.click();
+    await vi.advanceTimersByTimeAsync(1000);
+    const result = session.stop();
+
+    expect(result.interactions.map((i) => i.targetElementId)).toEqual(['save']);
+  });
+});

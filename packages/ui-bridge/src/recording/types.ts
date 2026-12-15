@@ -49,13 +49,20 @@ export interface RecordingSessionResult {
   captureCount: number;
   /**
    * How many times a point resolver threw while this session's interceptor
-   * attributed a click: one per throw, so one click can count more than once.
-   * A resolver that itself dispatches a click while it is asked can also make
-   * one throw count more than once.
+   * attributed a click: one per throw, counted at the throw, so one click whose
+   * resolvers throw twice counts 2, and a throw inside a click a resolver
+   * itself dispatches counts once.
    * Apart from being counted, a throw is handled as the resolver answering
    * `null`, no entity under the pointer, and it never reaches the page.
    */
   pointResolverErrors: number;
+  /**
+   * {@link pointResolverErrors} by the thrown value's constructor name
+   * (`TypeError`, `string` for a thrown string, `unknown` when unreadable),
+   * never its message. At most 16 names; throws of any further name count
+   * under `'other'`. The values sum to `pointResolverErrors`.
+   */
+  pointResolverErrorsByName: Record<string, number>;
 }
 
 export interface VariableCandidate {
@@ -187,4 +194,10 @@ export interface RecordingStatus {
    * session is active.
    */
   pointResolverErrors?: number;
+  /**
+   * The active session's throws so far by error name
+   * ({@link RecordingSessionResult.pointResolverErrorsByName}). Absent when no
+   * session is active.
+   */
+  pointResolverErrorsByName?: Record<string, number>;
 }

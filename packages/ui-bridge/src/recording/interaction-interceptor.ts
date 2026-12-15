@@ -10,7 +10,12 @@
 import type { UIBridgeRegistry } from '../core/registry';
 import { findNearestRegisteredElement } from '../core/element-fingerprint';
 import { verdictOf, scrubValueByVerdict, readScrubbedValue } from '../core/redaction';
-import { getPointResolverErrorCount, resolvePointerTarget } from './pointer-attribution';
+import { resolvePointerTarget } from './pointer-attribution';
+
+/** How many distinct error names {@link InteractionInterceptor.pointResolverErrorsByName} keeps. */
+export const POINT_RESOLVER_ERROR_NAME_CAP = 16;
+/** The key throws of any name past the cap count under. */
+export const POINT_RESOLVER_ERROR_NAME_OVERFLOW = 'other';
 import type { InteractionEvent, InteractionActionType } from './types';
 
 export interface InteractionInterceptorConfig {
@@ -48,6 +53,10 @@ export class InteractionInterceptor {
   private active = false;
   /** Resolver throws while THIS interceptor attributed a click ({@link pointResolverErrors}). */
   private resolverErrors = 0;
+  /** Those throws by the thrown value's constructor name ({@link pointResolverErrorsByName}). */
+  private resolverErrorNames = new Map<string, number>();
+  /** Counts one resolver throw, at the throw, for this interceptor. */
+  private countResolverError: (errorName: string) => void;
 
   // Keystroke coalescing state
   private keystrokeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -84,6 +93,15 @@ export class InteractionInterceptor {
     this.handleChange = this.onChange.bind(this);
     this.handleSubmit = this.onSubmit.bind(this);
     this.handleKeydown = this.onKeydown.bind(this);
+    this.countResolverError = (errorName) => {
+      this.resolverErrors++;
+      const key =
+        this.resolverErrorNames.has(errorName) ||
+        this.resolverErrorNames.size < POINT_RESOLVER_ERROR_NAME_CAP
+          ? errorName
+          : POINT_RESOLVER_ERROR_NAME_OVERFLOW;
+      this.resolverErrorNames.set(key, (this.resolverErrorNames.get(key) ?? 0) + 1);
+    };
   }
 
   start(): void {
@@ -100,28 +118,42 @@ export class InteractionInterceptor {
 
   /**
    * How many times a point resolver threw while this interceptor attributed a
-   * click: one per throw, so one click can count more than once. A resolver
-   * that itself dispatches a click while it is asked can also make one throw
-   * count more than once (see resolveTarget).
-   * `getPointResolverErrorCount` is per registry within this module copy, so
+   * click: one per throw, counted at the throw, so one click whose resolvers
+   * throw twice counts 2, and a throw inside a click a resolver itself
+   * dispatches counts once. `getPointResolverErrorCount` is per registry, so
    * it also counts every other interceptor's throws there.
    */
   get pointResolverErrors(): number {
     return this.resolverErrors;
   }
 
+  /**
+   * {@link pointResolverErrors} by the thrown value's constructor name
+   * (`TypeError`, `string` for a thrown string, `unknown` when unreadable).
+   * Never the error's message, which can carry page content. At most
+   * {@link POINT_RESOLVER_ERROR_NAME_CAP} names are kept; throws of any further
+   * name count under `'other'`, so the record stays bounded.
+   */
+  get pointResolverErrorsByName(): Record<string, number> {
+    return Object.fromEntries(this.resolverErrorNames);
+  }
+
   stop(): void {
     if (!this.active) return;
     this.active = false;
 
-    // Flush any pending keystroke buffer
-    this.flushKeystrokeBuffer();
-
-    document.removeEventListener('click', this.handleClick, { capture: true });
-    document.removeEventListener('input', this.handleInput, { capture: true });
-    document.removeEventListener('change', this.handleChange, { capture: true });
-    document.removeEventListener('submit', this.handleSubmit, { capture: true });
-    document.removeEventListener('keydown', this.handleKeydown, { capture: true });
+    try {
+      // Flush any pending keystroke buffer. Its callback can throw (a
+      // recording session's capture), so the listeners come off regardless:
+      // a leaked set would record every later interaction a second time.
+      this.flushKeystrokeBuffer();
+    } finally {
+      document.removeEventListener('click', this.handleClick, { capture: true });
+      document.removeEventListener('input', this.handleInput, { capture: true });
+      document.removeEventListener('change', this.handleChange, { capture: true });
+      document.removeEventListener('submit', this.handleSubmit, { capture: true });
+      document.removeEventListener('keydown', this.handleKeydown, { capture: true });
+    }
   }
 
   private resolveTarget(event: Event): {
@@ -133,15 +165,9 @@ export class InteractionInterceptor {
     // goes to the entity under the pointer, asked of the host's point
     // resolver. A click on no entity falls through to the DOM walk below.
     if (event.type === 'click') {
-      // The registry's counter holds the throws of every interceptor in this
-      // module copy. The call is synchronous, so its growth across the call is
-      // this interceptor's own, with one exception: a resolver that itself
-      // dispatches a click while it is asked. That nested click's throws land
-      // in the growth too, twice when this interceptor attributes the nested
-      // click. The scene's resolver only raycasts.
-      const thrownBefore = getPointResolverErrorCount(this.registry);
-      const attributed = resolvePointerTarget(event, this.registry);
-      this.resolverErrors += getPointResolverErrorCount(this.registry) - thrownBefore;
+      // Each throw is counted at the throw through the callback, so a click a
+      // resolver dispatches while it is asked counts its own throws once.
+      const attributed = resolvePointerTarget(event, this.registry, this.countResolverError);
       if (attributed) {
         if (this.config.acceptEvent && !this.config.acceptEvent(event)) return null;
         return attributed;

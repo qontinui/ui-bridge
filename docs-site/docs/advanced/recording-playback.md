@@ -125,6 +125,7 @@ The response `data` is the session result:
   "interactionCount": 17,
   "captureCount": 34,
   "pointResolverErrors": 0,
+  "pointResolverErrorsByName": {},
   "interactions": [
     {
       "id": "…",
@@ -168,11 +169,18 @@ Values and labels are scrubbed before they leave the session.
 `interactions` lists each recorded interaction in order, with the registry id
 it was recorded against; a click attributed to an entity drawn in a canvas also
 carries `point`. `pointResolverErrors` counts how many times a point resolver
-threw while this session attributed a click, one per throw, so one click can
-count more than once. A resolver that itself dispatches a click while it is
-asked can also make one throw count more than once. Apart from being counted, a
-throw is handled as the resolver answering that no entity is under the pointer,
-and it never reaches the page.
+threw while this session attributed a click, one per throw, counted at the
+throw: one click whose resolvers throw twice counts 2, and a throw inside a
+click a resolver itself dispatches counts once. `pointResolverErrorsByName`
+splits that count by the thrown value's constructor name (`TypeError`, a
+custom class's name, `string` for a thrown string, `unknown` when unreadable),
+never by its message; it keeps 16 names and counts any further name under
+`other`. Apart from being counted, a throw is handled as the resolver answering
+that no entity is under the pointer, and it never reaches the page.
+
+Stopping loses nothing: an interaction still waiting for the page to settle
+(the last click, the last burst of typing) is recorded against the session's
+final capture.
 
 ### `recording:status`
 
@@ -195,16 +203,17 @@ The response `data` is:
   "duration": 12040,
   "interactionCount": 5,
   "captureCount": 9,
-  "pointResolverErrors": 0
+  "pointResolverErrors": 0,
+  "pointResolverErrorsByName": {}
 }
 ```
 
-`pointResolverErrors` is the session's count so far. A status with no active
-session has no such key.
+`pointResolverErrors` and `pointResolverErrorsByName` are the session's counts
+so far. A status with no active session has neither key.
 
 Status answers even when recording was never configured — in that case it
 reports `{ active: false, duration: 0, interactionCount: 0, captureCount: 0 }`,
-with no `pointResolverErrors`, rather than erroring, so a client can
+with no `pointResolverErrors` or `pointResolverErrorsByName`, rather than erroring, so a client can
 feature-detect with it.
 
 ### `recording:autosave` and `recording:recover`

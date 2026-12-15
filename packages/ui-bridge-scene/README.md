@@ -792,8 +792,10 @@ have an SDK verb on one recorded as whatever the later scene picks there.
   a `gpuDriven` entity's CPU place) falls back to today's attribution: the
   host's own registration or its nearest registered ancestor, with no `point`.
 - A click whose resolver throws falls back the same way, and the throw never
-  reaches the page. A `RecordingSessionManager` session counts it in its
-  result's `pointResolverErrors`, and in its status while it records.
+  reaches the page. A `RecordingSessionManager` session counts it once in its
+  result's `pointResolverErrors` (by error name in `pointResolverErrorsByName`),
+  and in its status while it records; passive capture counts it in its mount's
+  status.
 - Passive capture still records only a human's input: a click the SDK
   dispatches on the same point is suppressed, as any SDK dispatch is.
 - The resolver goes with the scene at unmount.
