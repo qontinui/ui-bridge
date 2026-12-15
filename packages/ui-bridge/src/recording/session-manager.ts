@@ -210,13 +210,20 @@ export class RecordingSessionManager {
 
     // Take final snapshot
     const finalCaptureId = this.takeCapture('final');
-    // Each entry leaves the list as it settles, so one that throws leaves
-    // itself and every later entry for a retried stop().
-    while (this.pendingSettleTimers.length > 0) {
-      const pending = this.pendingSettleTimers[0];
-      pending.settle(finalCaptureId);
-      if (this.pendingSettleTimers[0] === pending) this.pendingSettleTimers.shift();
+    // Each entry leaves the list before it settles, so it is recorded at most
+    // once; one that throws does not stop the rest, and its error is rethrown
+    // after them, so a retried stop() has nothing left to fail on.
+    const unsettled = this.pendingSettleTimers;
+    this.pendingSettleTimers = [];
+    let settleError: { error: unknown } | null = null;
+    for (const pending of unsettled) {
+      try {
+        pending.settle(finalCaptureId);
+      } catch (error) {
+        settleError ??= { error };
+      }
     }
+    if (settleError) throw settleError.error;
 
     // Build export
     const exportData = this.buildExport();
