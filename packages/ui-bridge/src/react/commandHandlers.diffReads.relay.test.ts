@@ -368,6 +368,18 @@ describe('with nothing to compare, the relay answers what the in-process door an
   });
 });
 
+describe('the relay command alone', () => {
+  it('executeCommand getScopedDiff after getSemanticDiff reports the edited row', async () => {
+    const page = rows();
+
+    await relay('getSemanticDiff');
+    page[1].textContent = 'Pears, ripe';
+    const scoped = data(await relay<SemanticDiff | null>('getScopedDiff', { scope: '#cart' }));
+
+    expect(modifiedOf(scoped)).toEqual([['row-2', 'textContent', 'Pears, ripe']]);
+  });
+});
+
 describe('the relay saves a real SemanticSnapshot as a bookmark', () => {
   it('the bookmark it stores is the tracker snapshot the in-process route stores', async () => {
     rows();
