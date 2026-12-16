@@ -6360,12 +6360,13 @@ export async function executeCommand(
 
     case 'getNetworkChains': {
       const cap = g.browserCapture;
-      if (!cap) return noCapture('its network chains are UNKNOWN (not none)');
       const typed = typedQuery(payload, EVENT_WINDOW_QUERY_TYPES);
       if (!typed.ok) return queryValueFailure(typed);
+      if (!cap) return noCapture('its network chains are UNKNOWN (not none)');
       const events = cap.getByType('network');
+      // `limit` is a positive integer or absent (`EVENT_WINDOW_QUERY_TYPES`).
       return {
-        chains: events.slice(-((typed.query.limit as number | undefined) || 50)),
+        chains: events.slice(-((typed.query.limit as number | undefined) ?? 50)),
         timestamp: Date.now(),
       };
     }

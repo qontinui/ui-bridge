@@ -76,9 +76,11 @@ describe('relay · GET /control/console-errors through the Next.js catch-all', (
       globalPrefix: `__uiBridgeQueryTypes_${Math.random().toString(36).slice(2, 10)}`,
       proactiveSnapshot: false,
     });
-    // The tab: the real in-page dispatcher answers every command.
+    // The tab: the real in-page dispatcher answers every command. The payload
+    // crosses the wire as JSON (SSE / WebSocket), so it is round-tripped
+    // through JSON first: a typed value must survive serialisation.
     relay.subscribeToCommands((command) => {
-      const payload = (command.payload ?? {}) as Record<string, unknown>;
+      const payload = JSON.parse(JSON.stringify(command.payload ?? {})) as Record<string, unknown>;
       seen.push({ action: command.action, payload });
       void executeCommand(command.action, payload, emptyBridge).then((answer) =>
         relay.resolveCommand(command.commandId, answer, 'tab-a')
@@ -149,13 +151,15 @@ describe('relay · GET /control/console-errors through the Next.js catch-all', (
 
 /** One valid spelling per declared type, and what it must arrive as. */
 const VALID: Record<string, [string, unknown]> = {
-  count: ['7', 7],
+  positive: ['7', 7],
+  count: ['0', 0],
   int: ['-3', -3],
   number: ['1700000000000.5', 1700000000000.5],
   boolean: ['false', false],
 };
 /** One spelling per declared type that must be refused. */
 const INVALID: Record<string, string> = {
+  positive: '0',
   count: '-1',
   int: '1.5',
   number: 'soon',

@@ -417,7 +417,7 @@ export const UI_BRIDGE_ROUTES: RouteDefinition[] = [
     method: 'GET',
     path: '/control/browser-events',
     handler: 'getBrowserEvents',
-    queryTypes: { limit: 'count', since: 'number', deduplicate: 'boolean' },
+    queryTypes: { limit: 'positive', since: 'number', deduplicate: 'boolean' },
   },
 
   // Page health diagnostics

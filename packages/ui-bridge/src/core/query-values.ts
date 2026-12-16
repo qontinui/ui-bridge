@@ -20,7 +20,9 @@
  * Zero-dependency on purpose, so the server and the page share it.
  *
  * The vocabulary is closed:
- * - `count` — a non-negative integer (`limit`, an id cursor);
+ * - `positive` — an integer of at least 1 (`limit`: a limit of 0 read as
+ *   "no limit" or as the default in some readers, so it is refused);
+ * - `count` — a non-negative integer (an id cursor such as `sinceId`);
  * - `int` — an integer;
  * - `number` — a finite number (a millisecond timestamp);
  * - `boolean` — `true` or `false`.
@@ -32,7 +34,7 @@
  */
 
 /** The types a query value may be declared as. */
-export type QueryValueType = 'count' | 'int' | 'number' | 'boolean';
+export type QueryValueType = 'positive' | 'count' | 'int' | 'number' | 'boolean';
 
 /** Per-key declarations: which keys of a query are typed, and as what. */
 export type QueryTypes = Readonly<Record<string, QueryValueType>>;
@@ -54,8 +56,8 @@ export type TypedQueryRead<Q> = { ok: true; query: Q } | QueryValueRefusal;
 // `queryTypes` (`../server/types.ts`), the in-page command handlers and the
 // direct transport's handlers alike.
 
-/** `limit` and `since` over a capture buffer: a count and a millisecond timestamp. */
-export const EVENT_WINDOW_QUERY_TYPES: QueryTypes = { limit: 'count', since: 'number' };
+/** `limit` and `since` over a capture buffer: a positive count and a millisecond timestamp. */
+export const EVENT_WINDOW_QUERY_TYPES: QueryTypes = { limit: 'positive', since: 'number' };
 /** `GET /control/console-errors`. */
 export const CONSOLE_ERRORS_QUERY_TYPES: QueryTypes = {
   ...EVENT_WINDOW_QUERY_TYPES,
@@ -63,9 +65,10 @@ export const CONSOLE_ERRORS_QUERY_TYPES: QueryTypes = {
   group: 'boolean',
 };
 /** `GET /control/error-snapshots`. */
-export const ERROR_SNAPSHOTS_QUERY_TYPES: QueryTypes = { limit: 'count' };
+export const ERROR_SNAPSHOTS_QUERY_TYPES: QueryTypes = { limit: 'positive' };
 
 const EXPECTED: Record<QueryValueType, string> = {
+  positive: 'an integer of at least 1',
   count: 'a non-negative integer',
   int: 'an integer',
   number: 'a finite number',
@@ -73,6 +76,7 @@ const EXPECTED: Record<QueryValueType, string> = {
 };
 
 const PATTERN: Record<Exclude<QueryValueType, 'boolean'>, RegExp> = {
+  positive: /^\d+$/,
   count: /^\d+$/,
   int: /^-?\d+$/,
   number: /^-?(\d+(\.\d*)?|\.\d+)([eE][-+]?\d+)?$/,
@@ -82,7 +86,8 @@ function fits(type: Exclude<QueryValueType, 'boolean'>, value: number): boolean 
   if (!Number.isFinite(value)) return false;
   if (type === 'number') return true;
   if (!Number.isSafeInteger(value)) return false;
-  return type === 'int' || value >= 0;
+  if (type === 'int') return true;
+  return value >= (type === 'positive' ? 1 : 0);
 }
 
 function shown(value: unknown): string {

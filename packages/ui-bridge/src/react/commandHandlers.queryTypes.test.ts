@@ -104,13 +104,19 @@ describe('tab sink · query values arrive as strings', () => {
   it.each([
     ['getConsoleErrors', { limit: 'abc' }, 'limit'],
     ['getConsoleErrors', { limit: '-1' }, 'limit'],
+    ['getConsoleErrors', { limit: '0' }, 'limit'],
     ['getConsoleErrors', { limit: '2.5' }, 'limit'],
     ['getConsoleErrors', { since: 'yesterday' }, 'since'],
     ['getConsoleErrors', { group: 'maybe' }, 'group'],
     ['getErrorSnapshots', { limit: 'abc' }, 'limit'],
+    ['getErrorSnapshots', { limit: '0' }, 'limit'],
+    ['getNetworkChains', { limit: '0' }, 'limit'],
+    ['getBrowserEvents', { limit: '0' }, 'limit'],
+    ['getTimeline', { limit: '0' }, 'limit'],
     ['getNetworkRequests', { status: 'abc' }, 'status'],
     ['getNetworkRequests', { failuresOnly: 'nope' }, 'failuresOnly'],
     ['getNetworkRequests', { limit: 'x' }, 'limit'],
+    ['getNetworkRequests', { limit: '0' }, 'limit'],
   ] as const)('%s %j is refused INVALID_REQUEST naming the key', async (action, payload, key) => {
     expectRefusal(await executeCommand(action, { ...payload }, emptyBridge), key);
   });

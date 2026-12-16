@@ -9,9 +9,10 @@
  * was ignored.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHandlers } from './handlers';
 import { BrowserEventCapture } from '../debug/browser-capture';
+import { ErrorSnapshotBuffer } from '../debug/error-snapshot';
 import { fakeRegistryLike } from './__fixtures__/registry-like';
 import { makeActionExecutorLike } from './__fixtures__/server-handlers';
 
@@ -70,6 +71,7 @@ describe('createHandlers · getConsoleErrors with string query values', () => {
 
   it.each([
     [{ limit: 'abc' }, 'limit'],
+    [{ limit: '0' }, 'limit'],
     [{ sinceId: '-2' }, 'sinceId'],
     [{ since: 'now' }, 'since'],
     [{ group: 'nope' }, 'group'],
@@ -80,12 +82,21 @@ describe('createHandlers · getConsoleErrors with string query values', () => {
     expect(r.error).toContain(`Query parameter "${key}"`);
   });
 
-  it('limit "5" on getErrorSnapshots is read as 5', async () => {
-    const r = await handlers.getErrorSnapshots(wire({ limit: '5' }));
-    // No snapshot feed is required for the refusal to be absent: either the
-    // read answers, or it is UNKNOWN for a missing feed — never a type error.
-    expect(r.code).not.toBe('UB-VALIDATION-ERROR');
-    const refused = await handlers.getErrorSnapshots(wire({ limit: 'x' }));
+  it('limit "5" on getErrorSnapshots reaches the snapshot buffer as 5', async () => {
+    const getRecent = vi.spyOn(ErrorSnapshotBuffer.prototype, 'getRecent');
+    try {
+      const r = await handlers.getErrorSnapshots(wire({ limit: '5' }));
+      expect(r.success).toBe(true);
+      expect(getRecent).toHaveBeenCalledTimes(1);
+      expect(getRecent).toHaveBeenCalledWith(5);
+    } finally {
+      getRecent.mockRestore();
+    }
+  });
+
+  it.each(['x', '0'])('limit %j on getErrorSnapshots is refused naming limit', async (limit) => {
+    const refused = await handlers.getErrorSnapshots(wire({ limit }));
     expect(refused.code).toBe('UB-VALIDATION-ERROR');
+    expect(refused.error).toContain('Query parameter "limit"');
   });
 });

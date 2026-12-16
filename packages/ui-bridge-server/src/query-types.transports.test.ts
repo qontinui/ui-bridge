@@ -88,7 +88,11 @@ function recording(received: unknown[]): UIBridgeServerHandlers {
 
 it('declares queryTypes on GET /control/browser-events', () => {
   const route = UI_BRIDGE_ROUTES.find((r) => r.path === '/control/browser-events');
-  expect(route?.queryTypes).toEqual({ limit: 'count', since: 'number', deduplicate: 'boolean' });
+  expect(route?.queryTypes).toEqual({
+    limit: 'positive',
+    since: 'number',
+    deduplicate: 'boolean',
+  });
 });
 
 describe.each(ADAPTERS)('%s · GET /control/browser-events', (_name, mount) => {
@@ -107,6 +111,7 @@ describe.each(ADAPTERS)('%s · GET /control/browser-events', (_name, mount) => {
 
   it.each([
     ['limit', 'abc'],
+    ['limit', '0'],
     ['since', 'soon'],
     ['deduplicate', 'yes'],
   ])('refuses ?%s=%s with 400 naming it, before the handler runs', async (key, value) => {
