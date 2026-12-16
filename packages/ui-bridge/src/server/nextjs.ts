@@ -44,7 +44,7 @@ import type { CommandRelay } from './command-relay';
 import { CommandStreamLease, readStreamClient, STREAM_HIGH_WATER_MARK } from './stream-lease';
 import { slotActionForEnd, type CommandStreamHandle } from './stream-slot';
 import { CDPTabDiscovery } from './cdp-tabs';
-import { queryAndContextArgs, withoutReservedCaller } from './reserved-caller';
+import { queryAndContextArgs, typedRouteQuery, withoutReservedCaller } from './reserved-caller';
 import { scopedCallerRefusal } from './scoped-refusal';
 import { readJsonBody } from './request-body';
 import { queryValue, readRouteQuery, type RouteQuery, type RouteQueryRead } from './request-query';
@@ -352,9 +352,14 @@ export function createNextRouteHandlers(
       // (`?properties=a&properties=b`) arrives as the whole list
       // (`request-query.ts`), and the reader has already dropped any
       // request-supplied `__callerUserId`.
-      let query: RouteQuery | undefined;
+      // A key the route declares in `queryTypes` reaches the handler as its
+      // number or boolean, or the request is refused, naming it
+      // (`typedRouteQuery`).
+      let query: Record<string, unknown> | undefined;
       if (route.queryRequired) {
-        query = routeQuery;
+        const typed = typedRouteQuery<Record<string, unknown>>(route, routeQuery);
+        if (!typed.ok) return queryRefusal(typed);
+        query = typed.query;
         if (externalTabId && query.tabId === undefined && query.targetTabId === undefined) {
           query.tabId = externalTabId;
         }

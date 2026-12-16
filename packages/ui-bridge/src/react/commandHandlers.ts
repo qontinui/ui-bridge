@@ -296,6 +296,14 @@ import {
 import { evaluateVisionAssertions } from '../vision/dom-assertions';
 import { VisionAssertRequestError } from '../vision/assertion-request';
 import { createInstrumentUnavailable, noCapture } from '../core/instrument-unavailable';
+import {
+  CONSOLE_ERRORS_QUERY_TYPES,
+  ERROR_SNAPSHOTS_QUERY_TYPES,
+  EVENT_WINDOW_QUERY_TYPES,
+  queryValueFailure,
+  typedQuery,
+  type QueryTypes,
+} from '../core/query-values';
 
 // ============================================================================
 // Types
@@ -2149,6 +2157,17 @@ export function componentActionPayloadParts(raw: Record<string, unknown> | null 
     wire: wire !== null && typeof wire === 'object' ? wire : {},
   };
 }
+
+/**
+ * `getNetworkRequests`' typed keys in this page: `status` is the HTTP status a
+ * tracked request answered, so an integer (the direct transport reads it as a
+ * lifecycle name, so its route leaves it untyped).
+ */
+const NETWORK_REQUESTS_QUERY: QueryTypes = {
+  ...EVENT_WINDOW_QUERY_TYPES,
+  status: 'int',
+  failuresOnly: 'boolean',
+};
 
 export async function executeCommand(
   action: string,
@@ -6059,11 +6078,13 @@ export async function executeCommand(
       return { success: true, timestamp: Date.now() };
 
     case 'getBrowserEvents': {
+      const typed = typedQuery(payload, EVENT_WINDOW_QUERY_TYPES);
+      if (!typed.ok) return queryValueFailure(typed);
       const {
         type,
         since,
         limit = 100,
-      } = payload as { type?: string; since?: number; limit?: number };
+      } = typed.query as { type?: string; since?: number; limit?: number };
       const cap = g.browserCapture;
       if (!cap) return noCapture('its browser events are UNKNOWN (not none)');
       let events: unknown[];
@@ -6074,7 +6095,9 @@ export async function executeCommand(
     }
 
     case 'getTimeline': {
-      const { since, limit = 100 } = payload as { since?: number; limit?: number };
+      const typed = typedQuery(payload, EVENT_WINDOW_QUERY_TYPES);
+      if (!typed.ok) return queryValueFailure(typed);
+      const { since, limit = 100 } = typed.query as { since?: number; limit?: number };
       const cap = g.browserCapture;
       if (!cap) return noCapture('its event timeline is UNKNOWN (not empty)');
       const events = since ? cap.getSince(since) : cap.getRecent(limit);
@@ -6130,12 +6153,16 @@ export async function executeCommand(
     // ======================================================================
 
     case 'getConsoleErrors': {
+      // Typed first: a string `limit` would flip `getConsoleRecent` to its
+      // options-object overload, and `"false"` would read as grouped.
+      const typed = typedQuery(payload, CONSOLE_ERRORS_QUERY_TYPES);
+      if (!typed.ok) return queryValueFailure(typed);
       const {
         limit = 50,
         since,
         group = false,
         groupBy = 'fingerprint',
-      } = payload as {
+      } = typed.query as {
         limit?: number;
         since?: number;
         group?: boolean;
@@ -6244,6 +6271,10 @@ export async function executeCommand(
 
     case 'getNetworkRequests': {
       installNetworkInterceptor();
+      // `status` here is the HTTP status code a tracked request answered, so
+      // it is an integer; `"404"` compared with `===` matched no row.
+      const typed = typedQuery(payload, NETWORK_REQUESTS_QUERY);
+      if (!typed.ok) return queryValueFailure(typed);
       const {
         status,
         method,
@@ -6251,7 +6282,7 @@ export async function executeCommand(
         failuresOnly,
         since,
         limit = 50,
-      } = payload as {
+      } = typed.query as {
         status?: number;
         method?: string;
         urlPattern?: string;
@@ -6330,8 +6361,13 @@ export async function executeCommand(
     case 'getNetworkChains': {
       const cap = g.browserCapture;
       if (!cap) return noCapture('its network chains are UNKNOWN (not none)');
+      const typed = typedQuery(payload, EVENT_WINDOW_QUERY_TYPES);
+      if (!typed.ok) return queryValueFailure(typed);
       const events = cap.getByType('network');
-      return { chains: events.slice(-((payload.limit as number) || 50)), timestamp: Date.now() };
+      return {
+        chains: events.slice(-((typed.query.limit as number | undefined) || 50)),
+        timestamp: Date.now(),
+      };
     }
 
     // ======================================================================
@@ -6514,7 +6550,9 @@ export async function executeCommand(
     }
 
     case 'getErrorSnapshots': {
-      const { limit = 10 } = payload as { limit?: number };
+      const typed = typedQuery(payload, ERROR_SNAPSHOTS_QUERY_TYPES);
+      if (!typed.ok) return queryValueFailure(typed);
+      const { limit = 10 } = typed.query as { limit?: number };
       const cap = g.browserCapture;
       if (!cap) return noCapture('its error snapshots are UNKNOWN (not none)');
       const errors = cap.getConsoleRecent(limit);

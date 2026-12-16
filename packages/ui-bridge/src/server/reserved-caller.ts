@@ -11,6 +11,7 @@
  * strip still cannot let a request name the caller.
  */
 
+import { typedQuery, type QueryTypes, type TypedQueryRead } from '../core/query-values';
 import type { HandlerContext, RouteDefinition } from './types';
 
 export const RESERVED_CALLER_KEY = '__callerUserId';
@@ -31,6 +32,23 @@ export function queryAndContextArgs(
 ): unknown[] {
   if (!route.queryRequired) return [context];
   return route.queryAfterContext ? [context, query] : [query, context];
+}
+
+/**
+ * The query a route's handler receives: `query` (as `readRouteQuery` read it)
+ * with each key the route's `queryTypes` declares read as its number or
+ * boolean (`../core/query-values.ts`), or the refusal naming the first key
+ * whose value does not parse — the `{ ok: false, key, message }` shape
+ * `readRouteQuery` answers, which every adapter answers 400
+ * `INVALID_REQUEST`. A route that declares no `queryTypes` gets `query`
+ * itself. One function for every adapter, `@qontinui/ui-bridge-server`'s
+ * included, so `?limit=5` reaches a handler as `5` on all of them.
+ */
+export function typedRouteQuery<Q extends object>(
+  route: { queryTypes?: QueryTypes },
+  query: Q
+): TypedQueryRead<Q> {
+  return typedQuery(query, route.queryTypes);
 }
 
 /**

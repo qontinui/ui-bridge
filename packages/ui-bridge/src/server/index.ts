@@ -67,6 +67,14 @@ export {
   type RouteQuery,
   type RouteQueryRead,
 } from './request-query';
+// …and the typed reading of the keys a route declares (`queryTypes`)
+export { typedRouteQuery } from './reserved-caller';
+export type {
+  QueryTypes,
+  QueryValueType,
+  QueryValueRefusal,
+  TypedQueryRead,
+} from '../core/query-values';
 
 // Command relay
 export {

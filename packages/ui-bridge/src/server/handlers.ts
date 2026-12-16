@@ -86,6 +86,11 @@ import {
 import { buildComponentNotFoundError } from './component-not-found';
 import { describeInnerFailure } from './inner-failure';
 import { noCapture } from '../core/instrument-unavailable';
+import {
+  CONSOLE_ERRORS_QUERY_TYPES,
+  ERROR_SNAPSHOTS_QUERY_TYPES,
+  typedQuery,
+} from '../core/query-values';
 import { readControlBatchRequest, runControlBatch } from '../control/control-batch';
 import { elementActionParams } from '../control/element-action-params';
 import {
@@ -3255,6 +3260,14 @@ export function createHandlers(
       >
     > => {
       try {
+        // Typed first: a string `limit` would flip `getConsoleRecent` to its
+        // options-object overload (its answer then became `errors`), and a
+        // string `sinceId` failed the `number` test and was ignored. A value
+        // that does not parse is refused, naming the key.
+        const typed = typedQuery(params ?? {}, CONSOLE_ERRORS_QUERY_TYPES);
+        if (!typed.ok) return error(typed.message, 'INVALID_REQUEST');
+        params = typed.query;
+
         // Flat and grouped alike: no capture means the errors are UNKNOWN —
         // the same failure the relay transport answers.
         if (!consoleCapture) {
@@ -5400,6 +5413,9 @@ export function createHandlers(
       limit?: number;
     }): Promise<APIResponse<{ snapshots: ErrorSnapshot[]; count: number }>> => {
       try {
+        const typed = typedQuery(params ?? {}, ERROR_SNAPSHOTS_QUERY_TYPES);
+        if (!typed.ok) return error(typed.message, 'INVALID_REQUEST');
+        params = typed.query;
         if (!feedLive) {
           return liftInnerFailure(
             noCapture('its error snapshots are UNKNOWN (not none)', feedMissing())

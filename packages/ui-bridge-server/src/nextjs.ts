@@ -20,7 +20,12 @@ import type {
 } from '@qontinui/ui-bridge/control';
 import { createHandlers, type RegistryLike, type ActionExecutorLike } from './handlers';
 import { readJsonBody } from './request-body';
-import { queryValue, readRouteQuery, type RouteQueryRead } from '@qontinui/ui-bridge/server';
+import {
+  queryValue,
+  readRouteQuery,
+  typedRouteQuery,
+  type RouteQueryRead,
+} from '@qontinui/ui-bridge/server';
 
 // Define NextRequest interface locally to avoid requiring next as a dependency
 interface NextRequest extends Request {
@@ -223,9 +228,13 @@ export function createNextRouteHandlers(
         args.push(read.body === undefined ? {} : read.body);
       }
 
-      // Add query params for GET requests
+      // Add query params for GET requests, each key the route declares in
+      // `queryTypes` read as its number or boolean, or the request refused,
+      // naming it (`typedRouteQuery`).
       if (method === 'GET' && Object.keys(read.query).length > 0) {
-        args.push(read.query);
+        const typed = typedRouteQuery<Record<string, unknown>>(route, read.query);
+        if (!typed.ok) return jsonResponse(wrapError(typed.message, 'INVALID_REQUEST'), 400);
+        args.push(typed.query);
       }
 
       // Call handler

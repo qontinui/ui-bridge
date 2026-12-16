@@ -17,7 +17,7 @@ import { mapInternalErrorCode } from '../diagnostics';
 import { UIBridgeWSHandler, type WebSocketLike } from './websocket-handler';
 import { createWSStreamBroadcast } from './ws-stream-adapter';
 import { SSEManager } from './sse-handler';
-import { queryAndContextArgs, withoutReservedCaller } from './reserved-caller';
+import { queryAndContextArgs, typedRouteQuery, withoutReservedCaller } from './reserved-caller';
 import { scopedCallerRefusal } from './scoped-refusal';
 import {
   MAX_BODY_BYTES,
@@ -533,7 +533,18 @@ export class StandaloneServer {
       // and to no other (see nextjs.ts). A repeated list-valued key arrives as
       // the whole list, and the reader has already dropped any
       // request-supplied `__callerUserId` (`request-query.ts`).
-      const query = route.queryRequired ? read.query : undefined;
+      // A key the route declares in `queryTypes` reaches the handler as its
+      // number or boolean, or the request is refused, naming it
+      // (`typedRouteQuery`).
+      let query: Record<string, unknown> | undefined;
+      if (route.queryRequired) {
+        const typed = typedRouteQuery<Record<string, unknown>>(route, read.query);
+        if (!typed.ok) {
+          this.sendJSON(res, wrapError(typed.message, 'INVALID_REQUEST'), 400);
+          return;
+        }
+        query = typed.query;
+      }
       if (query && externalTabId && query.tabId === undefined && query.targetTabId === undefined) {
         query.tabId = externalTabId;
       }

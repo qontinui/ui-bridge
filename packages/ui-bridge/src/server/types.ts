@@ -27,6 +27,12 @@ import type { ElementState, FillResult } from '../core/types';
 import type { ControlBatchRequest, ControlBatchResponse } from '../control/control-batch';
 import type { ElementProjection } from '../core/element-projection';
 import type { SdkDiagnostics } from '../core/sdk-diagnostics';
+import {
+  CONSOLE_ERRORS_QUERY_TYPES,
+  ERROR_SNAPSHOTS_QUERY_TYPES,
+  EVENT_WINDOW_QUERY_TYPES,
+  type QueryTypes,
+} from '../core/query-values';
 import type { NavigatedAnswer, RoutesAnswer } from '../react/navigation-commands';
 import type {
   ComponentCapture,
@@ -1933,6 +1939,16 @@ export interface RouteDefinition {
    * meaning: `getElementState(id, context?, query?)`.
    */
   queryAfterContext?: boolean;
+  /**
+   * With `queryRequired`: the query keys this route's handler reads as a
+   * number or a boolean, and as which (`../core/query-values.ts`). A query
+   * value is a string on the wire, so every adapter reads these keys typed
+   * before the handler runs (`typedRouteQuery` in `reserved-caller.ts`), and
+   * answers 400 `INVALID_REQUEST`, naming the key, for a value that does not
+   * parse. Declared per route, not per key name: `/ai/diff` reads `since` as
+   * a snapshot id, where the capture reads below read it as a timestamp.
+   */
+  queryTypes?: QueryTypes;
 }
 
 /**
@@ -2153,6 +2169,7 @@ export const UI_BRIDGE_ROUTES: RouteDefinition[] = [
     path: '/control/console-errors',
     handler: 'getConsoleErrors',
     queryRequired: true,
+    queryTypes: CONSOLE_ERRORS_QUERY_TYPES,
   },
   { method: 'POST', path: '/control/console-errors/clear', handler: 'clearConsoleErrors' },
 
@@ -2383,14 +2400,22 @@ export const UI_BRIDGE_ROUTES: RouteDefinition[] = [
     path: '/control/browser-events',
     handler: 'getBrowserEvents',
     queryRequired: true,
+    queryTypes: { ...EVENT_WINDOW_QUERY_TYPES, deduplicate: 'boolean' },
   },
-  { method: 'GET', path: '/control/timeline', handler: 'getTimeline', queryRequired: true },
+  {
+    method: 'GET',
+    path: '/control/timeline',
+    handler: 'getTimeline',
+    queryRequired: true,
+    queryTypes: EVENT_WINDOW_QUERY_TYPES,
+  },
   { method: 'GET', path: '/control/health', handler: 'getHealthReport', queryRequired: true },
   {
     method: 'GET',
     path: '/control/network-chains',
     handler: 'getNetworkChains',
     queryRequired: true,
+    queryTypes: { ...EVENT_WINDOW_QUERY_TYPES, failuresOnly: 'boolean' },
   },
   {
     method: 'POST',
@@ -2417,6 +2442,7 @@ export const UI_BRIDGE_ROUTES: RouteDefinition[] = [
     path: '/control/error-snapshots',
     handler: 'getErrorSnapshots',
     queryRequired: true,
+    queryTypes: ERROR_SNAPSHOTS_QUERY_TYPES,
   },
   { method: 'GET', path: '/control/error-report', handler: 'getErrorReport' },
 
@@ -2503,6 +2529,10 @@ export const UI_BRIDGE_ROUTES: RouteDefinition[] = [
     path: '/control/network-requests',
     handler: 'getNetworkRequests',
     queryRequired: true,
+    // `status` is not typed here: the direct transport reads it as a
+    // lifecycle name (`failed`, `in-flight`, …), the in-page relay sink as an
+    // HTTP status code, which that sink types itself.
+    queryTypes: { ...EVENT_WINDOW_QUERY_TYPES, failuresOnly: 'boolean' },
   },
   {
     method: 'GET',

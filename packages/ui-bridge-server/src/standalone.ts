@@ -12,7 +12,7 @@ import type {
   WebSocketMessage,
 } from './types';
 import { UI_BRIDGE_ROUTES } from './types';
-import { readRouteQuery } from '@qontinui/ui-bridge/server';
+import { readRouteQuery, typedRouteQuery } from '@qontinui/ui-bridge/server';
 import { mapInternalErrorCode } from './error-mapper';
 import { UIBridgeWSHandler, type WebSocketLike } from './websocket-handler';
 import {
@@ -366,8 +366,15 @@ export class StandaloneServer {
         args.push(body);
       }
 
+      // Each key the route declares in `queryTypes` is read as its number or
+      // boolean, or the request refused, naming it (`typedRouteQuery`).
       if (method === 'GET' && Object.keys(read.query).length > 0) {
-        args.push(read.query);
+        const typed = typedRouteQuery<Record<string, unknown>>(route, read.query);
+        if (!typed.ok) {
+          this.sendJSON(res, wrapError(typed.message, 'INVALID_REQUEST'), 400);
+          return;
+        }
+        args.push(typed.query);
       }
 
       // Call handler

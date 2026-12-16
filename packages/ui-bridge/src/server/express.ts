@@ -13,7 +13,7 @@ import type {
   CORSOptions,
 } from './types';
 import { UI_BRIDGE_ROUTES } from './types';
-import { queryAndContextArgs, withoutReservedCaller } from './reserved-caller';
+import { queryAndContextArgs, typedRouteQuery, withoutReservedCaller } from './reserved-caller';
 import { scopedCallerRefusal } from './scoped-refusal';
 import { mapInternalErrorCode } from '../diagnostics';
 import type { SSEManager } from './sse-handler';
@@ -438,9 +438,17 @@ function createRouteHandler(
       // The query object when the route's handler takes one, EMPTY
       // included, and never otherwise. See nextjs.ts for why (and for why
       // `__callerUserId` is NOT spliced into the query).
+      // A key the route declares in `queryTypes` reaches the handler as its
+      // number or boolean, or the request is refused, naming it
+      // (`typedRouteQuery`).
       let query: Record<string, unknown> | undefined;
       if (route.queryRequired) {
-        query = read.query;
+        const typed = typedRouteQuery<Record<string, unknown>>(route, read.query);
+        if (!typed.ok) {
+          refuseQuery(res, typed);
+          return;
+        }
+        query = typed.query;
         if (externalTabId && query.tabId === undefined && query.targetTabId === undefined) {
           query.tabId = externalTabId;
         }

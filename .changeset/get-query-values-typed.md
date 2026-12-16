@@ -1,0 +1,10 @@
+---
+'@qontinui/ui-bridge': patch
+'@qontinui/ui-bridge-server': patch
+---
+
+GET query parameters reach their handlers typed. `GET /control/console-errors?limit=5` answered `errors.slice is not a function` (`UB-UNKNOWN-ERROR`) over the relay, because the page handed the string `"5"` to `getConsoleRecent`, which then took its options-object overload; `?group=false` read as grouped, `GET /control/error-snapshots?limit=5` answered an object for `snapshots`, `GET /control/network-requests?status=404` matched no row and `?failuresOnly=false` filtered to failures. A route now declares the query keys it reads as numbers or booleans (`RouteDefinition.queryTypes`: `count`, `int`, `number`, `boolean`), and every adapter — `@qontinui/ui-bridge`'s Next.js, Express and standalone servers, and `@qontinui/ui-bridge-server`'s three — reads them typed through one exported function, `typedRouteQuery` (from `@qontinui/ui-bridge/server`), before the handler runs. Declared on `/control/console-errors` (`limit`, `since`, `sinceId`, `group`), `/control/error-snapshots` (`limit`), `/control/network-requests` and `/control/network-chains` (`limit`, `since`, `failuresOnly`), `/control/browser-events` (`limit`, `since`, `deduplicate`) and `/control/timeline` (`limit`, `since`). The in-page command handlers and the direct transport's `getConsoleErrors` and `getErrorSnapshots` read the same keys typed, so a caller that passes the wire's strings reads as one passing numbers; the relay's `getConsoleErrors` reads `group: 'true'` as grouped.
+
+Breaking in this release:
+
+- A declared key whose value does not parse — `?limit=abc`, `?limit=-1`, `?limit=2.5`, `?group=yes`, an empty `?since=` — is refused 400 `UB-VALIDATION-ERROR` (`INVALID_REQUEST`), naming the key, where it used to be passed on as a string. In the page, the same values are refused `INVALID_REQUEST`; there `getNetworkRequests` reads `status` as an HTTP status code, so a non-integer `status` is refused too (the direct transport still reads it as a lifecycle name, so its route leaves `status` undeclared).

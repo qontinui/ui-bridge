@@ -13,7 +13,7 @@ import type {
   CORSOptions,
 } from './types';
 import { UI_BRIDGE_ROUTES } from './types';
-import { readRouteQuery, searchParamsOfTarget } from '@qontinui/ui-bridge/server';
+import { readRouteQuery, searchParamsOfTarget, typedRouteQuery } from '@qontinui/ui-bridge/server';
 import { mapInternalErrorCode } from './error-mapper';
 import {
   MAX_BODY_BYTES,
@@ -312,9 +312,18 @@ function createRouteHandler(
         args.push(req.body ?? {});
       }
 
-      // Add query params for GET requests
+      // Add query params for GET requests, each key the route declares in
+      // `queryTypes` read as its number or boolean, or the request refused,
+      // naming it (`typedRouteQuery`).
       if (route.method === 'GET' && Object.keys(read.query).length > 0) {
-        args.push(read.query);
+        const typed = typedRouteQuery<Record<string, unknown>>(route, read.query);
+        if (!typed.ok) {
+          const durationMs = Math.round(performance.now() - start);
+          res.setHeader('X-Response-Time', `${durationMs}ms`);
+          res.status(400).json({ ...wrapError(typed.message, 'INVALID_REQUEST'), durationMs });
+          return;
+        }
+        args.push(typed.query);
       }
 
       const result = await handler(...args);

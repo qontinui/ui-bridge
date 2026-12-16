@@ -18,6 +18,7 @@ import type {
   WorkflowRunResponse,
 } from '@qontinui/ui-bridge/control';
 import type { RenderLogEntry, RenderLogEntryType } from '@qontinui/ui-bridge/render-log';
+import type { QueryTypes } from '@qontinui/ui-bridge/server';
 import type {
   SearchCriteria,
   SearchResponse,
@@ -309,6 +310,14 @@ export interface RouteDefinition {
   handler: string; // Key in UIBridgeServerHandlers
   params?: string[]; // URL params to extract
   bodyRequired?: boolean;
+  /**
+   * GET only: the query keys the handler reads as a number or a boolean, and
+   * as which. Every adapter reads them typed before the handler runs, and
+   * answers 400 `INVALID_REQUEST`, naming the key, for a value that does not
+   * parse (`typedRouteQuery` from `@qontinui/ui-bridge/server`, as every
+   * `@qontinui/ui-bridge` adapter reads them).
+   */
+  queryTypes?: QueryTypes;
 }
 
 /**
@@ -404,7 +413,12 @@ export const UI_BRIDGE_ROUTES: RouteDefinition[] = [
     path: '/control/performance-entries/clear',
     handler: 'clearPerformanceEntries',
   },
-  { method: 'GET', path: '/control/browser-events', handler: 'getBrowserEvents' },
+  {
+    method: 'GET',
+    path: '/control/browser-events',
+    handler: 'getBrowserEvents',
+    queryTypes: { limit: 'count', since: 'number', deduplicate: 'boolean' },
+  },
 
   // Page health diagnostics
   { method: 'POST', path: '/control/page-health', handler: 'pageHealth' },

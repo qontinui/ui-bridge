@@ -2484,7 +2484,10 @@ export function createRelayHandlers(
         totalErrors: number;
         totalGroups: number;
       };
-      const isGrouped = params?.group === true;
+      // Every adapter types `group` (`queryTypes`); a direct caller may still
+      // pass the wire's string, which reads the same.
+      const group: unknown = params?.group;
+      const isGrouped = group === true || group === 'true';
       const { cleaned } = extractTabRouting(params ?? {});
       const scope = requestScope(params, context);
       const routing = routedTo(scope.userId, scope.tabId);

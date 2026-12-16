@@ -164,6 +164,7 @@ const BOUNDARY_PINS: Record<string, Counts> = {
   'packages/ui-bridge/src/react/commandHandlers.semanticSearch.relay.test.ts': { doubleCast: 1 },
   'packages/ui-bridge/src/server/__fixtures__/redis-relay-bus.ts': { doubleCast: 1 },
   'packages/ui-bridge/src/server/effects-recent-route.test.ts': { doubleCast: 1 },
+  'packages/ui-bridge/src/server/handlers.console-errors-query.test.ts': { doubleCast: 1 },
   'packages/ui-bridge/src/server/element-projection.transports.test.ts': { doubleCast: 1 },
   'packages/ui-bridge/src/server/handlers.phase1-2.test.ts': { directive: 2 },
   'packages/ui-bridge/src/server/handlers.state-styles-validation.test.ts': { asNever: 2 },
