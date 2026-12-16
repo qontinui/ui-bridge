@@ -4196,7 +4196,9 @@ export function createHandlers(
         // `activity-timeline`): served by the ui-bridge-navigate event and
         // never assigned. It is decided BEFORE the URL gate, which checks only
         // what will be assigned — on a tauri:// or file:// page the gate would
-        // resolve the name against the page and refuse its scheme.
+        // resolve the name against the page and refuse its scheme. Nothing is
+        // assigned, so nothing reloads: `hard` (the reload witness) is false,
+        // while `mode` stays the hard path that served it.
         if (mode === 'hard' && isBareRouteName(request.url)) {
           window.dispatchEvent(
             new CustomEvent('ui-bridge-navigate', {
@@ -4206,7 +4208,7 @@ export function createHandlers(
           return success({
             success: true,
             url: request.url,
-            hard: true,
+            hard: false,
             mode: 'hard',
             timestamp: Date.now(),
           });

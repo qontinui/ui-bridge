@@ -1471,8 +1471,10 @@ export interface PageNavigateRequest {
   /**
    * Optional navigation mode (F1).
    *
-   * - `"hard"` (default, back-compat): full webview reload via
-   *   `window.location.href = url`. Resets all injected state.
+   * - `"hard"`: full webview reload via `window.location.href = url`, even
+   *   when a navigate-handler is registered. Resets all injected state.
+   * - omitted (back-compat): a registered navigate-handler's client-side
+   *   push (answered as `mode: "soft"`), else the `"hard"` reload.
    * - `"soft"`: SPA-friendly client-side navigation using
    *   `history.pushState` + synthetic `popstate` / `ui-bridge:navigate`
    *   events. Preserves `window.<custom-globals>` (fetch patches, spies,
@@ -1498,15 +1500,18 @@ export interface PageNavigationResponse {
   /** Current URL after navigation */
   url?: string;
   /**
-   * Whether a full reload was used (`true` for `mode: "hard"`, `false` for
-   * `"soft"`). Populated on every F1+ response so callers can audit which
-   * path the SDK took. Legacy callers that only read this flag continue to
-   * work.
+   * The reload witness: `true` only when the SDK assigned
+   * `window.location.href` (a full reload), `false` for every client-side
+   * path — `mode: "soft"`, and an omitted mode taken by a registered
+   * navigate-handler. Populated on every F1+ response so callers can audit
+   * which path the SDK took.
    */
   hard?: boolean;
   /**
-   * Echoes the mode actually executed: `"hard"` or `"soft"`. Populated on
-   * every F1+ response.
+   * Echoes the path actually executed, not the mode requested: `"hard"` when
+   * the SDK assigned `window.location.href`, `"soft"` for a client-side
+   * navigation — including an omitted mode served by a registered
+   * navigate-handler. Populated on every F1+ response.
    */
   mode?: 'hard' | 'soft';
   /** When true, the SDK used a registered navigate-handler (client-side). */

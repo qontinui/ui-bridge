@@ -897,10 +897,11 @@ describe('pageNavigate never hands on a derived path that changes origin', () =>
     expect(handler).not.toHaveBeenCalled();
     expect(location.assigned).toEqual([]);
     // A plain same-origin path still reaches the handler exactly as approved.
-    expect(await api.execute('pageNavigate', { url: '/a/../settings?x=1' })).toMatchObject({
-      success: true,
-      clientSideNavigation: true,
-    });
+    // It is a client-side push, and the answer names that path: soft, no reload.
+    const pushed = await api.execute('pageNavigate', { url: '/a/../settings?x=1' });
+    expect(pushed).toMatchObject({ success: true, clientSideNavigation: true });
+    expect((pushed as { mode?: string }).mode).toBe('soft');
+    expect((pushed as { hard?: boolean }).hard).toBe(false);
     expect(handler.mock.calls).toEqual([['/settings?x=1']]);
   }, 30_000);
 
@@ -1288,7 +1289,7 @@ describe('in-process hard pageNavigate: a tab ID is decided before the URL gate'
   });
 
   it.each(['tauri://localhost/', 'file:///x'])(
-    'on %s, "activity-timeline" fires the tab-ID event, assigns nothing, is not refused',
+    'on %s, "activity-timeline" fires the tab-ID event, assigns nothing, answers hard: false',
     async (base) => {
       location = stubLocation(base);
       const events: unknown[] = [];
@@ -1302,8 +1303,10 @@ describe('in-process hard pageNavigate: a tab ID is decided before the URL gate'
         ).pageNavigate({ url: 'activity-timeline' });
         expect(result).toMatchObject({
           success: true,
-          data: { url: 'activity-timeline', hard: true },
+          data: { url: 'activity-timeline', mode: 'hard' },
         });
+        // `hard` is the reload witness: nothing was assigned, so nothing reloaded.
+        expect((result.data as { hard?: boolean } | undefined)?.hard).toBe(false);
         expect(events).toEqual([{ page: 'activity-timeline', url: 'activity-timeline' }]);
         expect(location.assigned).toEqual([]);
       } finally {

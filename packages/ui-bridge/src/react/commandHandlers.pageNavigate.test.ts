@@ -3,10 +3,16 @@
  *
  * Unit tests for the `pageNavigate` handler in `executeCommand`.
  *
- * Back-compat contract:
- *   - Omitted `mode` keeps the legacy behaviour (registered navigate-handler,
- *     else `window.location.href = url`).
- *   - `mode: "hard"` forces the legacy behaviour.
+ * Hard / handler contract:
+ *   - An explicit `mode: "hard"` (or the legacy `hard: true`) assigns
+ *     `window.location.href` and never calls a registered navigate-handler;
+ *     it answers `{ hard: true, mode: "hard" }`.
+ *   - An omitted `mode` with a registered navigate-handler is a client-side
+ *     push through that handler, and answers
+ *     `{ mode: "soft", hard: false, clientSideNavigation: true }`.
+ *   - An omitted `mode` with no handler assigns `window.location.href`.
+ *   - `hard` in the response is the reload witness: `true` only when
+ *     `window.location.href` was assigned.
  *
  * New `mode: "soft"` contract:
  *   - Calls `history.pushState` so `location.pathname` flips to the new URL.
@@ -19,7 +25,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { executeCommand, type BridgeAccess } from './commandHandlers';
-import { bridgeGlobal } from '../core/__fixtures__/bridge-global';
+import { bridgeGlobal, setBridgeGlobal } from '../core/__fixtures__/bridge-global';
 
 const emptyBridge: BridgeAccess = {
   elements: [],
@@ -158,5 +164,91 @@ describe('executeCommand · pageNavigate · F1 soft-mode', () => {
 
     expect(result.success).toBe(false);
     expect(result.error).toMatch(/invalid mode/i);
+  });
+});
+
+describe('executeCommand · pageNavigate · registered navigate-handler', () => {
+  let hrefSetter: ReturnType<typeof vi.fn<(value: unknown) => void>>;
+  let origDescriptor: PropertyDescriptor | undefined;
+  let originalBridge: unknown;
+
+  beforeEach(() => {
+    window.history.pushState(null, '', '/');
+    originalBridge = bridgeGlobal();
+    // jsdom cannot assign `window.location.href` to a path, so observe the
+    // assignment through a proxy instead.
+    hrefSetter = vi.fn<(value: unknown) => void>();
+    const locationProxy = new Proxy(window.location, {
+      set(target, prop, value) {
+        if (prop === 'href') {
+          hrefSetter(value);
+          return true;
+        }
+        Reflect.set(target, prop, value);
+        return true;
+      },
+    });
+    origDescriptor = Object.getOwnPropertyDescriptor(window, 'location');
+    Object.defineProperty(window, 'location', { configurable: true, value: locationProxy });
+  });
+
+  afterEach(() => {
+    if (origDescriptor) Object.defineProperty(window, 'location', origDescriptor);
+    setBridgeGlobal(originalBridge);
+  });
+
+  it('an explicit mode: "hard" assigns location and never calls the handler', async () => {
+    const handler = vi.fn();
+    setBridgeGlobal({ navigateHandler: handler });
+
+    const result = await executeCommand(
+      'pageNavigate',
+      { url: '/fleet', mode: 'hard' },
+      emptyBridge
+    );
+
+    expect(handler).not.toHaveBeenCalled();
+    expect(hrefSetter).toHaveBeenCalledWith('/fleet');
+    expect(result).toMatchObject({ success: true, hard: true, mode: 'hard' });
+    expect(result).not.toHaveProperty('clientSideNavigation');
+  });
+
+  it('hard: true assigns location and never calls the handler', async () => {
+    const handler = vi.fn();
+    setBridgeGlobal({ navigateHandler: handler });
+
+    const result = await executeCommand('pageNavigate', { url: '/fleet', hard: true }, emptyBridge);
+
+    expect(handler).not.toHaveBeenCalled();
+    expect(hrefSetter).toHaveBeenCalledWith('/fleet');
+    expect(result).toMatchObject({ success: true, hard: true, mode: 'hard' });
+  });
+
+  it('an omitted mode still pushes through the handler, never assigning location', async () => {
+    const handler = vi.fn();
+    setBridgeGlobal({ navigateHandler: handler });
+
+    await executeCommand('pageNavigate', { url: '/fleet' }, emptyBridge);
+
+    expect(handler.mock.calls).toEqual([['/fleet']]);
+    expect(hrefSetter).not.toHaveBeenCalled();
+  });
+
+  it('the handler path names the path that ran: mode "soft", hard false', async () => {
+    setBridgeGlobal({ navigateHandler: vi.fn() });
+
+    const result = (await executeCommand('pageNavigate', { url: '/fleet' }, emptyBridge)) as {
+      success: boolean;
+      url?: string;
+      hard?: boolean;
+      mode?: string;
+      clientSideNavigation?: boolean;
+    };
+
+    expect(result.success).toBe(true);
+    expect(result.url).toBe('/fleet');
+    expect(result.mode).toBe('soft');
+    expect(result.hard).toBe(false);
+    expect(result.clientSideNavigation).toBe(true);
   });
 });

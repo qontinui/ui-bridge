@@ -5526,7 +5526,9 @@ export async function executeCommand(
     case 'pageNavigate': {
       // F1: accept an optional `mode` field ("hard" | "soft") in addition to
       // the legacy `hard` boolean. Back-compat: omitted `mode` + omitted `hard`
-      // = default ("hard" behaviour with registered navigate-handler override).
+      // = a registered navigate-handler's client-side push (answered as
+      // `mode: 'soft'`), else a full reload. An explicit `mode: "hard"` or
+      // `hard: true` always reloads and never calls the handler.
       // `mode: "soft"` forces a `history.pushState` + synthetic `popstate`
       // navigation that preserves injected window state.
       const {
@@ -5606,8 +5608,11 @@ export async function executeCommand(
       // registered (e.g., Next.js router.push). This avoids destroying the
       // SSE/WebSocket connection. Callers that need a full, SDK-reinitialising
       // reload (e.g. automation capture loops hitting pages that unmount the
-      // UI Bridge provider tree) can pass `hard: true` to bypass the handler.
-      if (!hard && g.navigateHandler) {
+      // UI Bridge provider tree) pass `mode: "hard"` or `hard: true` to bypass
+      // the handler; only an omitted mode takes it. The handler path is a
+      // client-side push, so it answers `mode: 'soft'` and `hard: false` —
+      // `hard` is true only when `window.location.href` is assigned below.
+      if (!hard && rawMode === undefined && g.navigateHandler) {
         // Resolved as soft navigation is (`softResolutionBase`): a bare name
         // against the origin root, anything else against the full page URL.
         const pageUrl = window.location.href;
@@ -5623,7 +5628,7 @@ export async function executeCommand(
               url: new URL(samePath, window.location.href).pathname,
               clientSideNavigation: true,
               hard: false,
-              mode: 'hard',
+              mode: 'soft',
               timestamp: Date.now(),
             };
           }
