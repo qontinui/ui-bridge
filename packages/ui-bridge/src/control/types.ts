@@ -1473,6 +1473,11 @@ export interface PageNavigateRequest {
    *
    * - `"hard"`: full webview reload via `window.location.href = url`, even
    *   when a navigate-handler is registered. Resets all injected state.
+   *   A bare route name (`settings`) differs by transport: on the page (SDK)
+   *   command path it is assigned as `/<name>` and reloads, handler or not;
+   *   the in-process direct handlers instead treat it as a tab ID and only
+   *   dispatch the `ui-bridge-navigate` event (no reload). A caller that
+   *   wants a tab switch through a registered handler omits `mode`.
    * - omitted (back-compat): a registered navigate-handler's client-side
    *   push (answered as `mode: "soft"`), else the `"hard"` reload.
    * - `"soft"`: SPA-friendly client-side navigation using
@@ -1500,21 +1505,26 @@ export interface PageNavigationResponse {
   /** Current URL after navigation */
   url?: string;
   /**
-   * The reload witness: `true` only when the SDK assigned
-   * `window.location.href` (a full reload), `false` for every client-side
-   * path — `mode: "soft"`, and an omitted mode taken by a registered
-   * navigate-handler. Populated on every F1+ response so callers can audit
-   * which path the SDK took.
+   * The ONLY reload witness: `true` only when the SDK assigned
+   * `window.location.href` (a full reload), `false` whenever nothing was
+   * assigned — every soft path, and the in-process tab-ID branch. Read this,
+   * not `mode`, to learn whether the page reloaded.
    */
   hard?: boolean;
   /**
-   * Echoes the path actually executed, not the mode requested: `"hard"` when
-   * the SDK assigned `window.location.href`, `"soft"` for a client-side
-   * navigation — including an omitted mode served by a registered
-   * navigate-handler. Populated on every F1+ response.
+   * The path taken, not the mode requested: `"hard"` for the hard path,
+   * `"soft"` for the client-side path (`mode: "soft"`, or an omitted mode
+   * served by a registered navigate-handler). It does not by itself say a
+   * reload happened: the in-process handlers' bare-name tab-ID branch answers
+   * `mode: "hard"`, `hard: false` — it only dispatches `ui-bridge-navigate`
+   * and assigns nothing. Populated on every F1+ response.
    */
   mode?: 'hard' | 'soft';
-  /** When true, the SDK used a registered navigate-handler (client-side). */
+  /**
+   * `true` on the page (SDK) command path's client-side (soft) answers —
+   * `mode: "soft"` whether or not a navigate-handler was registered, and an
+   * omitted mode served by a registered handler. Absent on a reload.
+   */
   clientSideNavigation?: boolean;
   /** Timestamp */
   timestamp: number;

@@ -177,9 +177,12 @@ export interface PageNavigateRequest {
   /** URL to navigate to */
   url: string;
   /**
-   * Optional navigation mode (F1). `"hard"` (default) does a full reload;
-   * `"soft"` uses `history.pushState` + synthetic events. Native platforms
-   * return `NOT_SUPPORTED` regardless of mode.
+   * Optional navigation mode (F1), as the web SDK reads it: `"hard"` does a
+   * full reload even when a navigate-handler is registered; `"soft"` uses
+   * `history.pushState` + synthetic events; omitted is a registered
+   * navigate-handler's client-side push (answered `mode: "soft"`,
+   * `hard: false`), else a full reload. Native platforms return
+   * `NOT_SUPPORTED` regardless of mode.
    */
   mode?: 'hard' | 'soft';
   /** Legacy pre-F1 flag (see `mode`). */
@@ -194,9 +197,9 @@ export interface PageNavigationResponse {
   success: boolean;
   /** Current URL after navigation */
   url?: string;
-  /** Whether a full reload was used (F1). */
+  /** Whether a full reload was used — the only reload witness (F1). */
   hard?: boolean;
-  /** Mode actually executed, `"hard"` or `"soft"` (F1). */
+  /** The path taken, `"hard"` or `"soft"` (F1); see `hard` for a reload. */
   mode?: 'hard' | 'soft';
   /** Timestamp */
   timestamp: number;

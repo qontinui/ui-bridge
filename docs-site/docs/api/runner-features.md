@@ -460,11 +460,17 @@ If an action returns `success: false` with `error: "... requires a 'X' parameter
 ### Soft vs hard
 
 ```bash
-# Hard (default, back-compat) — full webview reload on real SPAs.
-# Wipes injected globals (test mocks, fetch patches, bookmarks).
+# Omitted mode (back-compat) — the app's registered navigate-handler
+# (e.g. Next.js router.push) when there is one, else a full reload.
 curl -X POST $BASE/control/page/navigate \
   -H "Content-Type: application/json" \
   -d '{"url":"/fleet"}'
+
+# Hard — always a full reload, even with a navigate-handler registered.
+# Wipes injected globals (test mocks, fetch patches, bookmarks).
+curl -X POST $BASE/control/page/navigate \
+  -H "Content-Type: application/json" \
+  -d '{"url":"/fleet","mode":"hard"}'
 
 # Soft — history.pushState + popstate, preserves window.<globals>
 # and SDK state (network stubs, bookmarks).
@@ -473,14 +479,19 @@ curl -X POST $BASE/control/page/navigate \
   -d '{"url":"/fleet","mode":"soft"}'
 ```
 
-Default `mode` is `"hard"` for back-compat with the pre-2026-04-23
-`{url}`-only envelope. On the runner specifically, "hard" still uses
-`pushState` (a full webview reload would kill the Tauri session) — the
-distinction there is which event fires (`popstate` for soft only). On
-real SPAs (supervisor dashboard, Next.js), hard does reload.
+With `mode` omitted (the pre-2026-04-23 `{url}`-only envelope) and a
+navigate-handler registered, the navigation is a client-side push through
+that handler and answers `mode: "soft"`, `hard: false`,
+`clientSideNavigation: true`; with no handler registered it is a full
+reload. An explicit `mode: "hard"` (or `hard: true`) never calls the
+handler: it assigns `window.location.href` and reloads, which on the
+runner kills the webview session — omit `mode` there to stay
+client-side, including for a tab switch by bare name.
 
-Response shape: `{ url, hard, mode, clientSideNavigation }`. Invalid
-`mode` returns HTTP 400.
+Response shape: `{ url, hard, mode, clientSideNavigation }`. `hard` is
+the only reload witness (`true` only when the location was assigned);
+`mode` names the path taken — the in-process tab-ID branch answers
+`mode: "hard"`, `hard: false`. Invalid `mode` returns HTTP 400.
 
 ### Refresh
 

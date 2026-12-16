@@ -224,6 +224,50 @@ describe('executeCommand · pageNavigate · registered navigate-handler', () => 
     expect(result).toMatchObject({ success: true, hard: true, mode: 'hard' });
   });
 
+  it('mode: "hard" beside hard: false still skips the handler and reloads', async () => {
+    const handler = vi.fn();
+    setBridgeGlobal({ navigateHandler: handler });
+
+    const result = await executeCommand(
+      'pageNavigate',
+      { url: '/fleet', mode: 'hard', hard: false },
+      emptyBridge
+    );
+
+    expect(handler).not.toHaveBeenCalled();
+    expect(hrefSetter).toHaveBeenCalledWith('/fleet');
+    expect(result).toMatchObject({ success: true, hard: true, mode: 'hard' });
+  });
+
+  it('an omitted mode whose handler throws falls through to a reload', async () => {
+    const handler = vi.fn(() => {
+      throw new Error('router not ready');
+    });
+    setBridgeGlobal({ navigateHandler: handler });
+
+    const result = await executeCommand('pageNavigate', { url: '/fleet' }, emptyBridge);
+
+    expect(handler).toHaveBeenCalledTimes(1);
+    expect(hrefSetter).toHaveBeenCalledWith('/fleet');
+    expect(result).toMatchObject({ success: true, hard: true, mode: 'hard' });
+    expect(result).not.toHaveProperty('clientSideNavigation');
+  });
+
+  it('an omitted mode with a cross-origin target reloads, the handler never called', async () => {
+    const handler = vi.fn();
+    setBridgeGlobal({ navigateHandler: handler });
+
+    const result = await executeCommand(
+      'pageNavigate',
+      { url: 'https://other.example/fleet' },
+      emptyBridge
+    );
+
+    expect(handler).not.toHaveBeenCalled();
+    expect(hrefSetter).toHaveBeenCalledWith('https://other.example/fleet');
+    expect(result).toMatchObject({ success: true, hard: true, mode: 'hard' });
+  });
+
   it('an omitted mode still pushes through the handler, never assigning location', async () => {
     const handler = vi.fn();
     setBridgeGlobal({ navigateHandler: handler });
