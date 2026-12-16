@@ -464,8 +464,14 @@ function balancedBody(text, bodyStart, open, close, what) {
  * would make this gate disagree with the consumer test it exists to anticipate,
  * which is worse than sharing a known limitation. If that limitation is ever
  * fixed, fix it on BOTH sides in one change.
+ *
+ * What this side adds is a REFUSAL, not a wider scrape: when fewer entries
+ * parse than the array declares `method:` literals, it throws instead of
+ * checking a contract with routes missing. The scraped set is unchanged, so the
+ * two sides still agree on every array this side accepts — and the runner's
+ * scrape can then miss nothing either.
  */
-function parseSdkRoutes(typesPath) {
+export function parseSdkRoutes(typesPath) {
   const src = readOrFail(typesPath, 'SDK types.ts');
   const open = /export\s+const\s+UI_BRIDGE_ROUTES[^=]*=\s*\[/.exec(src);
   if (!open) {
@@ -476,10 +482,26 @@ function parseSdkRoutes(typesPath) {
   const body = balancedBody(src, open.index + open[0].length, '[', ']', 'UI_BRIDGE_ROUTES');
 
   const routes = new Set();
+  let parsed = 0;
   for (const chunk of body.match(/\{[^{}]*\}/gs) || []) {
     const m = /method:\s*'([A-Z]+)'/.exec(chunk);
     const p = /path:\s*'([^']+)'/.exec(chunk);
-    if (m && p) routes.add(key(m[1], canonicalise(`/ui-bridge${p[1]}`)));
+    if (m && p) {
+      parsed += 1;
+      routes.add(key(m[1], canonicalise(`/ui-bridge${p[1]}`)));
+    }
+  }
+  // An entry holding a nested object literal (an inline `queryTypes: { ... }`)
+  // is not a brace-free chunk, so the scrape above skips it without a word.
+  // Count every `method:` in the array and refuse when any entry went unread,
+  // rather than checking a contract with routes missing from it.
+  const declared = (body.match(/method:\s*'[A-Z]+'/g) || []).length;
+  if (parsed !== declared) {
+    throw new ExtractionError(
+      `scraped ${parsed} of ${declared} UI_BRIDGE_ROUTES entries in ${typesPath} — an entry is ` +
+        'not a brace-free object: a nested object literal (hoist it into a named constant), or ' +
+        "a brace or a `method: '…'` inside a comment in the array.",
+    );
   }
 
   if (routes.size < MIN_SDK_ROUTES) {

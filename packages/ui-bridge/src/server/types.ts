@@ -28,9 +28,11 @@ import type { ControlBatchRequest, ControlBatchResponse } from '../control/contr
 import type { ElementProjection } from '../core/element-projection';
 import type { SdkDiagnostics } from '../core/sdk-diagnostics';
 import {
+  BROWSER_EVENTS_QUERY_TYPES,
   CONSOLE_ERRORS_QUERY_TYPES,
   ERROR_SNAPSHOTS_QUERY_TYPES,
   EVENT_WINDOW_QUERY_TYPES,
+  NETWORK_QUERY_TYPES,
   type QueryTypes,
 } from '../core/query-values';
 import type { NavigatedAnswer, RoutesAnswer } from '../react/navigation-commands';
@@ -2400,7 +2402,7 @@ export const UI_BRIDGE_ROUTES: RouteDefinition[] = [
     path: '/control/browser-events',
     handler: 'getBrowserEvents',
     queryRequired: true,
-    queryTypes: { ...EVENT_WINDOW_QUERY_TYPES, deduplicate: 'boolean' },
+    queryTypes: BROWSER_EVENTS_QUERY_TYPES,
   },
   {
     method: 'GET',
@@ -2415,7 +2417,7 @@ export const UI_BRIDGE_ROUTES: RouteDefinition[] = [
     path: '/control/network-chains',
     handler: 'getNetworkChains',
     queryRequired: true,
-    queryTypes: { ...EVENT_WINDOW_QUERY_TYPES, failuresOnly: 'boolean' },
+    queryTypes: NETWORK_QUERY_TYPES,
   },
   {
     method: 'POST',
@@ -2532,7 +2534,7 @@ export const UI_BRIDGE_ROUTES: RouteDefinition[] = [
     // `status` is not typed here: the direct transport reads it as a
     // lifecycle name (`failed`, `in-flight`, …), the in-page relay sink as an
     // HTTP status code, which that sink types itself.
-    queryTypes: { ...EVENT_WINDOW_QUERY_TYPES, failuresOnly: 'boolean' },
+    queryTypes: NETWORK_QUERY_TYPES,
   },
   {
     method: 'GET',

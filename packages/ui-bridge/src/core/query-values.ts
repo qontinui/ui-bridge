@@ -66,6 +66,16 @@ export const CONSOLE_ERRORS_QUERY_TYPES: QueryTypes = {
 };
 /** `GET /control/error-snapshots`. */
 export const ERROR_SNAPSHOTS_QUERY_TYPES: QueryTypes = { limit: 'positive' };
+/** `GET /control/browser-events`. */
+export const BROWSER_EVENTS_QUERY_TYPES: QueryTypes = {
+  ...EVENT_WINDOW_QUERY_TYPES,
+  deduplicate: 'boolean',
+};
+/** `GET /control/network-chains` and `GET /control/network-requests`. */
+export const NETWORK_QUERY_TYPES: QueryTypes = {
+  ...EVENT_WINDOW_QUERY_TYPES,
+  failuresOnly: 'boolean',
+};
 
 const EXPECTED: Record<QueryValueType, string> = {
   positive: 'an integer of at least 1',

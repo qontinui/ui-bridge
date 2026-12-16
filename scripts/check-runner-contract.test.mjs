@@ -46,6 +46,7 @@ import {
   describeSiblingProvenance,
   ourPinnedSha,
   parseRunnerBaselines,
+  parseSdkRoutes,
 } from './check-runner-contract.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -525,6 +526,23 @@ fn t() { let runner_only_baseline = runner_only_baseline(); ${SDK_ONLY_LET} ${PR
     assert.doesNotMatch(r.stdout + r.stderr, /could not run|not the shape|not found in/);
     assert.equal(r.status, 0, r.stdout + r.stderr);
     assert.match(r.stdout, /, 1 runner_only,/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+test('an SDK route entry holding a nested object literal is REFUSED, never silently dropped', () => {
+  // The shape that once dropped three routes from the scrape without a word:
+  // an inline `queryTypes: { ... }` inside one UI_BRIDGE_ROUTES entry. The
+  // parse refuses before the runner tree is ever read, so none is built.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rc-nested-'));
+  try {
+    const real = path.join(REPO_ROOT, 'packages/ui-bridge/src/server/types.ts');
+    const tmpTypes = path.join(dir, 'types.ts');
+    const src = fs.readFileSync(real, 'utf8');
+    const entry = /\{\s*method:\s*'GET',\s*path:\s*'\/control\/timeline',/;
+    assert.match(src, entry, 'fixture anchor moved: pick another GET route');
+    fs.writeFileSync(tmpTypes, src.replace(entry, (m) => `${m} nestedProbe: { a: 1 },`));
+    assert.throws(() => parseSdkRoutes(tmpTypes), /scraped \d+ of \d+ UI_BRIDGE_ROUTES entries/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
