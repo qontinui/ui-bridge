@@ -2125,7 +2125,6 @@ export class UIBridgeRegistry {
   }
 
   // ==========================================================================
-  // ==========================================================================
   // State Management — each method delegates to the same-named method of
   // `UIStateGraph` (`./registry-ui-states`), which documents it.
   // ==========================================================================

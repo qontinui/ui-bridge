@@ -43,8 +43,8 @@ export class UIStateGraph {
   }
 
   /**
-   * Update a state's stored options in place. See `updateComponent` for
-   * rationale — avoids re-emitting `element:registered`/`unregistered`
+   * Update a state's stored options in place. See
+   * `UIBridgeRegistry.updateComponent` for rationale — avoids re-emitting `element:registered`/`unregistered`
    * pairs on every option change so `useSyncExternalStore` consumers don't
    * re-render on minor metadata edits.
    */
@@ -90,7 +90,7 @@ export class UIStateGraph {
     return group;
   }
 
-  /** In-place update — see `updateComponent`. */
+  /** In-place update — see `UIBridgeRegistry.updateComponent`. */
   updateStateGroup(group: UIStateGroup): boolean {
     if (!this.stateGroups.has(group.id)) return false;
     this.stateGroups.set(group.id, group);
@@ -126,7 +126,7 @@ export class UIStateGraph {
     return transition;
   }
 
-  /** In-place update — see `updateComponent`. */
+  /** In-place update — see `UIBridgeRegistry.updateComponent`. */
   updateTransition(transition: UITransition): boolean {
     if (!this.transitions.has(transition.id)) return false;
     this.transitions.set(transition.id, transition);
