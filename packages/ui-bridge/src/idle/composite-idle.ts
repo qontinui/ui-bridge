@@ -87,6 +87,12 @@ export class CompositeIdleDetector {
   private registryDetachments = new Set<() => void>();
   /** Set first thing in {@link destroy}; see {@link isDestroyed}. */
   private destroyed = false;
+  /**
+   * One rejector per pending wait (`waitForIdle`, `waitFor`, `waitForSignal`).
+   * {@link destroy} calls each, so a wait ends inside the teardown rather
+   * than at a later poll; a wait removes its own entry when it settles.
+   */
+  private pendingWaitRejectors = new Set<(error: Error) => void>();
 
   constructor(config?: { minIdleScore?: number }) {
     this.minIdleScore = config?.minIdleScore ?? 0.7;
@@ -286,13 +292,21 @@ export class CompositeIdleDetector {
     const minStable = options?.minStableMs ?? 500;
     const exclude = options?.exclude;
 
-    return new Promise<CompositeIdleStatus>((resolve, reject) => {
+    return new Promise<CompositeIdleStatus>((outerResolve, outerReject) => {
       const startTime = Date.now();
       let stableSince: number | null = null;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const { resolve, reject } = this.registerPendingWait(
+        outerResolve,
+        outerReject,
+        () => clearTimeout(timer)
+      );
 
       const check = () => {
+        timer = undefined;
         // A destroyed detector has no signals, and an empty set scores idle:
-        // without this a torn-down wait would read as settled.
+        // without this a torn-down wait would read as settled. `destroy()`
+        // rejects a wait pending when it runs; this covers one begun after.
         if (this.destroyed) return reject(destroyedWaitError());
         const status = this.getStatus(exclude);
 
@@ -319,7 +333,7 @@ export class CompositeIdleDetector {
           );
         }
 
-        setTimeout(check, 50);
+        timer = setTimeout(check, 50);
       };
 
       check();
@@ -337,11 +351,18 @@ export class CompositeIdleDetector {
     const timeout = options?.timeout ?? 30000;
     const minStable = options?.minStableMs ?? 0;
 
-    return new Promise<Record<string, SignalStatus>>((resolve, reject) => {
+    return new Promise<Record<string, SignalStatus>>((outerResolve, outerReject) => {
       const startTime = Date.now();
       let stableSince: number | null = null;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const { resolve, reject } = this.registerPendingWait(
+        outerResolve,
+        outerReject,
+        () => clearTimeout(timer)
+      );
 
       const check = () => {
+        timer = undefined;
         // As in `waitForIdle`: a destroyed detector's missing names would be
         // skipped, and the wait would read as settled.
         if (this.destroyed) return reject(destroyedWaitError());
@@ -385,7 +406,7 @@ export class CompositeIdleDetector {
           );
         }
 
-        setTimeout(check, 50);
+        timer = setTimeout(check, 50);
       };
 
       check();
@@ -409,9 +430,9 @@ export class CompositeIdleDetector {
 
   /**
    * Whether {@link destroy} has been called. A wait pending on this detector
-   * (`waitForIdle`, `waitFor`, `waitForSignal`) rejects at its next poll once
-   * it is, so a caller can tell a wait ended by the teardown from one that
-   * settled or timed out.
+   * (`waitForIdle`, `waitFor`, `waitForSignal`) is rejected by `destroy()`
+   * itself, after this already reads true, so a caller can tell a wait ended
+   * by the teardown from one that settled or timed out.
    */
   isDestroyed(): boolean {
     return this.destroyed;
@@ -442,8 +463,15 @@ export class CompositeIdleDetector {
    * Clean up all signals.
    */
   destroy(): void {
-    // Marked first, so a wait polling during the teardown below already sees it.
+    // Marked first, so a wait polling during the teardown below already sees it,
+    // and a wait rejected below reads `isDestroyed()` true.
     this.destroyed = true;
+    // Every wait still pending ends here, not at a later poll. Each rejector
+    // clears its wait's own timer, so no wait timer outlives the detector. A
+    // wait that already settled removed its entry, so it stays settled.
+    const rejectors = [...this.pendingWaitRejectors];
+    this.pendingWaitRejectors.clear();
+    for (const rejectPending of rejectors) rejectPending(destroyedWaitError());
     // Listeners first: the detachments below re-evaluate, and a detector
     // being destroyed announces no transition.
     this.listeners = [];
@@ -461,40 +489,46 @@ export class CompositeIdleDetector {
   // ==========================================================================
 
   /**
-   * `wait`, or a rejection at the first poll after this detector is destroyed,
-   * whichever comes first. A single-signal wait runs on the signal itself,
-   * which does not know the detector it was reached through was destroyed.
+   * Settle-once `resolve` / `reject` for a wait, with a rejector registered
+   * for {@link destroy} that runs `cleanup` and rejects. Settling either way
+   * removes the rejector and runs `cleanup`, so a settled wait leaves no entry.
+   */
+  private registerPendingWait<T>(
+    resolve: (value: T) => void,
+    reject: (error: Error) => void,
+    cleanup: () => void
+  ): { resolve: (value: T) => void; reject: (error: Error) => void } {
+    let done = false;
+    const finish = (): boolean => {
+      if (done) return false;
+      done = true;
+      this.pendingWaitRejectors.delete(rejectPending);
+      cleanup();
+      return true;
+    };
+    const rejectPending = (error: Error) => {
+      if (finish()) reject(error);
+    };
+    this.pendingWaitRejectors.add(rejectPending);
+    return {
+      resolve: (value) => {
+        if (finish()) resolve(value);
+      },
+      reject: rejectPending,
+    };
+  }
+
+  /**
+   * `wait`, or a rejection by {@link destroy} if it runs first. A single-signal
+   * wait runs on the signal itself, which does not know the detector it was
+   * reached through was destroyed, so `destroy()` ends it as it runs.
    */
   private untilDestroyed<T>(wait: Promise<T>): Promise<T> {
-    return new Promise<T>((resolve, reject) => {
-      let done = false;
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const finish = () => {
-        done = true;
-        if (timer !== undefined) clearTimeout(timer);
-      };
-      const poll = () => {
-        if (done) return;
-        if (this.destroyed) {
-          finish();
-          reject(destroyedWaitError());
-          return;
-        }
-        timer = setTimeout(poll, 50);
-      };
-      wait.then(
-        (value) => {
-          if (done) return;
-          finish();
-          resolve(value);
-        },
-        (err: unknown) => {
-          if (done) return;
-          finish();
-          reject(err instanceof Error ? err : new Error(String(err)));
-        }
+    return new Promise<T>((outerResolve, outerReject) => {
+      const { resolve, reject } = this.registerPendingWait(outerResolve, outerReject, () => {});
+      wait.then(resolve, (err: unknown) =>
+        reject(err instanceof Error ? err : new Error(String(err)))
       );
-      timer = setTimeout(poll, 50);
     });
   }
 
