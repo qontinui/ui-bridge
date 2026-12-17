@@ -1131,7 +1131,8 @@ describe('a wait says how it ended, and a wire door fits it in the command budge
 
       expect(answer.success, String(answer.error)).toBe(true);
       expect(answer.idleWaitOutcome).toBe('detector_disposed');
-      expect(answer.idleWaitMs).toBeLessThan(1000);
+      // Destroyed at 500 ms: `destroy()` ends the wait as it runs, not at a later poll.
+      expect(answer.idleWaitMs).toBeLessThanOrEqual(550);
     });
 
     it("in-process, an 'idle' wait whose detector is destroyed answers detector_disposed, not settled", async () => {
