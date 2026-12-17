@@ -180,8 +180,8 @@ function resolveActiveTab(getActiveTab?: () => string | null | undefined): strin
  * snapshot. Shared by `createSnapshot` and `createSnapshotAsync` so both
  * paths emit identically-enriched output.
  *
- * Also exposed as the public {@link runSnapshotEnrichers} entry point for
- * callers that build a snapshot shape outside `createSnapshot{,Async}` (e.g.
+ * This is the public entry point (the registry's `runSnapshotEnrichers`
+ * method delegates here) for callers that build a snapshot shape outside `createSnapshot{,Async}` (e.g.
  * the relay/WS dispatcher in `commandHandlers.getControlSnapshot`, which
  * keeps a richer workflow + component shape but still wants the seven
  * canonical fields). Routing both shapes through this single helper keeps
@@ -250,6 +250,10 @@ export function computeLiveMountFold(registry: UIBridgeRegistry): {
   return computeMountFold(registry.getAllElements());
 }
 
+/**
+ * Enricher run used by `createSnapshot` and `createSnapshotAsync`; see
+ * {@link runSnapshotEnrichers} for the contract.
+ */
 export function runEnrichers(
   host: RegistrySnapshotHost,
   snapshot: BridgeSnapshot,
