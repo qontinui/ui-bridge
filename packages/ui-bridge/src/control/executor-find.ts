@@ -387,11 +387,3 @@ function mediaFindRow(el: RegisteredElement): ExecutorFindCandidate {
     mediaMetadata: scrubMediaMetadata(el.mediaMetadata, verdictOf(el.element)),
   };
 }
-
-/**
- * Discover controllable elements
- * @deprecated Use find() instead
- */
-export async function discover(ctx: ExecutorContext, options?: FindRequest): Promise<FindResponse> {
-  return find(ctx, options);
-}

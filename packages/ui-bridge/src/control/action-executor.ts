@@ -94,7 +94,7 @@ import type {
 import { isDisabled } from './executor-support';
 import { DiscoveryIds } from './executor-discovery-ids';
 import type { ExecutorContext } from './executor-context';
-import { discover, find } from './executor-find';
+import { find } from './executor-find';
 import { executeAction, probeActionTarget } from './executor-element-action';
 import { executeComponentAction, predictComponentAction } from './executor-component-action';
 
@@ -319,15 +319,6 @@ export class DefaultActionExecutor implements ActionExecutor {
     });
   }
 
-  /**
-   * The live node an unregistered id names, in `executeAction`'s resolution
-   * order past the registry: the DOM by identifier, then the discovery cache
-   * (a `find()` / `discover()` row). `executeAction` tries the CTR between the
-   * two; this skips it, because the unknown-verb gate that calls it lets a CTR
-   * id carrying a verb through untouched, and resolving one here would
-   * self-heal its selectors (`resolveInDOM`) for a refusal. `undefined` when
-   * neither holds a connected node.
-
   // ---- Delegators: each public method runs the moved function on `ctx` ----
 
   /**
@@ -385,8 +376,9 @@ export class DefaultActionExecutor implements ActionExecutor {
    * @deprecated Use find() instead
    */
   discover(options?: FindRequest): Promise<FindResponse> {
-    return discover(this.ctx, options);
+    return this.find(options);
   }
+
   /**
    * Wait for a condition on an element
    */
