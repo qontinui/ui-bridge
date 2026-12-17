@@ -1309,7 +1309,9 @@ describe('a wait says how it ended, and a wire door fits it in the command budge
       expect(steps).toHaveLength(2);
       expect(steps[1].success, String(steps[1].error)).toBe(true);
       expect(steps[1].idleWaitOutcome).toBe('budget_exhausted');
+      // 29 s, less the first step's 20 s handler: cut, not skipped.
       expect(steps[1].idleWaitMs).toBeLessThanOrEqual(MAX_ACTION_WAIT_TIMEOUT_MS - 20000);
+      expect(steps[1].idleWaitMs).toBeGreaterThan(MAX_ACTION_WAIT_TIMEOUT_MS - 20000 - 1000);
     });
   });
 
@@ -1433,7 +1435,9 @@ describe('a wait says how it ended, and a wire door fits it in the command budge
 
         expect(answer.success, String(answer.error)).toBe(true);
         expect(answer.idleWaitOutcome).toBe('budget_exhausted');
+        // What the 2 s handler left of the budget, run out: cut, not skipped.
         expect(answer.idleWaitMs).toBeLessThanOrEqual(MAX_ACTION_WAIT_TIMEOUT_MS - 2000);
+        expect(answer.idleWaitMs).toBeGreaterThan(MAX_ACTION_WAIT_TIMEOUT_MS - 2000 - 500);
       }
     );
   });

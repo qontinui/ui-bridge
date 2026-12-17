@@ -1326,10 +1326,16 @@ function withoutRelayTraffic(source: RelayNetworkSource): RelayNetworkSource {
 
 // Idle detector (lazy), always over the currently resolved network tracker:
 // rebuilt when that tracker changes, so idle and timeline never disagree. Every
-// relay wait leases the detector it waits on (`loadIdleDetector`), and a rebuild
+// relay wait leases the detector it waits on, and a rebuild
 // parks a detector that still has leases instead of destroying it under them:
 // it is destroyed when its last lease is released. A destroyed detector would
-// end an 'idle' or array wait as a success once its stable window passed.
+// end an 'idle' or array wait as a success once its stable window passed. The
+// waits that lease: `waitAfter` on the element and component doors, the
+// `waitForIdle` / `waitForSignalIdle` / `waitForTargets` commands and the
+// pre-read settle (`loadIdleDetector`, released in a `finally`), and the relay
+// ChangeTracker's settle, whose detector is leased for each `executeWithDiff`
+// it runs (`leaseRelayTrackerIdleDetector`). A read that does not wait (the
+// idle status) takes no lease.
 let idleDetector: CompositeIdleDetector | null = null;
 /** Open leases per detector; a detector with none is absent. */
 const idleDetectorLeases = new Map<CompositeIdleDetector, number>();
@@ -1505,14 +1511,20 @@ async function awaitDOMSettledRelay(
   timeout = 500,
   source: RelayNetworkSource = resolveRelayNetworkTracker()
 ): Promise<void> {
-  const detector = await getIdleDetector(source);
-  if (!detector) return;
-  const domSignal = detector.getSignal?.('dom');
-  if (!domSignal || domSignal.isIdle?.()) return;
+  // Leased for the settle, like every relay wait: a network-source change while
+  // it runs parks the detector instead of destroying it under the wait.
+  const { detector, release } = await loadIdleDetector(source);
   try {
-    await domSignal.waitForIdle({ timeout, minStableMs: 0 });
-  } catch {
-    /* timeout — return whatever is registered now */
+    if (!detector) return;
+    const domSignal = detector.getSignal?.('dom');
+    if (!domSignal || domSignal.isIdle?.()) return;
+    try {
+      await domSignal.waitForIdle({ timeout, minStableMs: 0 });
+    } catch {
+      /* timeout — return whatever is registered now */
+    }
+  } finally {
+    release();
   }
 }
 
@@ -1855,6 +1867,26 @@ let relayTrackerSnapshots: {
   manager: ReturnType<typeof import('../ai').createSnapshotManager>;
   tracker: import('../ai').ChangeTracker;
 } | null = null;
+/**
+ * The idle detector each relay ChangeTracker was built with. The tracker holds
+ * it for its whole life and settles on it inside `executeWithDiff`, an await
+ * this module cannot bracket, so each `executeWithDiff` the relay runs leases
+ * it for that call's span ({@link leaseRelayTrackerIdleDetector}).
+ */
+const relayTrackerIdleDetectors = new WeakMap<
+  import('../ai').ChangeTracker,
+  CompositeIdleDetector
+>();
+
+/**
+ * A lease on the detector `tracker` settles on, for one `executeWithDiff`: a
+ * network-source change during its settle parks the detector instead of
+ * destroying it under the wait. A no-op release when the tracker has none.
+ */
+function leaseRelayTrackerIdleDetector(tracker: import('../ai').ChangeTracker): () => void {
+  const detector = relayTrackerIdleDetectors.get(tracker);
+  return detector ? leaseIdleDetector(detector) : NO_LEASE;
+}
 
 /** A declared-state view that always reads the CURRENT global registry. */
 function liveRegistryView(): StateRegistryLike {
@@ -1976,6 +2008,7 @@ async function buildRelayChangeTracker(
       ),
     states: stateSourceFromRegistry(liveRegistryView()),
   });
+  if (idle) relayTrackerIdleDetectors.set(tracker, idle);
   relayTracker = tracker;
   relayTrackerSource = source;
   relayTrackerSnapshots = { manager: snapshotManager, tracker };
@@ -2121,12 +2154,29 @@ async function relayExecuteWithDiff(payload: P, bridge: BridgeAccess): Promise<A
   // detector and the timeline all use the same one.
   const source = resolveRelayNetworkTracker();
   const tracker = await getRelayChangeTracker(source);
-  // One pre-read settle, BEFORE the timeline's zero, so the before-snapshot
-  // sees the settled registry (the inner action calls skip their own).
-  if ((payload as { skipSettle?: unknown }).skipSettle !== true) {
-    await awaitDOMSettledRelay(req.settleTimeout, source);
+  // The tracker's settle waits on its detector: leased for this call.
+  const release = leaseRelayTrackerIdleDetector(tracker);
+  try {
+    // One pre-read settle, BEFORE the timeline's zero, so the before-snapshot
+    // sees the settled registry (the inner action calls skip their own).
+    if ((payload as { skipSettle?: unknown }).skipSettle !== true) {
+      await awaitDOMSettledRelay(req.settleTimeout, source);
+    }
+    relayTrackerBridge = bridge;
+    return await runRelayExecuteWithDiff(tracker, req, eId, eAct, eParams);
+  } finally {
+    release();
   }
-  relayTrackerBridge = bridge;
+}
+
+/** The relay ChangeTracker's `executeWithDiff` over a relay request. */
+function runRelayExecuteWithDiff(
+  tracker: import('../ai').ChangeTracker,
+  req: Partial<ActionWithDiffRequest>,
+  eId: string | undefined,
+  eAct: string | undefined,
+  eParams: P | undefined
+): Promise<ActionDiffResult> {
   return tracker.executeWithDiff({
     instruction: req.instruction,
     elementAction:

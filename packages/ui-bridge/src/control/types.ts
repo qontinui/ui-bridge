@@ -307,7 +307,11 @@ export interface ElementActionInvokeOptions {
  *
  *   - `'settled'` — what `waitAfter` named went idle and stayed idle for
  *     `waitAfterMinStable`.
- *   - `'timed_out'` — the request's own `waitAfterTimeout` ran out first.
+ *   - `'timed_out'` — the request's own `waitAfterTimeout` ran out first. A
+ *     wait that ends at once with `waitAfterTimeout: 0`, or fails within a
+ *     millisecond of its timeout (the clocks' slack), is `'timed_out'` too,
+ *     never `'target_gone'`: a failure is read as the timeout's whenever the
+ *     measured wait reached its timeout less that slack.
  *   - `'target_gone'` — the wait ended before its timeout because its target
  *     went away: a signal unregistered after the door's check and before the
  *     wait began, or a scene's signal disposed when the scene unmounts.

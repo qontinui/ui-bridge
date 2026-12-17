@@ -198,6 +198,18 @@ export function waitAfterRefusal(
   return reading.ok ? undefined : reading.refusal;
 }
 
+/**
+ * The detector a wait after an action runs on: the three waits it may call, and
+ * `isDestroyed`, which is optional because a duck-typed detector, or a
+ * `CompositeIdleDetector` from another installed copy of this package, may not
+ * have it (`classifyWaitEnd` reads its absence as not destroyed).
+ */
+export type WaitAfterDetector = Pick<
+  CompositeIdleDetector,
+  'waitForIdle' | 'waitForSignal' | 'waitFor'
+> &
+  Partial<Pick<CompositeIdleDetector, 'isDestroyed'>>;
+
 /** How a wait after an action went: how long it took, and how it ended. */
 export interface WaitAfterResult {
   readonly idleWaitMs: number;
@@ -218,10 +230,15 @@ export interface WaitAfterResult {
  * (`detector_disposed`); the wait resolved (`settled`); it failed once its
  * effective timeout had passed (`timed_out` when that was the request's own
  * timeout, `budget_exhausted` when the deadline shortened it); it failed
- * sooner (`target_gone`).
+ * sooner (`target_gone`). "Once its effective timeout had passed" allows the
+ * clocks' slack ({@link TIMEOUT_CLOCK_SLACK_MS}), so a wait sent with
+ * `waitAfterTimeout: 0` that ends at once, or one that fails inside the last
+ * millisecond before its timeout, is `timed_out` (or `budget_exhausted`),
+ * never `target_gone`: within that slack a target that went away cannot be
+ * told from a timeout that ran out.
  */
 export async function waitAfterAction(
-  detector: CompositeIdleDetector,
+  detector: WaitAfterDetector,
   waitAfter: WaitAfterTarget,
   timeout: number,
   minStableMs: number,
@@ -263,15 +280,25 @@ export async function waitAfterAction(
  */
 const TIMEOUT_CLOCK_SLACK_MS = 1;
 
-/** How a wait ended — see {@link waitAfterAction} for the order. */
+/**
+ * How a wait ended — see {@link waitAfterAction} for the order. A failure at or
+ * past `effectiveTimeoutMs - TIMEOUT_CLOCK_SLACK_MS` is the timeout's, so an
+ * immediate end under a 0 ms timeout, or an early end inside the slack, is
+ * `timed_out` / `budget_exhausted` rather than `target_gone`.
+ *
+ * A detector without `isDestroyed` (a duck-typed stand-in, or a
+ * `CompositeIdleDetector` from another installed copy of this package that
+ * predates the method) is read as not destroyed: the action has already
+ * succeeded, so classifying how its wait ended must not throw.
+ */
 function classifyWaitEnd(
-  detector: CompositeIdleDetector,
+  detector: WaitAfterDetector,
   settled: boolean,
   idleWaitMs: number,
   effectiveTimeoutMs: number,
   capped: boolean
 ): IdleWaitOutcome {
-  if (detector.isDestroyed()) return 'detector_disposed';
+  if (detector.isDestroyed?.() === true) return 'detector_disposed';
   if (settled) return 'settled';
   if (idleWaitMs >= effectiveTimeoutMs - TIMEOUT_CLOCK_SLACK_MS) {
     return capped ? 'budget_exhausted' : 'timed_out';

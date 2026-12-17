@@ -21,6 +21,7 @@ from .observation import (
 )
 
 Modifier = Literal["ctrl", "shift", "alt", "meta"]
+"""A modifier key a pointer verb can hold for the whole action."""
 
 # How a wait after an action (``wait_after``) ended, answered as
 # ``idle_wait_outcome`` beside ``idle_wait_ms`` (the SDK's ``IdleWaitOutcome``):
@@ -35,7 +36,7 @@ Modifier = Literal["ctrl", "shift", "alt", "meta"]
 IdleWaitOutcome = Literal[
     "settled", "timed_out", "target_gone", "detector_disposed", "budget_exhausted"
 ]
-"""A modifier key a pointer verb can hold for the whole action."""
+"""How a wait after an action ended, answered as ``idle_wait_outcome``."""
 
 _MODIFIERS: tuple[str, ...] = ("ctrl", "shift", "alt", "meta")
 

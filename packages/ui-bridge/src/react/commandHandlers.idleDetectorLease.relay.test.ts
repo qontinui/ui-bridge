@@ -7,10 +7,12 @@
  * detector a concurrent wait was polling. A destroyed detector has no signals,
  * so an `'idle'` wait read the empty set as idle and ended early as a success.
  *
- * Now each relay wait (`waitAfter` on the element and component doors, and the
- * `waitForIdle` / `waitForSignalIdle` / `waitForTargets` commands) holds a lease
- * for its length; a rebuild parks a leased detector and destroys it on its last
- * release.
+ * Now each relay wait (`waitAfter` on the element and component doors, the
+ * `waitForIdle` / `waitForSignalIdle` / `waitForTargets` commands, the pre-read
+ * DOM settle, and the relay ChangeTracker's settle in `executeWithDiff`) holds a
+ * lease for its length; a rebuild parks a leased detector and destroys it on
+ * its last release. A call that ends abnormally (a thrown handler, a refused
+ * wait, a failed action that never waits) releases its lease too.
  *
  * Fake time throughout (`setTimeout`, `clearTimeout`, `performance`, `Date`);
  * {@link underFakeTime} yields a real macrotask between fake steps so the
@@ -95,6 +97,7 @@ beforeAll(async () => {
   // Loaded before the clock is faked, so no command waits on a module load.
   await import('../idle');
   await import('../debug/click-highlight');
+  await import('../ai');
 });
 
 beforeEach(() => {
@@ -253,5 +256,167 @@ describe("the relay's idle detector is leased to every wait", () => {
     expect(created[0].isDestroyed()).toBe(true);
     await vi.advanceTimersByTimeAsync(100);
     await expect(waiting).rejects.toThrow(/destroyed/);
+  });
+});
+
+describe('the settles that are not waitAfter lease the detector too', () => {
+  it('a network-source change during the pre-read DOM settle keeps the settle running', async () => {
+    await underFakeTime(() => executeCommand('getIdleStatus', {}, emptyBridge));
+    // The DOM keeps changing for 1 s, so the dom signal is busy until 300 ms after that.
+    const churn = (left: number): void => {
+      document.body.appendChild(document.createElement('div'));
+      if (left > 0) setTimeout(() => churn(left - 1), 100);
+    };
+    churn(10);
+    await Promise.resolve();
+    const swap = swapSourceMidWait();
+
+    const startedAt = Date.now();
+    await underFakeTime(() =>
+      executeCommand('aiFind', { query: 'nothing here', settleTimeout: 5000 }, emptyBridge)
+    );
+
+    expect(swap.destroyedAtSwap).toBe(false);
+    // Settled once the churn stopped, not run to its 5 s timeout on a dead signal.
+    expect(Date.now() - startedAt).toBeLessThan(5000);
+    expect(created[0].isDestroyed()).toBe(true);
+  });
+
+  it("a network-source change during executeWithDiff's settle keeps the settle running", async () => {
+    const swap = swapSourceMidWait();
+
+    const startedAt = Date.now();
+    const result = (await underFakeTime(() =>
+      executeCommand(
+        'executeWithDiff',
+        {
+          elementAction: { elementId: 'field', action: 'focus' },
+          settleTimeout: 10000,
+          settleMinStable: 0,
+          timeline: false,
+        },
+        emptyBridge
+      )
+    )) as { settleTimedOut?: boolean; actionSuccess?: boolean };
+
+    expect(result.actionSuccess).toBe(true);
+    expect(swap.destroyedAtSwap).toBe(false);
+    expect(result.settleTimedOut).toBe(false);
+    expect(Date.now() - startedAt).toBeGreaterThanOrEqual(HOLD_MS - 50);
+    expect(created[0].isDestroyed()).toBe(true);
+  });
+});
+
+describe('a call that ends abnormally still releases its lease', () => {
+  /** A handler that throws after 600 ms, past the source change at {@link SWAP_AT_MS}. */
+  const throwLate = () =>
+    new Promise<never>((_resolve, reject) => setTimeout(() => reject(new Error('boom')), 600));
+
+  const THROWING_DOORS: Record<'element' | 'component', () => Promise<unknown>> = {
+    element: () => {
+      const pane = document.createElement('div');
+      Object.defineProperty(pane, 'offsetParent', { configurable: true, get: () => document.body });
+      document.body.appendChild(pane);
+      getGlobalRegistry().registerElement('pane', pane, {
+        type: 'custom',
+        customActions: { boom: { id: 'boom', handler: throwLate } },
+      });
+      return executeCommand(
+        'executeElementAction',
+        { id: 'pane', request: { action: 'boom', waitAfter: 'idle' } },
+        emptyBridge
+      );
+    },
+    component: () => {
+      getGlobalRegistry().registerComponent('thrower', {
+        name: 'Thrower',
+        actions: [{ id: 'boom', handler: throwLate }],
+      });
+      return executeCommand(
+        'executeComponentAction',
+        { id: 'thrower', request: { action: 'boom', waitAfter: 'idle' } },
+        emptyBridge
+      );
+    },
+  };
+
+  it.each(['element', 'component'] as const)(
+    'a %s action whose handler throws releases the lease: the parked detector is destroyed',
+    async (door) => {
+      const swap = swapSourceMidWait();
+
+      const answer = (await underFakeTime(THROWING_DOORS[door])) as Answer;
+
+      expect(answer.success).toBe(false);
+      expect(answer.idleWaitOutcome).toBeUndefined();
+      expect(created).toHaveLength(2);
+      // Parked while the action held the lease, destroyed once the call answered.
+      expect(swap.destroyedAtSwap).toBe(false);
+      expect(created[0].isDestroyed()).toBe(true);
+      expect(created[1].isDestroyed()).toBe(false);
+    }
+  );
+
+  const REFUSED_DOORS: Record<'element' | 'component', () => Promise<unknown>> = {
+    element: () =>
+      executeCommand(
+        'executeElementAction',
+        { id: 'field', request: { action: 'focus', waitAfter: 'no-such-signal' } },
+        emptyBridge
+      ),
+    component: () =>
+      executeCommand(
+        'executeComponentAction',
+        { id: 'scene', request: { action: 'camera.set', waitAfter: 'no-such-signal' } },
+        emptyBridge
+      ),
+  };
+
+  it.each(['element', 'component'] as const)(
+    'a %s action whose waitAfter is refused keeps no lease: the next source change destroys the detector',
+    async (door) => {
+      const answer = (await underFakeTime(REFUSED_DOORS[door])) as Answer;
+      expect(answer.success).toBe(false);
+      expect(String(answer.error)).toContain('waitAfter');
+      expect(created).toHaveLength(1);
+
+      setAppTracker(quietTracker());
+      await underFakeTime(() => executeCommand('getIdleStatus', {}, emptyBridge));
+
+      // A lease left open by the refusal would have parked it for ever.
+      expect(created).toHaveLength(2);
+      expect(created[0].isDestroyed()).toBe(true);
+    }
+  );
+
+  it('an element action that fails before it acts, and never waits, releases the lease', async () => {
+    const locked = document.createElement('input');
+    locked.disabled = true;
+    Object.defineProperty(locked, 'offsetParent', { configurable: true, get: () => document.body });
+    document.body.appendChild(locked);
+    getGlobalRegistry().registerElement('locked', locked, { type: 'input' });
+    const swap = swapSourceMidWait();
+
+    const answer = (await underFakeTime(() =>
+      executeCommand(
+        'executeElementAction',
+        {
+          id: 'locked',
+          request: {
+            action: 'focus',
+            waitAfter: 'idle',
+            waitOptions: { enabled: true, timeout: 1000 },
+          },
+        },
+        emptyBridge
+      )
+    )) as Answer;
+
+    expect(answer.success).toBe(false);
+    expect(answer.idleWaitMs).toBeUndefined();
+    expect(answer.idleWaitOutcome).toBeUndefined();
+    expect(created).toHaveLength(2);
+    expect(swap.destroyedAtSwap).toBe(false);
+    expect(created[0].isDestroyed()).toBe(true);
   });
 });
