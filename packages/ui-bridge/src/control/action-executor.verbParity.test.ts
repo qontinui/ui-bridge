@@ -37,7 +37,11 @@ function parse(path: string): ts.SourceFile {
   return ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest, true);
 }
 
-const executor = parse(join(here, 'action-executor.ts'));
+// `performAction` lives in the element-verbs module and `SUPPORTED_ACTIONS`
+// in the executor's leaf support module (plan
+// `2026-12-14-game-bridge-residue-followups`, Phase 11a).
+const verbs = parse(join(here, 'executor-element-verbs.ts'));
+const support = parse(join(here, 'executor-support.ts'));
 // The gate's verb list lives in its own module, shared with the element-action
 // event producer; the executor's `SUPPORTED_ACTIONS` is that set.
 const actionVerbs = parse(join(here, '..', 'core', 'action-verbs.ts'));
@@ -135,11 +139,11 @@ function armVerb(condition: ts.Expression): string | undefined {
 function dispatchedVerbs(): string[] {
   const method = only(
     findAll(
-      executor,
-      (n): n is ts.MethodDeclaration =>
-        ts.isMethodDeclaration(n) && n.name.getText() === 'performAction' && n.body !== undefined
+      verbs,
+      (n): n is ts.FunctionDeclaration =>
+        ts.isFunctionDeclaration(n) && n.name?.getText() === 'performAction' && n.body !== undefined
     ),
-    'performAction method'
+    'performAction function'
   );
   const body = method.body as ts.Block;
   // An arm counts only when it RETURNS: an `if (action === 'x')` that merely
@@ -178,10 +182,10 @@ describe('HTTP executor verb parity', () => {
 });
 
 describe('SUPPORTED_ACTIONS is the shared verb list', () => {
-  it('action-executor.ts declares SUPPORTED_ACTIONS as BUILT_IN_ACTION_VERBS', () => {
+  it('executor-support.ts declares SUPPORTED_ACTIONS as BUILT_IN_ACTION_VERBS', () => {
     const decl = only(
       findAll(
-        executor,
+        support,
         (n): n is ts.VariableDeclaration =>
           ts.isVariableDeclaration(n) && n.name.getText() === 'SUPPORTED_ACTIONS'
       ),

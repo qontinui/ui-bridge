@@ -360,6 +360,16 @@ export default tseslint.config(
           'packages/ui-bridge/src/ai/search-engine.ts',
           'packages/ui-bridge/src/ai/semantic-snapshot.ts',
           'packages/ui-bridge/src/control/action-executor.ts',
+          // The modules `action-executor.ts` was split into (plan
+          // 2026-12-14-game-bridge-residue-followups, Phase 11a): the moved
+          // code keeps the raw-read ban it had there.
+          'packages/ui-bridge/src/control/executor-support.ts',
+          'packages/ui-bridge/src/control/executor-context.ts',
+          'packages/ui-bridge/src/control/executor-discovery-ids.ts',
+          'packages/ui-bridge/src/control/executor-find.ts',
+          'packages/ui-bridge/src/control/executor-element-action.ts',
+          'packages/ui-bridge/src/control/executor-element-verbs.ts',
+          'packages/ui-bridge/src/control/executor-component-action.ts',
           // `getElementReactState`'s React-internals projection (§4.6 scrub).
           'packages/ui-bridge/src/control/extract-react-state.ts',
           'packages/ui-bridge/src/control/media-override.ts',
