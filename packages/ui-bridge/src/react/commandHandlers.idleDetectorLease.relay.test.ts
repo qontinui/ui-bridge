@@ -22,6 +22,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   __relayTrackerBuildCountForTest,
+  __peekRelayChangeTrackerForTest,
   __resetRelayForTest,
   executeCommand,
   type BridgeAccess,
@@ -465,6 +466,9 @@ describe('concurrent executeWithDiff calls on one tracker build each hold a leas
       })
     );
 
+    // No tracker exists yet, so none of the three can take the cached path:
+    // all three join the one build and take their lease from its handoff.
+    expect(__peekRelayChangeTrackerForTest()).toBeNull();
     const results = await underFakeTime(() => Promise.all(calls));
 
     expect(__relayTrackerBuildCountForTest() - buildsBefore).toBe(1);

@@ -1943,8 +1943,10 @@ async function acquireRelayChangeTracker(
   const lease = leases.pop();
   if (lease) return { tracker, release: lease };
   if (relayTrackerIdleDetectors.has(tracker)) {
-    // Every waiter is counted before the build ends, so this cannot happen;
-    // if it does, this settle runs on an unleased detector.
+    // Should not happen: every waiter that joins before the build reads its
+    // count gets a lease. A caller that joins in the microtask between that
+    // read and the build leaving the map (having missed the cached path) gets
+    // none, and this settle then runs on an unleased detector.
     console.warn(
       '[ui-bridge] the relay ChangeTracker build left a waiter without a lease on its idle detector'
     );

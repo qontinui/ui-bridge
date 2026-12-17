@@ -101,7 +101,7 @@ describe('waitAfterAction classifies a failed wait against its timeout', () => {
     expect(result.outcome).toBe('timed_out');
   });
 
-  it('a wait that fails a millisecond and a half before its timeout answers target_gone (the slack is no wider than 1 ms)', async () => {
+  it('a wait that fails a millisecond and a half before its timeout answers target_gone (the slack is under 1.5 ms)', async () => {
     driveClock();
     const result = await waitAfterAction(detectorFailingAt(198.5), 'scene:city', 200, 0);
 
