@@ -531,10 +531,10 @@ describe('server clickable probes the executor target without mutating it', () =
     registry.registerElement('stale-x', original, { type: 'button', label: 'stale' });
     original.remove();
     const executor = new DefaultActionExecutor(registry);
-    const cache = executor['discoveryCache'];
-    cache.set('stale-x', original);
+    const ids = executor['discoveryIds'];
+    ids.remember('stale-x', original);
     expect(await clickableWait(executor, 'stale-x')).toBe(false);
-    expect(cache.get('stale-x')).toBe(original);
+    expect(ids.get('stale-x')).toBe(original);
   });
 });
 

@@ -36,6 +36,8 @@ import type {
   ControlActionResponse,
   ComponentActionRequest,
   ComponentActionResponse,
+  ComponentActionInvokeOptions,
+  ElementActionInvokeOptions,
   ControlSnapshot,
   DiscoveredElement,
   FindRequest,
@@ -91,7 +93,11 @@ import {
   ERROR_SNAPSHOTS_QUERY_TYPES,
   typedQuery,
 } from '../core/query-values';
-import { readControlBatchRequest, runControlBatch } from '../control/control-batch';
+import {
+  MAX_BATCH_TOTAL_WAIT_MS,
+  readControlBatchRequest,
+  runControlBatch,
+} from '../control/control-batch';
 import { elementActionParams } from '../control/element-action-params';
 import {
   readValuePrimitive,
@@ -493,8 +499,16 @@ export interface ActionExecutorLike {
    * and still type-check, silently dropping every request option added since
    * that list was written. Widen this, and the handler's pass-through, together
    * — never one without the other.
+   *
+   * `options.waitAfterDeadline` is the wire door's deadline for the wait after
+   * the action (`control/wait-after.ts`): in-process only, never read off the
+   * request. A host executor that ignores it keeps the per-field cap.
    */
-  executeAction(elementId: string, request: ControlActionRequest): Promise<unknown>;
+  executeAction(
+    elementId: string,
+    request: ControlActionRequest,
+    options?: ElementActionInvokeOptions
+  ): Promise<unknown>;
   /**
    * The WHOLE {@link ComponentActionRequest}, for the reason given on
    * `executeAction` above. A narrowed literal here used to be a hand-written
@@ -502,9 +516,14 @@ export interface ActionExecutorLike {
    * one. That is how `timeoutMs`, and later `verifyEffect` and `requestId`,
    * went missing for every HTTP and WebSocket caller. The executor validates
    * each request field it reads, the wait fields among them
-   * (`control/wait-after.ts`).
+   * (`control/wait-after.ts`). `options.waitAfterDeadline` is as on
+   * `executeAction`.
    */
-  executeComponentAction(componentId: string, request: ComponentActionRequest): Promise<unknown>;
+  executeComponentAction(
+    componentId: string,
+    request: ComponentActionRequest,
+    options?: ComponentActionInvokeOptions
+  ): Promise<unknown>;
   /**
    * The node an element action on `elementId` would act on, resolved by the
    * chain `executeAction` uses but as a read-only probe (no CTR self-healing,
@@ -2001,6 +2020,25 @@ export function createHandlers(
     }
   };
 
+  /**
+   * The deadline a batch gives its steps' waits, keyed by the context object
+   * the batch hands each step's handler. A `WeakMap` over an object only the
+   * batch creates, so no request, header or adapter can set it.
+   */
+  const batchStepDeadlines = new WeakMap<HandlerContext, number>();
+
+  /**
+   * The deadline for the wait after an action on a door that arrived at
+   * `arrival` (`performance.now()`): the batch's own when `context` is one a
+   * batch made for its step, else arrival plus `MAX_ACTION_WAIT_TIMEOUT_MS`.
+   * The executor caps the wait at it (`control/wait-after.ts`), so the
+   * handler's own run time counts against the runner's command budget.
+   */
+  function waitAfterDeadlineOf(arrival: number, context?: HandlerContext): number {
+    const batchDeadline = context === undefined ? undefined : batchStepDeadlines.get(context);
+    return batchDeadline ?? arrival + MAX_ACTION_WAIT_TIMEOUT_MS;
+  }
+
   const handlers: UIBridgeServerHandlers = {
     // =========================================================================
     // Render Log Handlers
@@ -2277,8 +2315,13 @@ export function createHandlers(
      * is `captureAfter`, which this handler honours itself (the executor
      * refuses it, `control/request-field-handling.ts`).
      */
-    executeElementAction: async (id: string, request: ControlActionRequest) => {
+    executeElementAction: async (
+      id: string,
+      request: ControlActionRequest,
+      context?: HandlerContext
+    ) => {
       const startTime = Date.now();
+      const waitAfterDeadline = waitAfterDeadlineOf(performance.now(), context);
       // `waitAfter` from the wire, checked as the executor checks it and bound
       // as `waitOptions` is (`wireWaitAfterRefusal`). Between the two wire
       // checks this keeps the executor's order: `waitAfter` is a request field,
@@ -2398,8 +2441,9 @@ export function createHandlers(
           }
         }
 
-        // Forwarded whole but for `captureAfter` — see the doc comment on this handler.
-        const result = await actionExecutor.executeAction(id, forwarded);
+        // Forwarded whole but for `captureAfter` — see the doc comment on this
+        // handler. The deadline is an in-process option, never a wire field.
+        const result = await actionExecutor.executeAction(id, forwarded, { waitAfterDeadline });
 
         // Record successful action for undo correlation
         if (
@@ -2711,12 +2755,20 @@ export function createHandlers(
         )
       ),
 
-    executeComponentAction: async (id: string, request: ComponentActionRequest) => {
+    executeComponentAction: async (
+      id: string,
+      request: ComponentActionRequest,
+      context?: HandlerContext
+    ) => {
+      const waitAfterDeadline = waitAfterDeadlineOf(performance.now(), context);
       const refused = componentWaitAfterRefused(id, request);
       if (refused) return refused;
       try {
-        // The request whole. See `ActionExecutorLike` above.
-        const result = await actionExecutor.executeComponentAction(id, request);
+        // The request whole, and the deadline as an in-process option. See
+        // `ActionExecutorLike` above.
+        const result = await actionExecutor.executeComponentAction(id, request, {
+          waitAfterDeadline,
+        });
         return success(result) as APIResponse<ComponentActionResponse>;
       } catch (err) {
         return error((err as Error).message, 'COMPONENT_ACTION_ERROR');
@@ -2732,11 +2784,14 @@ export function createHandlers(
       actionId: string,
       body?: Record<string, unknown>
     ): Promise<APIResponse<ComponentActionResponse>> => {
+      const waitAfterDeadline = waitAfterDeadlineOf(performance.now());
       const { request } = componentActionInvocation(actionId, body);
       const refused = componentWaitAfterRefused(id, request);
       if (refused) return refused;
       try {
-        const result = await actionExecutor.executeComponentAction(id, request);
+        const result = await actionExecutor.executeComponentAction(id, request, {
+          waitAfterDeadline,
+        });
         return success(result) as APIResponse<ComponentActionResponse>;
       } catch (err) {
         return error((err as Error).message, 'COMPONENT_ACTION_ERROR');
@@ -7734,13 +7789,25 @@ export function createHandlers(
         if (answer.success === false && !dataSaysFailed) return answer;
         return data !== undefined ? data : answer;
       };
+      // Every step's wait shares the batch's one deadline: its arrival plus the
+      // bound this door already applies to the batch's planned waits
+      // (`MAX_BATCH_TOTAL_WAIT_MS`), never a fresh one per step. It reaches the
+      // step's handler through a context object only this batch holds.
+      const stepContext: HandlerContext = {};
+      batchStepDeadlines.set(stepContext, performance.now() + MAX_BATCH_TOTAL_WAIT_MS);
       const batch = await runControlBatch(readControlBatchRequest(request), {
         runAction: async ({ id, request: actionRequest }) =>
           stepAnswer(
-            await handlers.executeElementAction(id, actionRequest as ControlActionRequest)
+            await handlers.executeElementAction(
+              id,
+              actionRequest as ControlActionRequest,
+              stepContext
+            )
           ),
         runComponentAction: async ({ componentId, request: componentRequest }) =>
-          stepAnswer(await handlers.executeComponentAction(componentId, componentRequest)),
+          stepAnswer(
+            await handlers.executeComponentAction(componentId, componentRequest, stepContext)
+          ),
         snapshot: () => registry.createSnapshot(),
         now: () => performance.now(),
       });

@@ -1331,7 +1331,9 @@ frame it asked for has rendered and the scene has then stayed idle for
 `waitAfterMinStable` (300 ms by default), or once `waitAfterTimeout` (10 s by
 default) runs out. Both answers are the same success, and so is the answer of a
 wait cut short because the scene unmounted: `idleWaitMs` says how long the wait
-took, not why it ended. Through the runner, send it on the SDK route,
+took, and `idleWaitOutcome` how it ended (`settled`, `timed_out`,
+`target_gone`, `detector_disposed`, or `budget_exhausted` when the request's
+29 s budget, counted from its arrival, ran out first). Through the runner, send it on the SDK route,
 `POST /ui-bridge/sdk/component/{id}/action/{actionId}`, which forwards the body
 whole. The runner's own `POST /ui-bridge/control/component/{id}/action/{actionId}`
 still folds every flat body key into `params`, so there the wait does not run

@@ -246,3 +246,48 @@ class TestModels:
         wire = {"success": True, "durationMs": 1, "timestamp": 1, "idleWaitMs": 12.5}
         assert ActionResponse.model_validate(wire).idle_wait_ms == 12.5
         assert ComponentActionResponse.model_validate(wire).idle_wait_ms == 12.5
+
+    @pytest.mark.parametrize(
+        "outcome",
+        ["settled", "timed_out", "target_gone", "detector_disposed", "budget_exhausted"],
+    )
+    def test_responses_parse_idle_wait_outcome(self, outcome: str) -> None:
+        wire = {
+            "success": True,
+            "durationMs": 1,
+            "timestamp": 1,
+            "idleWaitMs": 12.5,
+            "idleWaitOutcome": outcome,
+        }
+        assert ActionResponse.model_validate(wire).idle_wait_outcome == outcome
+        assert ComponentActionResponse.model_validate(wire).idle_wait_outcome == outcome
+
+    def test_idle_wait_outcome_is_none_when_absent(self) -> None:
+        wire = {"success": True, "durationMs": 1, "timestamp": 1}
+        assert ActionResponse.model_validate(wire).idle_wait_outcome is None
+        assert ComponentActionResponse.model_validate(wire).idle_wait_outcome is None
+
+    def test_idle_wait_outcome_populates_by_field_name(self) -> None:
+        answer = ComponentActionResponse(
+            success=True, duration_ms=1, timestamp=1, idle_wait_outcome="timed_out"
+        )
+        assert answer.idle_wait_outcome == "timed_out"
+
+    @pytest.mark.parametrize("model", [ActionResponse, ComponentActionResponse])
+    def test_an_unknown_idle_wait_outcome_still_validates_and_round_trips(
+        self, model: type[ActionResponse] | type[ComponentActionResponse]
+    ) -> None:
+        # A newer server may answer an outcome word this client does not know;
+        # the action still succeeded, so the response must not be rejected.
+        wire = {
+            "success": True,
+            "durationMs": 1,
+            "timestamp": 1,
+            "idleWaitMs": 3.0,
+            "idleWaitOutcome": "preempted",
+        }
+        answer = model.model_validate(wire)
+        assert answer.idle_wait_outcome == "preempted"
+        dumped = answer.model_dump(by_alias=True)
+        assert dumped["idleWaitOutcome"] == "preempted"
+        assert model.model_validate(dumped).idle_wait_outcome == "preempted"

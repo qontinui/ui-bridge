@@ -20,27 +20,34 @@
  *     idle detector; a signal is one the detector does not have; an indicator
  *     is not a CSS selector; a modifier is not a finite number at or above 0;
  *     or, at a wire door, `waitAfterTimeout` is past the wire's bound.
- *   - {@link waitAfterAction} is the wait itself. A wait that times out is not
- *     a failure: the action succeeded, and the wait ran. Its answer is the same
- *     success as a wait that settled, and so is the answer of a wait that ends
- *     early because its target went away: a signal unregistered after the
- *     check and before the wait began, or a scene's signal disposed when the
- *     scene unmounts. An `'idle'` or array wait also stops counting a signal
- *     unregistered while it runs; a single-signal wait runs on, on the signal
- *     itself. `idleWaitMs` says how long the wait took, not why it ended.
+ *   - {@link waitAfterAction} is the wait itself. A wait that does not settle
+ *     is not a failure: the action succeeded, and the wait ran. Its answer is
+ *     the same success as a wait that settled, with `idleWaitMs` saying how
+ *     long the wait took and `idleWaitOutcome` how it ended
+ *     ({@link IdleWaitOutcome}): `settled`; `timed_out` when the request's own
+ *     `waitAfterTimeout` ran out; `target_gone` when it ended early because its
+ *     target went away (a signal unregistered after the check and before the
+ *     wait began, or a scene's signal disposed when the scene unmounts);
+ *     `detector_disposed` when the detector was destroyed under it; and
+ *     `budget_exhausted` when the door's deadline cut it short. The outcome is
+ *     read off the detector and the clock, never off an error's message. An
+ *     `'idle'` or array wait also stops counting a signal unregistered while it
+ *     runs; a single-signal wait runs on, on the signal itself.
  *
- * The wire doors (the server's routes and the React relay) pass
- * `{ maxTimeoutMs: MAX_ACTION_WAIT_TIMEOUT_MS }` (`./action-wait.ts`), so no
- * one wait runs past the runner's command budget. The bound is per wait, not
- * per request: an element action may also wait up to the same bound for its
- * target (`waitOptions`), and this wait starts only once the action has run,
- * so a request that spends both waits in full, or a slow action followed by a
- * long wait, can still outlast the runner's command. A batch adds its steps'
- * waits up (`./control-batch.ts`). The executor passes no bound: an in-process
- * caller keeps any finite timeout, as it does for `waitOptions`.
- * `@qontinui/ui-bridge-server`'s routes pass none either: they hand the fields
- * to the host's executor, the same recorded gap as their `waitOptions`
- * (`./action-wait.ts`).
+ * The wire doors (the server's routes and the React relay) bound the wait two
+ * ways. They refuse a `waitAfterTimeout` past `MAX_ACTION_WAIT_TIMEOUT_MS`
+ * (`{ maxTimeoutMs }`, `./action-wait.ts`), and they record when the request
+ * arrived and pass `waitAfterDeadline` (arrival plus that bound) to the
+ * executor, which caps the wait at what is left of it when the wait starts.
+ * So the bound holds per request on those doors: a slow action, or a long
+ * `waitOptions` wait for the target, leaves this wait less time, down to none
+ * (`idleWaitMs: 0`, `budget_exhausted`), and the runner's command is answered
+ * inside its budget. A batch's steps share one deadline: its arrival plus the
+ * bound that door applies to the batch (`./control-batch.ts`). The executor
+ * called in-process gets no deadline: an in-process caller keeps any finite
+ * timeout, as it does for `waitOptions`. `@qontinui/ui-bridge-server`'s routes
+ * pass no deadline either: they hand the fields to the host's executor, the
+ * same recorded gap as their `waitOptions` (`./action-wait.ts`).
  *
  * `waitAfter` asks for a wait when it is anything but `undefined` or `null`.
  * The two modifiers never ask on their own (`./request-field-handling.ts`), so
@@ -55,7 +62,7 @@ import {
   requestFieldAsks,
   waitAfterShapeRefusal,
 } from './request-field-handling';
-import type { ComponentActionResponse, ControlActionRequest } from './types';
+import type { ComponentActionResponse, ControlActionRequest, IdleWaitOutcome } from './types';
 import { waitAfterTargetRefusal } from './wait-after-targets';
 
 /** How long a wait after an action lasts when the request sends no `waitAfterTimeout`. */
@@ -160,7 +167,7 @@ export function readWaitAfter(request: unknown, limits: WaitAfterLimits = {}): W
 /**
  * Why `request`'s wait cannot run on a door holding `detector`, or `undefined`
  * when it can, or when the request asks for no wait. A door calls it before the
- * action runs: the wait itself treats every failure as a non-fatal timeout, so
+ * action runs: the wait itself treats every failure as non-fatal, so
  * a wait refused only afterwards would answer success with no wait. A door
  * whose detector failed to load passes why as `detectorLoadFailure`, so the
  * refusal names the failure instead of telling the caller the door never waits.
@@ -192,39 +199,115 @@ export function waitAfterRefusal(
 }
 
 /**
- * Wait for idle after an action based on the waitAfter specification, and
- * answer how long the wait took (`idleWaitMs`).
+ * The detector a wait after an action runs on: the three waits it may call, and
+ * `isDestroyed`, which is optional because a duck-typed detector, or a
+ * `CompositeIdleDetector` from another installed copy of this package, may not
+ * have it (`classifyWaitEnd` reads its absence as not destroyed).
+ */
+export type WaitAfterDetector = Pick<
+  CompositeIdleDetector,
+  'waitForIdle' | 'waitForSignal' | 'waitFor'
+> &
+  Partial<Pick<CompositeIdleDetector, 'isDestroyed'>>;
+
+/** How a wait after an action went: how long it took, and how it ended. */
+export interface WaitAfterResult {
+  readonly idleWaitMs: number;
+  readonly outcome: IdleWaitOutcome;
+}
+
+/**
+ * Wait for idle after an action, as `waitAfter` names it, and answer how long
+ * the wait took (`idleWaitMs`) and how it ended (`outcome`).
+ *
+ * `deadline` is the door's `waitAfterDeadline`, a `performance.now()` time:
+ * the wait runs for `min(timeout, deadline - now)`, and not at all when that is
+ * at or below 0 (`idleWaitMs: 0`, `budget_exhausted`). Without one it runs for
+ * `timeout`.
+ *
+ * The outcome is decided without reading the wait's error, whose message is
+ * untyped prose, in this order: the wait resolved (`settled`) — checked
+ * first, so a wait that resolved and whose detector was torn down before this
+ * continuation ran still answers `settled`; the wait failed and the detector
+ * was destroyed (`detector_disposed`); it failed once its
+ * effective timeout had passed (`timed_out` when that was the request's own
+ * timeout, `budget_exhausted` when the deadline shortened it); it failed
+ * sooner (`target_gone`). "Once its effective timeout had passed" allows the
+ * clocks' slack ({@link TIMEOUT_CLOCK_SLACK_MS}), so a wait sent with
+ * `waitAfterTimeout: 0` that ends at once, or one that fails inside the last
+ * millisecond before its timeout, is `timed_out` (or `budget_exhausted`),
+ * never `target_gone`: within that slack a target that went away cannot be
+ * told from a timeout that ran out.
  */
 export async function waitAfterAction(
-  detector: CompositeIdleDetector,
+  detector: WaitAfterDetector,
   waitAfter: WaitAfterTarget,
   timeout: number,
-  minStableMs: number
-): Promise<number> {
+  minStableMs: number,
+  deadline?: number
+): Promise<WaitAfterResult> {
   const idleWaitStart = performance.now();
+  const remaining = deadline === undefined ? Infinity : deadline - idleWaitStart;
+  const capped = remaining < timeout;
+  if (capped && remaining <= 0) return { idleWaitMs: 0, outcome: 'budget_exhausted' };
+  const effective = capped ? remaining : timeout;
+  let settled: boolean;
   try {
+    const options = { timeout: effective, minStableMs };
     if (waitAfter === 'idle') {
-      // Wait for composite idle
-      await detector.waitForIdle({ timeout, minStableMs });
+      await detector.waitForIdle(options);
     } else if (typeof waitAfter === 'string') {
-      // Wait for a specific signal
-      await detector.waitForSignal(waitAfter, { timeout, minStableMs });
+      await detector.waitForSignal(waitAfter, options);
     } else if (Array.isArray(waitAfter)) {
-      // Wait for multiple signals
-      await detector.waitFor(waitAfter, { timeout, minStableMs });
-    } else if ('indicator' in waitAfter) {
-      // Wait for a CSS selector to disappear
-      await detector.waitFor([waitAfter], { timeout, minStableMs });
+      await detector.waitFor(waitAfter, options);
+    } else {
+      // An indicator: a CSS selector to disappear.
+      await detector.waitFor([waitAfter], options);
     }
+    settled = true;
   } catch {
-    // A failed wait is non-fatal: the action itself succeeded. Most failures
-    // are timeouts. A target refused as sent never gets here, since
-    // `waitAfterRefusal` ran before the action. A target can still go away
-    // after that check: a signal unregistered before the wait began, or a
-    // scene's signal disposed when the scene unmounts, ends the wait early
-    // with the same answer.
+    // A failed wait is non-fatal: the action itself succeeded. A target refused
+    // as sent never gets here, since `waitAfterRefusal` ran before the action.
+    settled = false;
   }
-  return performance.now() - idleWaitStart;
+  const idleWaitMs = performance.now() - idleWaitStart;
+  return { idleWaitMs, outcome: classifyWaitEnd(detector, settled, idleWaitMs, effective, capped) };
+}
+
+/**
+ * The clocks' slack when a wait's timeout is compared with its measured length:
+ * a detector times a wait in whole `Date.now()` milliseconds, this module in
+ * `performance.now()`, so a wait that ran its timeout out can measure up to a
+ * millisecond short of it here.
+ */
+const TIMEOUT_CLOCK_SLACK_MS = 1;
+
+/**
+ * How a wait ended — see {@link waitAfterAction} for the order. `settled` is
+ * read before `isDestroyed`: a wait that resolved is settled even when its
+ * detector was destroyed before this ran. A failure at or
+ * past `effectiveTimeoutMs - TIMEOUT_CLOCK_SLACK_MS` is the timeout's, so an
+ * immediate end under a 0 ms timeout, or an early end inside the slack, is
+ * `timed_out` / `budget_exhausted` rather than `target_gone`.
+ *
+ * A detector without `isDestroyed` (a duck-typed stand-in, or a
+ * `CompositeIdleDetector` from another installed copy of this package that
+ * predates the method) is read as not destroyed: the action has already
+ * succeeded, so classifying how its wait ended must not throw.
+ */
+function classifyWaitEnd(
+  detector: WaitAfterDetector,
+  settled: boolean,
+  idleWaitMs: number,
+  effectiveTimeoutMs: number,
+  capped: boolean
+): IdleWaitOutcome {
+  if (settled) return 'settled';
+  if (detector.isDestroyed?.() === true) return 'detector_disposed';
+  if (idleWaitMs >= effectiveTimeoutMs - TIMEOUT_CLOCK_SLACK_MS) {
+    return capped ? 'budget_exhausted' : 'timed_out';
+  }
+  return 'target_gone';
 }
 
 /**

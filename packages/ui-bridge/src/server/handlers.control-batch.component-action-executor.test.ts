@@ -44,7 +44,8 @@ describe('in-process controlBatch componentAction step', () => {
     expect(result.success).toBe(true);
     const expected = componentActionInvocation('time.step', body).request;
     expect(executeSpy).toHaveBeenCalledTimes(1);
-    expect(executeSpy).toHaveBeenCalledWith('scene:city', expected);
+    // The third argument is the batch's step context, which carries its wait deadline.
+    expect(executeSpy).toHaveBeenCalledWith('scene:city', expected, expect.any(Object));
     expect(invokeSpy).not.toHaveBeenCalled();
     // The executor got the request once-read: `action` is the action, not a param.
     expect(executorSeen).toEqual([{ id: 'scene:city', request: expected }]);

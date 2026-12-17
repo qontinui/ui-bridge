@@ -38,7 +38,6 @@ import type {
   SnapshotEnrichers,
   SnapshotEnricher,
   PointResolver,
-  ElementBbox,
   IREffect,
 } from './types';
 import type { EffectSignature } from '../control/effect-types';
@@ -53,65 +52,47 @@ import type {
 } from '../idle/signal';
 import { createElementIdentifier } from './element-identifier';
 import { computeElementFingerprint } from './element-fingerprint';
-import { withSiblingIndexPass } from './sibling-index';
-import { readAriaLabelAttr, readTitleAttr, readPlaceholderAttr } from './a11y';
 // The ONE `ElementState` reader. It lived here until plan
 // `2026-11-08-ui-bridge-element-state-has-two-readers-and-no-aria-busy` moved
 // it into its own module (moved there, then extended with the §4.6 scrubs and
 // `ariaBusy`) so every DOM-reading builder can delegate to it rather than keep
 // a private copy.
-import { getElementState, withVisibilityPass } from './element-state';
-import { createStableRef } from './stable-ref';
-import {
-  answersToNamedType,
-  inferActions,
-  semanticRole,
-  inferElementType,
-  mediaElementKind,
-} from './element-kind';
-import {
-  computeSnapshotIdentity,
-  computeMountFold,
-  type SnapshotIdentity,
-} from './snapshot-signature';
-import { fuzzyMatch } from '../ai/fuzzy-matcher';
-import {
-  verdictOf,
-  elementRedaction,
-  scrubContentByVerdict,
-  scrubContentRequired,
-  scrubMediaMetadata,
-  scrubAliases,
-  trustDeveloperContent,
-} from './redaction';
+import { getElementState } from './element-state';
+import { inferActions, inferElementType, mediaElementKind } from './element-kind';
+import type { SnapshotIdentity } from './snapshot-signature';
+import { verdictOf, scrubContentByVerdict, scrubMediaMetadata } from './redaction';
 // Re-export the sentinel so the historical `from './core/registry'` import
 // path keeps resolving; the definition itself lives in the leaf `redaction`
 // module (this file imports it above for its own internal scrubbing).
 export { REDACTED_VALUE } from './redaction';
-import { generateAliases, generateDescription } from '../ai/alias-generator';
-import type { SearchCriteria, SearchResult, AIDiscoveredElement } from '../ai/types';
-import {
-  computeAriaLabel,
-  resolveAccessibleName,
-  computeVisibleText,
-  registeredRowRole,
-  requestedRole,
-  type ResolvedAccessibleName,
-} from './a11y';
-import { serializeElementCustomActions } from './element-actions';
+import type { SearchCriteria, SearchResult } from '../ai/types';
 import {
   GEOMETRY_POINTER_VERBS,
-  GEOMETRY_TAG_NAME,
-  domRowsOnly,
-  geometryBbox,
-  geometryElementState,
-  geometryEntityKindField,
   geometryIdentifier,
-  geometryName,
   isGeometryElement,
   readGeometry,
-  type GeometryRegisteredElement,
 } from './geometry-element';
+import { geometryStateWithOverlay } from './registry-serialize';
+// The serializers moved to `./registry-serialize`; re-exported so the
+// historical `from './core/registry'` import path keeps resolving.
+export {
+  measureFreshBbox,
+  serializeRegisteredElement,
+  serializeRegisteredComponent,
+  captureDocumentVisibility,
+} from './registry-serialize';
+import { searchElements, findByText, findByAccessibleName } from './registry-search';
+import { UIStateGraph } from './registry-ui-states';
+import {
+  createRegistrySnapshotHost,
+  createSnapshot,
+  createSnapshotAsync,
+  computeLiveMountFold,
+  currentRoute,
+  runSnapshotEnrichers,
+  type RegistrySnapshotHost,
+  type SnapshotBuildOptions,
+} from './registry-snapshot';
 
 /**
  * The attribute that opts an element (and its subtree) out of the
@@ -146,322 +127,6 @@ export function isBridgeInvisible(el: HTMLElement | SVGElement): boolean {
     cursor = cursor.parentElement;
   }
   return false;
-}
-
-/**
- * A geometry-backed element's state from one `reading` (see
- * `./geometry-element`), plus the action overlay `refreshElement` keeps on
- * every registration. Shared by `getState()` and the serializer so a row's
- * `state`, `bbox` and `visible` come from the SAME reading.
- *
- * The §4.6 provenance is stamped from the HOST: an entity drawn inside a
- * `data-bridge-redact` canvas is inside that boundary, and every DOM-less arm
- * (`verdictFromState`) recovers the verdict from this stamp — an unstamped
- * state reads as "not redacted" (see `elementRedaction`).
- */
-function geometryStateWithOverlay(
-  el: GeometryRegisteredElement,
-  reading: ReturnType<typeof readGeometry>
-): ElementState {
-  const state = geometryElementState(reading);
-  const redaction = elementRedaction(el.element);
-  if (redaction) state.redaction = redaction;
-  const overlay = (el as { __stateOverridesRef?: { value: Partial<ElementState> | undefined } })
-    .__stateOverridesRef?.value;
-  return overlay ? ({ ...state, ...overlay } as ElementState) : state;
-}
-
-/**
- * Re-measure an element's bounding box at snapshot time. The cached
- * `el.bbox` maintained by the bbox tracker can go stale between
- * measurements: a `ResizeObserver` only fires for the element that
- * resized, so a sibling that merely *translates* (flex re-layout when a
- * neighbor grows/shrinks, tab reorder, …) keeps its old `x`/`width` in the
- * registry — which is how a `no_overlap` audit once saw three terminal
- * tabs report `w=260` (the CSS `max-width`) while their real flex-shrunk
- * pitch was ~214px (qontinui-runner#186). Snapshots are the trust boundary
- * for audits, so they must reflect the DOM *now*, not at last observation.
- *
- * Returns `null` when there is no fresh signal — element detached, no
- * `getBoundingClientRect` (non-DOM env), or a zero-size rect (hidden
- * element, or jsdom's stub rect in tests). Callers fall back to the cached
- * tracker value in that case, preserving the lazy-tracking contract that
- * off-screen elements retain their last-known bbox.
- */
-export function measureFreshBbox(
-  element: HTMLElement | SVGElement | undefined
-): { bbox: ElementBbox; visible: true } | null {
-  if (!element?.isConnected || typeof element.getBoundingClientRect !== 'function') {
-    return null;
-  }
-  const rect = element.getBoundingClientRect();
-  if (!(rect.width > 0 && rect.height > 0)) return null;
-  return {
-    bbox: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
-    visible: true,
-  };
-}
-
-/**
- * Single source of truth for serializing a `RegisteredElement` to a snapshot
- * entry. Used by `createSnapshot`/`createSnapshotAsync` here AND by the
- * runner's `serializeElement` helper so the two paths cannot drift. When you
- * add a field to `RegisteredElement` that should appear in serialized form,
- * add it here only.
- *
- * Returns the snapshot-shape (no `element`). Wrappers that need additional
- * fields can spread and extend. `registeredAt`/`mounted` are emitted so the
- * wire shape is a strict superset of the canonical
- * `qontinui-types::ui_bridge::UIBridgeElement` (which requires both).
- *
- * @param options.componentBasePath  Prefix for `componentActionBasePath`. Defaults
- *   to `/control/component` (correct for the standalone ui-bridge server).
- *   The runner mounts routes under `/ui-bridge/...` so it should pass
- *   `/ui-bridge/control/component`.
- */
-export function serializeRegisteredElement(
-  el: RegisteredElement,
-  options: { componentBasePath?: string } = {}
-): BridgeSnapshot['elements'][number] {
-  const componentBasePath = options.componentBasePath ?? '/control/component';
-  // High-level `kind` — mirrors `category` for the "interactive" / "content"
-  // split so snapshot filters (?interactiveOnly=true) don't have to branch
-  // on the richer `category` enum. Media elements keep `kind` undefined;
-  // clients that care specifically about media filter on `category`.
-  const kind: 'interactive' | 'content' | undefined =
-    el.category === 'content'
-      ? 'content'
-      : el.category === 'interactive'
-        ? 'interactive'
-        : undefined;
-  // Surface the developer-stamped `data-ui-bridge-id` attribute as a
-  // dedicated `uiBridgeId` field. For stamped elements the registry id
-  // already equals this value (see useAutoRegister.ts:819 — existingStamp
-  // wins). Echoing it as a named field saves consumers from having to
-  // know that `id` IS the bridge id, and lets them filter snapshots to
-  // "manually stamped" entries without DOM queries.
-  // A geometry-backed element (`./geometry-element`) has no node of its own:
-  // `el.element` is the host canvas every entity of its scene shares. Its
-  // identity comes from its registration and its state, bbox and visibility
-  // from ONE read of its reader, so none of the node reads below runs for it.
-  // Two reads are still the host's: the §4.6 verdict (an entity drawn inside a
-  // redacted canvas is inside that boundary) and the liveness that gates
-  // `stableRef` (an entity drawn in a detached canvas is gone with it).
-  const geometry = isGeometryElement(el) ? el : undefined;
-  const geometryReading = geometry ? readGeometry(geometry) : null;
-  const uiBridgeId = geometry
-    ? el.id
-    : typeof el.element?.getAttribute === 'function'
-      ? (el.element.getAttribute('data-ui-bridge-id') ?? undefined)
-      : undefined;
-  // Structural-accessibility view (Stream-A A.5). Populated from the live
-  // DOM node so Spec-Check's matcher reads these directly without rederiving.
-  // The role: `registeredRowRole` (`./a11y`) — its docstring states the order.
-  // A geometry element has no node, so only its registered role hint counts.
-  const ariaRole = registeredRowRole(geometry ? null : el.element, el.role);
-  // §4.6: these a11y projections re-derive content STRAIGHT from the raw DOM
-  // (they do not read the already-scrubbed `state`), so they must scrub here
-  // too or a `data-bridge-redact` subtree's secret ships on every snapshot.
-  // CONTENT axis — a bare password keeps its label; a boundary redacts it.
-  const serializeVerdict = verdictOf(el.element);
-  const ariaLabel = geometry
-    ? undefined
-    : scrubContentByVerdict(computeAriaLabel(el.element), serializeVerdict);
-  // A geometry element's name is its registered label (else its id): a
-  // developer affordance, so its rung is `derived`, never screen-reader
-  // evidence read off the host canvas.
-  const resolvedName: ResolvedAccessibleName = geometry
-    ? { name: geometryName(el), source: 'derived' }
-    : resolveAccessibleName(el.element);
-  const accessibleName = scrubContentByVerdict(resolvedName.name, serializeVerdict);
-  const visibleText = geometry
-    ? undefined
-    : scrubContentByVerdict(computeVisibleText(el.element), serializeVerdict);
-  // Snapshot-time bbox refresh — see `measureFreshBbox`. Falls back to the
-  // tracker's cached value when there's no fresh signal.
-  const freshBbox = geometry ? undefined : measureFreshBbox(el.element);
-  // A geometry element's state, bbox and visibility all come from the same
-  // reading. A `null` rect (an entity off camera) gives no `bbox` — never the
-  // host's rect and never a cached one (`geometryBbox`).
-  const geometryState = geometry ? geometryStateWithOverlay(geometry, geometryReading) : undefined;
-  return {
-    id: el.id,
-    ...(uiBridgeId !== undefined ? { uiBridgeId } : {}),
-    type: el.type,
-    tagName: geometry ? GEOMETRY_TAG_NAME : el.element.tagName.toLowerCase(),
-    // §4.6: `el.label` is SCRAPED from the DOM on auto-registered elements
-    // (`useAutoRegister.getAccessibleLabel`), so route it through the CONTENT
-    // scrub keyed on this element's verdict — redacted inside a boundary,
-    // passthrough (incl. a bare password field's label) outside one. F7 stops
-    // the scrape at the source too; this is the defense-in-depth emission gate.
-    label: scrubContentByVerdict(el.label, serializeVerdict),
-    identifier: el.getIdentifier(),
-    state: geometryState ?? el.getState(),
-    // Lifecycle fields — required by the canonical UIBridgeElement shape
-    // consumed by qontinui-spec-check's strict parse.
-    registeredAt: el.registeredAt,
-    mounted: el.mounted,
-    actions: el.actions,
-    customActions: serializeElementCustomActions(el.customActions),
-    category: el.category,
-    kind,
-    // §4.6: a geometry row's domain kind is developer-set but content-bearing
-    // (plan 2026-12-06 D12): scrubbed by the host's verdict, as `label` is.
-    ...geometryEntityKindField(el, serializeVerdict),
-    // §4.6: `el.content` is scraped `textContent` on auto-registered content
-    // elements — CONTENT-scrub it (redacted inside a boundary, passthrough out).
-    content: scrubContentByVerdict(el.content, serializeVerdict),
-    role: ariaRole,
-    ariaLabel,
-    accessibleName,
-    nameSource: resolvedName.source,
-    text: visibleText,
-    contentMetadata: el.contentMetadata,
-    // §4.6: a media element inside a boundary can carry the rendered secret in
-    // its src/srcset/altText/poster (a `data:` QR code, a token-bearing URL) —
-    // scrub those, keep structural fields for oversize/lazy-load audits.
-    mediaMetadata: scrubMediaMetadata(el.mediaMetadata, serializeVerdict),
-    ownedByComponent: el.ownedByComponent,
-    componentActionBasePath: el.ownedByComponent
-      ? `${componentBasePath}/${el.ownedByComponent}`
-      : undefined,
-    // Bbox/visibility: re-measured from the live DOM at snapshot time when
-    // possible (audits need *current* geometry — qontinui-runner#186), with
-    // the tracker-maintained cache as fallback for detached/hidden elements.
-    // Runners use this to dispatch clicks via DOM coords without VLM grounding.
-    bbox: geometryState ? geometryBbox(geometryState) : (freshBbox?.bbox ?? el.bbox),
-    visible: geometryState ? geometryState.visible : (freshBbox?.visible ?? el.visible),
-    // `'hook'` for explicit useUIElement registrations, `'auto'` for
-    // DOM-walker entries from useAutoRegister. Snapshot consumers that care
-    // about developer-instrumented vs. scanner-discovered elements filter here.
-    origin: el.origin,
-    // Structured disambiguation metadata (all optional). Passthrough of the
-    // four hints the consumer set on `useUIElement` so NL queries can rank
-    // candidates without VLM grounding. Absent fields keep today's behavior.
-    variant: el.variant,
-    position: el.position,
-    color: el.color,
-    contextPath: el.contextPath,
-    // Emitted only while the node is connected. A geometry row's ref is built
-    // from its id (`createStableRef`), but its `element` is the host it is drawn
-    // in, so it too is emitted only while that host is connected.
-    stableRef: el.element?.isConnected
-      ? (() => {
-          const ref = createStableRef(el);
-          return {
-            id: ref.id,
-            fingerprint: ref.fingerprint,
-            semanticPath: ref.semanticPath,
-            stableId: ref.stableId,
-          };
-        })()
-      : undefined,
-    // Route captured at registration time. Mirrored on the snapshot element
-    // so consumers can cross-check `registration.byRoute` against individual
-    // entries without a second call.
-    route: el.route,
-    // Window the element is registered under — undefined for default-window
-    // elements (drops out of JSON, keeping single-window snapshots
-    // byte-identical) and the real webview label for multi-window hosts.
-    windowLabel: el.windowLabel,
-    // Phase 3.2: ids/globs this control reveals. Echoed verbatim so clients
-    // can answer "which control unhides element X" without grepping source.
-    reveals: el.reveals,
-  };
-}
-
-/**
- * Single source of truth for serializing a `RegisteredComponent` to a
- * snapshot entry — used by `createSnapshot`/`createSnapshotAsync` and the
- * relay's `getControlSnapshot` handler so the three paths cannot drift.
- *
- * `actions` is emitted as `{ id, label?, description? }` objects (the
- * canonical `ComponentActionInfo` shape) rather than bare id strings, and
- * `registeredAt`/`mounted` are included — both required by the canonical
- * `qontinui-types::ui_bridge::UIBridgeComponent` consumed by
- * qontinui-spec-check's strict parse.
- *
- * Phase 4 added `effect` to this projection — see the inline note at the map.
- * It is the one added field BOTH projections carry, because the snapshot is
- * the surface an autonomous walk reads.
- *
- * This projection drops the action's `handler` and `paramSchema`. Only the
- * `handler` drop generalizes: it is a function, so `JSON.stringify` would
- * strip it from any response. `paramSchema` is **not** runtime-only — the
- * `/control/components` and `/control/component/:id` handlers spread the whole
- * action and do emit it (`server/handlers.ts`
- * `annotateComponentWithInvocationPaths`; see `SerializedComponentAction`),
- * and qontinui-runner reads it off the wire. It is omitted *here* only to keep
- * the snapshot entry byte-identical to the canonical `UIBridgeComponent`. The
- * comment this replaces claimed `paramSchema` "never reaches the wire", which
- * was false.
- */
-export function serializeRegisteredComponent(
-  comp: RegisteredComponent,
-  options: { componentBasePath?: string } = {}
-): BridgeSnapshot['components'][number] {
-  const componentBasePath = options.componentBasePath ?? '/control/component';
-  return {
-    id: comp.id,
-    name: comp.name,
-    description: comp.description,
-    actions: comp.actions.map((a) => ({
-      id: a.id,
-      label: a.label,
-      description: a.description,
-      // Phase 4 (plan 2026-08-20-ui-bridge-action-declaration-shape): the
-      // safety annotation IS projected here, unlike `paramSchema`. The
-      // snapshot is what an autonomous walker reads, and excluding
-      // destructive actions from an automatic walk is this annotation's only
-      // job — omitting it here would make a `'destructive'` declaration
-      // invisible on the surface that matters most, i.e. fail open.
-      // `undefined` when nothing was declared, and `JSON.stringify` drops
-      // undefined keys, so an un-annotated app's snapshot is byte-identical
-      // to before.
-      effect: a.effect,
-      // Phase 5's `signature` is DELIBERATELY absent here, and this omission
-      // is load-bearing rather than an oversight of the closed-field-list
-      // kind the comment above warns about. A signature holds a closure
-      // (`predicts`), so naming it would put an unserializable value in the
-      // snapshot object: `JSON.stringify` drops it, but an in-process
-      // consumer reading the snapshot would see a function it has no contract
-      // for, and structured-clone transports (postMessage, a worker) would
-      // THROW on it. The wire fact a signature produces is the verification
-      // outcome on `ComponentActionResponse.effectVerification`, not the
-      // signature itself. Pinned by `core/component-action-signature.phase5.test.ts`.
-    })),
-    // Tell the caller exactly how to invoke any action on this component
-    // without having to grep docs or guess the route shape.
-    actionInvocationPath: `${componentBasePath}/${comp.id}/action/{actionId}`,
-    elementIds: comp.elementIds,
-    registeredAt: comp.registeredAt,
-    mounted: comp.mounted,
-    // Phase 3.1: discoverability scope. Pass through verbatim — undefined
-    // is the documented default ("route").
-    scope: comp.scope,
-  };
-}
-
-/**
- * Capture `document.hidden` / `document.visibilityState` for the snapshot
- * meta block. Components that gate work on visibility (WS subscriptions,
- * polling loops, idle observers) silently no-op when hidden — surfacing
- * this here lets headless test runners detect the gating without an
- * extra round-trip. Returns undefined in non-DOM environments.
- */
-export function captureDocumentVisibility():
-  | { hidden: boolean; state: 'visible' | 'hidden' | 'prerender' | 'unloaded' }
-  | undefined {
-  if (typeof document === 'undefined') return undefined;
-  const rawState = (document.visibilityState ?? 'visible') as
-    | 'visible'
-    | 'hidden'
-    | 'prerender'
-    | 'unloaded';
-  return {
-    hidden: document.hidden === true,
-    state: rawState,
-  };
 }
 
 /**
@@ -520,18 +185,6 @@ export interface RegistrySnapshot {
   version: number;
 }
 
-/**
- * A snapshot before its identity has been stamped.
- *
- * `snapshotId` and `signature` are REQUIRED on {@link BridgeSnapshot} — a
- * snapshot without an identity is exactly the hole this plan closed, so they
- * are not optional. They are assigned in exactly ONE place,
- * `UIBridgeRegistry.stampSnapshotIdentity`, at the tail of `runEnrichers`. The
- * builders below therefore type their local literal without them and hand the
- * draft to the funnel that completes it.
- */
-type UnstampedSnapshot = Omit<BridgeSnapshot, 'snapshotId' | 'signature'>;
-
 export class UIBridgeRegistry {
   /**
    * Stable per-instance tag assigned at construction time. Used by
@@ -563,11 +216,8 @@ export class UIBridgeRegistry {
   private eventListeners = new Map<BridgeEventType, Set<BridgeEventListener>>();
   private options: RegistryOptions;
 
-  // State management
-  private states = new Map<string, UIState>();
-  private stateGroups = new Map<string, UIStateGroup>();
-  private transitions = new Map<string, UITransition>();
-  private activeStates = new Set<string>();
+  // State management — the states, groups, transitions and activations.
+  private readonly uiStates = new UIStateGraph((type, data) => this.emit(type, data));
 
   // Recently removed elements for remount ID preservation
   private recentlyRemoved = new Map<
@@ -630,6 +280,17 @@ export class UIBridgeRegistry {
   // set yet.
   private enrichers: SnapshotEnrichers = {};
   private snapshotExtras = new Map<string, SnapshotEnricher>();
+  // What `./registry-snapshot` reads beyond the public API.
+  private readonly snapshotHost: RegistrySnapshotHost = createRegistrySnapshotHost(this, {
+    enrichers: () => this.enrichers,
+    snapshotExtras: () => this.snapshotExtras,
+    verbose: () => this.options.verbose,
+    elementCount: () => this.elementCount(),
+    hasNonDefaultWindow: () => this.hasNonDefaultWindow(),
+    recordSnapshotIdentity: (identity) => {
+      this.lastSnapshotIdentity = identity;
+    },
+  });
 
   // ── Semantic contributors ─────────────────────────────────────────────────
   // What a producer the element list cannot describe (a 3D scene, say) adds to
@@ -1872,7 +1533,7 @@ export class UIBridgeRegistry {
     if (!registered || registered.element !== expectedElement || isGeometryElement(registered)) {
       return false;
     }
-    const route = this.currentRoute();
+    const route = currentRoute();
     if (registered.route === route) return true;
     const windowLabel = registered.windowLabel ?? UIBridgeRegistry.DEFAULT_WINDOW_LABEL;
     this.decrementRouteCount(windowLabel, registered.route, id);
@@ -2202,289 +1863,19 @@ export class UIBridgeRegistry {
     return this.options.elementEventLog?.getElementLogLevel(elementId) ?? 'silent';
   }
 
-  /**
-   * Search for elements using AI search criteria
-   */
+  /** Search for elements using AI search criteria */
   searchElements(criteria: SearchCriteria): SearchResult[] {
-    const results: SearchResult[] = [];
-    const threshold = criteria.fuzzyThreshold ?? 0.7;
-
-    for (const element of this.allElements()) {
-      if (!element.mounted) continue;
-
-      const state = element.getState();
-
-      // Skip hidden elements if not explicitly requested
-      if (!criteria.fuzzy && !state.visible) continue;
-
-      // §4.6 — this PUBLIC projection matches AND emits DOM-derived content, so
-      // gate both. CONTENT axis. `state.textContent` is already scrubbed by
-      // `getElementState`; the alias/aria-label inputs are gated here so a
-      // redacted element cannot be CONFIRMED by searching its secret (oracle)
-      // nor have its secret EMITTED. Developer-SET `element.aliases`/`.label`
-      // survive as the documented boundary.
-      const redactionVerdict = verdictOf(element.element);
-      // A geometry element has no node of its own (its `element` is a shared
-      // host canvas), so no attribute, role or tag is read for it — only its
-      // registration. The verdict above stays the host's (§4.6 boundary).
-      const ownNode = isGeometryElement(element) ? null : element.element;
-      // §4.6 by-construction alias gate: the GENERATED (DOM-derived) portion
-      // routes through the `scrubAliases` minter (→ `[]` when content-redacted,
-      // else branded), replacing the open-coded `content ? [] : generate`
-      // ternary that had no compile tripwire. Developer-SET `element.aliases`
-      // are the documented boundary exemption and survive.
-      const aliases: string[] =
-        element.aliases ?? scrubAliases(this.generateElementAliases(element), redactionVerdict);
-      const textContent = state.textContent?.trim() || '';
-      // §4.6 matching-ORACLE closure: `element.label` is DOM-scraped on
-      // auto-registered elements, so scoring the raw label lets a client
-      // confirm a redacted element's secret by hit-count. Skip label-matching
-      // entirely when content-redacted (empty string never matches / fuzzes).
-      const label = redactionVerdict.content ? '' : element.label || '';
-
-      let maxScore = 0;
-      const matchReasons: string[] = [];
-      const scores: SearchResult['scores'] = {};
-
-      // Text matching
-      if (criteria.text) {
-        // Exact match
-        if (
-          textContent.toLowerCase() === criteria.text.toLowerCase() ||
-          label.toLowerCase() === criteria.text.toLowerCase()
-        ) {
-          maxScore = 1.0;
-          matchReasons.push('exact text match');
-          scores.text = 1.0;
-        } else if (criteria.fuzzy !== false) {
-          // Fuzzy match
-          const textResult = fuzzyMatch(criteria.text, textContent, { threshold });
-          const labelResult = fuzzyMatch(criteria.text, label, { threshold });
-          const bestResult =
-            textResult.similarity > labelResult.similarity ? textResult : labelResult;
-
-          if (bestResult.isMatch) {
-            scores.text = bestResult.similarity;
-            if (bestResult.similarity > maxScore) {
-              maxScore = bestResult.similarity;
-              matchReasons.push(`text similarity: ${(bestResult.similarity * 100).toFixed(0)}%`);
-            }
-          }
-        }
-      }
-
-      // Text contains
-      if (criteria.textContains) {
-        if (
-          textContent.toLowerCase().includes(criteria.textContains.toLowerCase()) ||
-          label.toLowerCase().includes(criteria.textContains.toLowerCase())
-        ) {
-          const containsScore = 0.85;
-          scores.text = Math.max(scores.text ?? 0, containsScore);
-          if (containsScore > maxScore) {
-            maxScore = containsScore;
-            matchReasons.push('text contains');
-          }
-        }
-      }
-
-      // Accessible name matching
-      if (criteria.accessibleName) {
-        // §4.6 oracle closure: scrub the DOM aria-label used for MATCHING so a
-        // client cannot confirm the secret name by guessing it. Dev `label`
-        // and already-scrubbed `textContent` are safe.
-        const ariaLabel =
-          scrubContentByVerdict(
-            (ownNode && readAriaLabelAttr(ownNode)) || undefined,
-            redactionVerdict
-          ) || '';
-        const accessibleName = ariaLabel || label || textContent;
-
-        if (accessibleName.toLowerCase() === criteria.accessibleName.toLowerCase()) {
-          scores.accessibility = 1.0;
-          if (1.0 > maxScore) {
-            maxScore = 1.0;
-            matchReasons.push('accessible name match');
-          }
-        } else if (criteria.fuzzy !== false) {
-          const result = fuzzyMatch(criteria.accessibleName, accessibleName, { threshold });
-          if (result.isMatch) {
-            scores.accessibility = result.similarity;
-            if (result.similarity > maxScore) {
-              maxScore = result.similarity;
-              matchReasons.push(
-                `accessible name similarity: ${(result.similarity * 100).toFixed(0)}%`
-              );
-            }
-          }
-        }
-      }
-
-      // Role matching. The role a hit reports (below) is this same value, so a
-      // reported role finds its element again. Computed lazily — only when a
-      // role is asked for, or when a hit is built — and at most once per row.
-      let rowSemanticRoleMemo: string | undefined | null = null;
-      const rowSemanticRole = (): string | undefined => {
-        if (rowSemanticRoleMemo === null) {
-          rowSemanticRoleMemo = semanticRole(
-            // A geometry row reads its registration hint alone (`ownNode` is null).
-            registeredRowRole(ownNode, element.role),
-            element.type
-          );
-        }
-        return rowSemanticRoleMemo;
-      };
-      const wantedRole = requestedRole(criteria.role);
-      if (wantedRole !== null) {
-        // The one row rule: the registered row role, read by `semanticRole`.
-        if (rowSemanticRole() === wantedRole) {
-          scores.role = 1.0;
-          if (1.0 > maxScore) {
-            maxScore = 1.0;
-            matchReasons.push(`role: ${criteria.role}`);
-          }
-        }
-      }
-
-      // Type matching: the type a caller names answers for its whole family
-      // (`input` finds a role="textbox" too; `select`, a combobox).
-      if (criteria.type) {
-        if (answersToNamedType(element.type, criteria.type)) {
-          const typeScore = 0.9;
-          scores.role = Math.max(scores.role ?? 0, typeScore);
-          if (typeScore > maxScore) {
-            maxScore = typeScore;
-            matchReasons.push(`type: ${criteria.type}`);
-          }
-        }
-      }
-
-      // Alias matching
-      for (const alias of aliases) {
-        const searchText = criteria.text || criteria.textContains || criteria.accessibleName;
-        if (searchText) {
-          if (alias.toLowerCase() === searchText.toLowerCase()) {
-            scores.fuzzy = 1.0;
-            if (1.0 > maxScore) {
-              maxScore = 1.0;
-              matchReasons.push(`alias: "${alias}"`);
-            }
-          } else if (criteria.fuzzy !== false) {
-            const result = fuzzyMatch(searchText, alias, { threshold });
-            if (result.isMatch && result.similarity > (scores.fuzzy ?? 0)) {
-              scores.fuzzy = result.similarity;
-              if (result.similarity > maxScore) {
-                maxScore = result.similarity;
-                matchReasons.push(`fuzzy alias: "${alias}"`);
-              }
-            }
-          }
-        }
-      }
-
-      // Add result if above threshold
-      if (maxScore >= threshold) {
-        // §4.6 EMISSION gating. Per the resolved design decision, `label`
-        // scrubs on the CONTENT axis regardless of dev-set-vs-scraped origin
-        // (one `label` field cannot discriminate, and a dev who wraps a subtree
-        // intends it hidden) — so a content-redacted element's label collapses
-        // to the sentinel while a bare password field's survives. `description`
-        // is derived from already-gated inputs then routed through the required
-        // content scrub.
-        const domAriaLabel = (ownNode && readAriaLabelAttr(ownNode)) || undefined;
-        const emittedAccessibleName = domAriaLabel
-          ? scrubContentByVerdict(domAriaLabel, redactionVerdict)
-          : scrubContentByVerdict(element.label, redactionVerdict);
-        const descriptionText =
-          element.description ||
-          generateDescription({
-            textContent,
-            ariaLabel: redactionVerdict.content ? undefined : domAriaLabel,
-            elementType: element.type,
-            id: element.id,
-            labelText: element.label,
-          });
-        const aiElement: AIDiscoveredElement = {
-          id: element.id,
-          type: element.type,
-          label: scrubContentByVerdict(element.label, redactionVerdict),
-          tagName: ownNode ? ownNode.tagName.toLowerCase() : GEOMETRY_TAG_NAME,
-          // The role the search matched on (`semanticRole` of the registered row role).
-          role: rowSemanticRole(),
-          accessibleName: emittedAccessibleName,
-          actions: element.actions,
-          state,
-          registered: true,
-          // `element.description` is developer-SET (never DOM-scraped) — the
-          // documented boundary exemption, so `trustDeveloperContent` is correct.
-          description: element.description
-            ? (trustDeveloperContent(element.description) ??
-              scrubContentRequired('', redactionVerdict))
-            : scrubContentRequired(descriptionText, redactionVerdict),
-          // `aliases` is EITHER dev-set (trusted) OR already gated through
-          // `scrubAliases` above (→ `[]` when content-redacted). Brand each for
-          // the wire slot; the generated tripwire lives in the local above.
-          aliases: aliases.map((a) => trustDeveloperContent(a)),
-          purpose: element.purpose,
-          suggestedActions: [],
-          semanticType: element.semanticType,
-        };
-
-        results.push({
-          element: aiElement,
-          confidence: maxScore,
-          matchReasons,
-          scores,
-        });
-      }
-    }
-
-    // Sort by confidence
-    results.sort((a, b) => b.confidence - a.confidence);
-
-    return results;
+    return searchElements(this, criteria);
   }
 
-  /**
-   * Find element by visible text
-   */
+  /** Find element by visible text */
   findByText(text: string, fuzzy: boolean = true): RegisteredElement | undefined {
-    const results = this.searchElements({ text, fuzzy, fuzzyThreshold: fuzzy ? 0.7 : 1.0 });
-    if (results.length > 0) {
-      return this.findElement(results[0].element.id);
-    }
-    return undefined;
+    return findByText(this, text, fuzzy);
   }
 
-  /**
-   * Find element by accessible name
-   */
+  /** Find element by accessible name */
   findByAccessibleName(name: string): RegisteredElement | undefined {
-    const results = this.searchElements({ accessibleName: name, fuzzy: true });
-    if (results.length > 0) {
-      return this.findElement(results[0].element.id);
-    }
-    return undefined;
-  }
-
-  /**
-   * Generate aliases for an element
-   */
-  private generateElementAliases(element: RegisteredElement): string[] {
-    const state = element.getState();
-    // A geometry element's aliases come from its registration only: its
-    // `element` is a host canvas shared with every other entity.
-    const ownNode = isGeometryElement(element) ? null : element.element;
-    return generateAliases({
-      textContent: state.textContent,
-      ariaLabel: ownNode ? readAriaLabelAttr(ownNode) : undefined,
-      placeholder: ownNode ? readPlaceholderAttr(ownNode) : undefined,
-      title: ownNode ? readTitleAttr(ownNode) : undefined,
-      elementType: element.type,
-      tagName: ownNode ? ownNode.tagName.toLowerCase() : GEOMETRY_TAG_NAME,
-      id: element.id,
-      labelText: element.label,
-    });
+    return findByAccessibleName(this, name);
   }
 
   /**
@@ -2734,451 +2125,125 @@ export class UIBridgeRegistry {
   }
 
   // ==========================================================================
-  // State Management
+  // State Management — each method delegates to the same-named method of
+  // `UIStateGraph` (`./registry-ui-states`), which documents it.
   // ==========================================================================
 
-  /**
-   * Register a state
-   */
   registerState(state: UIState): UIState {
-    this.states.set(state.id, state);
-    this.emit('element:registered', { id: state.id, type: 'state', name: state.name });
-    return state;
+    return this.uiStates.registerState(state);
   }
 
-  /**
-   * Update a state's stored options in place. See `updateComponent` for
-   * rationale — avoids re-emitting `element:registered`/`unregistered`
-   * pairs on every option change so `useSyncExternalStore` consumers don't
-   * re-render on minor metadata edits.
-   */
+  /** Update a state's stored options in place (see `UIStateGraph.updateState`). */
   updateState(state: UIState): boolean {
-    if (!this.states.has(state.id)) return false;
-    this.states.set(state.id, state);
-    return true;
+    return this.uiStates.updateState(state);
   }
 
-  /**
-   * Unregister a state
-   */
   unregisterState(id: string): boolean {
-    const state = this.states.get(id);
-    if (state) {
-      this.activeStates.delete(id);
-      this.states.delete(id);
-      this.emit('element:unregistered', { id, type: 'state' });
-      return true;
-    }
-    return false;
+    return this.uiStates.unregisterState(id);
   }
 
-  /**
-   * Get a registered state
-   */
   getState(id: string): UIState | undefined {
-    return this.states.get(id);
+    return this.uiStates.getState(id);
   }
 
-  /**
-   * Get all registered states
-   */
   getAllStates(): UIState[] {
-    return Array.from(this.states.values());
+    return this.uiStates.getAllStates();
   }
 
-  /**
-   * Register a state group
-   */
   registerStateGroup(group: UIStateGroup): UIStateGroup {
-    this.stateGroups.set(group.id, group);
-    return group;
+    return this.uiStates.registerStateGroup(group);
   }
 
-  /** In-place update — see `updateComponent`. */
   updateStateGroup(group: UIStateGroup): boolean {
-    if (!this.stateGroups.has(group.id)) return false;
-    this.stateGroups.set(group.id, group);
-    return true;
+    return this.uiStates.updateStateGroup(group);
   }
 
-  /**
-   * Unregister a state group
-   */
   unregisterStateGroup(id: string): boolean {
-    return this.stateGroups.delete(id);
+    return this.uiStates.unregisterStateGroup(id);
   }
 
-  /**
-   * Get a state group
-   */
   getStateGroup(id: string): UIStateGroup | undefined {
-    return this.stateGroups.get(id);
+    return this.uiStates.getStateGroup(id);
   }
 
-  /**
-   * Get all state groups
-   */
   getAllStateGroups(): UIStateGroup[] {
-    return Array.from(this.stateGroups.values());
+    return this.uiStates.getAllStateGroups();
   }
 
-  /**
-   * Register a transition
-   */
   registerTransition(transition: UITransition): UITransition {
-    this.transitions.set(transition.id, transition);
-    return transition;
+    return this.uiStates.registerTransition(transition);
   }
 
-  /** In-place update — see `updateComponent`. */
   updateTransition(transition: UITransition): boolean {
-    if (!this.transitions.has(transition.id)) return false;
-    this.transitions.set(transition.id, transition);
-    return true;
+    return this.uiStates.updateTransition(transition);
   }
 
-  /**
-   * Unregister a transition
-   */
   unregisterTransition(id: string): boolean {
-    return this.transitions.delete(id);
+    return this.uiStates.unregisterTransition(id);
   }
 
-  /**
-   * Get a transition
-   */
   getTransition(id: string): UITransition | undefined {
-    return this.transitions.get(id);
+    return this.uiStates.getTransition(id);
   }
 
-  /**
-   * Get all transitions
-   */
   getAllTransitions(): UITransition[] {
-    return Array.from(this.transitions.values());
+    return this.uiStates.getAllTransitions();
   }
 
-  /**
-   * Get currently active states
-   */
   getActiveStates(): string[] {
-    return Array.from(this.activeStates);
+    return this.uiStates.getActiveStates();
   }
 
-  /**
-   * Check if a state is active
-   */
   isStateActive(id: string): boolean {
-    return this.activeStates.has(id);
+    return this.uiStates.isStateActive(id);
   }
 
-  /**
-   * Activate a state
-   */
   activateState(id: string): boolean {
-    const state = this.states.get(id);
-    if (!state) {
-      return false;
-    }
-
-    // Check if blocked by another state
-    for (const activeId of this.activeStates) {
-      const activeState = this.states.get(activeId);
-      if (activeState?.blocking && activeState.id !== id) {
-        // Blocked by a modal/blocking state
-        return false;
-      }
-      if (activeState?.blocks?.includes(id)) {
-        // Specifically blocked by this state
-        return false;
-      }
-    }
-
-    const wasActive = this.activeStates.has(id);
-    this.activeStates.add(id);
-
-    if (!wasActive) {
-      this.emit('element:stateChanged', {
-        stateId: id,
-        active: true,
-        activeStates: this.getActiveStates(),
-      });
-    }
-
-    return true;
+    return this.uiStates.activateState(id);
   }
 
-  /**
-   * Deactivate a state
-   */
   deactivateState(id: string): boolean {
-    const wasActive = this.activeStates.has(id);
-    this.activeStates.delete(id);
-
-    if (wasActive) {
-      this.emit('element:stateChanged', {
-        stateId: id,
-        active: false,
-        activeStates: this.getActiveStates(),
-      });
-    }
-
-    return wasActive;
+    return this.uiStates.deactivateState(id);
   }
 
-  /**
-   * Activate multiple states
-   */
   activateStates(ids: string[]): string[] {
-    const activated: string[] = [];
-    for (const id of ids) {
-      if (this.activateState(id)) {
-        activated.push(id);
-      }
-    }
-    return activated;
+    return this.uiStates.activateStates(ids);
   }
 
-  /**
-   * Deactivate multiple states
-   */
   deactivateStates(ids: string[]): string[] {
-    const deactivated: string[] = [];
-    for (const id of ids) {
-      if (this.deactivateState(id)) {
-        deactivated.push(id);
-      }
-    }
-    return deactivated;
+    return this.uiStates.deactivateStates(ids);
   }
 
-  /**
-   * Activate a state group (all states in the group)
-   */
   activateStateGroup(groupId: string): string[] {
-    const group = this.stateGroups.get(groupId);
-    if (!group) return [];
-    return this.activateStates(group.states);
+    return this.uiStates.activateStateGroup(groupId);
   }
 
-  /**
-   * Deactivate a state group (all states in the group)
-   */
   deactivateStateGroup(groupId: string): string[] {
-    const group = this.stateGroups.get(groupId);
-    if (!group) return [];
-    return this.deactivateStates(group.states);
+    return this.uiStates.deactivateStateGroup(groupId);
   }
 
-  /**
-   * Check if a transition can be executed from current state
-   */
   canExecuteTransition(transitionId: string): boolean {
-    const transition = this.transitions.get(transitionId);
-    if (!transition) return false;
-
-    // At least one fromState must be active
-    return transition.fromStates.some((stateId) => this.activeStates.has(stateId));
+    return this.uiStates.canExecuteTransition(transitionId);
   }
 
-  /**
-   * Execute a transition
-   */
   async executeTransition(transitionId: string): Promise<TransitionResult> {
-    const startTime = performance.now();
-    const transition = this.transitions.get(transitionId);
-
-    if (!transition) {
-      return {
-        success: false,
-        activatedStates: [],
-        deactivatedStates: [],
-        error: `Transition not found: ${transitionId}`,
-        durationMs: performance.now() - startTime,
-      };
-    }
-
-    if (!this.canExecuteTransition(transitionId)) {
-      return {
-        success: false,
-        activatedStates: [],
-        deactivatedStates: [],
-        error: 'Precondition not met: none of the fromStates are active',
-        failedPhase: 'precondition',
-        durationMs: performance.now() - startTime,
-      };
-    }
-
-    try {
-      // Phase 1: Deactivate exit states
-      const deactivated = this.deactivateStates(transition.exitStates);
-
-      // Phase 2: Deactivate exit groups
-      if (transition.exitGroups) {
-        for (const groupId of transition.exitGroups) {
-          deactivated.push(...this.deactivateStateGroup(groupId));
-        }
-      }
-
-      // Phase 3: Execute actions (if any)
-      // Note: Actual action execution happens in the workflow engine
-      // Here we just track that the transition occurred
-
-      // Phase 4: Activate states
-      const activated = this.activateStates(transition.activateStates);
-
-      // Phase 5: Activate groups
-      if (transition.activateGroups) {
-        for (const groupId of transition.activateGroups) {
-          activated.push(...this.activateStateGroup(groupId));
-        }
-      }
-
-      return {
-        success: true,
-        activatedStates: activated,
-        deactivatedStates: deactivated,
-        durationMs: performance.now() - startTime,
-      };
-    } catch (error) {
-      return {
-        success: false,
-        activatedStates: [],
-        deactivatedStates: [],
-        error: error instanceof Error ? error.message : String(error),
-        failedPhase: 'execution',
-        durationMs: performance.now() - startTime,
-      };
-    }
+    return this.uiStates.executeTransition(transitionId);
   }
 
   /**
-   * Find a path from current state to target states
-   *
-   * Uses a simple BFS algorithm for pathfinding.
-   * For more advanced pathfinding (Dijkstra, A*), use the Python state manager service.
+   * Find a path from current state to target states (a simple BFS; see
+   * `UIStateGraph.findPath`).
    */
   findPath(targetStates: string[]): PathResult {
-    // Check if already at target
-    if (targetStates.every((t) => this.activeStates.has(t))) {
-      return {
-        found: true,
-        transitions: [],
-        totalCost: 0,
-        targetStates,
-        estimatedSteps: 0,
-      };
-    }
-
-    // BFS to find path
-    const queue: { activeStates: Set<string>; path: string[]; cost: number }[] = [
-      { activeStates: new Set(this.activeStates), path: [], cost: 0 },
-    ];
-    const visited = new Set<string>();
-
-    while (queue.length > 0) {
-      const current = queue.shift()!;
-      const stateKey = Array.from(current.activeStates).sort().join(',');
-
-      if (visited.has(stateKey)) continue;
-      visited.add(stateKey);
-
-      // Check if target reached
-      if (targetStates.every((t) => current.activeStates.has(t))) {
-        return {
-          found: true,
-          transitions: current.path,
-          totalCost: current.cost,
-          targetStates,
-          estimatedSteps: current.path.length,
-        };
-      }
-
-      // Try each transition
-      for (const transition of this.transitions.values()) {
-        // Check if transition can be executed from current state
-        const canExecute = transition.fromStates.some((s) => current.activeStates.has(s));
-        if (!canExecute) continue;
-
-        // Calculate new state after transition
-        const newActive = new Set(current.activeStates);
-        for (const s of transition.exitStates) newActive.delete(s);
-        for (const s of transition.activateStates) newActive.add(s);
-
-        const newCost = current.cost + (transition.pathCost ?? 1);
-
-        queue.push({
-          activeStates: newActive,
-          path: [...current.path, transition.id],
-          cost: newCost,
-        });
-      }
-    }
-
-    return {
-      found: false,
-      transitions: [],
-      totalCost: 0,
-      targetStates,
-      estimatedSteps: 0,
-    };
+    return this.uiStates.findPath(targetStates);
   }
 
-  /**
-   * Navigate to target states using pathfinding
-   */
   async navigateTo(targetStates: string[]): Promise<NavigationResult> {
-    const startTime = performance.now();
-    const path = this.findPath(targetStates);
-
-    if (!path.found) {
-      return {
-        success: false,
-        path,
-        executedTransitions: [],
-        finalActiveStates: this.getActiveStates(),
-        error: `No path found to target states: ${targetStates.join(', ')}`,
-        durationMs: performance.now() - startTime,
-      };
-    }
-
-    const executedTransitions: string[] = [];
-
-    for (const transitionId of path.transitions) {
-      const result = await this.executeTransition(transitionId);
-      if (!result.success) {
-        return {
-          success: false,
-          path,
-          executedTransitions,
-          finalActiveStates: this.getActiveStates(),
-          error: result.error,
-          durationMs: performance.now() - startTime,
-        };
-      }
-      executedTransitions.push(transitionId);
-    }
-
-    return {
-      success: true,
-      path,
-      executedTransitions,
-      finalActiveStates: this.getActiveStates(),
-      durationMs: performance.now() - startTime,
-    };
+    return this.uiStates.navigateTo(targetStates);
   }
 
-  /**
-   * Create a state snapshot
-   */
   createStateSnapshot(): StateSnapshot {
-    return {
-      timestamp: Date.now(),
-      activeStates: this.getActiveStates(),
-      states: this.getAllStates(),
-      groups: this.getAllStateGroups(),
-      transitions: this.getAllTransitions(),
-    };
+    return this.uiStates.createStateSnapshot();
   }
 
   /**
@@ -3310,114 +2375,15 @@ export class UIBridgeRegistry {
   }
 
   /**
-   * Build the F3 registration-diagnostics metadata for a snapshot. Shared
-   * by `createSnapshot` and `createSnapshotAsync` so both paths emit the
-   * same shape.
-   */
-  private buildRegistrationMetadata(): {
-    totalRegistered: number;
-    everHadRegistrations: boolean;
-    byRoute: Record<string, { count: number; ids: string[] }>;
-    byRoutePerWindow?: Record<string, Record<string, { count: number; ids: string[] }>>;
-    contentDropped?: number;
-  } {
-    const meta: {
-      totalRegistered: number;
-      everHadRegistrations: boolean;
-      byRoute: Record<string, { count: number; ids: string[] }>;
-      byRoutePerWindow?: Record<string, Record<string, { count: number; ids: string[] }>>;
-      contentDropped?: number;
-    } = {
-      totalRegistered: this.elementCount(),
-      everHadRegistrations: this.everHadRegistrationsFlag,
-      byRoute: this.getCountsByRoute(),
-    };
-    // Absent while a counting source has not measured: UNKNOWN, not 0.
-    const contentDropped = this.getContentDropped();
-    if (contentDropped !== undefined) meta.contentDropped = contentDropped;
-    // Only attach the per-window breakdown when a non-default window is in
-    // play, so single-window hosts keep emitting the byte-identical
-    // pre-window-aware registration shape (no extra key).
-    if (this.hasNonDefaultWindow()) {
-      meta.byRoutePerWindow = this.getCountsByRoutePerWindow();
-    }
-    return meta;
-  }
-
-  /**
-   * Best-effort read of the current page route. Matches the default source
-   * `registerElement` uses, so the snapshot's top-level `route` lines up
-   * with the `byRoute` keys under normal operation.
-   */
-  private currentRoute(): string | undefined {
-    if (typeof window !== 'undefined' && window.location?.pathname) {
-      return window.location.pathname;
-    }
-    return undefined;
-  }
-
-  /**
-   * Resolve the optional `activeTab` field for a snapshot. Applications that
-   * decouple their visible pane from `window.location` (e.g. the runner's
-   * tab-based shell) supply a `getActiveTab` callback in the snapshot options;
-   * the SDK itself has no concept of "tab", so without a provider the field
-   * stays undefined and non-tab-based consumers are unaffected. Errors thrown
-   * by the provider are swallowed so a buggy host can never break the rest of
-   * the snapshot.
-   */
-  private resolveActiveTab(getActiveTab?: () => string | null | undefined): string | undefined {
-    if (!getActiveTab) return undefined;
-    try {
-      const value = getActiveTab();
-      return typeof value === 'string' && value.length > 0 ? value : undefined;
-    } catch {
-      return undefined;
-    }
-  }
-
-  /**
-   * Run every registered snapshot enricher (canonical + pluggable extras) and
-   * mutate `snapshot` in place with their output. Each call is wrapped in its
-   * own try/catch so a misbehaving tracker can never break the rest of the
-   * snapshot. Shared by `createSnapshot` and `createSnapshotAsync` so both
-   * paths emit identically-enriched output.
-   *
-   * Also exposed as the public {@link runSnapshotEnrichers} entry point for
-   * callers that build a snapshot shape outside `createSnapshot{,Async}` (e.g.
-   * the relay/WS dispatcher in `commandHandlers.getControlSnapshot`, which
-   * keeps a richer workflow + component shape but still wants the seven
-   * canonical fields). Routing both shapes through this single helper keeps
-   * the snapshot-two-channel-drift class structurally impossible — see
-   * memory note `proj_issue_snapshot_two_channel_drift.md`.
+   * Run every registered snapshot enricher onto `snapshot` and stamp its
+   * identity: the public entry for callers that build a snapshot shape outside
+   * `createSnapshot{,Async}` (see `runSnapshotEnrichers` in `./registry-snapshot`).
    */
   runSnapshotEnrichers(
     snapshot: BridgeSnapshot,
     options: { getActiveTab?: () => string | null | undefined } = {}
   ): void {
-    this.runEnrichers(snapshot, options);
-  }
-
-  /**
-   * Stamp `snapshotId` + `signature` onto a snapshot and record the result as
-   * this registry's most recent snapshot identity.
-   *
-   * Called at the tail of {@link runEnrichers}, which is deliberately the LAST
-   * thing every snapshot-shaped payload does — `createSnapshot`,
-   * `createSnapshotAsync` and the relay's `getControlSnapshot` all funnel
-   * through it. Putting the stamp anywhere else would recreate the
-   * snapshot-two-channel drift class that funnel exists to prevent (see memory
-   * note `proj_issue_snapshot_two_channel_drift.md`), and stamping *after* the
-   * custom enrichers means the identity covers the element array as the caller
-   * will actually see it, even if an enricher rewrote it.
-   *
-   * The fold itself is `core/snapshot-signature.ts` — see it for the normative
-   * spec and for the millisecond residual this inherits.
-   */
-  private stampSnapshotIdentity(snapshot: BridgeSnapshot): void {
-    const identity = computeSnapshotIdentity(snapshot.elements ?? []);
-    snapshot.snapshotId = identity.snapshotId;
-    snapshot.signature = identity.signature;
-    this.lastSnapshotIdentity = identity;
+    runSnapshotEnrichers(this.snapshotHost, snapshot, options);
   }
 
   /**
@@ -3434,290 +2400,27 @@ export class UIBridgeRegistry {
   }
 
   /**
-   * Recompute the `count` + `generation` half of the snapshot signature from
-   * the LIVE element set, without serializing anything.
-   *
-   * This is the arm the action path can afford: the generation fold reads only
-   * `id` and `registeredAt`, both plain fields on a `RegisteredElement`, so it
-   * costs no `getState()` calls and forces no layout. Because
-   * `serializeRegisteredElement` emits those two fields verbatim, this
-   * reproduces a stamped snapshot's `generation` exactly when nothing has
-   * changed — it is a cheaper projection of the same spec, not a second
-   * definition of it.
-   *
-   * What it deliberately does NOT recompute is `content`, which would need
-   * `state.textContent` / `state.ariaPressed` per element. See
-   * `computeMountFold` for why.
-   *
-   * `mountEvidence` comes back too, and on this path it is effectively a
-   * health check rather than a variable: every `RegisteredElement` is stamped
-   * with a `registeredAt` at registration, so a live fold over a non-empty
-   * registry always has full evidence. A **zero** here therefore means the
-   * registry is empty — nothing to testify about — and the freshness gate must
-   * report that as "cannot judge", not as "nothing remounted".
+   * The `count` + `generation` half of the snapshot signature, from the LIVE
+   * element set (see `computeLiveMountFold` in `./registry-snapshot`).
    */
   computeLiveMountFold(): { count: number; generation: string; mountEvidence: number } {
-    return computeMountFold(this.getAllElements());
+    return computeLiveMountFold(this);
   }
 
-  private runEnrichers(
-    snapshot: BridgeSnapshot,
-    options: { getActiveTab?: () => string | null | undefined } = {}
-  ): void {
-    // Canonical enrichers — each in its own try/catch so a misbehaving tracker
-    // can never break the rest of the snapshot.
-    if (this.enrichers.navigationTracker) {
-      try {
-        snapshot.page = this.enrichers.navigationTracker.getSnapshotPageContext();
-      } catch (error) {
-        if (this.options.verbose) {
-          console.warn(`[ui-bridge] page enricher threw:`, error);
-        }
-      }
-    }
-    if (this.enrichers.modalDetector) {
-      try {
-        snapshot.modalStack = this.enrichers.modalDetector.getSnapshotModalContext();
-      } catch (error) {
-        if (this.options.verbose) {
-          console.warn(`[ui-bridge] modalStack enricher threw:`, error);
-        }
-      }
-    }
-    if (this.enrichers.toastCapture) {
-      try {
-        snapshot.toasts = this.enrichers.toastCapture.getSnapshotToastContext();
-      } catch (error) {
-        if (this.options.verbose) {
-          console.warn(`[ui-bridge] toasts enricher threw:`, error);
-        }
-      }
-    }
-    // Element pairs are needed by relationships + drag-drop trackers (web-only
-    // pattern — they walk the DOM rooted at registered nodes). Build them lazily
-    // so registries with neither enricher pay nothing.
-    let elementPairs: Array<{ id: string; element: Element }> | null = null;
-    const getElementPairs = (): Array<{ id: string; element: Element }> => {
-      if (elementPairs === null) {
-        // DOM pairs only: a geometry element has no node of its own, and its
-        // host paired under every entity's id would read as N copies of the
-        // canvas to the relationship and drag-drop detectors.
-        elementPairs = domRowsOnly(this.getAllElements()).map((e) => ({
-          id: e.id,
-          element: e.element,
-        }));
-      }
-      return elementPairs;
-    };
-    if (this.enrichers.relationshipTracker) {
-      try {
-        snapshot.relationships =
-          this.enrichers.relationshipTracker.getSnapshotRelationshipContext(getElementPairs());
-      } catch (error) {
-        if (this.options.verbose) {
-          console.warn(`[ui-bridge] relationships enricher threw:`, error);
-        }
-      }
-    }
-    if (this.enrichers.dragDropDetector) {
-      try {
-        snapshot.dragDrop =
-          this.enrichers.dragDropDetector.getSnapshotDragDropContext(getElementPairs());
-      } catch (error) {
-        if (this.options.verbose) {
-          console.warn(`[ui-bridge] dragDrop enricher threw:`, error);
-        }
-      }
-    }
-    if (this.enrichers.undoTracker) {
-      try {
-        snapshot.undoRedo = this.enrichers.undoTracker.getSnapshotUndoContext();
-      } catch (error) {
-        if (this.options.verbose) {
-          console.warn(`[ui-bridge] undoRedo enricher threw:`, error);
-        }
-      }
-    }
-    if (this.enrichers.shortcutTracker) {
-      try {
-        snapshot.shortcuts = this.enrichers.shortcutTracker.getSnapshotShortcutContext();
-      } catch (error) {
-        if (this.options.verbose) {
-          console.warn(`[ui-bridge] shortcuts enricher threw:`, error);
-        }
-      }
-    }
-
-    // Custom enrichers — keys assign-merged onto the snapshot.
-    if (this.snapshotExtras.size > 0) {
-      const ctx = {
-        elements: getElementPairs(),
-        getActiveTab: options.getActiveTab,
-        snapshotSoFar: snapshot,
-      };
-      for (const [name, fn] of this.snapshotExtras) {
-        try {
-          const extra = fn(ctx);
-          if (extra && typeof extra === 'object') {
-            Object.assign(snapshot, extra);
-          }
-        } catch (error) {
-          if (this.options.verbose) {
-            console.warn(`[ui-bridge] snapshot enricher "${name}" threw:`, error);
-          }
-        }
-      }
-    }
-
-    // LAST, unconditionally: the identity fold. It has to run after the custom
-    // enrichers so the id covers the element array as the caller will actually
-    // see it. See `stampSnapshotIdentity`.
-    this.stampSnapshotIdentity(snapshot);
+  /** Create a snapshot of the current state */
+  createSnapshot(options: SnapshotBuildOptions = {}): BridgeSnapshot {
+    return createSnapshot(this.snapshotHost, options);
   }
 
   /**
-   * Create a snapshot of the current state
-   */
-  createSnapshot(
-    options: {
-      componentBasePath?: string;
-      /**
-       * Optional provider for the snapshot's `activeTab` field. Apps that
-       * own their own tab system (the runner) inject the active tab id here.
-       * Returning a falsy value or omitting the provider leaves the field
-       * undefined.
-       */
-      getActiveTab?: () => string | null | undefined;
-      /**
-       * The focused window's label for multi-window hosts. ADDITIVE — when
-       * provided it is emitted as `BridgeSnapshot.activeWindowLabel`; omitted
-       * entirely otherwise so single-window snapshots stay byte-identical.
-       */
-      activeWindowLabel?: string;
-    } = {}
-  ): BridgeSnapshot {
-    // DOM-scraped labels are copies taken at registration — re-derive them
-    // before serializing or the snapshot ships a label that contradicts the
-    // `ariaLabel`/`accessibleName` re-derived live in the same entry. See
-    // `refreshScrapedText`.
-    this.refreshScrapedText();
-    const takenAt = Date.now();
-    const activeTab = this.resolveActiveTab(options.getActiveTab);
-    const visibility = captureDocumentVisibility();
-    const draft: UnstampedSnapshot = {
-      timestamp: takenAt,
-      snapshotTakenAtMs: takenAt,
-      route: this.currentRoute(),
-      ...(activeTab !== undefined ? { activeTab } : {}),
-      ...(options.activeWindowLabel !== undefined
-        ? { activeWindowLabel: options.activeWindowLabel }
-        : {}),
-      ...(visibility !== undefined ? { visibility } : {}),
-      registration: this.buildRegistrationMetadata(),
-      elements: withVisibilityPass(() =>
-        withSiblingIndexPass(() =>
-          this.getAllElements().map((el) => serializeRegisteredElement(el, options))
-        )
-      ),
-      components: this.getAllComponents().map((comp) =>
-        serializeRegisteredComponent(comp, options)
-      ),
-      workflows: this.getAllWorkflows().map((wf) => ({
-        id: wf.id,
-        name: wf.name,
-        description: wf.description,
-        stepCount: wf.steps.length,
-      })),
-    };
-    // `runEnrichers` stamps `snapshotId`/`signature` last — see
-    // `stampSnapshotIdentity`. The cast is the one place the draft is widened.
-    const snapshot = draft as BridgeSnapshot;
-    this.runEnrichers(snapshot, { getActiveTab: options.getActiveTab });
-    return snapshot;
-  }
-
-  /**
-   * Create a snapshot asynchronously, processing elements in batches and
-   * yielding between them so a page with many registered elements (200-500+)
-   * does not block the main thread long enough to raise "Page Unresponsive".
-   * Each batch is one visibility pass and one sibling-index pass, so a
-   * parent's children are indexed once per batch rather than once per element.
-   * Under jsdom, with layout mocked, the per-element sibling scans dominated
-   * the cost of a wide parent; that measurement does not speak to what layout
-   * reads cost in a browser. The memos are rebuilt per batch because the DOM
-   * may change across a yield.
+   * Create a snapshot asynchronously, in batches that yield to the main thread
+   * (see `createSnapshotAsync` in `./registry-snapshot`).
    */
   async createSnapshotAsync(
     batchSize = 50,
-    options: {
-      componentBasePath?: string;
-      /**
-       * Optional provider for the snapshot's `activeTab` field — see
-       * {@link createSnapshot}. The provider is invoked once at the end of
-       * the snapshot build so it observes the same wall-clock as the
-       * registration metadata.
-       */
-      getActiveTab?: () => string | null | undefined;
-      /**
-       * The focused window's label for multi-window hosts. ADDITIVE — see
-       * {@link createSnapshot}. Omitted entirely when not provided.
-       */
-      activeWindowLabel?: string;
-    } = {}
+    options: SnapshotBuildOptions = {}
   ): Promise<BridgeSnapshot> {
-    // See `createSnapshot` — same freshness contract on the batched path.
-    this.refreshScrapedText();
-    const allElements = this.getAllElements();
-    const elementSnapshots: BridgeSnapshot['elements'] = [];
-
-    for (let i = 0; i < allElements.length; i += batchSize) {
-      const batch = allElements.slice(i, i + batchSize);
-      // One pass per batch: neither memo spans the yield below.
-      withVisibilityPass(() =>
-        withSiblingIndexPass(() => {
-          for (const el of batch) {
-            elementSnapshots.push(serializeRegisteredElement(el, options));
-          }
-        })
-      );
-      // Yield to main thread between batches to keep UI responsive
-      if (i + batchSize < allElements.length) {
-        await new Promise((resolve) => setTimeout(resolve, 0));
-      }
-    }
-
-    // Capture registration metadata AFTER the element loop so counts
-    // reflect any (un)registrations that happened during yields — the map
-    // is always authoritative.
-    const takenAt = Date.now();
-    const activeTab = this.resolveActiveTab(options.getActiveTab);
-    const visibility = captureDocumentVisibility();
-    const draft: UnstampedSnapshot = {
-      timestamp: takenAt,
-      snapshotTakenAtMs: takenAt,
-      route: this.currentRoute(),
-      ...(activeTab !== undefined ? { activeTab } : {}),
-      ...(options.activeWindowLabel !== undefined
-        ? { activeWindowLabel: options.activeWindowLabel }
-        : {}),
-      ...(visibility !== undefined ? { visibility } : {}),
-      registration: this.buildRegistrationMetadata(),
-      elements: elementSnapshots,
-      components: this.getAllComponents().map((comp) =>
-        serializeRegisteredComponent(comp, options)
-      ),
-      workflows: this.getAllWorkflows().map((wf) => ({
-        id: wf.id,
-        name: wf.name,
-        description: wf.description,
-        stepCount: wf.steps.length,
-      })),
-    };
-    // `runEnrichers` stamps `snapshotId`/`signature` last — see
-    // `stampSnapshotIdentity`. The cast is the one place the draft is widened.
-    const snapshot = draft as BridgeSnapshot;
-    this.runEnrichers(snapshot, { getActiveTab: options.getActiveTab });
-    return snapshot;
+    return createSnapshotAsync(this.snapshotHost, batchSize, options);
   }
 
   /**
@@ -3745,10 +2448,7 @@ export class UIBridgeRegistry {
     this.elementsByWindow.clear();
     this.components.clear();
     this.workflows.clear();
-    this.states.clear();
-    this.stateGroups.clear();
-    this.transitions.clear();
-    this.activeStates.clear();
+    this.uiStates.clear();
     // F3: a full `clear()` is an explicit teardown — unlike per-element
     // unregister it resets the route tally AND the sticky latch, matching
     // the lifetime semantics expected after `resetGlobalRegistry()`.
@@ -3793,10 +2493,7 @@ export class UIBridgeRegistry {
       workflowCount: this.workflows.size,
       mountedElementCount: elements.filter((e) => e.mounted).length,
       mountedComponentCount: components.filter((c) => c.mounted).length,
-      stateCount: this.states.size,
-      stateGroupCount: this.stateGroups.size,
-      transitionCount: this.transitions.size,
-      activeStateCount: this.activeStates.size,
+      ...this.uiStates.counts(),
     };
   }
 }

@@ -589,6 +589,14 @@ export function buildActionWaitTimeoutFailure(
  * inside it: a wait running to this bound still answers its own
  * `UB-ACTION-TIMEOUT` rather than a transport timeout.
  *
+ * It is also the per-REQUEST bound on the wait after an action (`waitAfter`,
+ * `./wait-after.ts`) at those doors: each records when the request arrived and
+ * passes `waitAfterDeadline` (that time plus this bound) to the executor, which
+ * caps the wait at what is left of it, so a slow action or a long `waitOptions`
+ * wait leaves the wait after it less time, down to none (`budget_exhausted`).
+ * A batch's steps share the batch's own deadline. The `waitOptions` wait
+ * itself is still bound per wait.
+ *
  * The cap applies at those two doors only. `DefaultActionExecutor.executeAction`
  * reads `waitOptions` uncapped, so a door that calls it directly is not
  * capped. One such door is the runner's own-webview door: qontinui-runner
@@ -602,7 +610,9 @@ export function buildActionWaitTimeoutFailure(
  * (`packages/ui-bridge-server`, `src/handlers.ts` `executeElementAction`)
  * forwards `waitOptions` to the executor unread. Nothing caps it there and no
  * wire check runs. Its element and component routes forward `waitAfterTimeout`
- * the same way (`./wait-after.ts`), so the executor reads it unbound there too.
+ * the same way (`./wait-after.ts`), so the executor reads it unbound there too,
+ * and they pass no `waitAfterDeadline` (they do hand the executor's
+ * `idleWaitOutcome` back, as they hand back the whole answer).
  * That package imports `@qontinui/ui-bridge` only through its built subpath
  * exports, under the dependency range in its `package.json`, and no published
  * `@qontinui/ui-bridge/control` exports {@link readWaitOptions} or the

@@ -21,6 +21,15 @@ import { movingScrollIntoView } from './scroll-test-fixture';
 import { executeCommand, type BridgeAccess } from '../react/commandHandlers';
 import { __resetForcedPseudoStateForTest, getForcedPseudoState } from './forced-hover';
 import { readField } from '../server/__fixtures__/read-field';
+import { primaryClick } from './pointer-input';
+
+// A pass-through spy on the shared primary-click sequence, so one test can make
+// the click inside `hoverClick` throw (`performClick` is module-internal in
+// `./executor-element-verbs`).
+vi.mock('./pointer-input', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./pointer-input')>();
+  return { ...actual, primaryClick: vi.fn(actual.primaryClick) };
+});
 
 const ATTR = 'data-ui-bridge-pseudo-hover';
 
@@ -478,8 +487,8 @@ describe('DefaultActionExecutor — forced hover', () => {
   });
 
   it('a hoverClick whose click throws reports the applied hover (and its release) on the failure', async () => {
-    // `performClick` is private, so it is shadowed on the instance rather than spied.
-    Reflect.set(executor, 'performClick', () => {
+    // `performClick` is module-internal, so the click sequence it runs throws.
+    vi.mocked(primaryClick).mockImplementationOnce(() => {
       throw new Error('click blew up');
     });
     const res = await executor.executeAction('tool', { action: 'hoverClick' });

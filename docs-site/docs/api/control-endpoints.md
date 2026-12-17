@@ -254,17 +254,22 @@ refuses every `waitAfter` the same way. It also refuses a `waitAfterTimeout` or
 route also refuses a `waitAfterTimeout` above 29000 ms. The React relay refuses
 the same signals, indicators, modifiers and bound, by name and before the action
 runs, with an idle detector of its own; when that detector failed to load, it
-refuses `waitAfter` and the refusal names why. That bound is per wait,
-like the one on `waitOptions.timeout`, not per
-request: a request that spends both waits in full, or a slow action followed by
-a long wait, can still outlast the runner's 30 s command. A wait that runs and
-times out stays non-fatal: the action succeeded and the wait ran, and the answer
-is the same success as a wait that settled. So is the answer of a wait cut short
-because what it waited on went away after the request was checked (a signal
-unregistered before the wait began, or a scene that unmounted): `idleWaitMs`
-says how long the wait took, not why it ended. Compare it with the timeout to
-spot a timeout, and read
-`GET /control/idle-status/{signal}` when it matters that the signal is idle now.
+refuses `waitAfter` and the refusal names why. Both doors also hold the wait to
+the request: each records when the request arrived, and the wait after the
+action gets at most what is left of 29000 ms from then, so a slow action, or a
+long `waitOptions` wait for the target, leaves it less time, down to none
+(`idleWaitMs: 0`). A batch's steps share the batch's one deadline instead (the
+relay's 29000 ms, this server's 60000 ms batch bound). A wait that runs and
+does not settle stays non-fatal: the action succeeded and the wait ran, and the
+answer is the same success as a wait that settled. `idleWaitMs` says how long
+the wait took, and `idleWaitOutcome` how it ended: `settled`; `timed_out` when
+`waitAfterTimeout` ran out; `target_gone` when what it waited on went away after
+the request was checked (a signal unregistered before the wait began, or a
+scene that unmounted); `detector_disposed` when the idle detector was torn down
+under it; `budget_exhausted` when the request's deadline cut it short. Both
+fields are present exactly when a wait ran, and absent on a refused wait or a
+failed action. Read `GET /control/idle-status/{signal}` when it matters that the
+signal is idle now.
 
 Both doors check a request in one order, and answer the first defect: its
 `params`, then its request fields, then `waitOptions`, then its verb, then the
@@ -642,17 +647,18 @@ POST /control/component/:id/action/:actionId
 The body may also carry `waitAfter`, `waitAfterTimeout` and
 `waitAfterMinStable`, read as an element action reads them: once the action
 succeeds, the route waits until the signal, signals or indicator `waitAfter`
-names is idle, and the answer carries `idleWaitMs`. As on the element path, a
-wait that times out is not a failure, and neither is a wait cut short because
-what it waited on went away (a scene that unmounted): each answers the same
-success as a wait that settled. Compare `idleWaitMs` with the timeout to spot a
-timeout, and read `GET /control/idle-status/{signal}` when it matters that the
-signal is idle now. A wait that cannot run is refused by name with
+names is idle, and the answer carries `idleWaitMs` and `idleWaitOutcome`. As on
+the element path, a wait that does not settle is not a failure: it answers the
+same success, and `idleWaitOutcome` says how it ended (`settled`, `timed_out`,
+`target_gone` for a scene that unmounted, `detector_disposed`, or
+`budget_exhausted`). Read `GET /control/idle-status/{signal}` when it matters
+that the signal is idle now. A wait that cannot run is refused by name with
 `UB-VALIDATION-ERROR` before the action runs: a `waitAfter` of another shape,
 an unknown signal, an indicator that is not a CSS selector, no idle detector to
 wait with, a modifier that is not a finite number at or above 0, or a
-`waitAfterTimeout` above 29000 ms (a bound on the wait, not on the request: the
-action's own time comes on top of it). On a server with its own idle detector
+`waitAfterTimeout` above 29000 ms. The route also counts the action's own time:
+the wait gets at most what is left of 29000 ms from when the request arrived,
+and none once the action has spent it (`idleWaitMs: 0`, `budget_exhausted`). On a server with its own idle detector
 (the default in a page), the route checks the whole wait before it hands the
 request to the executor, so a request with a defect in its wait is answered for
 the wait first, before an unknown component or action and before a `timeoutMs`

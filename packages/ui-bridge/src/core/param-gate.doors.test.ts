@@ -26,6 +26,7 @@ import { UIBridgeRegistry, getGlobalRegistry, resetGlobalRegistry } from './regi
 import type { CustomAction } from './types';
 import { makeSceneHost, reading } from './__fixtures__/geometry-scene';
 import { DefaultActionExecutor } from '../control/action-executor';
+import { performAction } from '../control/executor-element-verbs';
 import { createHandlers } from '../server/handlers';
 import { executeCommand, type BridgeAccess } from '../react/commandHandlers';
 import { DefaultNativeActionExecutor } from '../native/control/action-executor';
@@ -246,8 +247,11 @@ describe('under enforce, every door refuses invalid params before the handler ru
     });
     registry.registerElement('wallet-alias', el, { type: 'custom' });
     const alias = registry.getElement('wallet-alias');
-    // Element access reaches the private door without widening the executor's type.
-    await expect(executor['performAction'](el, 'pay', BAD_PARAMS, alias)).rejects.toMatchObject({
+    // The moved verb function, on the executor's own context (element access
+    // reaches the private field without widening the executor's type).
+    await expect(
+      performAction(executor['ctx'], el, 'pay', BAD_PARAMS, alias)
+    ).rejects.toMatchObject({
       refusal: { errorCode: 'UB-ACTION-REJECTED' },
     });
     expect(calls).toEqual([]);

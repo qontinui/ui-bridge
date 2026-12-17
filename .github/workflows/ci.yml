@@ -609,8 +609,9 @@ jobs:
       matrix:
         # On the pool, setup-python resolves these from the HOST's shared tool
         # cache, which is seeded with every version listed here (setup-python's
-        # own manifest has no Debian builds). A version added here must be
-        # seeded on the pool hosts first.
+        # own manifest has no Debian builds). A version added here should be
+        # seeded on the pool hosts first; an unseeded host falls back to uv
+        # (step below), which is slower but green.
         python-version: ['3.10', '3.11', '3.12']
 
     steps:
@@ -621,9 +622,46 @@ jobs:
         uses: ./.github/actions/self-hosted-job-env
 
       - name: Set up Python ${{ matrix.python-version }}
+        id: setup-python
+        # On the pool only, a miss falls through to the uv step below rather
+        # than failing the job: a pool host whose tool cache was never seeded
+        # (nilan-org-py312-*, Debian 13, joined under these same labels) has
+        # no interpreter for setup-python to find, and setup-python's manifest
+        # has no Debian build to download. On the floor a miss still fails.
+        continue-on-error: ${{ runner.environment == 'self-hosted' }}
         uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
+
+      - name: "Self-hosted: interpreter and virtualenv from uv (tool-cache miss)"
+        # Runs only when setup-python missed on the pool. uv is fetched as a
+        # pinned release tarball and checked against its sha256 before use;
+        # the interpreter it installs and the venv both live under
+        # $RUNNER_TEMP, so nothing shared on the host is written. The venv is
+        # seeded with pip, so every step below runs exactly as it does after
+        # the next step's venv.
+        if: runner.environment == 'self-hosted' && steps.setup-python.outcome == 'failure'
+        shell: bash
+        env:
+          UV_VERSION: 0.13.10
+          UV_SHA256: bf65ac1a0af10f92c522d91ac096c7c0a39657647b155577e7836c2cbbb4526c
+          PYTHON_VERSION: ${{ matrix.python-version }}
+        run: |
+          set -euo pipefail
+          uv_dir="$RUNNER_TEMP/uv"
+          mkdir -p "$uv_dir"
+          tarball="$uv_dir/uv.tar.gz"
+          curl -fsSL --retry 3 -o "$tarball" \
+            "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-x86_64-unknown-linux-gnu.tar.gz"
+          echo "${UV_SHA256}  $tarball" | sha256sum -c -
+          tar -xzf "$tarball" -C "$uv_dir" --strip-components=1
+          export UV_PYTHON_INSTALL_DIR="$RUNNER_TEMP/uv-python"
+          export UV_CACHE_DIR="$RUNNER_TEMP/uv-cache"
+          "$uv_dir/uv" python install "$PYTHON_VERSION"
+          "$uv_dir/uv" venv --seed --python "$PYTHON_VERSION" "$RUNNER_TEMP/venv"
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+          echo "VIRTUAL_ENV=$RUNNER_TEMP/venv" >> "$GITHUB_ENV"
+          "$RUNNER_TEMP/venv/bin/python" --version
 
       - name: "Self-hosted: a virtualenv of the job's own"
         # On the pool, setup-python's interpreter is the host's SHARED tool
@@ -634,7 +672,7 @@ jobs:
         # would test this commit's code, not its own. A venv under $RUNNER_TEMP,
         # first on PATH, takes every `python`, `pip`, `ruff`, `mypy` and
         # `pytest` below; the runner deletes it when the job ends.
-        if: runner.environment == 'self-hosted'
+        if: runner.environment == 'self-hosted' && steps.setup-python.outcome == 'success'
         shell: bash
         run: |
           set -euo pipefail
