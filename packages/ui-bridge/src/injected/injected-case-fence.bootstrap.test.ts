@@ -164,6 +164,38 @@ describe('injected case fence · the real bootstrap', () => {
     warn.mockRestore();
   });
 
+  // That the next getGlobalRegistry() after dispose is a fresh instance is
+  // pinned above (`not.toBe(late!.registry)`); these two pin what dispose does
+  // to the rows, through resetGlobalRegistryIfOwnedBy.
+  it('dispose empties the global registry the injected runtime created', async () => {
+    const { api } = await bootInjected(() => import('./bootstrap'));
+    const owned = getGlobalRegistry();
+    const row = document.createElement('button');
+    row.textContent = 'Owned';
+    document.body.append(row);
+    owned.registerElement('owned-row', row);
+    expect(owned.getElement('owned-row')).toBeDefined();
+
+    api.dispose();
+    expect(owned.getElement('owned-row')).toBeUndefined();
+    expect(owned.getAllElements()).toHaveLength(0);
+  });
+
+  it("dispose leaves a provider's global registry that replaced the injected one, rows and all", async () => {
+    const { api } = await bootInjected(() => import('./bootstrap'));
+    // A provider mounted later and published its own registry.
+    const provider = new UIBridgeRegistry();
+    const row = document.createElement('button');
+    row.textContent = 'Provider';
+    document.body.append(row);
+    provider.registerElement('provider-row', row);
+    setGlobalRegistry(provider);
+
+    api.dispose();
+    expect(getGlobalRegistry()).toBe(provider);
+    expect(provider.getElement('provider-row')).toBeDefined();
+  });
+
   it('dispose is idempotent, and leaves a provider capture that replaced the injected one', async () => {
     const { api } = await bootInjected(() => import('./bootstrap'));
     const realm = realmOf()!;
