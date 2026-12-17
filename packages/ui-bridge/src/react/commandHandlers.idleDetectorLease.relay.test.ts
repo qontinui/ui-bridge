@@ -20,7 +20,13 @@
  */
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { __resetRelayForTest, executeCommand, type BridgeAccess } from './commandHandlers';
+import {
+  __relayTrackerBuildCountForTest,
+  __resetRelayForTest,
+  executeCommand,
+  type BridgeAccess,
+} from './commandHandlers';
+import { getGlobalBookmarkStore } from '../ai/bookmarks';
 import { getGlobalRegistry, resetGlobalRegistry } from '../core/registry';
 import { CompositeIdleDetector } from '../idle/composite-idle';
 import type { IdleSignal, SignalStatus, SignalWaitOptions } from '../idle/types';
@@ -417,6 +423,87 @@ describe('a call that ends abnormally still releases its lease', () => {
     expect(answer.idleWaitOutcome).toBeUndefined();
     expect(created).toHaveLength(2);
     expect(swap.destroyedAtSwap).toBe(false);
+    expect(created[0].isDestroyed()).toBe(true);
+  });
+});
+
+describe('concurrent executeWithDiff calls on one tracker build each hold a lease', () => {
+  /** One relay executeWithDiff whose settle stays stable for `minStableMs` after the hold. */
+  const diffCall = (minStableMs: number) =>
+    executeCommand(
+      'executeWithDiff',
+      {
+        elementAction: { elementId: 'field', action: 'focus' },
+        settleTimeout: 10000,
+        settleMinStable: minStableMs,
+        timeline: false,
+        skipSettle: true,
+      },
+      emptyBridge
+    );
+
+  it('the detector is destroyed exactly once, and only after the last of three calls ends', async () => {
+    const destroy = vi.spyOn(CompositeIdleDetector.prototype, 'destroy');
+    const warn = vi.spyOn(console, 'warn');
+    const destroysOfFirst = (): number =>
+      destroy.mock.contexts.filter((context) => context === created[0]).length;
+    const buildsBefore = __relayTrackerBuildCountForTest();
+    // Busy for HOLD_MS from now, whichever call focuses first, so all three
+    // settles are still pending when the source changes at SWAP_AT_MS.
+    signal.hold();
+    const startedAt = Date.now();
+    const swap = swapSourceMidWait();
+    // Started in one turn, so all three join the same, fresh tracker build.
+    // They end at different times: the settle's stable window differs.
+    const destroysAtEnd: number[] = [];
+    const endedAfter: number[] = [];
+    const calls = [0, 200, 400].map((minStableMs) =>
+      diffCall(minStableMs).then((result) => {
+        endedAfter.push(Date.now() - startedAt);
+        destroysAtEnd.push(destroysOfFirst());
+        return result as { actionSuccess?: boolean; settleTimedOut?: boolean };
+      })
+    );
+
+    const results = await underFakeTime(() => Promise.all(calls));
+
+    expect(__relayTrackerBuildCountForTest() - buildsBefore).toBe(1);
+    for (const result of results) {
+      expect(result.actionSuccess).toBe(true);
+      expect(result.settleTimedOut).toBe(false);
+    }
+    expect(swap.destroyedAtSwap).toBe(false);
+    for (const ended of endedAfter) expect(ended).toBeGreaterThan(SWAP_AT_MS);
+    // Parked through the first two ends, destroyed once by the last.
+    expect(destroysAtEnd).toEqual([0, 0, 1]);
+    expect(destroysOfFirst()).toBe(1);
+    expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('without a lease'));
+  });
+
+  it('a build that throws rejects every waiter and leaves its detector unleased', async () => {
+    vi.spyOn(getGlobalBookmarkStore(), 'setMaxBookmarks').mockImplementation(() => {
+      throw new Error('tracker build failed');
+    });
+
+    const buildsBefore = __relayTrackerBuildCountForTest();
+    const answers = await underFakeTime(() =>
+      Promise.allSettled([diffCall(0), diffCall(0), diffCall(0)])
+    );
+
+    expect(__relayTrackerBuildCountForTest() - buildsBefore).toBe(1);
+    for (const answer of answers) {
+      const failed =
+        answer.status === 'rejected' ? String(answer.reason) : JSON.stringify(answer.value);
+      expect(failed).toContain('tracker build failed');
+    }
+    expect(created).toHaveLength(1);
+    expect(created[0].isDestroyed()).toBe(false);
+
+    setAppTracker(quietTracker());
+    await underFakeTime(() => executeCommand('getIdleStatus', {}, emptyBridge));
+
+    // No lease left open by the failed build: retired at once, not parked.
+    expect(created).toHaveLength(2);
     expect(created[0].isDestroyed()).toBe(true);
   });
 });

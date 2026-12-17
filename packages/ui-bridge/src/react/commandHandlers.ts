@@ -1931,16 +1931,25 @@ async function acquireRelayChangeTracker(
   // waiter, and the build takes one lease per waiter as it ends.
   let build = relayTrackerBuilds.get(source);
   if (!build) {
-    const started: { waiters: number; done?: Promise<RelayTrackerBuilt> } = { waiters: 0 };
-    started.done = buildRelayChangeTracker(source, () => started.waiters).finally(() =>
+    let waiters = 0;
+    const done = buildRelayChangeTracker(source, () => waiters).finally(() =>
       relayTrackerBuilds.delete(source)
     );
-    build = started as RelayTrackerBuild;
+    build = { done, join: () => void waiters++ };
     relayTrackerBuilds.set(source, build);
   }
-  build.waiters++;
+  build.join();
   const { tracker, leases } = await build.done;
-  return { tracker, release: leases.pop() ?? NO_LEASE };
+  const lease = leases.pop();
+  if (lease) return { tracker, release: lease };
+  if (relayTrackerIdleDetectors.has(tracker)) {
+    // Every waiter is counted before the build ends, so this cannot happen;
+    // if it does, this settle runs on an unleased detector.
+    console.warn(
+      '[ui-bridge] the relay ChangeTracker build left a waiter without a lease on its idle detector'
+    );
+  }
+  return { tracker, release: NO_LEASE };
 }
 
 /** What a build answers: the tracker, and one lease for each of its waiters. */
@@ -1949,10 +1958,10 @@ interface RelayTrackerBuilt {
   readonly leases: Array<() => void>;
 }
 
-/** A build in flight, and how many callers await it. */
+/** A build in flight; `join` counts one more caller awaiting it. */
 interface RelayTrackerBuild {
-  waiters: number;
   readonly done: Promise<RelayTrackerBuilt>;
+  readonly join: () => void;
 }
 
 const relayTrackerBuilds = new Map<RelayNetworkSource, RelayTrackerBuild>();
