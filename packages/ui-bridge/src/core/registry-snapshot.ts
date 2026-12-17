@@ -180,13 +180,14 @@ function resolveActiveTab(getActiveTab?: () => string | null | undefined): strin
  * snapshot. Shared by `createSnapshot` and `createSnapshotAsync` so both
  * paths emit identically-enriched output.
  *
- * This is the public entry point (the registry's `runSnapshotEnrichers`
- * method delegates here) for callers that build a snapshot shape outside `createSnapshot{,Async}` (e.g.
- * the relay/WS dispatcher in `commandHandlers.getControlSnapshot`, which
- * keeps a richer workflow + component shape but still wants the seven
- * canonical fields). Routing both shapes through this single helper keeps
- * the snapshot-two-channel-drift class structurally impossible — see
- * memory note `proj_issue_snapshot_two_channel_drift.md`.
+ * This is the public entry point (the registry's `runSnapshotEnrichers` method
+ * delegates here) for callers that build a snapshot shape outside
+ * `createSnapshot{,Async}` (e.g. the relay/WS dispatcher in
+ * `commandHandlers.getControlSnapshot`, which keeps a richer workflow +
+ * component shape but still wants the seven canonical fields). Routing both
+ * shapes through this single helper keeps the snapshot-two-channel-drift class
+ * structurally impossible — see memory note
+ * `proj_issue_snapshot_two_channel_drift.md`.
  */
 export function runSnapshotEnrichers(
   host: RegistrySnapshotHost,
