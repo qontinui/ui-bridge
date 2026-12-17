@@ -14,6 +14,10 @@
  * its last release. A call that ends abnormally (a thrown handler, a refused
  * wait, a failed action that never waits) releases its lease too.
  *
+ * The relay ChangeTracker settles on the detector the relay serves: it is
+ * rebuilt when its own detector was retired by a source change (A -> B -> A)
+ * or never loaded — plan `2026-12-18-ui-bridge-post-split-followups`, Phase 2.
+ *
  * Fake time throughout (`setTimeout`, `clearTimeout`, `performance`, `Date`);
  * {@link underFakeTime} yields a real macrotask between fake steps so the
  * relay's dynamic import can finish.
@@ -23,6 +27,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import {
   __relayTrackerBuildCountForTest,
   __peekRelayChangeTrackerForTest,
+  __peekRelayTrackerIdleDetectorForTest,
   __resetRelayForTest,
   executeCommand,
   type BridgeAccess,
@@ -509,5 +514,105 @@ describe('concurrent executeWithDiff calls on one tracker build each hold a leas
     // No lease left open by the failed build: retired at once, not parked.
     expect(created).toHaveLength(2);
     expect(created[0].isDestroyed()).toBe(true);
+  });
+});
+
+describe('the relay ChangeTracker settles on the idle detector the relay serves', () => {
+  /** One relay executeWithDiff with no pre-read settle, so its tracker's settle is the only wait. */
+  const diffCall = () =>
+    executeCommand(
+      'executeWithDiff',
+      {
+        elementAction: { elementId: 'field', action: 'focus' },
+        settleTimeout: 10000,
+        settleMinStable: 0,
+        timeline: false,
+        skipSettle: true,
+      },
+      emptyBridge
+    ) as Promise<{ actionSuccess?: boolean; settleTimedOut?: boolean }>;
+
+  const idleStatus = () => underFakeTime(() => executeCommand('getIdleStatus', {}, emptyBridge));
+
+  it('after the source moves A -> B -> A, the next executeWithDiff rebuilds and settles on the live detector', async () => {
+    const sourceA = quietTracker();
+    setAppTracker(sourceA);
+    await underFakeTime(diffCall);
+    expect(__peekRelayTrackerIdleDetectorForTest()).toBe(created[0]);
+
+    setAppTracker(quietTracker());
+    await idleStatus();
+    setAppTracker(sourceA);
+    await idleStatus();
+    expect(created).toHaveLength(3);
+    expect(created[0].isDestroyed()).toBe(true);
+
+    const buildsBefore = __relayTrackerBuildCountForTest();
+    // The live detector is busy for HOLD_MS from now; a destroyed one would
+    // end the settle at once, reported as timed out.
+    signal.hold();
+    const startedAt = Date.now();
+    const result = await underFakeTime(diffCall);
+
+    expect(result.actionSuccess).toBe(true);
+    expect(__peekRelayTrackerIdleDetectorForTest()).toBe(created[2]);
+    expect(created[2].isDestroyed()).toBe(false);
+    expect(__relayTrackerBuildCountForTest() - buildsBefore).toBe(1);
+    expect(result.settleTimedOut).toBe(false);
+    expect(Date.now() - startedAt).toBeGreaterThanOrEqual(HOLD_MS - 50);
+  });
+
+  it('an unchanged source reuses one tracker: the second executeWithDiff builds nothing', async () => {
+    const buildsBefore = __relayTrackerBuildCountForTest();
+    await underFakeTime(diffCall);
+    const tracker = __peekRelayChangeTrackerForTest();
+    expect(__relayTrackerBuildCountForTest() - buildsBefore).toBe(1);
+
+    await underFakeTime(diffCall);
+
+    expect(__relayTrackerBuildCountForTest() - buildsBefore).toBe(1);
+    expect(__peekRelayChangeTrackerForTest()).toBe(tracker);
+    expect(__peekRelayTrackerIdleDetectorForTest()).toBe(created[0]);
+  });
+
+  it('a tracker built while the detector failed to load is rebuilt once a detector loads', async () => {
+    vi.mocked(CompositeIdleDetector.create).mockImplementationOnce(() => {
+      throw new Error('no idle detection yet');
+    });
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const first = await underFakeTime(diffCall);
+    expect(first.actionSuccess).toBe(true);
+    const detectorless = __peekRelayChangeTrackerForTest();
+    expect(detectorless).not.toBeNull();
+    expect(__peekRelayTrackerIdleDetectorForTest()).toBeNull();
+
+    const buildsBefore = __relayTrackerBuildCountForTest();
+    const second = await underFakeTime(diffCall);
+
+    expect(second.actionSuccess).toBe(true);
+    expect(__relayTrackerBuildCountForTest() - buildsBefore).toBe(1);
+    expect(created).toHaveLength(1);
+    expect(__peekRelayChangeTrackerForTest()).not.toBe(detectorless);
+    expect(__peekRelayTrackerIdleDetectorForTest()).toBe(created[0]);
+  });
+
+  it('while every load fails, each executeWithDiff retries the load and keeps the one tracker', async () => {
+    vi.mocked(CompositeIdleDetector.create).mockImplementation(() => {
+      throw new Error('no idle detection on this page');
+    });
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const buildsBefore = __relayTrackerBuildCountForTest();
+
+    const first = await underFakeTime(diffCall);
+    const tracker = __peekRelayChangeTrackerForTest();
+    const second = await underFakeTime(diffCall);
+
+    expect(first.actionSuccess).toBe(true);
+    expect(second.actionSuccess).toBe(true);
+    // Each call retries the load through a build; the build hands the same
+    // detectorless tracker back, so its state is kept.
+    expect(__relayTrackerBuildCountForTest() - buildsBefore).toBe(2);
+    expect(__peekRelayChangeTrackerForTest()).toBe(tracker);
+    expect(__peekRelayTrackerIdleDetectorForTest()).toBeNull();
   });
 });
