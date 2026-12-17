@@ -44,9 +44,9 @@ export class UIStateGraph {
 
   /**
    * Update a state's stored options in place. See
-   * `UIBridgeRegistry.updateComponent` for rationale — avoids re-emitting `element:registered`/`unregistered`
-   * pairs on every option change so `useSyncExternalStore` consumers don't
-   * re-render on minor metadata edits.
+   * `UIBridgeRegistry.updateComponent` for rationale — avoids re-emitting
+   * `element:registered`/`unregistered` pairs on every option change so
+   * `useSyncExternalStore` consumers don't re-render on minor metadata edits.
    */
   updateState(state: UIState): boolean {
     if (!this.states.has(state.id)) return false;
