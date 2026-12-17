@@ -1899,30 +1899,100 @@ function liveRegistryView(): StateRegistryLike {
 }
 type UIBridgeRegistryOn = ReturnType<typeof getGlobalRegistry>['on'];
 
+/** The relay ChangeTracker, for a read that does not settle: no lease is kept. */
 async function getRelayChangeTracker(
   source: RelayNetworkSource
 ): Promise<import('../ai').ChangeTracker> {
-  if (relayTracker && relayTrackerSource === source) return relayTracker;
-  // Concurrent first calls share one build per source.
-  const pending = relayTrackerBuilds.get(source);
-  if (pending) return pending;
-  const build = buildRelayChangeTracker(source).finally(() => relayTrackerBuilds.delete(source));
-  relayTrackerBuilds.set(source, build);
-  return build;
+  const { tracker, release } = await acquireRelayChangeTracker(source);
+  release();
+  return tracker;
 }
 
-const relayTrackerBuilds = new Map<RelayNetworkSource, Promise<import('../ai').ChangeTracker>>();
+/** A relay ChangeTracker with a lease on the idle detector it settles on. */
+interface LeasedRelayChangeTracker {
+  readonly tracker: import('../ai').ChangeTracker;
+  /** Give the lease back; safe to call more than once. */
+  readonly release: () => void;
+}
+
+/**
+ * The relay ChangeTracker over `source`, with its detector leased in the same
+ * turn the tracker (and so its detector) is resolved: no network-source change
+ * can retire the detector between the resolution and the caller's settle.
+ * Call `release` once the `executeWithDiff` it is for has ended.
+ */
+async function acquireRelayChangeTracker(
+  source: RelayNetworkSource
+): Promise<LeasedRelayChangeTracker> {
+  if (relayTracker && relayTrackerSource === source) {
+    return { tracker: relayTracker, release: leaseRelayTrackerIdleDetector(relayTracker) };
+  }
+  // Concurrent first calls share one build per source; each is counted as a
+  // waiter, and the build takes one lease per waiter as it ends.
+  let build = relayTrackerBuilds.get(source);
+  if (!build) {
+    const started: { waiters: number; done?: Promise<RelayTrackerBuilt> } = { waiters: 0 };
+    started.done = buildRelayChangeTracker(source, () => started.waiters).finally(() =>
+      relayTrackerBuilds.delete(source)
+    );
+    build = started as RelayTrackerBuild;
+    relayTrackerBuilds.set(source, build);
+  }
+  build.waiters++;
+  const { tracker, leases } = await build.done;
+  return { tracker, release: leases.pop() ?? NO_LEASE };
+}
+
+/** What a build answers: the tracker, and one lease for each of its waiters. */
+interface RelayTrackerBuilt {
+  readonly tracker: import('../ai').ChangeTracker;
+  readonly leases: Array<() => void>;
+}
+
+/** A build in flight, and how many callers await it. */
+interface RelayTrackerBuild {
+  waiters: number;
+  readonly done: Promise<RelayTrackerBuilt>;
+}
+
+const relayTrackerBuilds = new Map<RelayNetworkSource, RelayTrackerBuild>();
 
 let relayTrackerBuildCount = 0;
 
+/**
+ * Build the relay ChangeTracker over `source`. Its detector is resolved leased
+ * ({@link loadIdleDetector}), and that lease is held until the build has taken
+ * one lease for each of its `waiters()` in the same turn it ends, so the
+ * detector is never unleased between its resolution and a waiter's settle.
+ */
 async function buildRelayChangeTracker(
-  source: RelayNetworkSource
-): Promise<import('../ai').ChangeTracker> {
+  source: RelayNetworkSource,
+  waiters: () => number
+): Promise<RelayTrackerBuilt> {
   relayTrackerBuildCount++;
-  const { ChangeTracker, createSnapshotManager, registeredIdsInScope } = await import('../ai');
-  const idle = await getIdleDetector(source);
+  const ai = await import('../ai');
+  const { detector: idle, release: releaseBuildLease } = await loadIdleDetector(source);
+  try {
+    const tracker = createRelayChangeTracker(source, idle, ai);
+    const leases = Array.from({ length: waiters() }, () => leaseRelayTrackerIdleDetector(tracker));
+    return { tracker, leases };
+  } finally {
+    releaseBuildLease();
+  }
+}
+
+/**
+ * The relay ChangeTracker over `source` settling on `idle`, made the relay's
+ * own — or the one another build already made, when it finished first.
+ */
+function createRelayChangeTracker(
+  source: RelayNetworkSource,
+  idle: CompositeIdleDetector | null,
+  ai: typeof import('../ai')
+): import('../ai').ChangeTracker {
   // Re-check after the awaits: another call may have finished a build.
   if (relayTracker && relayTrackerSource === source) return relayTracker;
+  const { ChangeTracker, createSnapshotManager, registeredIdsInScope } = ai;
   const network = withoutRelayTraffic(source);
   const bridgeNow = (): BridgeAccess => {
     if (!relayTrackerBridge) throw new Error('relay ChangeTracker used outside a command');
@@ -2153,9 +2223,9 @@ async function relayExecuteWithDiff(payload: P, bridge: BridgeAccess): Promise<A
   // Resolve the network tracker ONCE for this call: the pre-settle, the idle
   // detector and the timeline all use the same one.
   const source = resolveRelayNetworkTracker();
-  const tracker = await getRelayChangeTracker(source);
-  // The tracker's settle waits on its detector: leased for this call.
-  const release = leaseRelayTrackerIdleDetector(tracker);
+  // The tracker's settle waits on its detector: leased for this call, in the
+  // same turn the tracker is resolved.
+  const { tracker, release } = await acquireRelayChangeTracker(source);
   try {
     // One pre-read settle, BEFORE the timeline's zero, so the before-snapshot
     // sees the settled registry (the inner action calls skip their own).
@@ -2820,38 +2890,47 @@ export async function executeCommand(
       const idleLoad = requestFieldAsks('value', parsed.request.waitAfter)
         ? await loadIdleDetector()
         : undefined;
-      const idleRefusal = waitAfterRefusal(
-        parsed.request,
-        idleLoad?.detector ?? null,
-        waitAfterLimits,
-        idleLoad?.failure
-      );
-      if (idleRefusal) {
-        idleLoad?.release();
-        const failure = createActionFailure(
-          id,
-          'UB-VALIDATION-ERROR',
-          idleRefusal.message,
-          startTime
+      // Every exit between this load and the handoff below gives the lease
+      // back: the refusal and the no-wait arm by name, a throw by the catch
+      // (release is idempotent, so a lease already given back is not counted
+      // twice).
+      try {
+        const idleRefusal = waitAfterRefusal(
+          parsed.request,
+          idleLoad?.detector ?? null,
+          waitAfterLimits,
+          idleLoad?.failure
         );
-        return {
-          ...failure,
-          failureDetails: {
-            ...failure.failureDetails,
-            context: { action: parsed.request.action, fields: [idleRefusal.field] },
-          },
-        };
-      }
-      const idleReading = readWaitAfter(parsed.request, waitAfterLimits);
-      if (elementActionRun && idleLoad?.detector && idleReading.ok && idleReading.wait) {
-        // The lease goes with the wait: the wrapper releases it once it has run.
-        elementActionRun.idleWait = {
-          detector: idleLoad.detector,
-          spec: idleReading.wait,
-          release: idleLoad.release,
-        };
-      } else {
+        if (idleRefusal) {
+          idleLoad?.release();
+          const failure = createActionFailure(
+            id,
+            'UB-VALIDATION-ERROR',
+            idleRefusal.message,
+            startTime
+          );
+          return {
+            ...failure,
+            failureDetails: {
+              ...failure.failureDetails,
+              context: { action: parsed.request.action, fields: [idleRefusal.field] },
+            },
+          };
+        }
+        const idleReading = readWaitAfter(parsed.request, waitAfterLimits);
+        if (elementActionRun && idleLoad?.detector && idleReading.ok && idleReading.wait) {
+          // The lease goes with the wait: the wrapper releases it once it has run.
+          elementActionRun.idleWait = {
+            detector: idleLoad.detector,
+            spec: idleReading.wait,
+            release: idleLoad.release,
+          };
+        } else {
+          idleLoad?.release();
+        }
+      } catch (error) {
         idleLoad?.release();
+        throw error;
       }
 
       // `waitOptions` is checked here, before anything reads it: the request's

@@ -312,9 +312,12 @@ export interface ElementActionInvokeOptions {
  *     millisecond of its timeout (the clocks' slack), is `'timed_out'` too,
  *     never `'target_gone'`: a failure is read as the timeout's whenever the
  *     measured wait reached its timeout less that slack.
- *   - `'target_gone'` — the wait ended before its timeout because its target
- *     went away: a signal unregistered after the door's check and before the
- *     wait began, or a scene's signal disposed when the scene unmounts.
+ *   - `'target_gone'` — a single-signal wait (`waitAfter: '<signal>'`) ended
+ *     before its timeout because its signal went away: unregistered after the
+ *     door's check and before the wait began, or a scene's signal disposed
+ *     when the scene unmounts. An `'idle'` or array wait does not answer it:
+ *     those drop a disposed or unregistered signal from what they wait on, and
+ *     may then end `'settled'` on what remains.
  *   - `'detector_disposed'` — the idle detector the wait ran on was destroyed
  *     while it ran, so nothing was left to say whether the target settled.
  *   - `'budget_exhausted'` — the door's deadline (the runner's command budget,

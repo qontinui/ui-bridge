@@ -36,7 +36,11 @@ Modifier = Literal["ctrl", "shift", "alt", "meta"]
 IdleWaitOutcome = Literal[
     "settled", "timed_out", "target_gone", "detector_disposed", "budget_exhausted"
 ]
-"""How a wait after an action ended, answered as ``idle_wait_outcome``."""
+"""How a wait after an action ended, answered as ``idle_wait_outcome``.
+
+The documented known set. The response fields are typed
+``IdleWaitOutcome | str`` so a newer server's additional outcome still
+validates; compare against these words, and treat any other as unknown."""
 
 _MODIFIERS: tuple[str, ...] = ("ctrl", "shift", "alt", "meta")
 
@@ -814,9 +818,13 @@ class ActionResponse(BaseModel):
     # request's ``wait_after`` ran. A wait that did not settle answers the same
     # success; ``idle_wait_outcome`` says how it ended.
     idle_wait_ms: float | None = Field(None, alias="idleWaitMs")
-    # How the wait after the action ended (``IdleWaitOutcome``), present
-    # exactly when ``idle_wait_ms`` is.
-    idle_wait_outcome: IdleWaitOutcome | None = Field(None, alias="idleWaitOutcome")
+    # How the wait after the action ended, present exactly when
+    # ``idle_wait_ms`` is. ``IdleWaitOutcome`` is the known set; a word outside
+    # it (a newer server's outcome) is kept as the raw string rather than
+    # failing a successful response, as ``effect_verification`` is kept raw.
+    idle_wait_outcome: IdleWaitOutcome | str | None = Field(
+        None, alias="idleWaitOutcome"
+    )
     # The predicted-vs-observed verdict (the SDK's ``EffectVerification``),
     # present only when verification ran. Kept as the raw wire object so a
     # new SDK field is never dropped here.
@@ -941,9 +949,13 @@ class ComponentActionResponse(BaseModel):
     # its end. Absent when no wait was asked for, or the wait was refused or
     # abandoned. ``idle_wait_outcome`` says how it ended.
     idle_wait_ms: float | None = Field(None, alias="idleWaitMs")
-    # How the wait after the action ended (``IdleWaitOutcome``), present
-    # exactly when ``idle_wait_ms`` is.
-    idle_wait_outcome: IdleWaitOutcome | None = Field(None, alias="idleWaitOutcome")
+    # How the wait after the action ended, present exactly when
+    # ``idle_wait_ms`` is. ``IdleWaitOutcome`` is the known set; a word outside
+    # it (a newer server's outcome) is kept as the raw string rather than
+    # failing a successful response, as ``effect_verification`` is kept raw.
+    idle_wait_outcome: IdleWaitOutcome | str | None = Field(
+        None, alias="idleWaitOutcome"
+    )
     duration_ms: float = Field(alias="durationMs")
     timestamp: int
     request_id: str | None = Field(None, alias="requestId")

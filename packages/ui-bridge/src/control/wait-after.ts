@@ -226,8 +226,10 @@ export interface WaitAfterResult {
  * `timeout`.
  *
  * The outcome is decided without reading the wait's error, whose message is
- * untyped prose, in this order: the detector was destroyed
- * (`detector_disposed`); the wait resolved (`settled`); it failed once its
+ * untyped prose, in this order: the wait resolved (`settled`) — checked
+ * first, so a wait that resolved and whose detector was torn down before this
+ * continuation ran still answers `settled`; the wait failed and the detector
+ * was destroyed (`detector_disposed`); it failed once its
  * effective timeout had passed (`timed_out` when that was the request's own
  * timeout, `budget_exhausted` when the deadline shortened it); it failed
  * sooner (`target_gone`). "Once its effective timeout had passed" allows the
@@ -281,7 +283,9 @@ export async function waitAfterAction(
 const TIMEOUT_CLOCK_SLACK_MS = 1;
 
 /**
- * How a wait ended — see {@link waitAfterAction} for the order. A failure at or
+ * How a wait ended — see {@link waitAfterAction} for the order. `settled` is
+ * read before `isDestroyed`: a wait that resolved is settled even when its
+ * detector was destroyed before this ran. A failure at or
  * past `effectiveTimeoutMs - TIMEOUT_CLOCK_SLACK_MS` is the timeout's, so an
  * immediate end under a 0 ms timeout, or an early end inside the slack, is
  * `timed_out` / `budget_exhausted` rather than `target_gone`.
@@ -298,8 +302,8 @@ function classifyWaitEnd(
   effectiveTimeoutMs: number,
   capped: boolean
 ): IdleWaitOutcome {
-  if (detector.isDestroyed?.() === true) return 'detector_disposed';
   if (settled) return 'settled';
+  if (detector.isDestroyed?.() === true) return 'detector_disposed';
   if (idleWaitMs >= effectiveTimeoutMs - TIMEOUT_CLOCK_SLACK_MS) {
     return capped ? 'budget_exhausted' : 'timed_out';
   }

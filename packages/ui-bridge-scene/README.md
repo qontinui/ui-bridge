@@ -613,7 +613,10 @@ or the composite `POST /control/wait-for-idle`. A wait on the scene's signal
 that is still running when the scene unmounts fails at once, saying the signal
 was disposed. Under `waitAfter` that failure ends the wait, not the action: the
 action still answers success, `idleWaitMs` says how long it waited, and
-`idleWaitOutcome` is `target_gone`.
+`idleWaitOutcome` is `target_gone`. That holds for the single-signal wait
+(`"waitAfter": "scene:<sceneId>"`). A `waitAfter` of `"idle"` or an array
+drops a disposed or unregistered signal from what it waits on, so the same
+unmount can end it `settled` on the signals that remain.
 
 It is busy while any of these holds:
 
