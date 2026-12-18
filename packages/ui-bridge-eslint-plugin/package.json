@@ -42,16 +42,16 @@
     "access": "public"
   },
   "peerDependencies": {
-    "eslint": "^8.0.0 || ^9.0.0 || ^10.0.0"
+    "eslint": "^8.57.0 || ^9.0.0 || ^10.0.0"
   },
   "dependencies": {
-    "@typescript-eslint/utils": "8.59.2"
+    "@typescript-eslint/utils": "^8.75.0"
   },
   "devDependencies": {
     "@types/node": "^20.10.0",
-    "@typescript-eslint/parser": "8.59.2",
-    "@typescript-eslint/rule-tester": "8.59.2",
-    "rimraf": "^5.0.0",
+    "@typescript-eslint/parser": "8.75.0",
+    "@typescript-eslint/rule-tester": "8.75.0",
+    "rimraf": "^6.1.4",
     "tsup": "^8.0.0",
     "typescript": "^5.3.0",
     "vitest": "^4.1.0"
