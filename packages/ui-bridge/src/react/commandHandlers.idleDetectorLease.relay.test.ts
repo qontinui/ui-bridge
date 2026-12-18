@@ -68,7 +68,7 @@ class HeldSignal implements IdleSignal {
     const deadline = Date.now() + (options.timeout ?? 10000);
     while (!this.isIdle()) {
       if (Date.now() >= deadline) throw new Error(`${SIGNAL} is still busy`);
-      await new Promise((resolve) => setTimeout(resolve, 10));
+      await new Promise((wake) => setTimeout(wake, 10));
     }
     return this.getStatus();
   }
@@ -96,7 +96,7 @@ async function underFakeTime<T>(run: () => Promise<T>, limitMs = 60_000): Promis
   });
   result.catch(() => undefined);
   for (let elapsed = 0; !settled && elapsed < limitMs; elapsed += 50) {
-    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((wake) => setImmediate(wake));
     await vi.advanceTimersByTimeAsync(50);
   }
   return result;
@@ -558,6 +558,28 @@ describe('the relay ChangeTracker settles on the idle detector the relay serves'
     expect(__peekRelayTrackerIdleDetectorForTest()).toBe(created[2]);
     expect(created[2].isDestroyed()).toBe(false);
     expect(__relayTrackerBuildCountForTest() - buildsBefore).toBe(1);
+    expect(result.settleTimedOut).toBe(false);
+    expect(Date.now() - startedAt).toBeGreaterThanOrEqual(HOLD_MS - 50);
+  });
+
+  // Arming test: it enters only through the relay command, the door the runner
+  // and MCP clients call, and observes the settle, not the relay's internals.
+  it('through the relay door alone, an executeWithDiff after A -> B -> A waits on the busy live detector', async () => {
+    const sourceA = quietTracker();
+    setAppTracker(sourceA);
+    await underFakeTime(diffCall);
+    setAppTracker(quietTracker());
+    await idleStatus();
+    setAppTracker(sourceA);
+    await idleStatus();
+
+    signal.hold();
+    const startedAt = Date.now();
+    const result = await underFakeTime(diffCall);
+
+    expect(result.actionSuccess).toBe(true);
+    // A tracker still holding the detector the B resolution destroyed ends
+    // its settle at once and reports it timed out.
     expect(result.settleTimedOut).toBe(false);
     expect(Date.now() - startedAt).toBeGreaterThanOrEqual(HOLD_MS - 50);
   });
