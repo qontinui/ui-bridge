@@ -41,11 +41,12 @@ class FailingStatusSignal extends StuckSignal {
 
 /**
  * How many waits `detector` still holds a rejector for. Read through the
- * private field: a leaked rejector is otherwise invisible, since a second
- * reject of a settled promise does nothing.
+ * private field by element access, which TypeScript allows on a private
+ * member: a leaked rejector is otherwise invisible, since a second reject of
+ * a settled promise does nothing.
  */
 function pendingRejectors(detector: CompositeIdleDetector): number {
-  return (detector as unknown as { pendingWaitRejectors: Set<unknown> }).pendingWaitRejectors.size;
+  return detector['pendingWaitRejectors'].size;
 }
 
 /** A signal that is idle, and whose own wait has already resolved. */
