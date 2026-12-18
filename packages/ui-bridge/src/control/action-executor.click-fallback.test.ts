@@ -71,20 +71,28 @@ describe('DefaultActionExecutor — click pointer-event fallback', () => {
     const button = makeButton('btn');
     registry.registerElement('btn', button, { type: 'button', label: 'Btn' });
 
-    // Counted on document.body, where React's root listener sits, so only a
-    // click that bubbles is counted: a listener on the button itself counts a
-    // non-bubbling click too.
-    let nativeClickCount = 0;
-    const countClick = () => {
-      nativeClickCount += 1;
+    // Two counters. The one on the button counts every click the element
+    // receives, bubbling or not, so a second dispatch is caught. The one on
+    // document.body, an ancestor like React's root container, counts only a
+    // click that bubbles, which is the one React's onClick sees.
+    let targetClickCount = 0;
+    let bubbledClickCount = 0;
+    const countTarget = () => {
+      targetClickCount += 1;
     };
-    document.body.addEventListener('click', countClick);
+    const countBubbled = () => {
+      bubbledClickCount += 1;
+    };
+    button.addEventListener('click', countTarget);
+    document.body.addEventListener('click', countBubbled);
     try {
       const result = await executor.executeAction('btn', { action: 'click' });
       expect(result.success, `click failed: ${result.error}`).toBe(true);
-      expect(nativeClickCount).toBe(1);
+      expect(targetClickCount).toBe(1);
+      expect(bubbledClickCount).toBe(1);
     } finally {
-      document.body.removeEventListener('click', countClick);
+      button.removeEventListener('click', countTarget);
+      document.body.removeEventListener('click', countBubbled);
     }
   });
 });
