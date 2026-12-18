@@ -296,10 +296,8 @@ export class CompositeIdleDetector {
       const startTime = Date.now();
       let stableSince: number | null = null;
       let timer: ReturnType<typeof setTimeout> | undefined;
-      const { resolve, reject } = this.registerPendingWait(
-        outerResolve,
-        outerReject,
-        () => clearTimeout(timer)
+      const { resolve, reject } = this.registerPendingWait(outerResolve, outerReject, () =>
+        clearTimeout(timer)
       );
 
       const check = () => {
@@ -366,10 +364,8 @@ export class CompositeIdleDetector {
       const startTime = Date.now();
       let stableSince: number | null = null;
       let timer: ReturnType<typeof setTimeout> | undefined;
-      const { resolve, reject } = this.registerPendingWait(
-        outerResolve,
-        outerReject,
-        () => clearTimeout(timer)
+      const { resolve, reject } = this.registerPendingWait(outerResolve, outerReject, () =>
+        clearTimeout(timer)
       );
 
       const check = () => {

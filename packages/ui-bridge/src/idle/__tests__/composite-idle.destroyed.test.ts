@@ -87,7 +87,11 @@ type WaitKind = 'waitForIdle' | 'waitFor' | 'waitForSignal';
 const WAIT_KINDS: WaitKind[] = ['waitForIdle', 'waitFor', 'waitForSignal'];
 
 /** Begin one wait of `kind` on `detector`, over its signal named `name`. */
-function beginWait(detector: CompositeIdleDetector, kind: WaitKind, name: string): Promise<unknown> {
+function beginWait(
+  detector: CompositeIdleDetector,
+  kind: WaitKind,
+  name: string
+): Promise<unknown> {
   switch (kind) {
     case 'waitForIdle':
       return detector.waitForIdle({ timeout: 60000, minStableMs: 0 });
