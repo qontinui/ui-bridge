@@ -564,6 +564,8 @@ describe('the relay ChangeTracker settles on the idle detector the relay serves'
 
   // Arming test: it enters only through the relay command, the door the runner
   // and MCP clients call, and observes the settle, not the relay's internals.
+  // Its precondition (the B resolution destroyed the A detector) is pinned by
+  // the A -> B -> A test above, which asserts it on the relay's internals.
   it('through the relay door alone, an executeWithDiff after A -> B -> A waits on the busy live detector', async () => {
     const sourceA = quietTracker();
     setAppTracker(sourceA);
