@@ -333,10 +333,21 @@ export class CompositeIdleDetector {
           );
         }
 
-        timer = setTimeout(check, 50);
+        timer = setTimeout(guardedCheck, 50);
       };
 
-      check();
+      // A throwing check (a signal's getStatus, an invalid indicator selector)
+      // ends the wait through the settle-once reject, so its rejector is
+      // removed and its timer cleared, on the first tick and on any later one.
+      function guardedCheck(): void {
+        try {
+          check();
+        } catch (err) {
+          reject(err instanceof Error ? err : new Error(String(err)));
+        }
+      }
+
+      guardedCheck();
     });
   }
 
@@ -406,10 +417,21 @@ export class CompositeIdleDetector {
           );
         }
 
-        timer = setTimeout(check, 50);
+        timer = setTimeout(guardedCheck, 50);
       };
 
-      check();
+      // A throwing check (a signal's getStatus, an invalid indicator selector)
+      // ends the wait through the settle-once reject, so its rejector is
+      // removed and its timer cleared, on the first tick and on any later one.
+      function guardedCheck(): void {
+        try {
+          check();
+        } catch (err) {
+          reject(err instanceof Error ? err : new Error(String(err)));
+        }
+      }
+
+      guardedCheck();
     });
   }
 
@@ -467,8 +489,10 @@ export class CompositeIdleDetector {
     // and a wait rejected below reads `isDestroyed()` true.
     this.destroyed = true;
     // Every wait still pending ends here, not at a later poll. Each rejector
-    // clears its wait's own timer, so no wait timer outlives the detector. A
-    // wait that already settled removed its entry, so it stays settled.
+    // clears its wait's own timer, so no timer of the detector's own outlives
+    // it. A `waitForSignal`'s inner wait runs on the signal, which may keep
+    // its own timer until that wait's own timeout. A wait that already
+    // settled removed its entry, so it stays settled.
     const rejectors = [...this.pendingWaitRejectors];
     this.pendingWaitRejectors.clear();
     for (const rejectPending of rejectors) rejectPending(destroyedWaitError());
@@ -521,7 +545,9 @@ export class CompositeIdleDetector {
   /**
    * `wait`, or a rejection by {@link destroy} if it runs first. A single-signal
    * wait runs on the signal itself, which does not know the detector it was
-   * reached through was destroyed, so `destroy()` ends it as it runs.
+   * reached through was destroyed, so `destroy()` ends it as it runs. This
+   * holds no timer of its own; the signal's inner wait is not aborted, and any
+   * timer it keeps (a polling signal's) ends with that wait's own timeout.
    */
   private untilDestroyed<T>(wait: Promise<T>): Promise<T> {
     return new Promise<T>((outerResolve, outerReject) => {

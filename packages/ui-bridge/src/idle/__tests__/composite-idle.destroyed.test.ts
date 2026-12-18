@@ -30,6 +30,24 @@ class StuckSignal implements IdleSignal {
   destroy(): void {}
 }
 
+/** A busy signal whose status read throws once `failing` is set. */
+class FailingStatusSignal extends StuckSignal {
+  failing = false;
+  getStatus(): SignalStatus {
+    if (this.failing) throw new Error('status read failed');
+    return super.getStatus();
+  }
+}
+
+/**
+ * How many waits `detector` still holds a rejector for. Read through the
+ * private field: a leaked rejector is otherwise invisible, since a second
+ * reject of a settled promise does nothing.
+ */
+function pendingRejectors(detector: CompositeIdleDetector): number {
+  return (detector as unknown as { pendingWaitRejectors: Set<unknown> }).pendingWaitRejectors.size;
+}
+
 /** A signal that is idle, and whose own wait has already resolved. */
 class IdleSignalStub implements IdleSignal {
   readonly weight = 0.8;
@@ -159,6 +177,36 @@ describe('a destroyed composite idle detector', () => {
       expect(wait.rejections()).toBe(1);
     });
   });
+
+  it('a waitFor whose indicator selector is invalid rejects, and leaves no rejector or timer behind', async () => {
+    const detector = detectorWithStuckSignal();
+    const wait = track(detector.waitFor([{ indicator: '[[not a selector' }], { timeout: 60000 }));
+    await flushMicrotasks();
+
+    expect(wait.verdict()).toMatch(/^rejected: /);
+    expect(wait.verdict()).not.toMatch(/destroyed/);
+    expect(pendingRejectors(detector)).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each(['waitForIdle', 'waitFor'] as const)(
+    'a %s whose status read throws on a later tick rejects with that error, rather than staying pending',
+    async (kind) => {
+      const detector = new CompositeIdleDetector();
+      const signal = new FailingStatusSignal('failing');
+      detector.addSignal(signal);
+      const wait = track(beginWait(detector, kind, 'failing'));
+      await vi.advanceTimersByTimeAsync(100);
+      expect(wait.verdict()).toBe('pending');
+
+      signal.failing = true;
+      await vi.advanceTimersByTimeAsync(100);
+
+      expect(wait.verdict()).toBe('rejected: status read failed');
+      expect(pendingRejectors(detector)).toBe(0);
+      expect(vi.getTimerCount()).toBe(0);
+    }
+  );
 
   it('refuses a wait begun after it was destroyed', async () => {
     const detector = detectorWithStuckSignal();
