@@ -74,14 +74,14 @@ describe('DefaultActionExecutor — click pointer-event fallback', () => {
     // Two counters. The one on the button counts every click the element
     // receives, bubbling or not, so a second dispatch is caught. The one on
     // document.body, an ancestor like React's root container, counts only a
-    // click that bubbles, which is the one React's onClick sees.
+    // click from the button that bubbles, which is the one React's onClick sees.
     let targetClickCount = 0;
     let bubbledClickCount = 0;
     const countTarget = () => {
       targetClickCount += 1;
     };
-    const countBubbled = () => {
-      bubbledClickCount += 1;
+    const countBubbled = (event: Event) => {
+      if (event.target === button) bubbledClickCount += 1;
     };
     button.addEventListener('click', countTarget);
     document.body.addEventListener('click', countBubbled);
