@@ -349,7 +349,9 @@ export function UIBridgeProvider({
   // StrictMode), and clearing the global mid-flight strands every consumer
   // that resolves the registry through `getGlobalRegistry()` against a fresh,
   // empty singleton. Tests use `resetGlobalRegistry()` directly when they
-  // need a clean slate — production code never should.
+  // need a clean slate. The provider never calls it; the one production path
+  // to it is the injected runtime's dispose, through
+  // `resetGlobalRegistryIfOwnedBy`, which resets only a global it still owns.
   useEffect(() => {
     return () => {
       renderLog?.stop();

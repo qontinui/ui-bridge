@@ -1335,7 +1335,11 @@ function withoutRelayTraffic(source: RelayNetworkSource): RelayNetworkSource {
 // pre-read settle (`loadIdleDetector`, released in a `finally`), and the relay
 // ChangeTracker's settle, whose detector is leased for each `executeWithDiff`
 // it runs (`leaseRelayTrackerIdleDetector`). A read that does not wait (the
-// idle status) takes no lease.
+// idle status) takes no lease. The relay ChangeTracker is rebuilt when its
+// source changes OR when the detector it settles on is no longer the one served
+// here (`relayTrackerIsCurrent`): a source sequence A -> B -> A retires the
+// detector a tracker over A was built with, and a tracker built while the
+// detector failed to load has none.
 let idleDetector: CompositeIdleDetector | null = null;
 /** Open leases per detector; a detector with none is absent. */
 const idleDetectorLeases = new Map<CompositeIdleDetector, number>();
@@ -1848,8 +1852,10 @@ const LABEL_REFRESH_ACTIONS: ReadonlySet<string> = new Set([
 
 /**
  * The relay's ChangeTracker — one per page, built lazily on first use and
- * rebuilt only when the resolved network tracker changes (its idle detector
- * and timeline network feed are bound to that tracker).
+ * rebuilt when the resolved network tracker changes (its idle detector and
+ * timeline network feed are bound to that tracker), or when the idle detector
+ * it settles on is no longer the one the relay serves over that source
+ * ({@link relayTrackerIsCurrent}).
  *
  * Its action deps resolve through `relayTrackerBridge`, the bridge of the
  * call in flight: the relay dispatcher is handed one `BridgeAccess` per page,
@@ -1888,6 +1894,25 @@ function leaseRelayTrackerIdleDetector(tracker: import('../ai').ChangeTracker): 
   return detector ? leaseIdleDetector(detector) : NO_LEASE;
 }
 
+/**
+ * Whether `tracker` may serve a call over `source`: it was built over `source`,
+ * and it settles on the idle detector the relay serves over `source` now. A
+ * tracker whose detector a source change retired (A -> B -> A), or that was
+ * built while the detector failed to load, is not current, and the next call
+ * rebuilds it ({@link buildRelayChangeTracker}).
+ */
+function relayTrackerIsCurrent(
+  tracker: import('../ai').ChangeTracker,
+  source: RelayNetworkSource
+): boolean {
+  return (
+    relayTrackerSource === source &&
+    idleDetector !== null &&
+    idleDetectorSource === source &&
+    relayTrackerIdleDetectors.get(tracker) === idleDetector
+  );
+}
+
 /** A declared-state view that always reads the CURRENT global registry. */
 function liveRegistryView(): StateRegistryLike {
   return {
@@ -1924,11 +1949,13 @@ interface LeasedRelayChangeTracker {
 async function acquireRelayChangeTracker(
   source: RelayNetworkSource
 ): Promise<LeasedRelayChangeTracker> {
-  if (relayTracker && relayTrackerSource === source) {
+  if (relayTracker && relayTrackerIsCurrent(relayTracker, source)) {
     return { tracker: relayTracker, release: leaseRelayTrackerIdleDetector(relayTracker) };
   }
   // Concurrent first calls share one build per source; each is counted as a
-  // waiter, and the build takes one lease per waiter as it ends.
+  // waiter, and the build takes one lease per waiter as it ends. A tracker
+  // that is not current falls through to the same build, whose
+  // `loadIdleDetector` reuses the live detector or builds one.
   let build = relayTrackerBuilds.get(source);
   if (!build) {
     let waiters = 0;
@@ -2001,8 +2028,19 @@ function createRelayChangeTracker(
   idle: CompositeIdleDetector | null,
   ai: typeof import('../ai')
 ): import('../ai').ChangeTracker {
-  // Re-check after the awaits: another call may have finished a build.
-  if (relayTracker && relayTrackerSource === source) return relayTracker;
+  // Re-check after the awaits: another call may have finished a build. Only a
+  // tracker that settles on the detector THIS build resolved is handed back,
+  // so a stale tracker (its detector retired, or none loaded) is replaced, and
+  // a build that raced a later source change cannot pair a tracker with the
+  // wrong detector. While every load fails (`idle` null) a tracker without a
+  // detector is handed back, so the retried load drops none of its state.
+  if (
+    relayTracker &&
+    relayTrackerSource === source &&
+    relayTrackerIdleDetectors.get(relayTracker) === (idle ?? undefined)
+  ) {
+    return relayTracker;
+  }
   const { ChangeTracker, createSnapshotManager, registeredIdsInScope } = ai;
   const network = withoutRelayTraffic(source);
   const bridgeNow = (): BridgeAccess => {
@@ -2123,7 +2161,12 @@ async function relayDiffReads(): Promise<import('../ai').DiffReadDeps> {
     tracker: () => getRelayChangeTracker(resolveRelayNetworkTracker()),
     // Only the tracker the current network source would get: after a source
     // change `tracker()` builds a new one, and the last-diff reads must read
-    // that one too (an unbuilt tracker holds no last diff).
+    // that one too (an unbuilt tracker holds no last diff). Deliberately by
+    // source alone, not `relayTrackerIsCurrent`: these reads only read the
+    // tracker's last diff and never settle on its detector, and a tracker
+    // whose detector is stale still holds the last diff computed over this
+    // source. Testing the detector too would answer no last diff for ever on a
+    // page whose detector never loads.
     builtTracker: () =>
       relayTrackerSource === (getBridge().networkTracker ?? relayNetworkTracker)
         ? relayTracker
@@ -2159,6 +2202,11 @@ export function __peekRelayNetworkTrackerForTest(): NetworkRequestTracker | null
 /** Test-only: the lazily-built relay tracker, or `null` before first use. */
 export function __peekRelayChangeTrackerForTest(): import('../ai').ChangeTracker | null {
   return relayTracker;
+}
+
+/** Test-only: the idle detector the relay tracker settles on, or `null` (none, or no tracker). */
+export function __peekRelayTrackerIdleDetectorForTest(): CompositeIdleDetector | null {
+  return relayTracker ? (relayTrackerIdleDetectors.get(relayTracker) ?? null) : null;
 }
 
 /**

@@ -1119,7 +1119,9 @@ describe('a wait says how it ended, and a wire door fits it in the command budge
       const detector = new CompositeIdleDetector();
       detector.attachRegistrySignals(registry);
       executor.setIdleDetector(detector);
-      setTimeout(() => detector.destroy(), 500);
+      // Off the 50 ms poll grid, so a wait that noticed the teardown only at
+      // its next poll (550 ms) cannot meet the bound below.
+      setTimeout(() => detector.destroy(), 510);
 
       const answer: Answer = await underFakeTime(async () => ({
         ...(await executor.executeComponentAction('scene', {
@@ -1131,7 +1133,8 @@ describe('a wait says how it ended, and a wire door fits it in the command budge
 
       expect(answer.success, String(answer.error)).toBe(true);
       expect(answer.idleWaitOutcome).toBe('detector_disposed');
-      expect(answer.idleWaitMs).toBeLessThan(1000);
+      // Destroyed at 510 ms: `destroy()` ends the wait as it runs, not at a later poll.
+      expect(answer.idleWaitMs).toBeLessThan(520);
     });
 
     it("in-process, an 'idle' wait whose detector is destroyed answers detector_disposed, not settled", async () => {

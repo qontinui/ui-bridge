@@ -2439,10 +2439,12 @@ export class UIBridgeRegistry {
    *
    * Subscribers are NOT told about the dropped rows: no `element:unregistered`
    * (or other per-row event) is emitted for them. `clear()` is a teardown for
-   * tests and hosts. No production path in this package calls it: its only
-   * non-test caller is {@link resetGlobalRegistry}, which the provider
-   * deliberately never calls; `useAutoRegister`'s route-change reset releases
-   * its own rows one by one instead.
+   * tests and hosts. Its production caller is the injected runtime's dispose
+   * (`injected/bootstrap.ts`), which reaches it through
+   * {@link resetGlobalRegistryIfOwnedBy} -> {@link resetGlobalRegistry}, and
+   * only while the global registry is still the one that runtime created. The
+   * React provider never calls it, and `useAutoRegister`'s route-change reset
+   * releases its own rows one by one instead.
    */
   clear(): void {
     this.elementsByWindow.clear();
@@ -2570,9 +2572,12 @@ export function setGlobalRegistry(registry: UIBridgeRegistry): void {
  * Reset the global registry.
  *
  * Clears the live instance and removes the cross-bundle slot so the next
- * `getGlobalRegistry()` lazily creates a fresh one. Tests use this; the
- * provider deliberately does NOT call this on unmount to avoid stranding
- * sibling consumers at a torn-down singleton mid-lifecycle.
+ * `getGlobalRegistry()` lazily creates a fresh one. Tests use this, and in
+ * production the injected runtime's dispose (`injected/bootstrap.ts`) reaches
+ * it through {@link resetGlobalRegistryIfOwnedBy}, only while the global is
+ * still the registry that runtime created. The provider deliberately does NOT
+ * call this on unmount to avoid stranding sibling consumers at a torn-down
+ * singleton mid-lifecycle.
  */
 export function resetGlobalRegistry(): void {
   const slot = getRegistrySlot();
