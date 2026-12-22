@@ -329,7 +329,7 @@ Prerequisites:
 - Supervisor running on `:9875`
 - Backend running on `:8000`
 - A primary runner registered with the supervisor
-- Node 18+ and `bash` on `PATH`
+- Node 20.19+ or 22.12+, and `bash` on `PATH`
 
 Run it:
 

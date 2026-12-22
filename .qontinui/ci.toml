@@ -115,7 +115,7 @@
 #    `lint-and-test` (its comment: 22.x is the LTS supporting
 #    `node --experimental-strip-types`, which the diagnostics generator needs)
 #    and node 20.x for `docs`. This lane has ONE node, whatever the host
-#    installed, for both. package.json's `engines` floor is `node >= 20`; a host
+#    installed, for both. package.json's `engines` floor is `node ^20.19.0 || >=22.12.0`; a host
 #    below that will fail these steps for a reason that is about the host, not
 #    the commit.
 #
