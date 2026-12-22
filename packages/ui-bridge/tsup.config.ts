@@ -95,8 +95,8 @@ export default defineConfig([
     },
     splitting: false,
     sourcemap: true,
-    // No `clean`: tsup builds the four configs of this array concurrently
-    // (Promise.all), so a clean here deletes dist while the other three write
+    // No `clean`: tsup builds every config of this array concurrently
+    // (Promise.all), so a clean here deletes dist while the others write
     // into it. The build script empties dist once, before tsup starts.
     treeshake: true,
     // Inject the package.json version as a build-time constant so the SDK
@@ -191,6 +191,24 @@ export default defineConfig([
     define: {
       __SDK_VERSION__: JSON.stringify(pkg.version),
     },
+    outExtension() {
+      return { js: '.global.js' };
+    },
+  },
+  {
+    // The clip measurer as an injectable script: the same self-contained IIFE
+    // shape as the bundle above, holding only `vision/clip-measure` and its
+    // tree reads. A producer of vision-core snapshots injects it and calls
+    // `window.__uiBridgeMeasureClips`. Output: `dist/vision/clip.global.js`.
+    entry: {
+      'vision/clip': 'src/vision/clip-bundle.ts',
+    },
+    format: ['iife'],
+    dts: false,
+    splitting: false,
+    sourcemap: true,
+    treeshake: true,
+    minify: true,
     outExtension() {
       return { js: '.global.js' };
     },

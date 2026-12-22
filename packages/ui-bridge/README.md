@@ -74,6 +74,7 @@ slice it needs — a Node-only server never pays for the React import:
 | `./debug`                                   | Debug/diagnostic surface                                                        |
 | `./specs`, `./discovery`, `./contracts`     | App spec capture, discovery, contract types                                     |
 | `./annotations`, `./vision`, `./ai`         | Annotation, vision and AI-assisted element resolution                           |
+| `./vision/clip.global.js`                   | The clip measurer as an injectable script, for vision-core snapshot producers   |
 | `./idle`, `./artifacts`                     | Idle detection, artifact capture                                                |
 | `./ctr`, `./ctr/migrate`                    | Click-to-refine capture and its config migration                                |
 | `./native`, `./native/*`                    | React Native bridge (core, react, control, debug) — no server, see below        |

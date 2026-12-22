@@ -66,6 +66,7 @@
       "import": "./dist/vision/index.mjs",
       "require": "./dist/vision/index.js"
     },
+    "./vision/clip.global.js": "./dist/vision/clip.global.js",
     "./ai": {
       "types": "./dist/ai/index.d.ts",
       "import": "./dist/ai/index.mjs",

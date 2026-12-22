@@ -55,6 +55,7 @@ const PUBLISHED_SUBPATHS = [
   './render-log',
   './debug',
   './vision',
+  './vision/clip.global.js',
   './ai',
   './idle',
   './annotations',
