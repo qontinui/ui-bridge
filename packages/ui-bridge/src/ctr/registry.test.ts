@@ -165,18 +165,26 @@ describe('CentralTargetRegistry', () => {
       expect(criteria).toEqual({ idPattern: 'my-id', fuzzy: false });
     });
 
-    it('should return selector for css strategy', () => {
-      const entry = createCtrEntry('el', [{ strategy: 'css', value: '.my-class' }]);
-      registry.register(entry);
-      const criteria = registry.resolveToSearchCriteria('el');
-      expect(criteria).toEqual({ selector: '.my-class', fuzzy: false });
+    it('should return null for css and xpath strategies, which the search cannot express', () => {
+      registry.register(createCtrEntry('css', [{ strategy: 'css', value: '.my-class' }]));
+      registry.register(createCtrEntry('xp', [{ strategy: 'xpath', value: '//div[@id="x"]' }]));
+      expect(registry.resolveToSearchCriteria('css')).toBeNull();
+      expect(registry.resolveToSearchCriteria('xp')).toBeNull();
     });
 
-    it('should return xpath for xpath strategy', () => {
-      const entry = createCtrEntry('el', [{ strategy: 'xpath', value: '//div[@id="x"]' }]);
-      registry.register(entry);
-      const criteria = registry.resolveToSearchCriteria('el');
-      expect(criteria).toEqual({ xpath: '//div[@id="x"]', fuzzy: false });
+    it('should skip a css-first selector to the next one the search can express', () => {
+      registry.register({
+        logicalName: 'el',
+        selectors: [
+          { strategy: 'css', value: '.my-class', priority: 0, confidence: 0.9 },
+          { strategy: 'id', value: 'my-id', priority: 1, confidence: 0.9 },
+        ],
+        version: 1,
+      });
+      expect(registry.resolveToSearchCriteria('el')).toEqual({
+        idPattern: 'my-id',
+        fuzzy: false,
+      });
     });
 
     it('should return SearchCriteria directly for search strategy', () => {

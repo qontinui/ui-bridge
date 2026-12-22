@@ -132,16 +132,18 @@ export class CentralTargetRegistry {
     // Check cache
     const cached = this.resolutionCache.get(logicalName);
     if (cached && Date.now() - cached.timestamp < this.cacheTtlMs) {
-      return selectorToSearchCriteria(cached.selector);
+      const criteria = selectorToSearchCriteria(cached.selector);
+      if (criteria) return criteria;
     }
 
-    // Try viable selectors in priority order
-    const selectors = getViableSelectors(entry);
-    if (selectors.length === 0) return null;
-
-    // Return the highest-priority selector as SearchCriteria
-    // (actual DOM resolution and self-healing happen in resolveInDOM)
-    return selectorToSearchCriteria(selectors[0]);
+    // The highest-priority viable selector the search can express (`css` and
+    // `xpath` need a DOM: actual DOM resolution and self-healing happen in
+    // resolveInDOM). `null` when none can.
+    for (const selector of getViableSelectors(entry)) {
+      const criteria = selectorToSearchCriteria(selector);
+      if (criteria) return criteria;
+    }
+    return null;
   }
 
   /**
@@ -194,7 +196,7 @@ export class CentralTargetRegistry {
           resolved: true,
           matchedSelector: selector,
           element,
-          criteria: selectorToSearchCriteria(selector),
+          criteria: selectorToSearchCriteria(selector) ?? undefined,
           attemptedSelectors: attempted,
           durationMs: performance.now() - startTime,
         };
@@ -350,9 +352,11 @@ export class CentralTargetRegistry {
 // =============================================================================
 
 /**
- * Convert a CtrSelector to a SearchCriteria for use with the search/assertion system.
+ * Convert a CtrSelector to a SearchCriteria for use with the search/assertion system,
+ * or `null` for a strategy the search cannot express (`css`, `xpath`): it matches
+ * registered elements, not DOM queries.
  */
-function selectorToSearchCriteria(selector: CtrSelector): SearchCriteria {
+function selectorToSearchCriteria(selector: CtrSelector): SearchCriteria | null {
   switch (selector.strategy) {
     case 'data-testid':
       return { idPattern: selector.value as string, fuzzy: false };
@@ -361,9 +365,8 @@ function selectorToSearchCriteria(selector: CtrSelector): SearchCriteria {
     case 'id':
       return { idPattern: selector.value as string, fuzzy: false };
     case 'css':
-      return { selector: selector.value as string, fuzzy: false };
     case 'xpath':
-      return { xpath: selector.value as string, fuzzy: false };
+      return null;
     case 'search':
       return selector.value as SearchCriteria;
   }

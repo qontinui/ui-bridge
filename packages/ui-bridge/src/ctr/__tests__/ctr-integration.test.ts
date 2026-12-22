@@ -116,13 +116,13 @@ describe('CTR -> Spec Execution Pipeline (integration)', () => {
     it('skips selectors below the minimum confidence threshold', () => {
       const entry = createCtrEntry('test.degraded', [
         { strategy: 'data-testid', value: 'broken-tid', priority: 0, confidence: 0.1 },
-        { strategy: 'css', value: '.still-works', priority: 1, confidence: 0.8 },
+        { strategy: 'id', value: 'still-works', priority: 1, confidence: 0.8 },
       ]);
       registry.register(entry);
 
       const criteria = registry.resolveToSearchCriteria('test.degraded');
-      // First selector is below MIN_CONFIDENCE_THRESHOLD (0.2), so should use the css one
-      expect(criteria).toEqual({ selector: '.still-works', fuzzy: false });
+      // First selector is below MIN_CONFIDENCE_THRESHOLD (0.2), so should use the id one
+      expect(criteria).toEqual({ idPattern: 'still-works', fuzzy: false });
     });
 
     it('returns null when all selectors are below confidence threshold', () => {

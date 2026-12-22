@@ -53,18 +53,10 @@ export interface SearchCriteria {
   fuzzyThreshold?: number;
   /** Element ID pattern (supports wildcards) */
   idPattern?: string;
-  /** CSS selector */
-  selector?: string;
-  /** XPath expression */
-  xpath?: string;
   /** Placeholder text (for inputs) */
   placeholder?: string;
   /** Title attribute */
   title?: string;
-  /** Data attributes to match */
-  dataAttributes?: Record<string, string>;
-  /** Filter by content role */
-  contentRole?: string;
   /** Include content (non-interactive) elements in search */
   includeContent?: boolean;
   /** Only search content elements */
