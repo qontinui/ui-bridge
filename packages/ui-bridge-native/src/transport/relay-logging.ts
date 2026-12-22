@@ -46,7 +46,7 @@ export function redactRelayUrl(url: string): string {
 
 /**
  * A thrown value's kind, never its message. A browser that rejects a
- * subprotocol offer echoes the offered value — the bearer — in the message.
+ * subprotocol offer can echo the offered value — the bearer — in the message.
  */
 export function errorName(err: unknown): string {
   return err instanceof Error ? err.name : typeof err;

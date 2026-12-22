@@ -1,7 +1,7 @@
 /**
  * The one way the relay diallers open an authenticated WebSocket.
  *
- * The bearer never goes on the URL: a URL is recorded by every proxy, tunnel
+ * The bearer never goes on the URL: a URL may be recorded by any proxy, tunnel
  * and server log between the phone and the backend, and some of those layers
  * cannot filter it.
  *
@@ -30,7 +30,7 @@ type HeaderWebSocketConstructor = new (
  * Open a WebSocket whose bearer stays off the URL.
  *
  * May throw, as the constructor does. A caller must not log the thrown
- * message: a browser that rejects a subprotocol offer echoes the offered
+ * message: a browser that rejects a subprotocol offer can echo the offered
  * value, which is the token.
  */
 export function openBearerWebSocket(url: string, token: string): WebSocket {

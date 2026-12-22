@@ -403,6 +403,7 @@ describe('DeviceAnnouncer — the bearer stays off the URL', () => {
 
   afterEach(() => {
     (globalThis as Record<string, unknown>).WebSocket = originalWebSocket;
+    vi.useRealTimers();
     platform.OS = 'ios';
     warnSpy.mockRestore();
     logSpy.mockRestore();
@@ -448,6 +449,5 @@ describe('DeviceAnnouncer — the bearer stays off the URL', () => {
     expect(emitted).toContain('SyntaxError');
     expect(emitted).not.toContain(CLOUD_TOKEN);
     await announcer.stop();
-    vi.useRealTimers();
   });
 });

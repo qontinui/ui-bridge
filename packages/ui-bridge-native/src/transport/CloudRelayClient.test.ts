@@ -201,6 +201,7 @@ describe('CloudRelayClient — the bearer stays off the URL', () => {
 
   afterEach(() => {
     (globalThis as Record<string, unknown>).WebSocket = originalWebSocket;
+    vi.useRealTimers();
     platform.OS = 'ios';
     warnSpy.mockRestore();
     logSpy.mockRestore();
@@ -246,6 +247,5 @@ describe('CloudRelayClient — the bearer stays off the URL', () => {
     expect(emitted).toContain('SyntaxError');
     expect(emitted).not.toContain(AUTH_TOKEN);
     client.stop();
-    vi.useRealTimers();
   });
 });
