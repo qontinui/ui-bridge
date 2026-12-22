@@ -232,7 +232,7 @@ describe('no_clipping — the measured clip', () => {
       { elements: [{ id: 'a', bbox: box(-50, -50, 10, 10), clip: null }] }
     );
     expect(r).toMatchObject({ outcome: 'unknown', code: 'input_missing' });
-    expect(r.detail).toContain('no child/parent pair was compared');
+    expect(r.detail).toContain('nothing was compared');
   });
 
   it('a region scopes which pairs are compared; it does not clip them', () => {
@@ -258,6 +258,81 @@ describe('no_clipping — the measured clip', () => {
     expect(
       evaluate({ type: 'no_clipping', region: { x: 300, y: 0, w: 10, h: 10 } }, input)
     ).toMatchObject({ outcome: 'unknown', code: 'input_missing' });
+  });
+});
+
+describe("no_clipping — a vision-core snapshot's `clip`", () => {
+  /** 'row' spans 0..200 by 100..120, past its 100px-wide, 50px-tall parent. */
+  const snapshot = (clip: unknown) => ({
+    elements: [
+      { id: 'list', bbox: box(0, 0, 100, 50) },
+      { id: 'row', parent_id: 'list', bbox: box(0, 100, 200, 20), clip },
+    ],
+  });
+  const read = (clip: unknown) => evalInputFromVisionCoreSnapshot(snapshot(clip));
+  const verdict = (clip: unknown) => evaluate({ type: 'no_clipping' }, read(clip));
+
+  it('an explicit null is not measured, so the parent walk answers', () => {
+    expect(verdict(null)).toMatchObject({
+      outcome: 'failed',
+      detail: "element 'row' extends past its parent 'list'",
+    });
+    expect(read(null)).toEqual(read(undefined));
+  });
+
+  it('a clip with no edge is measured: nothing clips the element, and the walk is not consulted', () => {
+    for (const clip of [{}, { left: null, bottom: null }, { by_x: 'x' }]) {
+      expect(read(clip)?.elements[1].clip).toBeNull();
+      expect(verdict(clip)).toMatchObject({ outcome: 'unknown', code: 'input_missing' });
+    }
+  });
+
+  it('an absent or null edge is an open side', () => {
+    expect(read({ left: -0.5, right: null, by_x: 'a' })?.elements[1].clip).toEqual({
+      left: -0.5,
+      top: -Infinity,
+      right: Infinity,
+      bottom: Infinity,
+      byX: 'a',
+      byY: 'its measured vertical clip',
+    });
+    expect(verdict({ left: 0, top: 0 }).outcome).toBe('passed');
+  });
+
+  it('a failure names what the producer says clips the axis, or a default name', () => {
+    expect(verdict({ right: 100, by_x: "the clip of 'list'" }).detail).toBe(
+      "element 'row' extends past the clip of 'list'"
+    );
+    expect(verdict({ right: 100 }).detail).toBe(
+      "element 'row' extends past its measured horizontal clip"
+    );
+    expect(verdict({ bottom: 50 }).detail).toBe(
+      "element 'row' extends past its measured vertical clip"
+    );
+  });
+
+  it('refuses what vision-core refuses to read', () => {
+    const refused: Array<[unknown, RegExp]> = [
+      [[], /elements\[1\]\.clip is not an object of edges/],
+      ['none', /clip is not an object of edges/],
+      [{ left: '0' }, /clip\.left is not a number/],
+      [{ top: Number.NaN }, /clip\.top is not a number/],
+      [{ right: Infinity }, /clip\.right is not a number/],
+      [{ left: -2147483649 }, /clip\.left must lie within -2147483648\.\.=2147483647 px/],
+      [{ bottom: 2147483648 }, /clip\.bottom must lie within/],
+      [{ left: 10, right: 9.5 }, /clip\.right must not be less than elements\[1\]\.clip\.left/],
+      [{ top: 10, bottom: 9.5 }, /clip\.bottom must not be less than elements\[1\]\.clip\.top/],
+      [{ botom: 1 }, /clip has an unknown key 'botom'/],
+      [{ byX: 'a' }, /clip has an unknown key 'byX'/],
+      [{ left: 0, by_x: 1 }, /clip\.by_x is not a string/],
+    ];
+    for (const [clip, message] of refused) {
+      expect(() => read(clip), JSON.stringify(clip)).toThrow(VisionCoreSnapshotError);
+      expect(() => read(clip), JSON.stringify(clip)).toThrow(message);
+    }
+    // An empty window is a measurement, and the whole i32 range reads.
+    expect(read({ left: 10, right: 10 })?.elements[1].clip).toMatchObject({ left: 10, right: 10 });
+    expect(() => read({ left: -2147483648, right: 2147483647 })).not.toThrow();
   });
 });
 
