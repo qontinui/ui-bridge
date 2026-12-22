@@ -946,7 +946,8 @@ function shadowAbove(host: Element, owner: Element, p: { x: number; y: number })
  * flat-tree path is hit-tested: its list holds that tree's elements and, being
  * unretargeted for the trees around it, every outer layer too, in paint order.
  * The text is listed there as the first element on its own path, so everything
- * before that paints over it. `null` when the tree does not list the text.
+ * before that paints over it. `null` when the tree does not list the text, or
+ * lists an element on its path twice with other layers between.
  */
 function shadowSplit(
   owner: Element,
@@ -974,6 +975,18 @@ function shadowSplit(
   const list = deepest.elementsFromPoint(p.x, p.y);
   const at = list.findIndex((e) => path.has(e));
   if (at < 0) return null;
+  // A ::before / ::after is listed as the element it belongs to, so an element
+  // on the text's path (a stretched link's ::after) can be listed above the
+  // layers that cover the text and again, for its box, beneath them. With
+  // other layers between two listings of it, where the text paints among them
+  // cannot be told.
+  const lastListed = new Map<Element, number>();
+  for (const [i, e] of list.entries()) {
+    if (!path.has(e)) continue;
+    const last = lastListed.get(e);
+    if (last !== undefined && i > last + 1) return null;
+    lastListed.set(e, i);
+  }
   return { above: list.slice(0, at), beneath: list.slice(at) };
 }
 
@@ -2101,8 +2114,8 @@ class TabMeasurement {
     if (!split) {
       return missing(
         'hit_test_unmeasurable',
-        `the shadow tree ${this.describe(hitOwner)} is drawn through does not list the text ` +
-          `at (${Math.round(p.x)}, ${Math.round(p.y)}), so its layers cannot be ordered`
+        `the shadow tree ${this.describe(hitOwner)} is drawn through does not place the text ` +
+          `among its layers at (${Math.round(p.x)}, ${Math.round(p.y)}), so its layers cannot be ordered`
       );
     }
     const beneath = split.beneath;

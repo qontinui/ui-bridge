@@ -53,7 +53,8 @@ export function resolveTarget(target: SpecTarget): string | SearchCriteria {
       const ctr = getGlobalCtr();
       const criteria = ctr.resolveToSearchCriteria(target.logicalName);
       if (criteria) return criteria;
-      // Fallback: treat logical name as an ID pattern if CTR has no entry
+      // Fallback: treat logical name as an ID pattern if CTR has no entry, or
+      // only css/xpath selectors, which no search reads.
       return { idPattern: target.logicalName, fuzzy: true };
     }
   }

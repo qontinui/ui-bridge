@@ -33,10 +33,8 @@ class SearchCriteria(BaseModel):
     fuzzy: bool | None = True
     fuzzy_threshold: float | None = Field(default=None, alias="fuzzyThreshold")
     id_pattern: str | None = Field(default=None, alias="idPattern")
-    selector: str | None = None
     placeholder: str | None = None
     title: str | None = None
-    data_attributes: dict[str, str] | None = Field(default=None, alias="dataAttributes")
 
     model_config = {"populate_by_name": True}
 
