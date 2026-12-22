@@ -11,7 +11,7 @@
 import React, { act, forwardRef, memo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
-import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, afterEach, onTestFinished, vi } from 'vitest';
 import {
   captureComponent,
   componentCaptureCommandResult,
@@ -84,6 +84,17 @@ function render(ui: React.ReactElement, host: HTMLElement = document.body): HTML
   roots.push(root);
   act(() => root.render(ui));
   return container;
+}
+
+/**
+ * Answer every `getComputedStyle` with one real declaration for the rest of the
+ * test. The size-cap tests capture MAX_CAPTURE_NODES elements and assert no
+ * style, but jsdom's per-element cascade is most of their run time.
+ */
+function shareOneComputedStyle() {
+  const shared = window.getComputedStyle(document.body);
+  const spy = vi.spyOn(window, 'getComputedStyle').mockReturnValue(shared);
+  onTestFinished(() => spy.mockRestore());
 }
 
 /** A fake registry over a fixed id → element / component table. */
@@ -532,6 +543,7 @@ describe('captureComponent — portalled registered element of a component', () 
 
 describe('captureComponent — truncation', () => {
   it('caps the node list and says so', () => {
+    shareOneComputedStyle();
     const big = document.createElement('div');
     for (let i = 0; i < MAX_CAPTURE_NODES + 5; i++) big.appendChild(document.createElement('p'));
     document.body.appendChild(big);
@@ -542,9 +554,7 @@ describe('captureComponent — truncation', () => {
     expect(result.capture.unknownChecks).toContain(
       `nodes: truncated at ${MAX_CAPTURE_NODES}; deeper nodes not captured`
     );
-    // Captures MAX_CAPTURE_NODES+ jsdom nodes (computed style per node): CPU-bound
-    // and exceeded the 5s default on a loaded CI runner. Not a hang.
-  }, 30_000);
+  });
 });
 
 describe('capture refusal envelope', () => {
@@ -1116,6 +1126,7 @@ describe('captureComponent — compact React objects in props', () => {
 
 describe('captureComponent — React-root discovery skips managed subtrees', () => {
   it('does not exhaust on a managed subtree with more DOM than the discovery budget', () => {
+    shareOneComputedStyle();
     const wrapper = document.createElement('div');
     document.body.appendChild(wrapper);
     // A React div holding raw (non-React) DOM — a chart library, say: many DOM
@@ -1133,7 +1144,7 @@ describe('captureComponent — React-root discovery skips managed subtrees', () 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.capture.unknownChecks.some((n) => n.startsWith('portals:'))).toBe(false);
-  }, 30_000);
+  });
 
   it('skips a managed subtree and still finds a React root behind a later non-React island', () => {
     const wrapper = document.createElement('div');

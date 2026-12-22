@@ -47,9 +47,12 @@ export default defineConfig({
     // the provider/handler tree on first use. On a loaded CI runner that cold
     // import alone has taken 5-10 s, so vitest's 5 s test / 10 s hook defaults
     // failed main on timing, not behavior (e.g. 8 timeouts across 7 files on
-    // bccd14d1 while the same commit was green on its merge candidate). A
-    // generous ceiling keeps a genuinely hung test bounded.
-    testTimeout: 30_000,
+    // bccd14d1 while the same commit was green on its merge candidate). At
+    // 30 s the size tests (hundreds of registered elements or thousands of DOM
+    // nodes, CPU-bound) were still too close: up to 24 s on a green run
+    // (50961123635), and over it on 99ab39e4. This
+    // ceiling only bounds a genuinely hung test; it measures no performance.
+    testTimeout: 120_000,
     hookTimeout: 30_000,
     // No root include/exclude: `extends: true` CONCATENATES array options, so
     // a root include would be added to each project's own and every project
