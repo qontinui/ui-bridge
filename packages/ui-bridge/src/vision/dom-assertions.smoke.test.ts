@@ -397,6 +397,39 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
     await page.close();
   }, 60_000);
 
+  it('contrast_meets_wcag: a veil between a path element’s ::after and its box is never a backdrop', async () => {
+    const veil =
+      '<div style="position:absolute;inset:0;z-index:1;background:rgba(255,255,255,0.9)"></div>';
+    const stretched = 'content:"";position:absolute;inset:0;z-index:2';
+    const ids = ['wrapper', 'host'];
+    const page = await openPage(
+      `<style>x-host::after{${stretched}}</style>` +
+        ids
+          .map(
+            (id) =>
+              `<x-${id} data-id="${id}" style="display:block;position:relative;width:200px;` +
+              `height:30px;color:#000;background:#fff">Label</x-${id}>`
+          )
+          .join('')
+    );
+    await page.evaluate(
+      ([sheet, after]) => {
+        document.querySelector('x-wrapper')!.attachShadow({ mode: 'open' }).innerHTML =
+          `<style>.wrap::after{${after}}</style>` +
+          `<div class="wrap" style="position:relative;height:30px"><slot></slot>${sheet}</div>`;
+        document.querySelector('x-host')!.attachShadow({ mode: 'open' }).innerHTML =
+          `<slot></slot>${sheet}`;
+      },
+      [veil, stretched]
+    );
+    const res = await assertOn(
+      page,
+      ids.map((element) => ({ type: 'contrast_meets_wcag', element }))
+    );
+    expect(verdicts(res)).toEqual(ids.map(() => ['unknown', 'hit_test_unmeasurable']));
+    await page.close();
+  }, 60_000);
+
   it('contrast_meets_wcag: a fixed scrim over the text tints the text and its backdrop', async () => {
     const page = await openPage(`
       <p data-id="scrimmed" style="color:#000">Black text under a white scrim</p>
