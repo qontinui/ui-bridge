@@ -7,8 +7,9 @@
  */
 
 import { Platform } from 'react-native';
+import { openBearerWebSocket } from './bearer-websocket';
 import { transportLogger } from './logger';
-import { describeCloseEvent, describeErrorEvent, redactRelayUrl } from './relay-logging';
+import { describeCloseEvent, describeErrorEvent, errorName, redactRelayUrl } from './relay-logging';
 
 export interface AnnouncerConfig {
   /** Stable device identifier */
@@ -224,16 +225,24 @@ export class DeviceAnnouncer {
     }
     if (this.stopped) return;
 
-    const url = `${this.config.cloudRelayUrl}?token=${encodeURIComponent(this.config.cloudToken)}`;
-    // Same credential, same sink, same rule as `CloudRelayClient`: the relay URL
-    // carries the device auth token in its query string and `transportLogger`
-    // feeds the ring buffer behind `/control/console-errors`, so nothing that
-    // reaches a log sink may name the raw URL.
+    const url = this.config.cloudRelayUrl;
+    // Same rule as `CloudRelayClient`: the token rides the upgrade request, not
+    // the URL, and a user-configured URL is still redacted before it is logged.
     const safeUrl = redactRelayUrl(url);
 
     transportLogger.log('[DeviceAnnouncer] Cloud relay: connecting to', safeUrl);
 
-    const ws = new WebSocket(url);
+    let ws: WebSocket;
+    try {
+      ws = openBearerWebSocket(url, this.config.cloudToken);
+    } catch (err) {
+      // The error's NAME only: its message can echo the offered token.
+      transportLogger.warn(
+        `[DeviceAnnouncer] Cloud relay: failed to create WebSocket: ${errorName(err)} url=${safeUrl}`
+      );
+      this.scheduleReconnect();
+      return;
+    }
     this.cloudWs = ws;
 
     ws.onopen = () => {

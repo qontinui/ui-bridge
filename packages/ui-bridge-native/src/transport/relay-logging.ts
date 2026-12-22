@@ -1,8 +1,8 @@
 /**
  * Shared log hygiene for the two WebSocket clients that dial the cloud relay.
  *
- * `CloudRelayClient` and `DeviceAnnouncer` build the SAME URL from the SAME
- * credential — `<relayUrl>?token=<authToken>` — and both hand their diagnostics
+ * `CloudRelayClient` and `DeviceAnnouncer` dial the SAME relay URL with the SAME
+ * credential (see `bearer-websocket.ts`) and both hand their diagnostics
  * to `transportLogger`, whose sink (the observability ring buffer behind
  * `GET /control/console-errors`) is readable by anything that can reach the
  * bridge. When these helpers lived as file-private functions inside
@@ -17,11 +17,9 @@
 /**
  * Query-parameter names whose VALUE is a credential and must never be logged.
  *
- * Both diallers build `<relayUrl>?token=<authToken>` today, so `token` is the
- * only name that matters right now. The rest are here because this function's
- * whole purpose is to be the one place the rule lives: a relay URL that later
- * spells the credential `access_token` or signs with `sig` would otherwise sail
- * through a redactor that everything else trusts. Over-redacting a log line
+ * Neither dialler puts its token on the URL, but `relayUrl` is user-configurable
+ * and may arrive with a credential under any of these names, and this module is
+ * the one place the rule lives. Over-redacting a log line
  * costs nothing; under-redacting one costs a device credential.
  */
 const CREDENTIAL_PARAMS = ['token', 'access_token', 'auth', 'authorization', 'key', 'sig'];
@@ -34,8 +32,8 @@ const USERINFO_RE = /^([a-z][a-z0-9+.-]*:\/\/)[^/?#@]*@/i;
 /**
  * Replace credential values in a relay URL with a marker.
  *
- * The relay URL is built as `<relayUrl>?token=<authToken>`; every log line that
- * names the target URL goes through here first so the device auth token never
+ * Every log line that names the target URL goes through here first so a
+ * credential written into the configured URL never
  * lands in a log file, a console-error ring buffer, or a bug report.
  *
  * Redacts every {@link CREDENTIAL_PARAMS} query value plus any `user:pass@`
@@ -44,6 +42,14 @@ const USERINFO_RE = /^([a-z][a-z0-9+.-]*:\/\/)[^/?#@]*@/i;
  */
 export function redactRelayUrl(url: string): string {
   return url.replace(USERINFO_RE, '$1<redacted>@').replace(CREDENTIAL_PARAM_RE, '$1<redacted>');
+}
+
+/**
+ * A thrown value's kind, never its message. A browser that rejects a
+ * subprotocol offer echoes the offered value — the bearer — in the message.
+ */
+export function errorName(err: unknown): string {
+  return err instanceof Error ? err.name : typeof err;
 }
 
 /**

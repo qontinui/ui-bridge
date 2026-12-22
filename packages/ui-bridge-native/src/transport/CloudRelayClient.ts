@@ -7,8 +7,9 @@
  */
 
 import type { NativeUIBridgeServer } from '../server/http-server';
+import { openBearerWebSocket } from './bearer-websocket';
 import { transportLogger } from './logger';
-import { describeCloseEvent, describeErrorEvent, redactRelayUrl } from './relay-logging';
+import { describeCloseEvent, describeErrorEvent, errorName, redactRelayUrl } from './relay-logging';
 
 export interface CloudRelayConfig {
   /** WebSocket URL for the device bridge endpoint */
@@ -95,16 +96,25 @@ export class CloudRelayClient {
   private connect(): void {
     if (this.stopped) return;
 
-    const url = `${this.config.relayUrl}?token=${encodeURIComponent(this.config.authToken)}`;
-    // Everything that reaches a log sink uses the redacted spelling — the
-    // relay URL carries the device auth token in its query string, and
-    // `/control/console-errors` is readable by anything that can reach the
-    // bridge.
+    const url = this.config.relayUrl;
+    // The token rides the upgrade request, not the URL (`openBearerWebSocket`).
+    // `relayUrl` is user-configurable and may carry a credential of its own, so
+    // log sinks still get the redacted spelling.
     const safeUrl = redactRelayUrl(url);
 
     transportLogger.log('[CloudRelayClient] Connecting to', safeUrl);
 
-    const ws = new WebSocket(url);
+    let ws: WebSocket;
+    try {
+      ws = openBearerWebSocket(url, this.config.authToken);
+    } catch (err) {
+      // The error's NAME only: its message can echo the offered token.
+      transportLogger.warn(
+        `[CloudRelayClient] Failed to create WebSocket: ${errorName(err)} url=${safeUrl}`
+      );
+      this.scheduleReconnect();
+      return;
+    }
     this.ws = ws;
 
     ws.onopen = () => {

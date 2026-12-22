@@ -4,6 +4,13 @@ import { NativeUIBridgeServer } from '../server/http-server';
 import { NativeUIBridgeRegistry } from '../core/registry';
 import { fakeExecutor } from '../control/__fixtures__/action-executor';
 
+const platform = vi.hoisted(() => ({ OS: 'ios' }));
+
+vi.mock('react-native', async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>().catch(() => ({}));
+  return { ...actual, Platform: platform };
+});
+
 /**
  * Cloud-relay WebSocket diagnostics.
  *
@@ -14,8 +21,8 @@ import { fakeExecutor } from '../control/__fixtures__/action-executor';
  * URL. There was nothing in the record to distinguish "the relay rejected our
  * token" from "the phone lost its network".
  *
- * The target URL carries the device auth token in a `token=` query parameter,
- * so naming the URL in a log is only safe redacted.
+ * The device auth token rides the upgrade request, not the URL. The URL is
+ * user-configurable, so naming it in a log is still only safe redacted.
  */
 
 const RELAY_URL = 'wss://relay.qontinui.io/device-bridge';
@@ -23,6 +30,8 @@ const AUTH_TOKEN = 'super-secret-device-token';
 
 interface FakeSocket {
   url: string;
+  protocols?: string | string[];
+  options?: { headers?: Record<string, string> };
   onopen: (() => void) | null;
   onmessage: ((event: unknown) => void) | null;
   onclose: ((event: unknown) => void) | null;
@@ -43,7 +52,11 @@ class FakeWebSocket implements FakeSocket {
   onerror: ((event: unknown) => void) | null = null;
   readyState = 1;
 
-  constructor(url: string) {
+  constructor(
+    url: string,
+    readonly protocols?: string | string[],
+    readonly options?: { headers?: Record<string, string> }
+  ) {
     this.url = url;
     sockets.push(this);
   }
@@ -57,9 +70,9 @@ class FakeWebSocket implements FakeSocket {
   }
 }
 
-function newClient(): CloudRelayClient {
+function newClient(relayUrl: string = RELAY_URL): CloudRelayClient {
   return new CloudRelayClient({
-    relayUrl: RELAY_URL,
+    relayUrl,
     deviceId: 'device-1',
     authToken: AUTH_TOKEN,
     // No test here tunnels a request, so the server is never asked to answer.
@@ -143,8 +156,9 @@ describe('CloudRelayClient — WebSocket failure diagnostics', () => {
     expect(String(warnSpy.mock.calls.at(-1)?.[0])).toContain('none reported by the transport');
   });
 
-  it('never writes the auth token to any log sink', () => {
-    const client = newClient();
+  it('never writes a credential to any log sink', () => {
+    // The token is off the URL; a user-configured URL can still carry one.
+    const client = newClient(`${RELAY_URL}?key=configured-secret`);
     client.start();
     const socket = sockets[0]!;
     socket.onerror?.({ message: 'boom' });
@@ -153,7 +167,8 @@ describe('CloudRelayClient — WebSocket failure diagnostics', () => {
 
     const emitted = [...warnSpy.mock.calls, ...logSpy.mock.calls].flat().map(String).join(' ');
     expect(emitted).not.toContain(AUTH_TOKEN);
-    expect(emitted).toContain('token=<redacted>');
+    expect(emitted).not.toContain('configured-secret');
+    expect(emitted).toContain('key=<redacted>');
     // …and the connection is still diagnosable from what IS emitted.
     expect(emitted).toContain('code=1008');
   });
@@ -168,5 +183,69 @@ describe('CloudRelayClient — WebSocket failure diagnostics', () => {
     // the client already released must not be reported as a failure either.
     socket.onclose?.({ code: 1000, reason: '', wasClean: true });
     expect(warnSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe('CloudRelayClient — the bearer stays off the URL', () => {
+  let originalWebSocket: unknown;
+  let warnSpy: ReturnType<typeof vi.spyOn>;
+  let logSpy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    sockets = [];
+    originalWebSocket = (globalThis as Record<string, unknown>).WebSocket;
+    (globalThis as Record<string, unknown>).WebSocket = FakeWebSocket;
+    warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    (globalThis as Record<string, unknown>).WebSocket = originalWebSocket;
+    platform.OS = 'ios';
+    warnSpy.mockRestore();
+    logSpy.mockRestore();
+  });
+
+  it.each(['ios', 'android'])('sends an Authorization header on %s', (os) => {
+    platform.OS = os;
+    const client = newClient();
+    client.start();
+
+    expect(sockets[0]!.url).toBe(RELAY_URL);
+    expect(sockets[0]!.options?.headers).toEqual({ Authorization: `Bearer ${AUTH_TOKEN}` });
+    expect(sockets[0]!.protocols).toBeUndefined();
+    client.stop();
+  });
+
+  it('offers the qontinui.bearer subprotocol pair on web', () => {
+    platform.OS = 'web';
+    const client = newClient();
+    client.start();
+
+    expect(sockets[0]!.url).toBe(RELAY_URL);
+    expect(sockets[0]!.protocols).toEqual(['qontinui.bearer', AUTH_TOKEN]);
+    client.stop();
+  });
+
+  it('retries, and never logs the token, when the constructor throws it back', () => {
+    platform.OS = 'web';
+    vi.useFakeTimers();
+    let attempts = 0;
+    (globalThis as Record<string, unknown>).WebSocket = class {
+      constructor(_url: string, protocols?: string[]) {
+        attempts += 1;
+        throw new SyntaxError(`The subprotocol '${protocols?.[1]}' is invalid.`);
+      }
+    };
+    const client = newClient();
+    client.start();
+
+    vi.advanceTimersByTime(2_000);
+    expect(attempts).toBe(2);
+    const emitted = [...warnSpy.mock.calls, ...logSpy.mock.calls].flat().map(String).join(' ');
+    expect(emitted).toContain('SyntaxError');
+    expect(emitted).not.toContain(AUTH_TOKEN);
+    client.stop();
+    vi.useRealTimers();
   });
 });
