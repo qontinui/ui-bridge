@@ -42,4 +42,12 @@ describe('wireClipOf', () => {
       by_y: 'b',
     });
   });
+
+  it('an edge past the range vision-core reads is sent at the end of it', () => {
+    expect(wireClipOf({ ...open, left: -3e9, right: 3e9, byX: 'a' })).toEqual({
+      left: -2147483648,
+      right: 2147483647,
+      by_x: 'a',
+    });
+  });
 });

@@ -249,6 +249,74 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)(
       });
     }, 60_000);
 
+    it('overflow on a table row or row group clips nothing; on a cell it does', async () => {
+      const cell = (id: string) =>
+        `<td style="padding:0"><div style="width:50px"><div data-id="${id}" style="width:200px;height:10px"></div></div></td>`;
+      const page = await openPage(
+        browser,
+        `<table style="border-spacing:0"><tr style="overflow:hidden">${cell('inrow')}</tr></table>
+      <table style="border-spacing:0"><tbody style="overflow:hidden"><tr>${cell('ingroup')}</tr></tbody></table>
+      <div style="display:table-row;overflow:hidden"><div style="display:table-cell"><div style="width:50px">
+        <div data-id="incssrow" style="width:200px;height:10px"></div></div></div></div>
+      <table style="border-spacing:0;table-layout:fixed;width:50px"><tr><td style="padding:0;overflow:hidden">
+        <div data-id="incell" style="width:200px;height:10px"></div></td></tr></table>`
+      );
+      await agree(page, {
+        inrow: 'unknown',
+        ingroup: 'unknown',
+        incssrow: 'unknown',
+        incell: 'failed',
+      });
+    }, 60_000);
+
+    it('content-visibility clips by its paint containment', async () => {
+      const page = await openPage(
+        browser,
+        `<div style="content-visibility:auto;width:100px;height:20px">
+        <div data-id="pastauto" style="width:200px;height:10px"></div>
+      </div>
+      <div style="content-visibility:visible;width:100px;height:20px">
+        <div data-id="pastvisible" style="width:200px;height:10px"></div>
+      </div>`
+      );
+      const rows = await agree(page, { pastauto: 'failed', pastvisible: 'unknown' });
+      expect(rows[0].clip.by_x).toContain('content-visibility: auto');
+    }, 60_000);
+
+    it("a contained body keeps its own overflow; an uncontained one's is the viewport's", async () => {
+      for (const [contain, outcome] of [
+        ['style', 'failed'],
+        ['none', 'unknown'],
+      ] as const) {
+        const page = await openPage(
+          browser,
+          '<div data-id="wide" style="width:200px;height:10px"></div>'
+        );
+        await page.evaluate((value) => {
+          document.body.style.cssText = `margin:8px;width:100px;height:50px;overflow:hidden;contain:${value}`;
+        }, contain);
+        await agree(page, { wide: outcome });
+      }
+    }, 60_000);
+
+    it('an element in an open shadow root is measured, after the document’s own', async () => {
+      const page = await openPage(
+        browser,
+        `<div id="host"></div><i data-id="twin" style="display:block;width:10px;height:5px"></i>`
+      );
+      const clips = await page.evaluate(() => {
+        document.getElementById('host')!.attachShadow({ mode: 'open' }).innerHTML =
+          `<div style="width:50px;overflow:hidden">
+            <b data-id="shadowed" style="display:block;width:90px;height:5px"></b>
+            <b data-id="twin" style="display:block;height:5px"></b>
+          </div>`;
+        return window.__uiBridgeMeasureClips!('data-id');
+      });
+      expect(clips.shadowed).toMatchObject({ left: 8, right: 58 });
+      expect(clips.twin).toEqual({});
+      await page.close();
+    }, 60_000);
+
     it('the padding edge, to the pixel, and scaled', async () => {
       const page = await openPage(
         browser,

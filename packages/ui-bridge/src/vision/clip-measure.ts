@@ -218,6 +218,19 @@ export function fixedContainer(el: Element, st: CSSStyleDeclaration): boolean {
   );
 }
 
+/** Whether paint containment cuts `el`'s content off: by `contain`, or by the containment `content-visibility` adds. */
+function paintContained(st: CSSStyleDeclaration): boolean {
+  return (
+    /\b(paint|strict|content)\b/.test(st.contain ?? '') ||
+    ['auto', 'hidden'].includes(st.getPropertyValue('content-visibility').trim())
+  );
+}
+
+/** Whether containment of any kind applies, which keeps the root's or the body's overflow from the viewport. */
+function contained(st: CSSStyleDeclaration): boolean {
+  return !['', 'none'].includes((st.contain ?? '').trim()) || paintContained(st);
+}
+
 /**
  * What `el` does, per axis, to the content that overflows it: cuts it off
  * (`clip`), keeps it reachable by scrolling (`scroll`), or neither (null).
@@ -230,20 +243,21 @@ export function overflowAxes(el: Element, style: StyleReader): { x: Overflow; y:
   if (el === root) return none;
   if (el === document.body) {
     // The body's overflow propagates to the viewport when the root's is
-    // visible on both axes, and then the body itself clips nothing.
+    // visible on both axes and neither is contained, and then the body
+    // itself clips nothing.
     const rootSt = style(root);
-    if (rootSt.overflowX === 'visible' && rootSt.overflowY === 'visible') return none;
+    const propagates = rootSt.overflowX === 'visible' && rootSt.overflowY === 'visible';
+    if (propagates && !contained(rootSt) && !contained(st)) return none;
   }
-  // Overflow applies to block containers, not to an inline box or to an
-  // element that generates none.
-  if (st.display === 'inline' || st.display === 'contents' || st.display === 'none') {
-    return none;
-  }
-  // Only `hidden` and `clip` (or `contain: paint`) cut content off on every
+  // Overflow and paint containment apply to block containers, not to an
+  // inline box, a table row, row group or column, or an element that
+  // generates no box.
+  if (/^(inline|contents|none|table-(row|column|header|footer).*)$/.test(st.display)) return none;
+  // Only `hidden` and `clip` (or paint containment) cut content off on every
   // side. `scroll` and `auto` make a scroll container, whose overflow past
   // its far side is reachable by scrolling: a row scrolled out of a list is
   // not clipped ({@link clipOf} keeps the edge it scrolls from).
-  const paint = /\b(paint|strict|content)\b/.test(st.contain ?? '');
+  const paint = paintContained(st);
   const axis = (v: string): Overflow =>
     v === 'auto' || v === 'scroll'
       ? 'scroll'
@@ -403,6 +417,7 @@ export function clipOf(el: Element, read: ClipReaders): ClipBounds | null {
 
 function clipReason(st: CSSStyleDeclaration, prop: string): string {
   if (/\b(paint|strict|content)\b/.test(st.contain ?? '')) return `contain: ${st.contain}`;
+  if (paintContained(st)) return `content-visibility: ${st.getPropertyValue('content-visibility')}`;
   return `${prop}: ${st.getPropertyValue(prop)}`;
 }
 
@@ -424,15 +439,17 @@ export interface WireClip {
  * A measured clip in vision-core's wire form. A clip box narrower than its own
  * frame can measure a far edge before its near one, which vision-core refuses,
  * and with it the whole snapshot. Such a box shows nothing, so both edges are
- * sent at the near one: an empty window.
+ * sent at the near one: an empty window. It refuses an edge outside the `i32`
+ * range too, so an edge an extreme scale puts there is sent at the end of it.
  */
 export function wireClipOf(clip: ClipBounds | null): WireClip {
   const wire: WireClip = {};
   if (!clip) return wire;
-  if (Number.isFinite(clip.left)) wire.left = clip.left;
-  if (Number.isFinite(clip.top)) wire.top = clip.top;
-  if (Number.isFinite(clip.right)) wire.right = Math.max(clip.right, clip.left);
-  if (Number.isFinite(clip.bottom)) wire.bottom = Math.max(clip.bottom, clip.top);
+  const edge = (px: number): number => Math.min(Math.max(px, -(2 ** 31)), 2 ** 31 - 1);
+  if (Number.isFinite(clip.left)) wire.left = edge(clip.left);
+  if (Number.isFinite(clip.top)) wire.top = edge(clip.top);
+  if (Number.isFinite(clip.right)) wire.right = edge(Math.max(clip.right, clip.left));
+  if (Number.isFinite(clip.bottom)) wire.bottom = edge(Math.max(clip.bottom, clip.top));
   if (wire.left !== undefined || wire.right !== undefined) wire.by_x = clip.byX;
   if (wire.top !== undefined || wire.bottom !== undefined) wire.by_y = clip.byY;
   return wire;
