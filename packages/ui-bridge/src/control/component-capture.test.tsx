@@ -663,6 +663,11 @@ describe('captureComponent — owner-subtree redaction reaches non-React DOM', (
       { props: true }
     );
     expect(result.ok && result.capture.props).toEqual({ token: REDACTED_VALUE });
+    // Two redacted bags are equal whatever they hide, so this must stay an
+    // unknown check, not a caveat.
+    expect(result.ok && result.capture.unknownChecks).toContain(
+      'props: one or more values were withheld (redacted, too deep or unreadable)'
+    );
   });
 });
 
@@ -958,7 +963,7 @@ describe('captureComponent — component-target owner note and unmanaged root', 
     expect(result.capture.nodes[0].componentName).toBe('Duo');
     expect(result.capture.props).toEqual({ tone: 'calm' });
     expect(
-      result.capture.unknownChecks.some((n) =>
+      result.capture.caveats.some((n) =>
         n.startsWith('componentName/props: the component fiber is resolved heuristically')
       )
     ).toBe(true);
@@ -1027,9 +1032,7 @@ describe('captureComponent — props are opt-in', () => {
     const result = captureComponent(fakeRegistry({ el }), { kind: 'element', id: 'el' });
     expect(result.ok && result.capture.props).toBeNull();
     expect(reads()).toBe(0);
-    expect(result.ok && result.capture.unknownChecks.some((n) => n.startsWith('props:'))).toBe(
-      false
-    );
+    expect(result.ok && result.capture.caveats).toEqual([]);
   });
 
   it('reads props on request and notes the closed-shadow-root gap', () => {
@@ -1041,8 +1044,13 @@ describe('captureComponent — props are opt-in', () => {
     );
     expect(result.ok && result.capture.props).toEqual({ token: 'x' });
     expect(reads()).toBeGreaterThan(0);
-    expect(result.ok && result.capture.unknownChecks).toContain(
-      'props: a closed shadow root on a standard element cannot be detected, so the fail-closed redaction may miss content inside one'
+    // A caveat, not an unknown check: the props were read, and a note every
+    // props capture carries would keep `compare_props` from ever passing.
+    expect(result.ok && result.capture.caveats).toEqual([
+      'props: a closed shadow root on a standard element cannot be detected, so the fail-closed redaction may miss content inside one',
+    ]);
+    expect(result.ok && result.capture.unknownChecks.some((n) => n.startsWith('props:'))).toBe(
+      false
     );
   });
 
@@ -1179,9 +1187,30 @@ describe('captureComponent — component owner notes', () => {
     expect(result.capture.unknownChecks).toContain(
       'componentName/props: no owning component fiber resolved for the elementIds; root name and props unknown'
     );
-    expect(result.capture.unknownChecks.some((n) => n.includes('resolved heuristically'))).toBe(
-      false
-    );
+    expect(result.capture.caveats).toEqual([]);
+  });
+
+  it('a component whose every fact was read has no unknownChecks, only the owner caveat', () => {
+    function Card() {
+      return (
+        <section>
+          <button>a</button>
+          <button>b</button>
+        </section>
+      );
+    }
+    render(<Card />);
+    const [a, b] = Array.from(document.querySelectorAll('section button'));
+    const registry = fakeRegistry({ a, b }, { card: { elementIds: ['a', 'b'] } });
+    const result = captureComponent(registry, { kind: 'component', id: 'card' });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    // `matches_isolated_render` cannot answer `passed` while this list has an
+    // entry, so a fully read component must leave it empty.
+    expect(result.capture.unknownChecks).toEqual([]);
+    expect(result.capture.caveats).toEqual([
+      expect.stringContaining('resolved heuristically as the deepest component'),
+    ]);
   });
 });
 

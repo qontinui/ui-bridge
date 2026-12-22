@@ -742,7 +742,8 @@ and one taken in situ on the real page. It compares structure, not pixels.
     "clipAncestors": [],
     "state": { "open": false },
     "props": null,
-    "unknownChecks": [
+    "unknownChecks": [],
+    "caveats": [
       "componentName/props: the component fiber is resolved heuristically as the deepest component owning all its elementIds, and may name a wrapper (e.g. Layout)"
     ]
   }
@@ -783,11 +784,15 @@ and one taken in situ on the real page. It compares structure, not pixels.
   `<meta name="qontinui-source-sha" content="…">`. It is `null` when the app
   exposes neither. The assertion uses it to report a baseline captured from a
   different build as stale.
-- `unknownChecks` lists the checks the capture could not support. Examples are
-  an exceeded node cap (2000 nodes), an unreadable `componentName` with its
-  cause, portals that could not be enumerated, and the heuristic used to find
-  a component's owning fiber. The list is bounded, and any notes past the
-  bound are counted in one final note.
+- `unknownChecks` lists the facts the capture could not read. Examples are an
+  exceeded node cap (2000 nodes), an unreadable `componentName` with its cause,
+  portals that could not be enumerated, and prop values that were withheld. The list is bounded, and any notes
+  past the bound are counted in one final note. While either side has an entry,
+  `matches_isolated_render` answers `unknown` instead of `passed`.
+- `caveats` lists limits on how a fact that was read was read: the heuristic
+  used to find a component's owning fiber, and, with `?props=true`, that a
+  closed shadow root cannot be detected. A caveat is reported beside a verdict
+  and never decides one.
 
 **Refusals** carry `error` and `reason` at the top level:
 
