@@ -284,17 +284,23 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)(
     }, 60_000);
 
     it("a contained body keeps its own overflow; an uncontained one's is the viewport's", async () => {
-      for (const [contain, outcome] of [
-        ['style', 'failed'],
-        ['none', 'unknown'],
+      for (const [root, body, outcome] of [
+        ['', 'contain:style', 'failed'],
+        ['', 'container-type:inline-size', 'failed'],
+        ['contain:style', '', 'failed'],
+        ['', '', 'unknown'],
       ] as const) {
         const page = await openPage(
           browser,
           '<div data-id="wide" style="width:200px;height:10px"></div>'
         );
-        await page.evaluate((value) => {
-          document.body.style.cssText = `margin:8px;width:100px;height:50px;overflow:hidden;contain:${value}`;
-        }, contain);
+        await page.evaluate(
+          ([onRoot, onBody]) => {
+            document.documentElement.style.cssText = onRoot;
+            document.body.style.cssText = `margin:8px;width:100px;height:50px;overflow:hidden;${onBody}`;
+          },
+          [root, body]
+        );
         await agree(page, { wide: outcome });
       }
     }, 60_000);
