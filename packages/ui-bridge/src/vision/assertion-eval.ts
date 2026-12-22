@@ -29,8 +29,12 @@
  *    lays out in; a snapshot has only `bbox`, which the adapter uses.
  *  - `clip` — the clip `no_clipping` checks an element against. The tab
  *    measures the padding box of the nearest ancestor that clips each axis; a
- *    snapshot has only `parent_id`, whose bbox the adapter uses, as vision-core
- *    does.
+ *    snapshot has `parent_id` and `clips_children`, from which the adapter
+ *    takes the bbox of the nearest ancestor not measured as not clipping, as
+ *    vision-core does. One difference remains: the tab keeps only the start
+ *    side of an `auto` / `scroll` ancestor (the rest is reachable by
+ *    scrolling), where a snapshot's `clips_children` says only that the
+ *    ancestor clips, so its whole box bounds the child.
  *  - `paintOrder` evidence for `element_above`, from the tab's hit test
  *    (`document.elementsFromPoint`). A snapshot carries `occluded_by` and
  *    `z_index` instead, which are consulted exactly as vision-core consults
@@ -603,7 +607,11 @@ function evalTextFits(a: Of<'text_fits_container'>, byId: Map<string, MeasuredEl
   // the measurement decides alone — else vision-core's estimate from the font
   // size, else not at all.
   const sh = el.scrollHeightPx;
-  let vertical: 'measured' | 'estimated' | 'unmeasured' = 'unmeasured';
+  // A line height that is not a finite positive length measures nothing.
+  const lh = el.lineHeightPx === undefined ? NaN : Math.fround(el.lineHeightPx);
+  const lineHeight = Number.isFinite(lh) && lh > 0 ? lh : undefined;
+  let vertical: 'measured' | 'estimatedFromLineHeight' | 'estimated' | 'unmeasured' =
+    'unmeasured';
   if (sh !== undefined) {
     if (sh > box.h) {
       // Named by its size alone, as vision-core names it: a vertical overflow
@@ -616,6 +624,17 @@ function evalTextFits(a: Of<'text_fits_container'>, byId: Map<string, MeasuredEl
       );
     }
     vertical = 'measured';
+  } else if (lineHeight !== undefined) {
+    // The box must hold at least one line at the measured line height.
+    const needed = Math.ceil(lineHeight);
+    if (box.h < needed) {
+      return fail(
+        a,
+        `element height ${px(box.h)} px is less than its measured line height ` +
+          `${px(lineHeight)}px (${needed} px expected for one line) — text likely clipped`
+      );
+    }
+    vertical = 'estimatedFromLineHeight';
   } else if (el.fontSizePx !== undefined) {
     // `(size * 1.5).ceil() as u32` on vision-core's `f32`: computed in f32,
     // and a negative product saturates to 0.
@@ -633,17 +652,25 @@ function evalTextFits(a: Of<'text_fits_container'>, byId: Map<string, MeasuredEl
   // Neither arm failed. Pass only when both of them looked.
   const horizontalMeasured = sw !== undefined;
   if (horizontalMeasured && vertical === 'measured') return pass(a);
+  if (horizontalMeasured && vertical === 'estimatedFromLineHeight') {
+    return pass(
+      a,
+      'horizontal fit measured; vertical fit ESTIMATED as one line at the measured ' +
+        '`line_height_px`, because the snapshot carries no `scroll_height_px` for this element'
+    );
+  }
   if (horizontalMeasured && vertical === 'estimated') {
     return pass(
       a,
       'horizontal fit measured; vertical fit ESTIMATED from the font size (~1.5x), because ' +
-        'the snapshot carries no `scroll_height_px` for this element'
+        'the snapshot carries no `scroll_height_px` and no positive `line_height_px` for this ' +
+        'element'
     );
   }
   const unmeasured = [
     horizontalMeasured ? null : 'horizontal fit (no `scroll_width_px`)',
     vertical === 'unmeasured'
-      ? 'vertical fit (neither `scroll_height_px` nor `font_size_px`)'
+      ? 'vertical fit (no `scroll_height_px`, no positive `line_height_px` and no `font_size_px`)'
       : null,
   ].filter((s): s is string => s !== null);
   return unknown(
@@ -941,6 +968,37 @@ function optRgb(raw: Record<string, unknown>, key: string, where: string): Visio
   return { r: v.r as number, g: v.g as number, b: v.b as number };
 }
 
+/** What the clip walk reads off one snapshot element. */
+interface SnapshotNode {
+  bbox: VisionRegion | undefined;
+  parentId: string | undefined;
+  /** `clips_children` not measured as `false` (`null`/absent: unmeasured, so it may clip). */
+  clips: boolean;
+}
+
+/**
+ * vision-core `nearest_clipping_ancestor`: from `parentId` up the chain, skip
+ * every ancestor measured as not clipping and take the first that is not —
+ * when it is registered and has a bbox. `null` otherwise, and on a cycle: the
+ * visited set starts with the child, so it is never its own clipping ancestor.
+ */
+function nearestClippingAncestor(
+  childId: string,
+  parentId: string,
+  byId: ReadonlyMap<string, SnapshotNode>
+): { id: string; bbox: VisionRegion } | null {
+  const visited = new Set([childId]);
+  let current: string | undefined = parentId;
+  while (current !== undefined && !visited.has(current)) {
+    visited.add(current);
+    const node = byId.get(current);
+    if (!node) return null;
+    if (node.clips) return node.bbox ? { id: current, bbox: node.bbox } : null;
+    current = node.parentId;
+  }
+  return null;
+}
+
 /**
  * Read a vision-core `ElementSnapshot` (its serde JSON: snake_case element
  * fields, `snapshotId`) into the evaluator's input. `null` / `undefined` is
@@ -949,9 +1007,11 @@ function optRgb(raw: Record<string, unknown>, key: string, where: string): Visio
  *
  * The mapping is the identity on every field vision-core's five kinds read,
  * plus the two vision-core semantics the measured model generalizes:
- * `no_clipping`'s clip is the `parent_id` element's bbox (the LAST element with
- * that id that has one, as vision-core's id → bbox map keeps it; no such
- * element → `null`, which vision-core skips), and the text-fit box is `bbox`.
+ * `no_clipping`'s clip is the bbox of the nearest ancestor on the `parent_id`
+ * chain not measured as `clips_children: false` (see
+ * {@link nearestClippingAncestor}; ids resolve to the FIRST element carrying
+ * them, and no such ancestor → `null`, which compares nothing), and the
+ * text-fit box is `bbox`.
  */
 export function evalInputFromVisionCoreSnapshot(snapshot: unknown): VisionEvalInput | null {
   if (snapshot === undefined || snapshot === null) return null;
@@ -959,13 +1019,27 @@ export function evalInputFromVisionCoreSnapshot(snapshot: unknown): VisionEvalIn
     throw new VisionCoreSnapshotError('an ElementSnapshot is an object with an `elements` array');
   }
   const raws = snapshot.elements as unknown[];
-  const bboxById = new Map<string, VisionRegion>();
+  const byId = new Map<string, SnapshotNode>();
   raws.forEach((raw, i) => {
+    const where = `elements[${i}]`;
     if (!isRecord(raw) || typeof raw.id !== 'string') {
-      throw new VisionCoreSnapshotError(`elements[${i}] is not an element with a string id`);
+      throw new VisionCoreSnapshotError(`${where} is not an element with a string id`);
     }
-    const bbox = optRegion(raw, 'bbox', `elements[${i}]`);
-    if (bbox) bboxById.set(raw.id, bbox);
+    const clipsChildren = raw.clips_children;
+    if (
+      clipsChildren !== undefined &&
+      clipsChildren !== null &&
+      typeof clipsChildren !== 'boolean'
+    ) {
+      throw new VisionCoreSnapshotError(`${where}.clips_children is not a boolean`);
+    }
+    const node: SnapshotNode = {
+      bbox: optRegion(raw, 'bbox', where),
+      parentId: optString(raw, 'parent_id', where),
+      clips: clipsChildren !== false,
+    };
+    // First wins, as vision-core's `ElementSnapshot::get` resolves an id.
+    if (!byId.has(raw.id)) byId.set(raw.id, node);
   });
   const elements = raws.map((value, i): MeasuredElement => {
     const raw = value as Record<string, unknown>;
@@ -973,18 +1047,21 @@ export function evalInputFromVisionCoreSnapshot(snapshot: unknown): VisionEvalIn
     const parentId = optString(raw, 'parent_id', where);
     let clip: ClipBounds | null | undefined;
     if (parentId !== undefined) {
-      const parentBox = bboxById.get(parentId);
-      const by = `its parent '${parentId}'`;
-      clip = parentBox
-        ? {
-            left: parentBox.x,
-            top: parentBox.y,
-            right: parentBox.x + parentBox.w,
-            bottom: parentBox.y + parentBox.h,
-            byX: by,
-            byY: by,
-          }
-        : null;
+      const found = nearestClippingAncestor(raw.id as string, parentId, byId);
+      if (!found) {
+        clip = null;
+      } else {
+        const { id, bbox: box } = found;
+        const by = id === parentId ? `its parent '${id}'` : `its clipping ancestor '${id}'`;
+        clip = {
+          left: box.x,
+          top: box.y,
+          right: box.x + box.w,
+          bottom: box.y + box.h,
+          byX: by,
+          byY: by,
+        };
+      }
     }
     const interactable = raw.interactable;
     if (interactable !== undefined && typeof interactable !== 'boolean') {
