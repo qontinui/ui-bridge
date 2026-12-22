@@ -21,9 +21,10 @@ import {
 declare global {
   interface Window {
     /**
-     * Measure the clip of every element in the document carrying
-     * `idAttribute`, keyed by its value. The first element wins on a duplicate
-     * id, and an empty id is no id. An element that generates no box is `{}`:
+     * Measure the clip of every element carrying `idAttribute`, in the
+     * document and in its open shadow roots, keyed by its value. The first
+     * element wins on a duplicate id, one in the document before one in a
+     * shadow root, and an empty id is no id. An element that generates no box is `{}`:
      * nothing clips it, so vision-core does not compare it even where the
      * snapshot holds a stale box for it.
      */
@@ -44,10 +45,15 @@ window.__uiBridgeMeasureClips = (idAttribute) => {
   const describe = (el: Element): string =>
     elementName(el, el.getAttribute(idAttribute) || undefined);
   const clips = new Map<string, WireClip>();
-  for (const el of document.querySelectorAll(`[${CSS.escape(idAttribute)}]`)) {
-    const id = el.getAttribute(idAttribute);
-    if (!id || clips.has(id)) continue;
-    clips.set(id, wireClipOf(boxOf(el) ? clipOf(el, { style, describe }) : null));
+  const roots: ParentNode[] = [document];
+  // Grows as it runs: the shadow roots come after the tree that hosts them.
+  for (const root of roots) {
+    for (const el of root.querySelectorAll('*')) {
+      if (el.shadowRoot) roots.push(el.shadowRoot);
+      const id = el.getAttribute(idAttribute);
+      if (!id || clips.has(id)) continue;
+      clips.set(id, wireClipOf(boxOf(el) ? clipOf(el, { style, describe }) : null));
+    }
   }
   return Object.fromEntries(clips);
 };
