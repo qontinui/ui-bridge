@@ -473,6 +473,17 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)(
         box('overflow:hidden;transform:rotate(90deg);border-left:20px solid #00f'),
         box('overflow:hidden;transform:rotate(-90deg);border-left:20px solid #00f'),
         box('overflow-x:clip;transform:rotate(90deg)'),
+        box('overflow:hidden;transform:rotateY(180deg);border-left:20px solid #00f'),
+        box('overflow:hidden;rotate:y 180deg;border-left:20px solid #00f'),
+        ...['200 120', '50 30'].map(
+          (size) =>
+            `<svg width="100" height="60" viewBox="0 0 ${size}" style="position:absolute;left:200px;top:200px;overflow:visible">
+              <g transform="rotate(30)"><foreignObject width="40" height="20">
+                <div data-id="red" style="width:300px;height:200px;background:#f00"></div></foreignObject></g></svg>`
+        ),
+        `<table style="position:absolute;left:200px;top:200px;border-collapse:collapse;table-layout:fixed;width:120px"><tr>
+          <td style="border:15px solid #00f;padding:0;height:30px;overflow:hidden"><div data-id="red" style="width:300px;height:30px;background:#f00"></div></td>
+          <td style="border:30px solid #0f0"></td></tr></table>`,
         box('overflow:hidden;transform:rotate(30deg);border-left:20px solid #00f'),
         box('overflow:hidden;transform:skewX(20deg) scaleY(-1);border-top:10px solid #00f'),
         svg(''),
@@ -496,6 +507,15 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)(
         svg('overflow:visible', nested('overflow:clip;overflow-clip-margin:5px')),
         svg('overflow:visible', nested('overflow:visible;contain:paint')),
         svg('overflow:visible', nested('', 'viewBox="0 0 25 15"')),
+        svg('overflow:visible', nested('', 'viewBox="-5 -5 20 20"')),
+        svg(
+          'overflow:visible',
+          nested('', 'viewBox="0 0 20 20" preserveAspectRatio="xMaxYMin slice"')
+        ),
+        svg('overflow:visible', nested('', 'viewBox="0 0 20 20" preserveAspectRatio="none"')),
+        svg('overflow:visible', nested('', 'transform="translate(40 20)"')),
+        svg('overflow:visible', nested('transform:translate(20px,10px) scale(1.5)')),
+        svg('overflow:visible', nested('transform:rotate(30deg);transform-box:fill-box')),
         svg('overflow:visible', nested(''), 'transform:scale(2);transform-origin:0 0'),
         svg('overflow:visible', `<g transform="translate(70) scale(-1 1)">${nested('')}</g>`),
         svg(
@@ -543,8 +563,9 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)(
         };
         compared += 1;
         const sides = ['left', 'top', 'right', 'bottom'] as const;
-        // The corners of a turned or skewed window are drawn in part pixels.
-        const slack = /rotate\(30|skew/.test(html) ? 1.5 : 0.01;
+        // The corners of a turned or skewed window are drawn in part pixels, and
+        // a table lays its cells out at half ones.
+        const slack = /rotate\(30|skew/.test(html) ? 1.5 : /<table/.test(html) ? 0.51 : 0.01;
         if (sides.some((k) => Math.abs(left[k] - painted[k]) > slack)) {
           differing.push(
             `${html}\n  painted ${JSON.stringify(painted)}\n  clip ${JSON.stringify(clip)}`
@@ -552,7 +573,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)(
         }
       }
       expect(differing).toEqual([]);
-      expect(compared).toBe(43);
+      expect(compared).toBe(54);
       await page.close();
     }, 120_000);
 
@@ -568,6 +589,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)(
         list('mirrored', 'scaleX(-1)') +
           list('turned', 'rotate(90deg)') +
           list('back', 'rotate(-90deg)') +
+          list('zoomed', 'none', 'overflow-x:auto;direction:rtl;zoom:1.5') +
           list('flat', 'none')
       );
       await page.evaluate(() => {
@@ -582,6 +604,9 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)(
         'turned-near': 'failed',
         'back-far': 'passed',
         'back-near': 'failed',
+        // Right to left, so it scrolls from its right edge.
+        'zoomed-far': 'failed',
+        'zoomed-near': 'passed',
         'flat-far': 'passed',
         'flat-near': 'failed',
       });

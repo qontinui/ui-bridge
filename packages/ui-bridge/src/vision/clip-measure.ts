@@ -4,7 +4,7 @@
  * (`./dom-assertions`) call it in process, and `./clip-bundle` publishes it as
  * a script for a producer that sends vision-core a snapshot.
  *
- * {@link clipOf} resolves the clip of one element. The layout reads under it
+ * {@link clipReader} resolves the clip of one element at a time. The layout reads under it
  * (padding boxes, overflow axes, containing blocks) are exported because the
  * contrast and paint-order measurements read them too. Computed styles and
  * element names come through {@link ClipReaders}, so a caller keeps its own
@@ -14,17 +14,19 @@
 import { classList } from '../core/class-name';
 import { paintParent } from '../core/composed-tree';
 import type { ClipBounds } from './assertion-eval';
-import type { Linear, LinearReader } from './linear-map';
+import {
+  linearReader,
+  pxValue,
+  transformable,
+  type Linear,
+  type LinearReader,
+  type StyleReader,
+} from './linear-map';
 import type { VisionRegion } from './wire';
 
-/** An element's computed style; a caller passes its own cache. */
-export type StyleReader = (el: Element) => CSSStyleDeclaration;
-
-/** What {@link clipOf} asks its caller for. */
+/** What {@link clipReader} asks its caller for. */
 export interface ClipReaders {
   style: StyleReader;
-  /** How an element's own coordinates are drawn: which sides of its box are which on screen. */
-  linear: LinearReader;
   /** A short, content-free name for an element, for the clip's `byX` / `byY`. */
   describe: (el: Element) => string;
 }
@@ -39,11 +41,6 @@ export function elementName(el: Element, id: string | undefined): string {
     .map((c) => `.${c}`)
     .join('');
   return `<${tag}${domId}${classes}>`;
-}
-
-/** A resolved `px` length, or NaN. */
-export function pxValue(v: string): number {
-  return v.endsWith('px') ? Number(v.slice(0, -2)) : NaN;
 }
 
 /**
@@ -81,40 +78,6 @@ const WILL_CHANGE_FILTERS: ReadonlySet<string> = new Set([
 /** The names a box's computed `will-change` lists, each whole. */
 function willChanges(st: CSSStyleDeclaration): Set<string> {
   return new Set((st.willChange ?? '').split(',').map((v) => v.trim()));
-}
-
-/**
- * The tags laid out as one atomic box even at `display: inline`: replaced
- * content, and a fieldset (as Chromium 147 lays them out; a form control
- * computes `inline-block` there).
- */
-const ATOMIC_AT_INLINE = new Set([
-  'IMG',
-  'VIDEO',
-  'AUDIO',
-  'CANVAS',
-  'IFRAME',
-  'OBJECT',
-  'EMBED',
-  'FIELDSET',
-]);
-
-/**
- * Whether a transform applies to `el`'s box: a block-level box, an atomic
- * inline one, a table row, row group, cell or caption, or an element in the
- * SVG namespace (CSS Transforms 1, "transformable element"). A plain inline
- * box, a ruby box, a table column and an element that generates no box
- * (`display: contents`) are not transformed, nor do perspective, a motion
- * path or containment apply to them, though their computed style names
- * them (as Chromium 147 lays them out).
- */
-export function transformable(el: Element, st: CSSStyleDeclaration): boolean {
-  if (el.namespaceURI === 'http://www.w3.org/2000/svg') return true;
-  const display = st.display ?? '';
-  if (display === 'inline' || display === 'inline list-item') {
-    return ATOMIC_AT_INLINE.has(el.tagName.toUpperCase());
-  }
-  return !/^(contents|none|ruby|table-column)/.test(display);
 }
 
 /** Whether a box is transformed: by `transform`, `translate`, `rotate`, `scale` or a motion path. */
@@ -291,7 +254,7 @@ export function overflowAxes(el: Element, style: StyleReader): { x: Overflow; y:
   // Only `hidden` and `clip` (or paint containment) cut content off on every
   // side. `scroll` and `auto` make a scroll container, whose overflow past
   // its far side is reachable by scrolling: a row scrolled out of a list is
-  // not clipped ({@link clipOf} keeps the edge it scrolls from).
+  // not clipped ({@link clipReader} keeps the edge it scrolls from).
   const paint = paintContained(st);
   const axis = (v: string): Overflow =>
     v === 'auto' || v === 'scroll'
@@ -346,6 +309,8 @@ type Sides = { left: number; top: number; right: number; bottom: number };
  */
 function laidOut(el: Element, st: CSSStyleDeclaration): { w: number; h: number; padding: Sides } {
   const html = el as HTMLElement;
+  if (st.display === 'table-cell' && st.borderCollapse === 'collapse')
+    return collapsedCell(html, st);
   const sizes = layoutSizes(el, st);
   const w = sizes?.border.w ?? (html.offsetWidth || el.getBoundingClientRect().width);
   const h = sizes?.border.h ?? (html.offsetHeight || el.getBoundingClientRect().height);
@@ -362,6 +327,34 @@ function laidOut(el: Element, st: CSSStyleDeclaration): { w: number; h: number; 
   const left = bl + barLeft;
   const top = bt + barTop;
   return { w, h, padding: { left, top, right: left + pw, bottom: top + ph } };
+}
+
+/**
+ * {@link laidOut} for a cell of a `border-collapse` table: it holds half of
+ * each border it shares, and the wider of two neighbours' borders wins, so its
+ * computed widths do not say which. The client sizes do, to a whole pixel, and
+ * half its own computed width is taken for the exact figure where they agree.
+ */
+function collapsedCell(
+  el: HTMLElement,
+  st: CSSStyleDeclaration
+): { w: number; h: number; padding: Sides } {
+  const w = el.offsetWidth;
+  const h = el.offsetHeight;
+  const share = (whole: number, width: string): number => {
+    const half = (pxValue(width) || 0) / 2;
+    return Math.abs(half - whole) <= 0.5 ? half : whole;
+  };
+  return {
+    w,
+    h,
+    padding: {
+      left: share(el.clientLeft, st.borderLeftWidth),
+      top: share(el.clientTop, st.borderTopWidth),
+      right: w - share(w - el.clientLeft - el.clientWidth, st.borderRightWidth),
+      bottom: h - share(h - el.clientTop - el.clientHeight, st.borderBottomWidth),
+    },
+  };
 }
 
 /**
@@ -411,7 +404,7 @@ function cutEdges(
  * The edge each axis of a scroll container scrolls from: `start` (left,
  * top) or `end` (right, bottom). What overflows the far edge is scrolled
  * into view; what overflows this one is out of reach at every scroll
- * position. A scroll offset away from zero shows the side directly — the
+ * position. A scroll offset a pixel or more from zero shows the side directly — the
  * offset runs from 0 at this edge, negative when it is the right or bottom
  * one. At zero the layout decides: the inline-start and block-start edges
  * (`direction`, `writing-mode`), which a flex container swaps for its
@@ -437,13 +430,18 @@ function scrollOrigin(el: Element, st: CSSStyleDeclaration): { x: ScrollEdge; y:
     if ((st.flexDirection ?? '').endsWith('-reverse')) origin[main] = flip(origin[main]);
     if (st.flexWrap === 'wrap-reverse') origin[cross] = flip(origin[cross]);
   }
+  // Less than a pixel is rounding, not a scroll: under a `zoom` Chromium lets
+  // a right-to-left container rest at +0.67.
   const bySign = (offset: number, fallback: ScrollEdge): ScrollEdge =>
-    offset > 0 ? 'start' : offset < 0 ? 'end' : fallback;
+    offset >= 1 ? 'start' : offset <= -1 ? 'end' : fallback;
   return { x: bySign(el.scrollLeft, origin.x), y: bySign(el.scrollTop, origin.y) };
 }
 
 /** One axis of a clip in viewport pixels: an infinite side is open. */
 type Side = { lo: number; hi: number; by: string };
+
+/** What one ancestor holds its content to, null on an axis it leaves alone. */
+type Window2D = { x: Side | null; y: Side | null };
 
 /**
  * What the ancestor `a` holds its content to on each viewport axis, null for
@@ -455,10 +453,10 @@ type Side = { lo: number; hi: number; by: string };
  * drawn into the viewport as `a` is, so under a mirroring transform the edges
  * change sides and under a quarter turn the axes swap. Under any other turn or
  * a skew it is the upright box that holds the drawn window: never tighter than
- * what is painted. A transform that is not read (a 3D one, a motion path) is
- * taken to leave the axes as they are.
+ * what is painted. A 3D transform is read as it is drawn flat, and a motion path
+ * is taken to leave the axes as they are.
  */
-function windowOf(a: Element, read: ClipReaders): { x: Side | null; y: Side | null } {
+function windowOf(a: Element, read: ClipReaders, linear: LinearReader): Window2D {
   const axes = overflowAxes(a, read.style);
   if (!axes.x && !axes.y) return { x: null, y: null };
   const st = read.style(a);
@@ -500,9 +498,9 @@ function windowOf(a: Element, read: ClipReaders): { x: Side | null; y: Side | nu
   const alongY = span(axes.y, cut.top, cut.bottom, origin.y, a.scrollTop);
 
   const r = a.getBoundingClientRect();
-  const m = drawnAs(read.linear(a), r, w, h);
+  const m = drawnAs(linear(a), r, w, h);
   // One viewport axis: `kx` and `ky` say how far a step along each of `a`'s
-  // own axes moves along it, `size` is `a`'s extent on each.
+  // own axes moves along it.
   const drawn = (vertical: boolean, start: number, kx: number, ky: number): Side | null => {
     if ((kx !== 0 && !axes.x) || (ky !== 0 && !axes.y)) return null;
     // Where the corner `a`'s own coordinates start from is drawn.
@@ -513,19 +511,29 @@ function windowOf(a: Element, read: ClipReaders): { x: Side | null; y: Side | nu
     const [yLo, yHi] = ends(ky, alongY);
     const lo = at + xLo + yLo;
     const hi = at + xHi + yHi;
-    const mostly: 'x' | 'y' = Math.abs(kx) * w >= Math.abs(ky) * h ? 'x' : 'y';
-    const scrolls = (kx !== 0 && axes.x === 'scroll') || (ky !== 0 && axes.y === 'scroll');
-    const named = scrolls && axes[mostly] !== 'scroll' ? (mostly === 'x' ? 'y' : 'x') : mostly;
+    // The axis to name: one that takes part, a scrolling one before a cut-off
+    // one, else the one that runs further along this viewport axis.
+    const named: 'x' | 'y' =
+      kx === 0
+        ? 'y'
+        : ky === 0
+          ? 'x'
+          : axes.x !== axes.y
+            ? axes.x === 'scroll'
+              ? 'x'
+              : 'y'
+            : Math.abs(kx) * w >= Math.abs(ky) * h
+              ? 'x'
+              : 'y';
     return { lo, hi, by: by(vertical, `overflow-${named}`, axes[named], lo, hi) };
   };
   return { x: drawn(false, r.left, m.a, m.c), y: drawn(true, r.top, m.b, m.d) };
 }
 
 /**
- * `m`, how `a` is drawn, held to its bounding rectangle `r` where its axes stay
- * upright or swap: the rectangle carries what `m` does not (the scale of an
- * SVG `viewBox`), and `m` says which way each axis runs. Axes as they are
- * where `m` is not read.
+ * `m`, how `a` is drawn, scaled to its bounding rectangle `r`: `m` says which
+ * way each axis runs, and the rectangle carries what `m` does not (the scale
+ * of an SVG `viewBox`, a perspective). Axes as they are where `m` is not read.
  */
 function drawnAs(m: Linear | null, r: DOMRect, w: number, h: number): Linear {
   // Never 0: a box drawn with no width still says which way its axes run.
@@ -548,27 +556,74 @@ function drawnAs(m: Linear | null, r: DOMRect, w: number, h: number): Linear {
       d: 0,
     };
   }
-  return m;
+  const across = Math.abs(m.a) * w + Math.abs(m.c) * h;
+  const down = Math.abs(m.b) * w + Math.abs(m.d) * h;
+  const x = across > 0 ? r.width / across : 1;
+  const y = down > 0 ? r.height / down : 1;
+  return { a: m.a * x, b: m.b * y, c: m.c * x, d: m.d * y };
 }
 
 /**
  * The upright box, in viewport pixels, that holds the viewport of an `<svg>`
- * nested in another: its `x`, `y`, `width` and `height` in its parent's
- * drawing. Its bounding rectangle is its content's, so it does not say. Null
- * where the parent is not drawn.
+ * nested in another. Its bounding rectangle is its content's, so it does not
+ * say. Its screen matrix does, with every transform on it and above it, once
+ * its `viewBox` is taken back out: the matrix draws the coordinates its
+ * content is in. Null where it is not drawn.
  */
 function nestedViewport(svg: SVGSVGElement): Sides | null {
-  const m = (svg.parentElement as unknown as SVGGraphicsElement).getScreenCTM?.();
+  const m = svg.getScreenCTM();
   if (!m) return null;
-  const [x, y, w, h] = [svg.x, svg.y, svg.width, svg.height].map((v) => v.animVal.value);
-  const xs = [m.a * x, m.a * (x + w)].flatMap((v) => [v + m.c * y, v + m.c * (y + h)]);
-  const ys = [m.b * x, m.b * (x + w)].flatMap((v) => [v + m.d * y, v + m.d * (y + h)]);
+  const w = svg.width.animVal.value;
+  const h = svg.height.animVal.value;
+  let xs = [0, w];
+  let ys = [0, h];
+  const box = svg.viewBox.animVal;
+  if (box && box.width > 0 && box.height > 0) {
+    // SVG 2, "Computing the equivalent transform of an SVG viewport". An
+    // alignment is 1 for `none`, else 2 to 10: min, mid, max of x, row by row
+    // of y.
+    const { align, meetOrSlice } = svg.preserveAspectRatio.animVal;
+    let sx = w / box.width;
+    let sy = h / box.height;
+    if (align !== 1) sx = sy = meetOrSlice === 2 ? Math.max(sx, sy) : Math.min(sx, sy);
+    const place = align >= 2 ? align - 2 : 0;
+    const dx = (w - box.width * sx) * ((place % 3) / 2);
+    const dy = (h - box.height * sy) * (Math.floor(place / 3) / 2);
+    if (!(sx > 0 && sy > 0)) return null;
+    xs = xs.map((v) => (v - dx) / sx + box.x);
+    ys = ys.map((v) => (v - dy) / sy + box.y);
+  }
+  const corners = xs.flatMap((x) =>
+    ys.map((y) => ({ x: m.a * x + m.c * y + m.e, y: m.b * x + m.d * y + m.f }))
+  );
   return {
-    left: m.e + Math.min(...xs),
-    top: m.f + Math.min(...ys),
-    right: m.e + Math.max(...xs),
-    bottom: m.f + Math.max(...ys),
+    left: Math.min(...corners.map((p) => p.x)),
+    top: Math.min(...corners.map((p) => p.y)),
+    right: Math.max(...corners.map((p) => p.x)),
+    bottom: Math.max(...corners.map((p) => p.y)),
   };
+}
+
+/** Reads an element's clip; null when no edge clips it. */
+export type ClipReader = (el: Element) => ClipBounds | null;
+
+/**
+ * A reader of each element's clip. It keeps the window of every ancestor it
+ * measures, which the ancestor's other descendants share, so it lasts for one
+ * measurement of the page.
+ */
+export function clipReader(read: ClipReaders): ClipReader {
+  const linear = linearReader(read.style, true);
+  const windows = new Map<Element, Window2D>();
+  return (el) =>
+    clipOf(el, read, (a) => {
+      let window = windows.get(a);
+      if (!window) {
+        window = windowOf(a, read, linear);
+        windows.set(a, window);
+      }
+      return window;
+    });
 }
 
 /**
@@ -583,7 +638,11 @@ function nestedViewport(svg: SVGSVGElement): Sides | null {
  * inside it — is what an ancestor further out can cut off. `null` when no edge
  * clips it.
  */
-export function clipOf(el: Element, read: ClipReaders): ClipBounds | null {
+function clipOf(
+  el: Element,
+  read: ClipReaders,
+  windowOn: (a: Element) => Window2D
+): ClipBounds | null {
   let need: 'all' | 'absolute' | 'fixed' = positionMode(read.style(el));
   let x: Side | null = null;
   let y: Side | null = null;
@@ -594,7 +653,7 @@ export function clipOf(el: Element, read: ClipReaders): ClipBounds | null {
       (need === 'absolute' && absoluteContainer(a, st)) ||
       (need === 'fixed' && fixedContainer(a, st));
     if (!eligible) continue;
-    const window = windowOf(a, read);
+    const window = windowOn(a);
     x ??= window.x;
     y ??= window.y;
     need = positionMode(st);

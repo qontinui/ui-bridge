@@ -6,7 +6,48 @@
  */
 
 import { composedParent, paintParent } from '../core/composed-tree';
-import { pxValue, transformable, type StyleReader } from './clip-measure';
+
+/** An element's computed style; a caller passes its own cache. */
+export type StyleReader = (el: Element) => CSSStyleDeclaration;
+
+/** A resolved `px` length, or NaN. */
+export function pxValue(v: string): number {
+  return v.endsWith('px') ? Number(v.slice(0, -2)) : NaN;
+}
+
+/**
+ * The tags laid out as one atomic box even at `display: inline`: replaced
+ * content, and a fieldset (as Chromium 147 lays them out; a form control
+ * computes `inline-block` there).
+ */
+const ATOMIC_AT_INLINE = new Set([
+  'IMG',
+  'VIDEO',
+  'AUDIO',
+  'CANVAS',
+  'IFRAME',
+  'OBJECT',
+  'EMBED',
+  'FIELDSET',
+]);
+
+/**
+ * Whether a transform applies to `el`'s box: a block-level box, an atomic
+ * inline one, a table row, row group, cell or caption, or an element in the
+ * SVG namespace (CSS Transforms 1, "transformable element"). A plain inline
+ * box, a ruby box, a table column and an element that generates no box
+ * (`display: contents`) are not transformed, nor do perspective, a motion
+ * path or containment apply to them, though their computed style names
+ * them (as Chromium 147 lays them out).
+ */
+export function transformable(el: Element, st: CSSStyleDeclaration): boolean {
+  if (el.namespaceURI === 'http://www.w3.org/2000/svg') return true;
+  const display = st.display ?? '';
+  if (display === 'inline' || display === 'inline list-item') {
+    return ATOMIC_AT_INLINE.has(el.tagName.toUpperCase());
+  }
+  return !/^(contents|none|ruby|table-column)/.test(display);
+}
 
 /**
  * The 2D transform functions a box's computed `translate`, `rotate`, `scale`
@@ -116,6 +157,44 @@ function ownLinear(st: CSSStyleDeclaration, transformed: boolean): Linear | null
   }
 }
 
+/**
+ * {@link ownLinear}, with a 3D transform read as it is drawn flat: the part of
+ * its matrix that moves x and y in the plane. That says which way each axis
+ * runs (a `rotateY(180deg)` mirrors x). It does not say how a perspective
+ * shrinks what is further away, nor what a `preserve-3d` parent composes.
+ */
+function ownFlatLinear(st: CSSStyleDeclaration, transformed: boolean): Linear | null {
+  const plane = ownLinear(st, transformed);
+  const path = st.getPropertyValue('offset-path').trim();
+  if (plane || (path !== '' && path !== 'none') || typeof DOMMatrixReadOnly === 'undefined') {
+    return plane;
+  }
+  const values = (prop: string): string[] =>
+    st
+      .getPropertyValue(prop)
+      .trim()
+      .split(/\s+/)
+      .filter((v) => v !== '' && v !== 'none');
+  const fns: string[] = [];
+  const rotate = values('rotate');
+  const angle = rotate.pop();
+  if (angle !== undefined) {
+    const named: Record<string, string> = { x: '1, 0, 0', y: '0, 1, 0', z: '0, 0, 1' };
+    const axis = rotate.length === 3 ? rotate.join(', ') : named[rotate[0] ?? 'z'];
+    fns.push(`rotate3d(${axis}, ${angle})`);
+  }
+  const scale = values('scale');
+  if (scale.length > 0) fns.push(`scale(${scale[0]}, ${scale[1] ?? scale[0]})`);
+  if (st.transform !== '' && st.transform !== 'none') fns.push(st.transform);
+  try {
+    const m = new DOMMatrixReadOnly(fns.join(' '));
+    const zoom = zoomOf(st);
+    return { a: m.m11 * zoom, b: m.m12 * zoom, c: m.m21 * zoom, d: m.m22 * zoom };
+  } catch {
+    return null;
+  }
+}
+
 /** Reads an element's {@link Linear}, or null when one of its transforms is not read. */
 export type LinearReader = (el: Element) => Linear | null;
 
@@ -125,9 +204,11 @@ export type LinearReader = (el: Element) => Linear | null;
  * ancestor's, composed (outermost last), up to the top layer, which draws an
  * element at the zoom it inherits alone (`inTopLayer`). Null when one of them
  * is not read ({@link ownLinear}). It keeps what it reads, so it lasts for one
- * measurement of the page.
+ * measurement of the page. With `flat3d`, a 3D transform is read too
+ * ({@link ownFlatLinear}).
  */
-export function linearReader(style: StyleReader): LinearReader {
+export function linearReader(style: StyleReader, flat3d = false): LinearReader {
+  const own = flat3d ? ownFlatLinear : ownLinear;
   const linears = new Map<Element, Linear | null>();
   /** The zoom `el` inherits from its ancestors, as a linear map. */
   const zoomAbove = (el: Element): Linear => {
@@ -146,8 +227,8 @@ export function linearReader(style: StyleReader): LinearReader {
     let outer: Linear | null = at ? (linears.get(at) ?? null) : top ? zoomAbove(top) : NO_TRANSFORM;
     for (let i = chain.length - 1; i >= 0; i--) {
       const st = style(chain[i]);
-      const own = outer ? ownLinear(st, transformable(chain[i], st)) : null;
-      outer = outer && own ? composeLinear(outer, own) : null;
+      const drawn = outer ? own(st, transformable(chain[i], st)) : null;
+      outer = outer && drawn ? composeLinear(outer, drawn) : null;
       linears.set(chain[i], outer);
     }
     return outer;

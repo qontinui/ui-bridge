@@ -168,7 +168,12 @@
  *   containing-block chain, so an absolutely or fixed positioned element is
  *   not checked against an ancestor that does not clip it, and nothing above
  *   the top layer clips an open popover or a modal dialog, or what they
- *   hold. A scroll container (`overflow` `auto` or `scroll`) clips on one
+ *   hold. The edge is moved by an `overflow-clip-margin` where the browser
+ *   applies one (a box clipping both axes that is no scroll container). An
+ *   `<svg>` that is not `visible` clips at its content box, and one nested in
+ *   another at its viewport; neither scrolls. Edges are read as drawn, so a
+ *   mirrored box's left edge is its right one on screen, and a box turned by
+ *   other than a quarter is held to the upright box around it. A scroll container (`overflow` `auto` or `scroll`) clips on one
  *   side only: content scrolled
  *   out past its far side is reachable, while content past the edge it
  *   scrolls from (its block-start and inline-start edges as `writing-mode`
@@ -229,25 +234,25 @@ import {
   absoluteContainer,
   boxOf,
   clipBox,
-  clipOf,
+  clipReader,
   elementName,
   fixedContainer,
   hasTransform,
   layoutSizes,
   overflowAxes,
-  pxValue,
-  type ClipReaders,
+  type ClipReader,
   type Overflow,
-  type StyleReader,
 } from './clip-measure';
 import {
   composeLinear,
   linearReader,
   NO_TRANSFORM,
+  pxValue,
   transformList,
   zoomOf,
   type Linear,
   type LinearReader,
+  type StyleReader,
 } from './linear-map';
 import {
   evaluateVisionAssertion,
@@ -1002,11 +1007,10 @@ class TabMeasurement {
   /** How an element's own coordinates are drawn into the viewport, less where. */
   private readonly linearOf: LinearReader = linearReader(this.style);
 
-  private readonly clipReaders: ClipReaders = {
+  private readonly clipOf: ClipReader = clipReader({
     style: this.style,
-    linear: this.linearOf,
     describe: (el) => this.describe(el),
-  };
+  });
 
   private pseudoStyle(el: Element, which: '::before' | '::after'): CSSStyleDeclaration {
     let pair = this.pseudoStyles.get(el);
@@ -1409,7 +1413,7 @@ class TabMeasurement {
       const base = this.base(id, { el, registered });
       if (!base || this.clipDone.has(id)) continue;
       this.clipDone.add(id);
-      if (el && base.record.bbox) base.record.clip = clipOf(el, this.clipReaders);
+      if (el && base.record.bbox) base.record.clip = this.clipOf(el);
     }
   }
 

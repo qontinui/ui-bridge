@@ -9,15 +9,8 @@
  * It installs one function and reads nothing until it is called.
  */
 
-import {
-  boxOf,
-  clipOf,
-  elementName,
-  wireClipOf,
-  type StyleReader,
-  type WireClip,
-} from './clip-measure';
-import { linearReader } from './linear-map';
+import { boxOf, clipReader, elementName, wireClipOf, type WireClip } from './clip-measure';
+import type { StyleReader } from './linear-map';
 
 declare global {
   interface Window {
@@ -45,7 +38,7 @@ window.__uiBridgeMeasureClips = (idAttribute) => {
   };
   const describe = (el: Element): string =>
     elementName(el, el.getAttribute(idAttribute) || undefined);
-  const readers = { style, describe, linear: linearReader(style) };
+  const clipOf = clipReader({ style, describe });
   const clips = new Map<string, WireClip>();
   const roots: ParentNode[] = [document];
   // Grows as it runs: the shadow roots come after the tree that hosts them.
@@ -54,7 +47,7 @@ window.__uiBridgeMeasureClips = (idAttribute) => {
       if (el.shadowRoot) roots.push(el.shadowRoot);
       const id = el.getAttribute(idAttribute);
       if (!id || clips.has(id)) continue;
-      clips.set(id, wireClipOf(boxOf(el) ? clipOf(el, readers) : null));
+      clips.set(id, wireClipOf(boxOf(el) ? clipOf(el) : null));
     }
   }
   return Object.fromEntries(clips);
