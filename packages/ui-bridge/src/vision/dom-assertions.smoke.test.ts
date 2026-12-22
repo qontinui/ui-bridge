@@ -401,7 +401,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
     const veil =
       '<div style="position:absolute;inset:0;z-index:1;background:rgba(255,255,255,0.9)"></div>';
     const stretched = 'content:"";position:absolute;inset:0;z-index:2';
-    const ids = ['wrapper', 'host'];
+    const ids = ['wrapper', 'host', 'slot'];
     const page = await openPage(
       `<style>x-host::after{${stretched}}</style>` +
         ids
@@ -419,6 +419,8 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
           `<div class="wrap" style="position:relative;height:30px"><slot></slot>${sheet}</div>`;
         document.querySelector('x-host')!.attachShadow({ mode: 'open' }).innerHTML =
           `<slot></slot>${sheet}`;
+        document.querySelector('x-slot')!.attachShadow({ mode: 'open' }).innerHTML =
+          `<style>slot::after{${after}}</style><slot></slot>${sheet}`;
       },
       [veil, stretched]
     );

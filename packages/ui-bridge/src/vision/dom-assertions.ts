@@ -1000,12 +1000,18 @@ function shadowSplit(
 }
 
 /**
- * Whether the hit test can list `el` at `p` for its own box: it has none
- * (`display: contents`), or one that holds `p` and takes hits.
+ * Whether the hit test can list `el` at `p` for its own sake: it has a box
+ * that holds `p` and takes hits, or no box (`display: contents`) and no
+ * ::before / ::after to be listed for either.
  */
 function boxCanBeHit(el: Element, p: { x: number; y: number }): boolean {
   const st = window.getComputedStyle(el);
-  if (st.display === 'contents') return true;
+  if (st.display === 'contents') {
+    // No box of its own: only a ::before / ::after could have listed it.
+    return (['::before', '::after'] as const).every((which) =>
+      ['none', 'normal'].includes(window.getComputedStyle(el, which).content)
+    );
+  }
   if (st.visibility !== 'visible' || st.pointerEvents === 'none') return false;
   return Array.from(el.getClientRects()).some(
     (r) => p.x >= r.left && p.x <= r.right && p.y >= r.top && p.y <= r.bottom
