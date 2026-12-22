@@ -228,7 +228,11 @@ function paintContained(st: CSSStyleDeclaration): boolean {
 
 /** Whether containment of any kind applies, which keeps the root's or the body's overflow from the viewport. */
 function contained(st: CSSStyleDeclaration): boolean {
-  return !['', 'none'].includes((st.contain ?? '').trim()) || paintContained(st);
+  return (
+    !['', 'none'].includes((st.contain ?? '').trim()) ||
+    /size/.test(st.getPropertyValue('container-type')) ||
+    paintContained(st)
+  );
 }
 
 /**

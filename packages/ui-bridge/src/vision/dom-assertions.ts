@@ -164,7 +164,7 @@
  *   `unknown{hit_test_unmeasurable}`.
  * - `no_clipping` — each registered element's border box against the padding
  *   box of its nearest ancestor that clips that axis (`overflow-x` /
- *   `overflow-y` of `hidden` or `clip`, or `contain: paint`), following the
+ *   `overflow-y` of `hidden` or `clip`, or paint containment), following the
  *   containing-block chain, so an absolutely or fixed positioned element is
  *   not checked against an ancestor that does not clip it, and nothing above
  *   the top layer clips an open popover or a modal dialog, or what they
