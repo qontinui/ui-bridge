@@ -73,7 +73,15 @@ import {
   semanticDiffRefusal,
   assertSemanticSearchCriteria,
   isSemanticSearchRequestError,
+  isAssertionRequestError,
+  normalizeAssertion,
+  normalizeAssertionBatch,
 } from '@qontinui/ui-bridge/ai';
+import {
+  evaluateVisionAssertions,
+  VisionAssertRequestError,
+  type VisionAssertResponse,
+} from '@qontinui/ui-bridge/vision';
 
 /**
  * The semantic snapshot manager option that reads `registry`'s semantic
@@ -1094,11 +1102,15 @@ export function createHandlers(
 
     aiAssert: async (request: AssertionRequest): Promise<APIResponse<AssertionResult>> => {
       try {
+        // A request that names nothing to check is refused before anything is
+        // read, as every `@qontinui/ui-bridge` transport refuses it.
+        const normalized = normalizeAssertion(request);
         // Refresh elements before assertion
         refreshElements();
-        const result = await assertionExecutor.assert(request);
+        const result = await assertionExecutor.assert(normalized);
         return success(result);
       } catch (err) {
+        if (isAssertionRequestError(err)) return error(err.message, err.code);
         return error((err as Error).message, 'AI_ASSERT_ERROR');
       }
     },
@@ -1107,12 +1119,30 @@ export function createHandlers(
       request: BatchAssertionRequest
     ): Promise<APIResponse<BatchAssertionResult>> => {
       try {
+        // A request that names nothing to check is refused before anything is
+        // read, as every `@qontinui/ui-bridge` transport refuses it.
+        const normalized = normalizeAssertionBatch(request);
         // Refresh elements before batch assertion
         refreshElements();
-        const result = await assertionExecutor.assertBatch(request);
+        const result = await assertionExecutor.assertBatch(normalized);
         return success(result);
       } catch (err) {
+        if (isAssertionRequestError(err)) return error(err.message, err.code);
         return error((err as Error).message, 'AI_ASSERT_BATCH_ERROR');
+      }
+    },
+
+    // The same evaluation the other transports serve. This process has no DOM
+    // unless the host gives it one, so each assertion then answers
+    // `unknown{capability_unavailable_in_build}` naming that.
+    visionAssert: async (request: unknown): Promise<APIResponse<VisionAssertResponse>> => {
+      try {
+        return success(evaluateVisionAssertions(registry, request));
+      } catch (err) {
+        return error(
+          (err as Error).message,
+          err instanceof VisionAssertRequestError ? err.code : 'VISION_ASSERT_ERROR'
+        );
       }
     },
 
@@ -1619,14 +1649,18 @@ export function createAIHandlers(
 
     aiAssert: async (request: AssertionRequest): Promise<APIResponse<AssertionResult>> => {
       try {
+        const normalized = normalizeAssertion(request);
         refreshElements();
-        const result = await assertionExecutor.assert(request);
+        const result = await assertionExecutor.assert(normalized);
         return { success: true, data: result, timestamp: Date.now() };
       } catch (err) {
         return {
           success: false,
           error: (err as Error).message,
-          code: mapInternalErrorCode('AI_ASSERT_ERROR', (err as Error).message),
+          code: mapInternalErrorCode(
+            isAssertionRequestError(err) ? err.code : 'AI_ASSERT_ERROR',
+            (err as Error).message
+          ),
           timestamp: Date.now(),
         };
       }
@@ -1636,14 +1670,18 @@ export function createAIHandlers(
       request: BatchAssertionRequest
     ): Promise<APIResponse<BatchAssertionResult>> => {
       try {
+        const normalized = normalizeAssertionBatch(request);
         refreshElements();
-        const result = await assertionExecutor.assertBatch(request);
+        const result = await assertionExecutor.assertBatch(normalized);
         return { success: true, data: result, timestamp: Date.now() };
       } catch (err) {
         return {
           success: false,
           error: (err as Error).message,
-          code: mapInternalErrorCode('AI_ASSERT_BATCH_ERROR', (err as Error).message),
+          code: mapInternalErrorCode(
+            isAssertionRequestError(err) ? err.code : 'AI_ASSERT_BATCH_ERROR',
+            (err as Error).message
+          ),
           timestamp: Date.now(),
         };
       }

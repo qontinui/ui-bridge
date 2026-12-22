@@ -4,6 +4,7 @@
  * Shared types for server adapters.
  */
 
+import type { VisionAssertResponse } from '@qontinui/ui-bridge/vision';
 import type { UIBridgeConfig, ElementHistoryOptions } from '@qontinui/ui-bridge/core';
 import type { UiBridgeErrorCode } from '@qontinui/ui-bridge/diagnostics';
 import type {
@@ -227,6 +228,10 @@ export interface UIBridgeServerHandlers {
     limit?: number;
   }) => Promise<APIResponse<{ events: unknown[]; count: number }>>;
 
+  // Vision assertions (`POST /vision/assert`), evaluated by
+  // `@qontinui/ui-bridge/vision` `evaluateVisionAssertions`.
+  visionAssert: (request: unknown) => Promise<APIResponse<VisionAssertResponse>>;
+
   // Page health diagnostics
   pageHealth?: () => Promise<APIResponse<PageHealthObservation>>;
 
@@ -419,6 +424,9 @@ export const UI_BRIDGE_ROUTES: RouteDefinition[] = [
     handler: 'getBrowserEvents',
     queryTypes: { limit: 'positive', since: 'number', deduplicate: 'boolean' },
   },
+
+  // Vision assertions
+  { method: 'POST', path: '/vision/assert', handler: 'visionAssert', bodyRequired: true },
 
   // Page health diagnostics
   { method: 'POST', path: '/control/page-health', handler: 'pageHealth' },
