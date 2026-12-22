@@ -1,5 +1,18 @@
 <!-- Written by scripts/release.mjs from .changeset fragments; do not edit by hand. -->
 
+## 0.8.0
+
+- `POST /vision/assert` follow-ups. (d139ebac20be)
+
+  - The tab attributes an evaluation with `UIBridgeRegistry.mintSnapshotIdentity()` (new), which reads only what the snapshot id folds, instead of taking a full snapshot. `VisionAssertSource.createSnapshot` is replaced by `mintSnapshotIdentity`.
+  - `contrast_meets_wcag` measures text slotted into an open shadow tree instead of answering `unknown`.
+  - The snapshot adapter follows vision-core: `no_clipping` walks `parent_id` past ancestors with `clips_children: false` (ids resolve first-wins), and `text_fits_container` estimates from `line_height_px` before the font size.
+  - `ui-bridge-server` serves `POST /vision/assert`, and its `/ai/assert` routes refuse a request that names nothing to check (`UB-VALIDATION-ERROR`), as the SDK's other transports do. `UIBridgeServerHandlers` gains `visionAssert`.
+
+  **Breaking:** `SearchCriteria` no longer declares `selector`, `xpath`, `dataAttributes` or `contentRole`; no search ever read them. `CentralTargetRegistry.resolveToSearchCriteria` now skips `css` and `xpath` selectors to the next one the search can express, and answers `null` when none can.
+
+  **Breaking (Python):** the `SearchCriteria` model drops `selector` and `data_attributes`.
+
 ## 0.7.0
 
 - `GET /ai/diff` bounds what it keeps and what it answers, and `GET /ai/snapshot` records once, on every door (the in-process handlers, `@qontinui/ui-bridge-server` and the relay). A diff now lists at most `maxModifications` (20) entries in `changes.appeared` and `changes.disappeared`, as it already did in `changes.modified`, and says how many there were in the new `appearedTotal` / `appearedTruncated` and `disappearedTotal` / `disappearedTruncated`, beside `modifiedTotal` / `modifiedTruncated`; its `summary` names at most 20 appeared and 20 disappeared elements and counts the rest (`... and N more`), while the probable trigger, the suggested actions and the content changes still read every element. `describeDiff` and `hasSignificantChanges` read the totals. The change tracker (`waitForChange`, `executeWithDiff`, the scoped and bookmark diffs) matches, categorizes and attributes against uncapped diffs, so a predicate such as `elementAppeared` still finds its target past the 20th element, and caps each diff it answers (and each one its change buffer keeps) at its `diffConfig.maxModifications` (default 20) through the new exported `capDiff(diff, maxModifications)`, which slices the three lists, sets the six totals and flags, and bounds the summary. A door evicts its oldest snapshots while they hold more than 50,000 elements in all or there are more than 10 of them, always keeping the newest; `createSemanticDiffDoor` takes both bounds as `maxRetainedElements` and `maxRetainedSnapshots` (a value that is not a finite number of at least 0, or 1 for snapshots, reads as the default; both defaults are exported as `DEFAULT_MAX_RETAINED_ELEMENTS` and `DEFAULT_MAX_RETAINED_SNAPSHOTS`), and a door reports what it holds through `retention()`. `GET /ai/snapshot` converts each element once (it built every snapshot twice) through the door's new `snapshotForAnswer(control, { maxElements, maxTokens, formsResponse })`, which records the uncapped snapshot and answers a capped copy sharing no object with it. The Python `SemanticDiff` reads `appeared_total`, `appeared_truncated`, `disappeared_total`, `disappeared_truncated`, `modified_total` and `modified_truncated`. (458b7a755ece)
