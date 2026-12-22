@@ -57,7 +57,7 @@ import { computeElementFingerprint } from './element-fingerprint';
 // it into its own module (moved there, then extended with the §4.6 scrubs and
 // `ariaBusy`) so every DOM-reading builder can delegate to it rather than keep
 // a private copy.
-import { getElementState } from './element-state';
+import { getElementState, readIdentityState } from './element-state';
 import { inferActions, inferElementType, mediaElementKind } from './element-kind';
 import type { SnapshotIdentity } from './snapshot-signature';
 import { verdictOf, scrubContentByVerdict, scrubMediaMetadata } from './redaction';
@@ -86,6 +86,8 @@ import { UIStateGraph } from './registry-ui-states';
 import {
   createRegistrySnapshotHost,
   createSnapshot,
+  mintSnapshotIdentity,
+  type WithIdentityState,
   createSnapshotAsync,
   computeLiveMountFold,
   currentRoute,
@@ -1364,9 +1366,10 @@ export class UIBridgeRegistry {
       // computedStyles, scrollInfo, etc. so layout stays accurate.
       return { ...live, ...overlay } as ElementState;
     };
-    const registered: RegisteredElement & {
-      __stateOverridesRef?: { value: Partial<ElementState> | undefined };
-    } = {
+    const registered: RegisteredElement &
+      WithIdentityState & {
+        __stateOverridesRef?: { value: Partial<ElementState> | undefined };
+      } = {
       id: actualId,
       element,
       type,
@@ -1379,6 +1382,16 @@ export class UIBridgeRegistry {
       },
       customActions: options.customActions,
       getState: computeState,
+      // A geometry row has no node to read; `mintSnapshotIdentity` uses its
+      // `getState()`, which reads no DOM.
+      ...(geometry
+        ? {}
+        : {
+            __identityState: () => ({
+              ...readIdentityState(element),
+              ...stateOverridesRef.value,
+            }),
+          }),
       getIdentifier: geometry
         ? () => geometryIdentifier(registered.id)
         : () => createElementIdentifier(element),
@@ -2405,6 +2418,14 @@ export class UIBridgeRegistry {
    */
   computeLiveMountFold(): { count: number; generation: string; mountEvidence: number } {
     return computeLiveMountFold(this);
+  }
+
+  /**
+   * Mint and record the identity a snapshot taken now would carry, without
+   * serializing one (see `mintSnapshotIdentity` in `./registry-snapshot`).
+   */
+  mintSnapshotIdentity(): SnapshotIdentity {
+    return mintSnapshotIdentity(this.snapshotHost);
   }
 
   /** Create a snapshot of the current state */

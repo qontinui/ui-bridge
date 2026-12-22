@@ -94,7 +94,7 @@ export const VISION_ASSERTION_KINDS: readonly VisionAssertionKind[] = [
  * (`dom-assertions.smoke.test.ts`) holds this limit to it on every run: on a
  * 3200-node page with 1600 registered elements it times a request of this
  * many contrast measurements (the costliest kind) on distinct elements,
- * including the registry snapshot that attributes it, which every request
+ * including the snapshot identity that attributes it, which every request
  * pays once whatever its size. It times that three times and fails unless the
  * median plus the tab's 500 ms settle wait comes to under 8 s; on a host a
  * code-independent CPU calibration shows contended, a median that misses is
@@ -102,7 +102,7 @@ export const VISION_ASSERTION_KINDS: readonly VisionAssertionKind[] = [
  * 1000 is about twice the largest batch the plan names: a tenant's
  * acceptance run of 504 results (plan
  * 2026-11-09-ui-bridge-relay-evaluates-vision-assertions-in-the-tab, Phase 1).
- * The snapshot grows with the registry, not with the batch, so no limit here
+ * The identity grows with the registry, not with the batch, so no limit here
  * bounds it. A larger batch is refused, loudly, rather than left to time out
  * half-measured: split it.
  */
