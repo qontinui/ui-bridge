@@ -977,6 +977,139 @@
       ]},
       "assertion": {"type": "no_clipping"},
       "expected": {"outcome": "unknown", "code": "input_missing"}
+    },
+    {
+      "id": "no-clipping-clip-child-past-the-open-side-of-a-scroll-container-passes",
+      "kind": "no_clipping",
+      "snapshot": {"elements": [
+        {"id": "list", "bbox": {"x": 0, "y": 0, "w": 200, "h": 100}},
+        {"id": "row", "bbox": {"x": 0, "y": 150, "w": 200, "h": 20}, "parent_id": "list", "clip": {"left": 0, "top": 0}}
+      ]},
+      "assertion": {"type": "no_clipping"},
+      "expected": {"outcome": "passed", "code": null}
+    },
+    {
+      "id": "no-clipping-clip-child-past-the-scroll-start-edge-fails",
+      "kind": "no_clipping",
+      "snapshot": {"elements": [
+        {"id": "row", "bbox": {"x": -30, "y": 10, "w": 100, "h": 20}, "clip": {"left": 0, "top": 0}}
+      ]},
+      "assertion": {"type": "no_clipping"},
+      "expected": {"outcome": "failed", "code": null}
+    },
+    {
+      "id": "no-clipping-clip-start-edge-placed-by-the-scroll-offset-passes",
+      "kind": "no_clipping",
+      "snapshot": {"elements": [
+        {"id": "list", "bbox": {"x": 0, "y": 100, "w": 200, "h": 100}},
+        {"id": "row", "bbox": {"x": 0, "y": -300, "w": 200, "h": 20}, "parent_id": "list", "clip": {"left": 0, "top": -400}}
+      ]},
+      "assertion": {"type": "no_clipping"},
+      "expected": {"outcome": "passed", "code": null}
+    },
+    {
+      "id": "no-clipping-clip-end-origin-child-past-the-start-side-passes",
+      "kind": "no_clipping",
+      "snapshot": {"elements": [
+        {"id": "list", "bbox": {"x": 100, "y": 100, "w": 200, "h": 100}},
+        {"id": "row", "bbox": {"x": 20, "y": 40, "w": 60, "h": 20}, "parent_id": "list", "clip": {"right": 300, "bottom": 200}}
+      ]},
+      "assertion": {"type": "no_clipping"},
+      "expected": {"outcome": "passed", "code": null}
+    },
+    {
+      "id": "no-clipping-clip-end-origin-child-past-the-end-edge-fails",
+      "kind": "no_clipping",
+      "snapshot": {"elements": [
+        {"id": "row", "bbox": {"x": 250, "y": 120, "w": 60, "h": 20}, "clip": {"right": 300, "bottom": 200}}
+      ]},
+      "assertion": {"type": "no_clipping"},
+      "expected": {"outcome": "failed", "code": null}
+    },
+    {
+      "id": "no-clipping-clip-on-one-axis-leaves-the-other-open-passes",
+      "kind": "no_clipping",
+      "snapshot": {"elements": [
+        {"id": "strip", "bbox": {"x": 0, "y": 0, "w": 100, "h": 50}},
+        {"id": "note", "bbox": {"x": 10, "y": 40, "w": 50, "h": 60}, "parent_id": "strip", "clip": {"left": 0, "right": 100}}
+      ]},
+      "assertion": {"type": "no_clipping"},
+      "expected": {"outcome": "passed", "code": null}
+    },
+    {
+      "id": "no-clipping-clip-inside-the-parent-border-box-fails",
+      "kind": "no_clipping",
+      "snapshot": {"elements": [
+        {"id": "card", "bbox": {"x": 0, "y": 0, "w": 100, "h": 100}},
+        {"id": "title", "bbox": {"x": 5, "y": 20, "w": 50, "h": 20}, "parent_id": "card", "clip": {"left": 10, "top": 10, "right": 90, "bottom": 90, "by_x": "card", "by_y": "card"}}
+      ]},
+      "assertion": {"type": "no_clipping"},
+      "expected": {"outcome": "failed", "code": null}
+    },
+    {
+      "id": "no-clipping-clip-replaces-a-walk-that-would-fail-passes",
+      "kind": "no_clipping",
+      "snapshot": {"elements": [
+        {"id": "wrapper", "bbox": {"x": 0, "y": 0, "w": 100, "h": 100}, "clips_children": true},
+        {"id": "popup", "bbox": {"x": 80, "y": 80, "w": 100, "h": 100}, "parent_id": "wrapper", "clip": {"left": 0, "top": 0, "right": 1280, "bottom": 720}}
+      ]},
+      "assertion": {"type": "no_clipping"},
+      "expected": {"outcome": "passed", "code": null}
+    },
+    {
+      "id": "no-clipping-clip-without-a-parent-id-is-compared-fails",
+      "kind": "no_clipping",
+      "snapshot": {"elements": [
+        {"id": "label", "bbox": {"x": 10, "y": 10, "w": 100, "h": 20}, "clip": {"left": 0, "top": 0, "right": 80, "bottom": 40}}
+      ]},
+      "assertion": {"type": "no_clipping"},
+      "expected": {"outcome": "failed", "code": null}
+    },
+    {
+      "id": "no-clipping-empty-clip-is-not-compared-unknown",
+      "kind": "no_clipping",
+      "snapshot": {"elements": [
+        {"id": "wrapper", "bbox": {"x": 0, "y": 0, "w": 100, "h": 100}},
+        {"id": "popup", "bbox": {"x": 80, "y": 80, "w": 100, "h": 100}, "parent_id": "wrapper", "clip": {}}
+      ]},
+      "assertion": {"type": "no_clipping"},
+      "expected": {"outcome": "unknown", "code": "input_missing"}
+    },
+    {
+      "id": "no-clipping-clip-edge-at-half-a-pixel-rounds-up-passes",
+      "kind": "no_clipping",
+      "snapshot": {"elements": [
+        {"id": "cell", "bbox": {"x": 101, "y": 0, "w": 100, "h": 20}, "clip": {"right": 200.5}}
+      ]},
+      "assertion": {"type": "no_clipping"},
+      "expected": {"outcome": "passed", "code": null}
+    },
+    {
+      "id": "no-clipping-clip-edge-below-half-a-pixel-rounds-down-fails",
+      "kind": "no_clipping",
+      "snapshot": {"elements": [
+        {"id": "cell", "bbox": {"x": 101, "y": 0, "w": 100, "h": 20}, "clip": {"right": 200.4}}
+      ]},
+      "assertion": {"type": "no_clipping"},
+      "expected": {"outcome": "failed", "code": null}
+    },
+    {
+      "id": "no-clipping-clip-child-past-the-top-edge-fails",
+      "kind": "no_clipping",
+      "snapshot": {"elements": [
+        {"id": "row", "bbox": {"x": 10, "y": -30, "w": 100, "h": 20}, "clip": {"left": 0, "top": 0}}
+      ]},
+      "assertion": {"type": "no_clipping"},
+      "expected": {"outcome": "failed", "code": null}
+    },
+    {
+      "id": "no-clipping-clip-child-past-the-bottom-edge-fails",
+      "kind": "no_clipping",
+      "snapshot": {"elements": [
+        {"id": "row", "bbox": {"x": 10, "y": 190, "w": 60, "h": 20}, "clip": {"right": 300, "bottom": 200}}
+      ]},
+      "assertion": {"type": "no_clipping"},
+      "expected": {"outcome": "failed", "code": null}
     }
   ]
 }
