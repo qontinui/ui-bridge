@@ -14,6 +14,7 @@
 import { classList } from '../core/class-name';
 import { paintParent } from '../core/composed-tree';
 import type { ClipBounds } from './assertion-eval';
+import type { Linear, LinearReader } from './linear-map';
 import type { VisionRegion } from './wire';
 
 /** An element's computed style; a caller passes its own cache. */
@@ -22,6 +23,8 @@ export type StyleReader = (el: Element) => CSSStyleDeclaration;
 /** What {@link clipOf} asks its caller for. */
 export interface ClipReaders {
   style: StyleReader;
+  /** How an element's own coordinates are drawn: which sides of its box are which on screen. */
+  linear: LinearReader;
   /** A short, content-free name for an element, for the clip's `byX` / `byY`. */
   describe: (el: Element) => string;
 }
@@ -236,9 +239,28 @@ function contained(st: CSSStyleDeclaration): boolean {
 }
 
 /**
+ * Whether `el` is an `<svg>`, and which: `outermost`, a box of the CSS layout
+ * around it (also inside a `<foreignObject>`), or `nested` in another's
+ * drawing, a viewport with no CSS box of its own.
+ */
+function svgKind(el: Element): 'outermost' | 'nested' | null {
+  const SVG = 'http://www.w3.org/2000/svg';
+  if (el.namespaceURI !== SVG || el.localName !== 'svg') return null;
+  const parent = el.parentElement;
+  return parent?.namespaceURI === SVG && parent.localName !== 'foreignObject'
+    ? 'nested'
+    : 'outermost';
+}
+
+/**
  * What `el` does, per axis, to the content that overflows it: cuts it off
  * (`clip`), keeps it reachable by scrolling (`scroll`), or neither (null).
  * The root does neither: its overflow is the viewport's, which scrolls.
+ *
+ * An `<svg>` never scrolls. An outermost one cuts off each axis that is not
+ * `visible`, at any `display` that makes a box. One nested in another cuts
+ * off both axes or neither, by its `overflow-x`: only at `hidden`, `clip` or
+ * `scroll` (as Chromium 158 paints them).
  */
 export function overflowAxes(el: Element, style: StyleReader): { x: Overflow; y: Overflow } {
   const st = style(el);
@@ -252,6 +274,15 @@ export function overflowAxes(el: Element, style: StyleReader): { x: Overflow; y:
     const rootSt = style(root);
     const propagates = rootSt.overflowX === 'visible' && rootSt.overflowY === 'visible';
     if (propagates && !contained(rootSt) && !contained(st)) return none;
+  }
+  const svg = svgKind(el);
+  if (svg) {
+    if (/^(contents|none)$/.test(st.display)) return none;
+    if (svg === 'nested') {
+      return /^(hidden|clip|scroll)$/.test(st.overflowX) ? { x: 'clip', y: 'clip' } : none;
+    }
+    const cut = (v: string): Overflow => (v !== 'visible' || paintContained(st) ? 'clip' : null);
+    return { x: cut(st.overflowX), y: cut(st.overflowY) };
   }
   // Overflow and paint containment apply to block containers, not to an
   // inline box, a table row, row group or column, or an element that
@@ -292,25 +323,88 @@ export function overflowAxes(el: Element, style: StyleReader): { x: Overflow; y:
  */
 export function clipBox(el: Element, st: CSSStyleDeclaration): PaddingBox {
   const r = el.getBoundingClientRect();
+  const { w, h, padding: p } = laidOut(el, st);
+  const sx = w > 0 ? r.width / w : 1;
+  const sy = h > 0 ? r.height / h : 1;
+  return {
+    left: r.left + p.left * sx,
+    top: r.top + p.top * sy,
+    right: r.left + p.right * sx,
+    bottom: r.top + p.bottom * sy,
+    sx,
+    sy,
+  };
+}
+
+/** The sides of a box, in the pixels of whichever space it is given in. */
+type Sides = { left: number; top: number; right: number; bottom: number };
+
+/**
+ * `el`'s border-box size and, from that box's top left corner, its padding
+ * box: in layout pixels, before any transform ({@link clipBox} says where a
+ * scrollbar lies).
+ */
+function laidOut(el: Element, st: CSSStyleDeclaration): { w: number; h: number; padding: Sides } {
   const html = el as HTMLElement;
   const sizes = layoutSizes(el, st);
-  const ow = sizes?.border.w ?? (html.offsetWidth || r.width);
-  const oh = sizes?.border.h ?? (html.offsetHeight || r.height);
+  const w = sizes?.border.w ?? (html.offsetWidth || el.getBoundingClientRect().width);
+  const h = sizes?.border.h ?? (html.offsetHeight || el.getBoundingClientRect().height);
   const pw = sizes?.padding.w ?? el.clientWidth;
   const ph = sizes?.padding.h ?? el.clientHeight;
-  const sx = ow > 0 ? r.width / ow : 1;
-  const sy = oh > 0 ? r.height / oh : 1;
   const bl = pxValue(st.borderLeftWidth) || 0;
   const bt = pxValue(st.borderTopWidth) || 0;
   const br = pxValue(st.borderRightWidth) || 0;
   const bb = pxValue(st.borderBottomWidth) || 0;
   const barLeft =
-    el.clientLeft - bl >= 1 ? Math.max(0, Math.min(el.clientLeft - bl, ow - pw - bl - br)) : 0;
+    el.clientLeft - bl >= 1 ? Math.max(0, Math.min(el.clientLeft - bl, w - pw - bl - br)) : 0;
   const barTop =
-    el.clientTop - bt >= 1 ? Math.max(0, Math.min(el.clientTop - bt, oh - ph - bt - bb)) : 0;
-  const left = r.left + (bl + barLeft) * sx;
-  const top = r.top + (bt + barTop) * sy;
-  return { left, top, right: left + pw * sx, bottom: top + ph * sy, sx, sy };
+    el.clientTop - bt >= 1 ? Math.max(0, Math.min(el.clientTop - bt, h - ph - bt - bb)) : 0;
+  const left = bl + barLeft;
+  const top = bt + barTop;
+  return { w, h, padding: { left, top, right: left + pw, bottom: top + ph } };
+}
+
+/**
+ * Where a box cuts off the axes it cuts off, in the coordinates of
+ * {@link laidOut}: its padding box, moved by its `overflow-clip-margin` where
+ * that applies. The margin names the box it is measured from and how far past
+ * it content still paints. It applies only to a box cut off on both axes that
+ * is no scroll container (`hidden` on either axis makes one), or that is an
+ * outermost `<svg>`, whose own style sheet measures from the content box (as
+ * Chromium 158 paints them).
+ */
+function cutEdges(
+  el: Element,
+  st: CSSStyleDeclaration,
+  axes: { x: Overflow; y: Overflow },
+  padding: Sides,
+  w: number,
+  h: number
+): Sides {
+  const svg = svgKind(el) === 'outermost';
+  const plain = (v: string): boolean => v === 'visible' || v === 'clip';
+  if (axes.x !== 'clip' || axes.y !== 'clip') return padding;
+  if (!svg && !(plain(st.overflowX) && plain(st.overflowY))) return padding;
+  const margin = st.getPropertyValue('overflow-clip-margin').trim() || (svg ? 'content-box' : '');
+  const past = pxValue(margin.split(/\s+/).find((v) => v.endsWith('px')) ?? '') || 0;
+  const px = (v: string): number => pxValue(v) || 0;
+  let from = padding;
+  if (margin.includes('border-box')) {
+    from = { left: 0, top: 0, right: w, bottom: h };
+  } else if (margin.includes('content-box')) {
+    from = {
+      left: padding.left + px(st.paddingLeft),
+      top: padding.top + px(st.paddingTop),
+      right: padding.right - px(st.paddingRight),
+      bottom: padding.bottom - px(st.paddingBottom),
+    };
+  }
+  return {
+    left: from.left - past,
+    top: from.top - past,
+    right: from.right + past,
+    bottom: from.bottom + past,
+  };
 }
 
 /**
@@ -348,22 +442,149 @@ function scrollOrigin(el: Element, st: CSSStyleDeclaration): { x: ScrollEdge; y:
   return { x: bySign(el.scrollLeft, origin.x), y: bySign(el.scrollTop, origin.y) };
 }
 
+/** One axis of a clip in viewport pixels: an infinite side is open. */
+type Side = { lo: number; hi: number; by: string };
+
 /**
- * The clip of `el`: per axis, the padding box of its nearest ancestor that
- * clips that axis, walking only the ancestors that can clip it — an
- * absolutely positioned element skips the ancestors below its containing
- * block, a fixed one every ancestor below one that contains fixed
- * descendants. A scroll container met first settles that axis too, on one
- * side only: what overflows it past the edge it scrolls from
- * ({@link scrollOrigin}) is cut off at every scroll position, where that
- * edge lay at scroll position 0, while what overflows the far side is
- * reachable by scrolling, so that side is open. Its own box — not the
- * content scrolled inside it — is what an ancestor further out can cut
- * off. `null` when nothing clips it.
+ * What the ancestor `a` holds its content to on each viewport axis, null for
+ * an axis it leaves alone.
+ *
+ * The window is made in `a`'s own coordinates: on an axis it cuts off, both
+ * edges ({@link cutEdges}); on one it scrolls, the one edge it scrolls from
+ * ({@link scrollOrigin}), where that lay at scroll position 0. It is then
+ * drawn into the viewport as `a` is, so under a mirroring transform the edges
+ * change sides and under a quarter turn the axes swap. Under any other turn or
+ * a skew it is the upright box that holds the drawn window: never tighter than
+ * what is painted. A transform that is not read (a 3D one, a motion path) is
+ * taken to leave the axes as they are.
+ */
+function windowOf(a: Element, read: ClipReaders): { x: Side | null; y: Side | null } {
+  const axes = overflowAxes(a, read.style);
+  if (!axes.x && !axes.y) return { x: null, y: null };
+  const st = read.style(a);
+  const by = (vertical: boolean, prop: string, open: Overflow, lo: number, hi: number): string => {
+    if (open === 'clip') {
+      return (
+        `the ${vertical ? 'vertical' : 'horizontal'} clip of ${read.describe(a)}, its nearest ` +
+        `ancestor clipping ${prop} (${clipReason(st, prop)})`
+      );
+    }
+    const near = vertical ? 'top' : 'left';
+    const far = vertical ? 'bottom' : 'right';
+    return (
+      `the scrollable area of ${read.describe(a)} (${clipReason(st, prop)}), whose ` +
+      `${lo > -Infinity ? near : hi < Infinity ? far : near} edge no scroll position reaches past`
+    );
+  };
+  if (svgKind(a) === 'nested') {
+    const r = nestedViewport(a as SVGSVGElement);
+    if (!r) return { x: null, y: null };
+    return {
+      x: { lo: r.left, hi: r.right, by: by(false, 'overflow-x', 'clip', r.left, r.right) },
+      y: { lo: r.top, hi: r.bottom, by: by(true, 'overflow-x', 'clip', r.top, r.bottom) },
+    };
+  }
+
+  const { w, h, padding } = laidOut(a, st);
+  const cut = cutEdges(a, st, axes, padding, w, h);
+  const origin = scrollOrigin(a, st);
+  const span = (axis: Overflow, near: number, far: number, from: ScrollEdge, shift: number) =>
+    axis === 'clip'
+      ? { lo: near, hi: far }
+      : axis === 'scroll' && from === 'start'
+        ? { lo: near - shift, hi: Infinity }
+        : axis === 'scroll'
+          ? { lo: -Infinity, hi: far - shift }
+          : { lo: -Infinity, hi: Infinity };
+  const alongX = span(axes.x, cut.left, cut.right, origin.x, a.scrollLeft);
+  const alongY = span(axes.y, cut.top, cut.bottom, origin.y, a.scrollTop);
+
+  const r = a.getBoundingClientRect();
+  const m = drawnAs(read.linear(a), r, w, h);
+  // One viewport axis: `kx` and `ky` say how far a step along each of `a`'s
+  // own axes moves along it, `size` is `a`'s extent on each.
+  const drawn = (vertical: boolean, start: number, kx: number, ky: number): Side | null => {
+    if ((kx !== 0 && !axes.x) || (ky !== 0 && !axes.y)) return null;
+    // Where the corner `a`'s own coordinates start from is drawn.
+    const at = start - Math.min(0, kx * w) - Math.min(0, ky * h);
+    const ends = (k: number, s: { lo: number; hi: number }) =>
+      k === 0 ? [0, 0] : k > 0 ? [k * s.lo, k * s.hi] : [k * s.hi, k * s.lo];
+    const [xLo, xHi] = ends(kx, alongX);
+    const [yLo, yHi] = ends(ky, alongY);
+    const lo = at + xLo + yLo;
+    const hi = at + xHi + yHi;
+    const mostly: 'x' | 'y' = Math.abs(kx) * w >= Math.abs(ky) * h ? 'x' : 'y';
+    const scrolls = (kx !== 0 && axes.x === 'scroll') || (ky !== 0 && axes.y === 'scroll');
+    const named = scrolls && axes[mostly] !== 'scroll' ? (mostly === 'x' ? 'y' : 'x') : mostly;
+    return { lo, hi, by: by(vertical, `overflow-${named}`, axes[named], lo, hi) };
+  };
+  return { x: drawn(false, r.left, m.a, m.c), y: drawn(true, r.top, m.b, m.d) };
+}
+
+/**
+ * `m`, how `a` is drawn, held to its bounding rectangle `r` where its axes stay
+ * upright or swap: the rectangle carries what `m` does not (the scale of an
+ * SVG `viewBox`), and `m` says which way each axis runs. Axes as they are
+ * where `m` is not read.
+ */
+function drawnAs(m: Linear | null, r: DOMRect, w: number, h: number): Linear {
+  // Never 0: a box drawn with no width still says which way its axes run.
+  const ratio = (drawn: number, size: number): number =>
+    size > 0 ? Math.max(drawn / size, Number.MIN_VALUE) : 1;
+  const flat = (v: number): boolean => Math.abs(v) < 1e-9;
+  if (!m || (flat(m.b) && flat(m.c))) {
+    return {
+      a: (m && m.a < 0 ? -1 : 1) * ratio(r.width, w),
+      b: 0,
+      c: 0,
+      d: (m && m.d < 0 ? -1 : 1) * ratio(r.height, h),
+    };
+  }
+  if (flat(m.a) && flat(m.d)) {
+    return {
+      a: 0,
+      b: Math.sign(m.b) * ratio(r.height, w),
+      c: Math.sign(m.c) * ratio(r.width, h),
+      d: 0,
+    };
+  }
+  return m;
+}
+
+/**
+ * The upright box, in viewport pixels, that holds the viewport of an `<svg>`
+ * nested in another: its `x`, `y`, `width` and `height` in its parent's
+ * drawing. Its bounding rectangle is its content's, so it does not say. Null
+ * where the parent is not drawn.
+ */
+function nestedViewport(svg: SVGSVGElement): Sides | null {
+  const m = (svg.parentElement as unknown as SVGGraphicsElement).getScreenCTM?.();
+  if (!m) return null;
+  const [x, y, w, h] = [svg.x, svg.y, svg.width, svg.height].map((v) => v.animVal.value);
+  const xs = [m.a * x, m.a * (x + w)].flatMap((v) => [v + m.c * y, v + m.c * (y + h)]);
+  const ys = [m.b * x, m.b * (x + w)].flatMap((v) => [v + m.d * y, v + m.d * (y + h)]);
+  return {
+    left: m.e + Math.min(...xs),
+    top: m.f + Math.min(...ys),
+    right: m.e + Math.max(...xs),
+    bottom: m.f + Math.max(...ys),
+  };
+}
+
+/**
+ * The clip of `el`: per viewport axis, the window of its nearest ancestor that
+ * holds it on that axis ({@link windowOf}), walking only the ancestors that
+ * can clip it — an absolutely positioned element skips the ancestors below its
+ * containing block, a fixed one every ancestor below one that contains fixed
+ * descendants. A scroll container met first settles its axis too, on one side
+ * only: what overflows it past the edge it scrolls from is cut off at every
+ * scroll position, while what overflows the far side is reachable by
+ * scrolling, so that side is open. Its own box — not the content scrolled
+ * inside it — is what an ancestor further out can cut off. `null` when no edge
+ * clips it.
  */
 export function clipOf(el: Element, read: ClipReaders): ClipBounds | null {
   let need: 'all' | 'absolute' | 'fixed' = positionMode(read.style(el));
-  type Side = { lo: number; hi: number; by: string };
   let x: Side | null = null;
   let y: Side | null = null;
   for (let a = paintParent(el); a && !(x && y); a = paintParent(a)) {
@@ -373,50 +594,19 @@ export function clipOf(el: Element, read: ClipReaders): ClipBounds | null {
       (need === 'absolute' && absoluteContainer(a, st)) ||
       (need === 'fixed' && fixedContainer(a, st));
     if (!eligible) continue;
-    const axes = overflowAxes(a, read.style);
-    if ((!x && axes.x) || (!y && axes.y)) {
-      const box = clipBox(a, st);
-      const origin = axes.x === 'scroll' || axes.y === 'scroll' ? scrollOrigin(a, st) : null;
-      const clipped = (axis: string, prop: string): string =>
-        `the ${axis} clip of ${read.describe(a)}, its nearest ancestor clipping ${prop} ` +
-        `(${clipReason(st, prop)})`;
-      const unreachable = (edge: string, prop: string): string =>
-        `the ${edge} edge of the scrollable area of ${read.describe(a)} ` +
-        `(${clipReason(st, prop)}), which no scroll position reaches past`;
-      if (!x && axes.x) {
-        const shift = a.scrollLeft * box.sx;
-        x =
-          axes.x === 'clip' || !origin
-            ? { lo: box.left, hi: box.right, by: clipped('horizontal', 'overflow-x') }
-            : origin.x === 'start'
-              ? { lo: box.left - shift, hi: Infinity, by: unreachable('left', 'overflow-x') }
-              : { lo: -Infinity, hi: box.right - shift, by: unreachable('right', 'overflow-x') };
-      }
-      if (!y && axes.y) {
-        const shift = a.scrollTop * box.sy;
-        y =
-          axes.y === 'clip' || !origin
-            ? { lo: box.top, hi: box.bottom, by: clipped('vertical', 'overflow-y') }
-            : origin.y === 'start'
-              ? { lo: box.top - shift, hi: Infinity, by: unreachable('top', 'overflow-y') }
-              : {
-                  lo: -Infinity,
-                  hi: box.bottom - shift,
-                  by: unreachable('bottom', 'overflow-y'),
-                };
-      }
-    }
+    const window = windowOf(a, read);
+    x ??= window.x;
+    y ??= window.y;
     need = positionMode(st);
   }
-  if (!x && !y) return null;
-  return {
-    left: x ? x.lo : -Infinity,
-    right: x ? x.hi : Infinity,
-    top: y ? y.lo : -Infinity,
-    bottom: y ? y.hi : Infinity,
-    byX: x ? x.by : '',
-    byY: y ? y.by : '',
+  const bounds = {
+    left: x?.lo ?? -Infinity,
+    right: x?.hi ?? Infinity,
+    top: y?.lo ?? -Infinity,
+    bottom: y?.hi ?? Infinity,
   };
+  if (!Object.values(bounds).some(Number.isFinite)) return null;
+  return { ...bounds, byX: x?.by ?? '', byY: y?.by ?? '' };
 }
 
 function clipReason(st: CSSStyleDeclaration, prop: string): string {

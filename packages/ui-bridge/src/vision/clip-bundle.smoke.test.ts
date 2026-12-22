@@ -436,5 +436,165 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)(
       expect(clips.twin).toMatchObject({ left: 8, right: 58 });
       await page.close();
     }, 60_000);
+
+    it('overflow-clip-margin, an svg and a nested svg are cut where Chromium stops painting', async () => {
+      // Each case is one clipping box `#c` holding red content far past it on
+      // every side, so the painted red IS the clip. `null` paints past it.
+      const red =
+        '<div data-id="red" style="position:absolute;left:-100px;top:-100px;width:400px;height:300px;background:#f00"></div>';
+      const redRect =
+        '<rect data-id="red" x="-100" y="-100" width="400" height="300" fill="#f00"/>';
+      const box = (css: string) =>
+        `<div style="position:absolute;left:200px;top:200px;width:100px;height:60px;${css}">${red}</div>`;
+      const svg = (css: string, inner = redRect, around = '') =>
+        `<div style="position:absolute;left:200px;top:200px;${around}"><svg width="100" height="60" style="${css}">${inner}</svg></div>`;
+      const nested = (css: string, attributes = '') =>
+        `<svg x="10" y="10" width="50" height="30" ${attributes} style="${css}">${redRect}</svg>`;
+      const page = await openPage(browser, '');
+      const differing: string[] = [];
+      let compared = 0;
+      for (const html of [
+        box('overflow:clip'),
+        box('overflow:clip;overflow-clip-margin:20px'),
+        box('overflow:clip;overflow-clip-margin:20px;border:5px solid #00f'),
+        box(
+          'overflow:clip;overflow-clip-margin:content-box 20px;border:5px solid #00f;padding:10px'
+        ),
+        box('overflow:clip;overflow-clip-margin:border-box;border:5px solid #00f'),
+        box('overflow:hidden;overflow-clip-margin:20px'),
+        box('overflow-x:clip;overflow-y:hidden;overflow-clip-margin:20px'),
+        box('overflow-x:clip;overflow-clip-margin:20px'),
+        box('overflow-y:clip;overflow-clip-margin:20px'),
+        box('contain:paint;overflow-clip-margin:20px'),
+        box('contain:paint;overflow:hidden;overflow-clip-margin:20px'),
+        box('contain:paint;overflow-x:clip;overflow-clip-margin:20px'),
+        box('content-visibility:auto;overflow-clip-margin:20px'),
+        box('overflow:hidden;transform:scale(-1,1);border-left:20px solid #00f'),
+        box('overflow:hidden;transform:rotate(90deg);border-left:20px solid #00f'),
+        box('overflow:hidden;transform:rotate(-90deg);border-left:20px solid #00f'),
+        box('overflow-x:clip;transform:rotate(90deg)'),
+        box('overflow:hidden;transform:rotate(30deg);border-left:20px solid #00f'),
+        box('overflow:hidden;transform:skewX(20deg) scaleY(-1);border-top:10px solid #00f'),
+        svg(''),
+        svg('padding:10px;border:5px solid #00f'),
+        svg('display:block;padding:10px;border:5px solid #00f'),
+        svg('overflow:visible'),
+        svg('overflow:auto'),
+        svg('overflow:hidden;overflow-clip-margin:20px'),
+        svg('overflow:clip;overflow-clip-margin:padding-box;padding:10px'),
+        svg('overflow-x:clip;overflow-y:visible'),
+        svg('overflow-y:clip;overflow-x:visible'),
+        svg('overflow-x:clip;overflow-y:visible;padding:10px'),
+        svg('overflow-x:clip;overflow-y:visible;overflow-clip-margin:20px'),
+        svg('overflow:visible;contain:paint;padding:10px'),
+        svg('overflow:visible;contain:paint'),
+        svg('overflow:visible', `<g style="overflow:hidden">${redRect}</g>`),
+        svg('overflow:visible', nested('')),
+        svg('overflow:visible', nested('overflow:auto')),
+        svg('overflow:visible', nested('overflow:scroll')),
+        svg('overflow:visible', nested('overflow-x:clip;overflow-y:visible')),
+        svg('overflow:visible', nested('overflow:clip;overflow-clip-margin:5px')),
+        svg('overflow:visible', nested('overflow:visible;contain:paint')),
+        svg('overflow:visible', nested('', 'viewBox="0 0 25 15"')),
+        svg('overflow:visible', nested(''), 'transform:scale(2);transform-origin:0 0'),
+        svg('overflow:visible', `<g transform="translate(70) scale(-1 1)">${nested('')}</g>`),
+        svg(
+          'overflow:visible',
+          `<foreignObject width="90" height="50" style="overflow:visible"><svg width="40" height="20">${redRect}</svg></foreignObject>`
+        ),
+      ]) {
+        await page.evaluate((h) => {
+          document.body.innerHTML = h;
+        }, html);
+        const shot = (await page.screenshot()).toString('base64');
+        const { painted, whole } = await page.evaluate(async (png) => {
+          const image = new Image();
+          image.src = `data:image/png;base64,${png}`;
+          await image.decode();
+          const canvas = document.createElement('canvas');
+          canvas.width = image.width;
+          canvas.height = image.height;
+          const context = canvas.getContext('2d')!;
+          context.drawImage(image, 0, 0);
+          const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
+          const seen = { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity };
+          for (let i = 0; i < data.length; i += 4) {
+            if (data[i] < 200 || data[i + 1] > 60 || data[i + 2] > 60) continue;
+            const x = (i / 4) % canvas.width;
+            const y = Math.floor(i / 4 / canvas.width);
+            seen.left = Math.min(seen.left, x);
+            seen.right = Math.max(seen.right, x + 1);
+            seen.top = Math.min(seen.top, y);
+            seen.bottom = Math.max(seen.bottom, y + 1);
+          }
+          const r = document.querySelector('[data-id="red"]')!.getBoundingClientRect();
+          return {
+            painted: seen,
+            whole: { left: r.left, top: r.top, right: r.right, bottom: r.bottom },
+          };
+        }, shot);
+        const clip = await page.evaluate(() => window.__uiBridgeMeasureClips!('data-id').red);
+        // What the clip leaves of the content is what was painted.
+        const left = {
+          left: Math.max(whole.left, clip.left ?? -Infinity),
+          top: Math.max(whole.top, clip.top ?? -Infinity),
+          right: Math.min(whole.right, clip.right ?? Infinity),
+          bottom: Math.min(whole.bottom, clip.bottom ?? Infinity),
+        };
+        compared += 1;
+        const sides = ['left', 'top', 'right', 'bottom'] as const;
+        // The corners of a turned or skewed window are drawn in part pixels.
+        const slack = /rotate\(30|skew/.test(html) ? 1.5 : 0.01;
+        if (sides.some((k) => Math.abs(left[k] - painted[k]) > slack)) {
+          differing.push(
+            `${html}\n  painted ${JSON.stringify(painted)}\n  clip ${JSON.stringify(clip)}`
+          );
+        }
+      }
+      expect(differing).toEqual([]);
+      expect(compared).toBe(43);
+      await page.close();
+    }, 120_000);
+
+    it('a scroll container drawn mirrored or turned: the edge it scrolls from changes sides', async () => {
+      const list = (id: string, transform: string, css = 'overflow-x:auto') =>
+        `<div style="height:220px;padding-left:220px"><div style="width:100px;height:60px;${css};transform:${transform}">
+          <div style="position:relative;width:100px;height:40px">
+            <span data-id="${id}-far" style="position:absolute;left:50px;top:10px;width:250px;height:10px"></span>
+            <span data-id="${id}-near" style="position:absolute;left:-10px;top:10px;width:20px;height:10px"></span>
+          </div></div></div>`;
+      const page = await openPage(
+        browser,
+        list('mirrored', 'scaleX(-1)') +
+          list('turned', 'rotate(90deg)') +
+          list('back', 'rotate(-90deg)') +
+          list('flat', 'none')
+      );
+      await page.evaluate(() => {
+        document.querySelector(
+          '[data-id="mirrored-far"]'
+        )!.parentElement!.parentElement!.scrollLeft = 30;
+      });
+      const rows = await agree(page, {
+        'mirrored-far': 'passed',
+        'mirrored-near': 'failed',
+        'turned-far': 'passed',
+        'turned-near': 'failed',
+        'back-far': 'passed',
+        'back-near': 'failed',
+        'flat-far': 'passed',
+        'flat-near': 'failed',
+      });
+      const clipOfRow = (id: string) => rows.find((r) => r.id === id)!.clip;
+      // The box spans x 228-328. Mirrored, it scrolls from its right edge, which
+      // lay 30px further right, by the content, at scroll position 0.
+      expect(clipOfRow('mirrored-near')).toMatchObject({ right: 358 });
+      expect(clipOfRow('mirrored-near')).not.toHaveProperty('left');
+      expect(clipOfRow('mirrored-near').by_x).toBe(
+        'the scrollable area of <div> (overflow-x: auto), whose right edge no scroll position reaches past'
+      );
+      expect(clipOfRow('turned-near').by_y).toContain('(overflow-x: auto), whose top edge');
+      expect(clipOfRow('back-near').by_y).toContain('(overflow-x: auto), whose bottom edge');
+    }, 60_000);
   }
 );
