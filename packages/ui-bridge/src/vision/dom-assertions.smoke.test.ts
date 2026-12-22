@@ -774,6 +774,26 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
     await page.close();
   }, 60_000);
 
+  it('contrast_meets_wcag: text in a border-collapse cell stands on the cell, not on the half of its border outside it', async () => {
+    // A collapsed cell holds half of the border it shares: 6px of these 12px,
+    // so text at its padding edge lies on the white. The second text is drawn
+    // 6px back over the border, which is what the text of a cell that really
+    // reaches its border reads.
+    const cell = (id: string, margin: string) =>
+      `<table style="border-collapse:collapse;margin-bottom:20px"><tr><td style="border:12px solid #222;background:#fff;padding:0"><span data-id="${id}" style="display:block;color:#444;margin-left:${margin}">h</span></td></tr></table>`;
+    const page = await openPage(`${cell('oncell', '0')}${cell('onborder', '-6px')}`);
+    const res = await assertOn(page, [
+      { type: 'contrast_meets_wcag', element: 'oncell' },
+      { type: 'contrast_meets_wcag', element: 'onborder' },
+    ]);
+    expect(verdicts(res)).toEqual([
+      ['passed', null],
+      ['unknown', 'input_missing'],
+    ]);
+    expect(res.results[1].detail).toContain('the border or scrollbar of <td> lies beneath');
+    await page.close();
+  }, 60_000);
+
   it('contrast_meets_wcag: a colour the parser cannot read is never taken for transparent', async () => {
     const page = await openPage(`
       <div style="position:relative;height:50px;background:#fff"><p data-id="pep3" style="margin:0;color:#000">Under a click-through display-p3 scrim</p><div class="pep3" style="position:absolute;inset:0;pointer-events:none;background:color(display-p3 0 0 0 / 0.6)"></div></div>

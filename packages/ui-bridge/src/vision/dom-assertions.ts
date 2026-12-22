@@ -170,12 +170,13 @@
  *   the top layer clips an open popover or a modal dialog, or what they
  *   hold. The edge is moved by an `overflow-clip-margin` where the browser
  *   applies one (a box clipping both axes that is no scroll container). An
- *   `<svg>` that is not `visible` clips at its content box, and one nested in
- *   another at its viewport; neither scrolls. Edges are read as drawn, so a
- *   mirrored box's left edge is its right one on screen, and a box turned by
- *   other than a quarter is held to the upright box around it. A scroll container (`overflow` `auto` or `scroll`) clips on one
- *   side only: content scrolled
- *   out past its far side is reachable, while content past the edge it
+ *   outermost `<svg>` that is not `visible` clips at its content box, or where
+ *   its own `overflow-clip-margin` puts the edge. One nested in another clips
+ *   at its viewport when its `overflow-x` is `hidden`, `clip` or `scroll`.
+ *   Neither scrolls. Edges are read as drawn, so a mirrored box's left edge is
+ *   its right one on screen, and a box turned by other than a quarter is held
+ *   to the upright box around it. A scroll container (`overflow` `auto` or
+ *   `scroll`) clips on one side only: content scrolled out past its far side is reachable, while content past the edge it
  *   scrolls from (its block-start and inline-start edges as `writing-mode`
  *   and `direction` place them: the top and the left by default; in a
  *   vertical writing mode the block-start edge is the right one under

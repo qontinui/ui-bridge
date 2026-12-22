@@ -574,6 +574,14 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)(
       }
       expect(differing).toEqual([]);
       expect(compared).toBe(54);
+      // A nested svg with no width paints nothing, whatever its viewBox.
+      await page.setContent(
+        `<svg width="100" height="60">
+          <svg width="0" height="30" viewBox="0 0 10 10"><rect data-id="red" width="50" height="40" /></svg></svg>`
+      );
+      const none = await page.evaluate(() => window.__uiBridgeMeasureClips!('data-id').red);
+      expect(none.left).toBeDefined();
+      expect(none.right).toBe(none.left);
       await page.close();
     }, 120_000);
 
