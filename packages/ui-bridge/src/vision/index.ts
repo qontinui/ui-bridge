@@ -41,6 +41,9 @@ export type {
   VisionEvalInput,
 } from './assertion-eval';
 
+// One element's entry in what `./vision/clip.global.js` returns.
+export type { WireClip } from './clip-measure';
+
 export type {
   VisionRegion,
   VisionAnnotationRequest,
