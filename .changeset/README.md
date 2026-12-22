@@ -76,7 +76,9 @@ define: {
 
 Commit the result as `chore(release): <name>@<version>, …` and land it. After
 it lands, `npm run release:tag` tags each version at the landed release commit,
-in dependency order, and reads each one back from the registry.
+in dependency order, and reads each one back from the registry. A package npm
+has never held is reported as `first-publish-pending` and left untagged until it
+has been bootstrapped (`publish.yml`'s `first-publish` job).
 
 ## What CI checks
 

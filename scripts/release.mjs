@@ -25,14 +25,21 @@
  *                  apply writes (nothing is written on any refusal)
  *                  · 3 no fragment pending
  *   tag            0 tagged and read back · 2 a precondition failed (shallow
- *                  repository, git error) · 4 refused (a version not above the
- *                  package's highest existing tag, a conflicting local tag, or
+ *                  repository, git error, npm that cannot be started) · 4
+ *                  refused (a version not above the package's highest
+ *                  existing tag, a conflicting local tag, or
  *                  an untagged version set by a `chore(release):` commit whose
  *                  tree is not apply(parent) and that no later reproducible
  *                  release of that package supersedes; refused per package,
  *                  so other packages are still tagged, then the run exits 4)
- *                  · 5 read-back timed out (UNKNOWN: published or not)
+ *                  · 5 read-back timed out (UNKNOWN: published or not), or npm
+ *                  could not say whether it holds a package (nothing is pushed)
  *                  · 6 nothing to tag
+ *                  A package npm has never held is reported as
+ *                  `first-publish-pending` and not tagged: OIDC publishing
+ *                  cannot create a name, so its tag would only burn the version.
+ *                  See publish.yml's first-publish job. By itself it does not
+ *                  change the exit code; a dependent held for it exits 4.
  *   check          0 ok (or nothing to check) · 1 refused · 2 a precondition
  *                  failed (a git error, a shallow repository it could not deepen)
  *
@@ -40,7 +47,9 @@
  *   RELEASE_REMOTE      the git remote (default `origin`; `check` reads it too)
  *   RELEASE_BRANCH      the default branch (default `main`; `check` reads it too)
  *   RELEASE_NPM_VIEW    a command run as `<cmd> <name>@<version> version`
- *                       instead of `npm view`; answered when stdout is <version>
+ *                       instead of `npm view`; answered when stdout is <version>.
+ *                       Also run as `<cmd> <name> name`: exit 0 means npm holds
+ *                       the name, an E404 in the output that it never has
  *   RELEASE_PYPI_VIEW   a command run as `<cmd> <name> <version>` instead of the
  *                       PyPI JSON API; exit 0 means published
  *   RELEASE_WAIT_SECS   the bounded wait per dependency / read-back (default 1200)
@@ -66,6 +75,7 @@ import path from 'node:path';
 import semver from 'semver';
 import { parse as parseToml } from 'smol-toml';
 import { isEntry } from './lib/is-entry.mjs';
+import { npmCommand } from './lib/npm-command.mjs';
 
 export const CHANGELOG_HEADER =
   '<!-- Written by scripts/release.mjs from .changeset fragments; do not edit by hand. -->';
@@ -584,13 +594,27 @@ function splitCommand(cmd) {
   return cmd.trim().split(/\s+/);
 }
 
-function npmAnswers(name, version) {
+function npmView(...args) {
   const override = process.env.RELEASE_NPM_VIEW;
-  const [cmd, ...pre] = override ? splitCommand(override) : ['npm', 'view'];
-  const r = spawnSync(cmd, [...pre, `${name}@${version}`, 'version'], { encoding: 'utf8' });
+  const [cmd, ...pre] = override ? splitCommand(override) : [...npmCommand(), 'view'];
+  const r = spawnSync(cmd, [...pre, ...args], { encoding: 'utf8' });
+  // Not an unanswered version: waiting on it could never end any other way.
+  if (r.error) throw new ReleaseError(2, `cannot run ${cmd}: ${r.error.message}`);
+  return r;
+}
+
+function npmAnswers(name, version) {
+  const r = npmView(`${name}@${version}`, 'version');
   return (
     r.status === 0 && r.stdout.trim().split('\n').pop().trim().replace(/^'|'$/g, '') === version
   );
+}
+
+/** Does npm hold any version of `name`? true, false (E404), or null (UNKNOWN). */
+function npmHoldsName(name) {
+  const r = npmView(name, 'name');
+  if (r.status === 0) return true;
+  return /\bE404\b/.test(`${r.stdout}${r.stderr}`) ? false : null;
 }
 
 async function pypiAnswers(name, version) {
@@ -772,12 +796,47 @@ export async function tagReleases(root, opts) {
     }
   }
   const refusedDirs = new Set(standing.map((r) => r.dir));
-  const candidates = [...produced.values()].filter((e) => !remoteTags.has(e.tag));
+  const untagged = [...produced.values()].filter((e) => !remoteTags.has(e.tag));
+
+  // A name npm has never held cannot be published by a version tag (npm admits
+  // a trusted publisher only for an existing package), so its versions wait for
+  // publish.yml's first-publish job, and so does a dependent that needs them.
+  const byPkgName = new Map(pkgs.map((p) => [p.name, p]));
+  const runtimeDepsOf = (e) => {
+    const json = e.python ? {} : manifestAt(root, e.sha, e.dir) || {};
+    return RUNTIME_BLOCKS.flatMap((block) =>
+      Object.entries(json[block] || {}).map(([dep, range]) => ({ block, dep, range }))
+    );
+  };
+  const neverPublished = new Set();
+  const npmNames = untagged
+    .filter((e) => !e.python)
+    .flatMap((e) => [
+      e.name,
+      ...runtimeDepsOf(e)
+        .map(({ dep }) => dep)
+        .filter((dep) => byPkgName.has(dep)),
+    ]);
+  for (const name of new Set(npmNames)) {
+    const holds = npmHoldsName(name);
+    if (holds === null) {
+      console.error(`npm did not say whether it holds ${name} (UNKNOWN); no tag was pushed`);
+      return 5;
+    }
+    if (!holds) neverPublished.add(name);
+  }
+  const firstPublish = untagged.filter((e) => neverPublished.has(e.name));
+  for (const e of firstPublish) refusedDirs.add(e.dir);
+  // A past release commit may name a package this checkout no longer has.
+  for (const name of neverPublished) {
+    const p = byPkgName.get(name);
+    if (p) refusedDirs.add(p.dir);
+  }
+  const candidates = untagged.filter((e) => !neverPublished.has(e.name));
 
   // A dependent whose runtime range on a refused package excludes every
   // version of it already tagged would fail publish.yml's resolvability gate,
   // so it is held too (and, transitively, its own dependents).
-  const byPkgName = new Map(pkgs.map((p) => [p.name, p]));
   const taggedVersions = (dir) => {
     const prefix = `${tagDir(dir)}-v`;
     return [...remoteTags.keys()]
@@ -790,10 +849,9 @@ export async function tagReleases(root, opts) {
     grew = false;
     for (const e of candidates) {
       if (e.python || refusedDirs.has(e.dir)) continue;
-      const json = manifestAt(root, e.sha, e.dir) || {};
-      const blocker = RUNTIME_BLOCKS.flatMap((block) =>
-        Object.entries(json[block] || {}).map(([dep, range]) => ({ block, dep, range }))
-      ).find(({ dep, range }) => {
+      const blocker = runtimeDepsOf(e).find(({ dep, range }) => {
+        // A tag proves nothing about a name npm has never held.
+        if (neverPublished.has(dep)) return true;
         const d = byPkgName.get(dep);
         if (!d || !refusedDirs.has(d.dir) || semver.validRange(range) === null) return false;
         return !taggedVersions(d.dir).some((v) => semver.satisfies(v, range));
@@ -801,7 +859,9 @@ export async function tagReleases(root, opts) {
       if (blocker) {
         held.push({
           tag: e.tag,
-          reason: `its ${blocker.block} range "${blocker.range}" on ${blocker.dep} excludes every tagged version of it, and ${blocker.dep} is refused`,
+          reason: neverPublished.has(blocker.dep)
+            ? `its ${blocker.block} name ${blocker.dep}, which is not on npm yet`
+            : `its ${blocker.block} range "${blocker.range}" on ${blocker.dep} excludes every tagged version of it, and ${blocker.dep} is refused`,
         });
         refusedDirs.add(e.dir);
         grew = true;
@@ -835,6 +895,11 @@ export async function tagReleases(root, opts) {
   for (const x of superseded) {
     console.log(`superseded-unreproducible ${x.tag} (superseded by ${x.by})`);
   }
+  for (const e of firstPublish) {
+    console.log(
+      `first-publish-pending  ${e.tag}  (npm has never held ${e.name}; not tagged, bootstrap it through publish.yml's first-publish job)`
+    );
+  }
   const reportRefusals = () => {
     for (const r of standing) {
       const name = pkgs.find((p) => p.dir === r.dir)?.name ?? r.dir;
@@ -850,7 +915,11 @@ export async function tagReleases(root, opts) {
       reportRefusals();
       return 4;
     }
-    console.log('nothing to tag: every version a release commit set already has its tag');
+    console.log(
+      firstPublish.length
+        ? 'nothing to tag: every other version a release commit set already has its tag'
+        : 'nothing to tag: every version a release commit set already has its tag'
+    );
     return 6;
   }
 
@@ -877,11 +946,7 @@ export async function tagReleases(root, opts) {
     }
   }
 
-  const depsOf = (e) => {
-    if (e.python) return [];
-    const json = manifestAt(root, e.sha, e.dir) || {};
-    return RUNTIME_BLOCKS.flatMap((b) => Object.keys(json[b] || {}));
-  };
+  const depsOf = (e) => runtimeDepsOf(e).map(({ dep }) => dep);
   const ordered = dependencyOrder(toTag, depsOf);
 
   if (opts.dryRun) {
@@ -906,11 +971,20 @@ export async function tagReleases(root, opts) {
     console.error(
       pushed.length ? `tags already pushed: ${pushed.join(', ')}` : 'no tag was pushed'
     );
+  // Any failure once tags may be out still names the ones that are.
+  const waitOrReport = async (e) => {
+    try {
+      return await waitPublished(e, opts);
+    } catch (err) {
+      reportPushed();
+      throw err;
+    }
+  };
   for (const e of ordered) {
     for (const dep of depsOf(e)) {
       const d = dependencyOf(e, dep);
       if (!d) continue;
-      if (!(await waitPublished(d, opts))) {
+      if (!(await waitOrReport(d))) {
         console.error(
           `timed out: ${d.name}@${d.version} was not answered by the registry within ${opts.waitSecs}s, so ${e.tag} was not pushed (UNKNOWN)`
         );
@@ -932,7 +1006,7 @@ export async function tagReleases(root, opts) {
   const summary = [];
   let unknown = false;
   for (const e of ordered) {
-    const ok = await waitPublished(e, opts);
+    const ok = await waitOrReport(e);
     const where = e.python ? 'PyPI' : 'npm';
     summary.push(
       `${e.tag} at ${e.sha.slice(0, 12)}: ${e.name}@${e.version} ${ok ? `read back on ${where}` : `NOT answered by ${where} within ${opts.waitSecs}s (UNKNOWN)`}`
@@ -942,6 +1016,7 @@ export async function tagReleases(root, opts) {
   console.log('\nsummary (paste into the package-publish notification):');
   for (const s of summary) console.log(`  ${s}`);
   for (const t of preCutover) console.log(`  ${t}: untagged-pre-cutover, left alone`);
+  for (const e of firstPublish) console.log(`  ${e.tag}: first-publish-pending, not tagged`);
   for (const x of superseded) console.log(`  ${x.tag}: superseded-unreproducible, by ${x.by}`);
   for (const r of standing) console.log(`  ${r.tag}: REFUSED (unreproducible release commit)`);
   for (const h of held) console.log(`  ${h.tag}: HELD (${h.reason})`);

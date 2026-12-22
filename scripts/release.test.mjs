@@ -37,6 +37,7 @@ import {
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { npmCommand } from './lib/npm-command.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, '..');
@@ -61,6 +62,7 @@ const CASES = [
   '8',
   '9',
   '9b',
+  '9c',
   '10',
   '11',
   '11b',
@@ -190,8 +192,10 @@ function makeRepo(name, { packages = basePackages(), lock = false, gitConfig = {
   );
   mkdirSync(path.join(root, '.changeset'));
   cpSync(path.join(REPO, '.changeset/README.md'), path.join(root, '.changeset/README.md'));
-  if (lock)
-    sh(root, 'npm', [
+  if (lock) {
+    const [npm, ...pre] = npmCommand();
+    sh(root, npm, [
+      ...pre,
       'install',
       '--package-lock-only',
       '--ignore-scripts',
@@ -199,6 +203,7 @@ function makeRepo(name, { packages = basePackages(), lock = false, gitConfig = {
       '--no-audit',
       '--no-fund',
     ]);
+  }
   sh(root, 'git', ['init', '-q', '-b', 'main']);
   for (const [k, v] of Object.entries(gitConfig)) sh(root, 'git', ['config', k, v]);
   commitAll(root, 'initial');
@@ -415,7 +420,9 @@ test(
     const npmDir = path.join(TMP, 'case6-npm');
     cpSync(root, npmDir, { recursive: true, filter: (src) => !src.includes(`${path.sep}.git`) });
     writeFileSync(path.join(npmDir, 'package-lock.json'), before);
-    sh(npmDir, 'npm', [
+    const [npm, ...pre] = npmCommand();
+    sh(npmDir, npm, [
+      ...pre,
       'install',
       '--package-lock-only',
       '--ignore-scripts',
@@ -588,8 +595,8 @@ function tagFixture(name, { extraTags = [], lateFragment = false, extraEdit = fa
     "const a = process.argv.slice(2); if (a[1] === 'version') console.log(a[0].slice(a[0].lastIndexOf('@') + 1)); process.exit(0);\n"
   );
   const env = {
-    RELEASE_NPM_VIEW: `${process.execPath} ${fake}`,
-    RELEASE_PYPI_VIEW: `${process.execPath} ${fake}`,
+    RELEASE_NPM_VIEW: `node ${fake}`,
+    RELEASE_PYPI_VIEW: `node ${fake}`,
     RELEASE_POLL_SECS: '0',
     RELEASE_WAIT_SECS: '5',
   };
@@ -599,8 +606,8 @@ function tagFixture(name, { extraTags = [], lateFragment = false, extraEdit = fa
 /** The stub-registry env for a tag fixture already built at `root`. */
 function fx9env() {
   return {
-    RELEASE_NPM_VIEW: `${process.execPath} ${path.join(TMP, 'fake-view.mjs')}`,
-    RELEASE_PYPI_VIEW: `${process.execPath} ${path.join(TMP, 'fake-view.mjs')}`,
+    RELEASE_NPM_VIEW: `node ${path.join(TMP, 'fake-view.mjs')}`,
+    RELEASE_PYPI_VIEW: `node ${path.join(TMP, 'fake-view.mjs')}`,
     RELEASE_POLL_SECS: '0',
     RELEASE_WAIT_SECS: '5',
   };
@@ -777,7 +784,7 @@ test(
     writeFileSync(silent, 'process.exit(1);\n');
     const u = release(unknown.root, ['tag'], {
       ...unknown.env,
-      RELEASE_PYPI_VIEW: `${process.execPath} ${silent}`,
+      RELEASE_PYPI_VIEW: `node ${silent}`,
       RELEASE_WAIT_SECS: '0',
     });
     assert.equal(u.status, 5, `unknown: exit ${u.status}: ${u.stderr}${u.stdout}`);
@@ -809,6 +816,7 @@ test(
       [
         "import { execFileSync } from 'node:child_process';",
         'const a = process.argv.slice(2);',
+        "if (a[1] === 'name') process.exit(0); // npm holds every name here",
         "const [name, version] = a[1] === 'version' ? [a[0].slice(0, a[0].lastIndexOf('@')), a[0].slice(a[0].lastIndexOf('@') + 1)] : [a[0], a[1]];",
         "const tags = execFileSync('git', ['ls-remote', '--tags', process.env.STUB_REMOTE], { encoding: 'utf8' });",
         "const tag = `${name.slice(name.lastIndexOf('/') + 1)}-v${version}`;",
@@ -819,8 +827,8 @@ test(
     );
     const env = {
       ...fx.env,
-      RELEASE_NPM_VIEW: `${process.execPath} ${byTag}`,
-      RELEASE_PYPI_VIEW: `${process.execPath} ${byTag}`,
+      RELEASE_NPM_VIEW: `node ${byTag}`,
+      RELEASE_PYPI_VIEW: `node ${byTag}`,
       RELEASE_WAIT_SECS: '2',
       STUB_REMOTE: fx.remote,
     };
@@ -837,6 +845,85 @@ test(
     const tags = remoteTags(fx.remote);
     assert.equal(tags.get('ui-bridge-server-v0.10.1'), fx.landed);
     assert.equal(tags.get('ui-bridge-server-v0.10.2'), second);
+  }
+);
+
+test(
+  '9c',
+  'tag: a name npm has never held is not tagged, its dependents are held, UNKNOWN pushes nothing',
+  () => {
+    // The stub: `<name> name` answers E404 for STUB_404, fails with no E404 for
+    // STUB_UNKNOWN; a version is always answered.
+    const view = path.join(TMP, 'names-view.mjs');
+    writeFileSync(
+      view,
+      [
+        'const [spec, field] = process.argv.slice(2);',
+        "if (field === 'version') { console.log(spec.slice(spec.lastIndexOf('@') + 1)); process.exit(0); }",
+        "if (spec === process.env.STUB_404) { console.error('npm error code E404'); process.exit(1); }",
+        "if (spec === process.env.STUB_UNKNOWN) { console.error('npm error code ETIMEDOUT'); process.exit(1); }",
+        '',
+      ].join('\n')
+    );
+    const fx = tagFixture('case9c');
+    const before = remoteTags(fx.remote);
+    const env = { ...fx.env, RELEASE_NPM_VIEW: `node ${view}` };
+
+    const unknown = release(fx.root, ['tag'], { ...env, STUB_UNKNOWN: '@qontinui/ui-bridge' });
+    assert.equal(unknown.status, 5, `unknown: exit ${unknown.status}: ${unknown.stderr}`);
+    assert.match(
+      unknown.stderr,
+      /npm did not say whether it holds @qontinui\/ui-bridge \(UNKNOWN\)/
+    );
+    assert.deepEqual(remoteTags(fx.remote), before, 'an UNKNOWN name still pushed a tag');
+
+    const missing = release(fx.root, ['tag'], {
+      ...env,
+      RELEASE_NPM_VIEW: path.join(TMP, 'no-such-npm'),
+    });
+    assert.equal(missing.status, 2, `missing npm: exit ${missing.status}: ${missing.stderr}`);
+    assert.match(missing.stderr, /cannot run .*no-such-npm/);
+
+    // server is a leaf: the other packages are tagged and the run is clean.
+    const leaf = release(fx.root, ['tag'], { ...env, STUB_404: '@qontinui/ui-bridge-server' });
+    assert.equal(leaf.status, 0, `leaf: exit ${leaf.status}: ${leaf.stderr}${leaf.stdout}`);
+    assert.match(leaf.stdout, /first-publish-pending {2}ui-bridge-server-v0\.10\.1 {2}/);
+    const tags = remoteTags(fx.remote);
+    assert.equal(tags.get('ui-bridge-v0.85.0'), fx.landed);
+    assert.equal(tags.has('ui-bridge-server-v0.10.1'), false, 'a never-published name was tagged');
+    const again = release(fx.root, ['tag'], { ...env, STUB_404: '@qontinui/ui-bridge-server' });
+    assert.equal(again.status, 6, `again: exit ${again.status}: ${again.stderr}${again.stdout}`);
+
+    // Once npm holds the name, the same command tags it.
+    const after = release(fx.root, ['tag'], env);
+    assert.equal(after.status, 0, `after: exit ${after.status}: ${after.stderr}${after.stdout}`);
+    assert.equal(remoteTags(fx.remote).get('ui-bridge-server-v0.10.1'), fx.landed);
+
+    // A dependent whose range needs the unpublished name is held, exit 4.
+    const dep = tagFixture('case9c-dep');
+    const h = release(dep.root, ['tag'], { ...env, STUB_404: '@qontinui/ui-bridge' });
+    assert.equal(h.status, 4, `dependent: exit ${h.status}: ${h.stderr}${h.stdout}`);
+    const depTags = remoteTags(dep.remote);
+    assert.equal(depTags.get('ui-bridge-headless-v0.10.0'), dep.landed);
+    assert.equal(depTags.has('ui-bridge-v0.85.0'), false);
+    assert.equal(depTags.has('ui-bridge-server-v0.10.1'), false);
+    assert.match(h.stderr, /refused: ui-bridge-server-v0\.10\.1 is held: .* is not on npm yet/);
+
+    // An existing tag does not prove the name is on npm: headless 0.10.0 is
+    // tagged above, and ui-bridge's range on it is satisfied by that tag.
+    const tagged = release(dep.root, ['tag'], { ...env, STUB_404: '@qontinui/ui-bridge-headless' });
+    assert.equal(tagged.status, 4, `tagged: exit ${tagged.status}: ${tagged.stderr}`);
+    assert.equal(remoteTags(dep.remote).has('ui-bridge-v0.85.0'), false);
+    assert.match(tagged.stderr, /ui-bridge-v0.85.0 is held: .* is not on npm yet/);
+
+    // A never-published package the checkout no longer has does not stop the rest.
+    rmSync(path.join(dep.root, 'packages/ui-bridge-server'), { recursive: true });
+    const gone = release(dep.root, ['tag', '--dry-run'], {
+      ...env,
+      STUB_404: '@qontinui/ui-bridge-server',
+    });
+    assert.equal(gone.status, 0, `gone: exit ${gone.status}: ${gone.stderr}${gone.stdout}`);
+    assert.match(gone.stdout, /would tag {2}ui-bridge-v0.85.0 /);
   }
 );
 
