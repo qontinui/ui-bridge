@@ -55,7 +55,7 @@ describe('canExecuteTransition answers success only when the lookup ran', () => 
   it.each<[string, Registry, string]>([
     ['no registry method', {}, 'Transitions not available'],
     ['the method throws', { canExecuteTransition: boom }, 'registry exploded'],
-  ])('%s is a failure', async (_name, registry, message) => {
+  ])('canExecuteTransition: %s is a failure', async (_name, registry, message) => {
     const reply = await canExecute(registry);
 
     expect(reply.success).toBe(false);
@@ -75,7 +75,7 @@ describe('findPath answers success only when the lookup ran', () => {
   it.each<[string, Registry, string]>([
     ['no registry method', {}, 'Pathfinding not available'],
     ['the method throws', { findPath: boom }, 'registry exploded'],
-  ])('%s is a failure', async (_name, registry, message) => {
+  ])('findPath: %s is a failure', async (_name, registry, message) => {
     const reply = await findPath(registry);
 
     expect(reply.success).toBe(false);
