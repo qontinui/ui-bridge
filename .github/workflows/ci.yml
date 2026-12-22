@@ -522,9 +522,10 @@ jobs:
     # suite runs and these smokes skip, exactly as they do in lint-and-test.
     #
     # It runs on GitHub's hosted runners, or -- routed by `route`, on a push, a
-    # dispatch or a same-repo PR -- on the self-hosted pool, whose hosts carry Chromium's system
-    # libraries already. A pool job must not use sudo, so there it installs the
-    # browser WITHOUT `--with-deps` (the two install steps below).
+    # dispatch or a same-repo PR -- on the self-hosted pool. A pool job must not
+    # use sudo, so there it installs the browser WITHOUT `--with-deps`, and
+    # ensure-chromium-libs unpacks whatever system libraries that host lacks into
+    # the job's own temp directory (the install steps below).
     needs: route
     if: ${{ !cancelled() }}
     # Routed by `route` (its comment says how): the pool on a first attempt of a
@@ -566,14 +567,17 @@ jobs:
         if: runner.environment == 'github-hosted'
         run: npx playwright install --with-deps chromium
 
-      - name: "Self-hosted: install Playwright Chromium (system libraries preinstalled)"
-        # The pool host is provisioned with every Playwright Chromium system
-        # dependency, and a pool job must not use sudo, so this is the browser
-        # alone (into the job's own HOME, which the runner deletes afterwards).
-        # A library the host lacks fails at launch, naming it: that red is the
-        # host's, and UIBRIDGE_CI_LINUX_LANE=hosted keeps new runs off the pool.
+      - name: "Self-hosted: install Playwright Chromium (browser only)"
+        # A pool job must not use sudo, so this is the browser alone (into the
+        # job's own HOME, which the runner deletes afterwards).
         if: runner.environment == 'self-hosted'
         run: npx playwright install chromium
+
+      - name: "Self-hosted: provide the system libraries Chromium needs"
+        # Pool hosts differ in which of them they have. This does nothing where
+        # Chromium already launches, and fails naming what is missing otherwise.
+        if: runner.environment == 'self-hosted'
+        uses: ./.github/actions/ensure-chromium-libs
 
       - name: Chromium is where the smokes look for it
         # Every smoke gates on existsSync(chromium.executablePath()). If the

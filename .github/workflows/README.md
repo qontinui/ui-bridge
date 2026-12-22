@@ -62,7 +62,12 @@ matrix values, so `lint-and-test (22.x)` is `lint-and-test (22.x)` on both. On
 the pool each job first runs `.github/actions/self-hosted-job-env`, which gives
 it a HOME and TMPDIR of its own (every pool registration shares one unix
 account), and the hosted-only steps (setup-node's npm cache, Playwright's
-`--with-deps`) carry `runner.environment == 'github-hosted'` guards. Node and
+`--with-deps`) carry `runner.environment == 'github-hosted'` guards. Pool hosts
+do not all carry the same tools, so a job provisions what it needs, without root
+and under `$RUNNER_TEMP`: `.github/actions/ensure-pyyaml` makes `import yaml`
+work (the guard tests), and `.github/actions/ensure-chromium-libs` supplies the
+system libraries and fonts Chromium needs (`browser-smokes`). Both do nothing on
+a host that already has them. Node and
 Python come from the pool host's shared tool cache, so a new `node-version` or
 `python-version` must be provisioned on the pool hosts before a workflow asks
 for it (the action's header says why). ci.yml's `route` job carries the full

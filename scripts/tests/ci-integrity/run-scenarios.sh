@@ -31,13 +31,18 @@ if command -v cygpath >/dev/null 2>&1; then
   PYWF="$(cygpath -w "$WF")"; PYBLOCK="$(cygpath -w "$BLOCK")"
 fi
 
-"$PY" - "$PYWF" "$PYBLOCK" <<'EXTRACT'
+# Without the block every scenario below fails with rc=127, which buries the cause.
+if ! "$PY" - "$PYWF" "$PYBLOCK" <<'EXTRACT' || [ ! -s "$BLOCK" ]
 import sys, yaml, io
 wf, out = sys.argv[1], sys.argv[2]
 d = yaml.safe_load(io.open(wf, encoding="utf-8"))
 io.open(out, "w", encoding="utf-8", newline=chr(10)).write(
     d["jobs"]["guard-gating-workflows"]["steps"][0]["run"])
 EXTRACT
+then
+  echo "::error title=run-scenarios::the guard's run-block could not be extracted from ${WF}; $PY needs PyYAML (import yaml). No scenario ran."
+  exit 1
+fi
 
 mkdir -p "$HERE/bin"
 

@@ -28,10 +28,10 @@
     "$comment": "ui-bridge's package-lock.json pins playwright 1.65.0, which installs chromium_headless_shell-1254 (Chrome 158.0.8127.18), not S1's 1255. Both lanes report the same renderer strings S1 recorded."
   },
   "session": {
-    "envPassThrough": ["PATH", "HOME"],
+    "envPassThrough": ["PATH", "HOME", "LD_LIBRARY_PATH"],
     "env": { "TZ": "UTC", "LANG": "C.UTF-8" },
     "fontconfig": "none",
-    "$comment": "As S1's harness (host-run.mjs baseEnv): the browser gets PATH and HOME, these variables, FONTCONFIG_FILE pointing at a fontconfig with no font directory (S1: 0 fonts), and XDG_CACHE_HOME pointing at a per-run scratch directory, and nothing else from the caller's environment."
+    "$comment": "As S1's harness (host-run.mjs baseEnv): the browser gets PATH and HOME, these variables, FONTCONFIG_FILE pointing at a fontconfig with no font directory (S1: 0 fonts), and XDG_CACHE_HOME pointing at a per-run scratch directory, and nothing else from the caller's environment. One addition to S1: LD_LIBRARY_PATH, when set, because on a CI host without Chromium's system libraries it is how .github/actions/ensure-chromium-libs supplies them, and the browser cannot start without it."
   },
   "lanes": [
     {
