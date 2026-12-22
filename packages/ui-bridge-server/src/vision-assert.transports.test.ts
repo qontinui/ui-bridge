@@ -23,16 +23,21 @@ const factories = {
 
 const EMPTY = [{ target: {} }, { target: { selector: '#x' } }];
 
-describe.each(Object.entries(factories))('%s refuses an assertion naming nothing', (_name, make) => {
-  it.each(EMPTY)('%j notExists, single and batch', async (shape) => {
-    const handlers = make();
-    const assertion = { ...shape, type: 'notExists' };
-    const single = await handlers.aiAssert(assertion as never);
-    expect(single).toMatchObject({ success: false, code: 'UB-VALIDATION-ERROR' });
-    const batch = await handlers.aiAssertBatch({ assertions: [assertion] } as never);
-    expect(batch).toMatchObject({ success: false, code: 'UB-VALIDATION-ERROR' });
-  });
-});
+describe.each(Object.entries(factories))(
+  '%s refuses an assertion naming nothing',
+  (_name, make) => {
+    it.each(EMPTY)('%j notExists, single and batch', async (shape) => {
+      const handlers = make();
+      // Off the wire, so untyped: `selector` is not a `SearchCriteria` field.
+      const assertion = JSON.parse(JSON.stringify({ ...shape, type: 'notExists' }));
+      const single = await handlers.aiAssert(assertion);
+      expect(single).toMatchObject({ success: false, code: 'UB-VALIDATION-ERROR' });
+      const batchBody = JSON.parse(JSON.stringify({ assertions: [assertion] }));
+      const batch = await handlers.aiAssertBatch(batchBody);
+      expect(batch).toMatchObject({ success: false, code: 'UB-VALIDATION-ERROR' });
+    });
+  }
+);
 
 describe('visionAssert', () => {
   it('is routed', () => {

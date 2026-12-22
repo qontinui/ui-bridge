@@ -610,8 +610,7 @@ function evalTextFits(a: Of<'text_fits_container'>, byId: Map<string, MeasuredEl
   // A line height that is not a finite positive length measures nothing.
   const lh = el.lineHeightPx === undefined ? NaN : Math.fround(el.lineHeightPx);
   const lineHeight = Number.isFinite(lh) && lh > 0 ? lh : undefined;
-  let vertical: 'measured' | 'estimatedFromLineHeight' | 'estimated' | 'unmeasured' =
-    'unmeasured';
+  let vertical: 'measured' | 'estimatedFromLineHeight' | 'estimated' | 'unmeasured' = 'unmeasured';
   if (sh !== undefined) {
     if (sh > box.h) {
       // Named by its size alone, as vision-core names it: a vertical overflow
