@@ -389,6 +389,47 @@ function paintFactsOf(
 }
 
 /**
+ * `ElementState.textContent`: the scrubbed text, else (an icon-only element)
+ * its `aria-label` / `title`. §4.6: the fallback re-reads RAW attributes, so it
+ * goes through the content scrub too — inside a redaction boundary it would
+ * otherwise resurrect the secret the boundary hides.
+ */
+function readStateText(
+  element: HTMLElement | SVGElement,
+  verdict: ReturnType<typeof verdictOf>
+): ElementState['textContent'] {
+  return (
+    readScrubbedText(element, verdict) ||
+    scrubContentByVerdict(
+      readAriaLabelAttr(element) || readTitleAttr(element) || undefined,
+      verdict
+    )
+  );
+}
+
+/** `ElementState.ariaPressed`, or `undefined` when the attribute is absent. */
+function readAriaPressed(element: Element): ElementState['ariaPressed'] {
+  const value = element.getAttribute('aria-pressed');
+  if (value === null) return undefined;
+  return value === 'mixed' ? 'mixed' : value === 'true';
+}
+
+/**
+ * The two state fields the snapshot identity folds (`./snapshot-signature`),
+ * read without the rest of {@link getElementState} — no layout, no computed
+ * style. Built from the same two readers, so the id cannot drift from the one
+ * a full snapshot mints.
+ */
+export function readIdentityState(
+  element: HTMLElement | SVGElement
+): Pick<ElementState, 'textContent' | 'ariaPressed'> {
+  return {
+    textContent: readStateText(element, verdictOf(element)),
+    ariaPressed: readAriaPressed(element),
+  };
+}
+
+/**
  * Get the current state of an element
  */
 export function getElementState(element: HTMLElement | SVGElement): ElementState {
@@ -465,7 +506,7 @@ export function getElementState(element: HTMLElement | SVGElement): ElementState
       bottom: rect.bottom,
       left: rect.left,
     },
-    textContent: readScrubbedText(element, verdict),
+    textContent: readStateText(element, verdict),
     computedStyles: projectComputedStyles(computedStyle),
     ...paintFactsOf(element, computedStyle),
     inViewport,
@@ -510,17 +551,6 @@ export function getElementState(element: HTMLElement | SVGElement): ElementState
     };
   }
 
-  // Fallback for icon-only elements (no textContent but has aria-label/title).
-  // §4.6: this fallback re-reads RAW aria-label/title, so inside a boundary it
-  // would RESURRECT the secret the boundary hides — route it through the
-  // content scrub too.
-  if (!state.textContent) {
-    state.textContent = scrubContentByVerdict(
-      readAriaLabelAttr(element) || readTitleAttr(element) || undefined,
-      verdict
-    );
-  }
-
   // Opacity hidden detection: the element's OWN opacity only. An ancestor at
   // opacity 0 makes `visible` false (computeVisibilityVerdict) but not this.
   const opacityVal = parseFloat(computedStyle.opacity);
@@ -557,9 +587,9 @@ export function getElementState(element: HTMLElement | SVGElement): ElementState
   if (ariaSelected !== null) {
     state.ariaSelected = ariaSelected === 'true';
   }
-  const ariaPressed = element.getAttribute('aria-pressed');
-  if (ariaPressed !== null) {
-    state.ariaPressed = ariaPressed === 'mixed' ? 'mixed' : ariaPressed === 'true';
+  const ariaPressed = readAriaPressed(element);
+  if (ariaPressed !== undefined) {
+    state.ariaPressed = ariaPressed;
   }
   const ariaCurrent = element.getAttribute('aria-current');
   if (ariaCurrent !== null && ariaCurrent !== 'false') {

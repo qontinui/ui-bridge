@@ -277,7 +277,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
       ['failed', null], // the same scrim inside an open shadow root
       ['failed', null], // the same scrim two open shadow roots deep
       ['unknown', 'input_missing'], // a custom element with a closed shadow root
-      ['unknown', 'input_missing'], // slotted text: the shadow <button> paints it, not the host
+      ['failed', null], // slotted text: white on the shadow <button>'s #777, 4.48:1
       ['passed', null], // a light-DOM custom element holding text is measured
       ['passed', null], // an opacity:0 overlay paints nothing
     ]);
@@ -286,6 +286,60 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
     expect(res.results[1].detail).toContain('with an opaque background');
     expect(res.results[3].detail).toContain('no rendered text');
     expect(res.results[7].detail).toContain('no open shadow root');
+    await page.close();
+  }, 60_000);
+
+  it('contrast_meets_wcag: text slotted into an open shadow tree is read through its slot', async () => {
+    const ids = ['ok', 'low', 'backdrop', 'overlay', 'nested', 'child', 'unslotted'];
+    const page = await openPage(
+      ids
+        .map(
+          (id) =>
+            `<x-${id} data-id="${id}" style="display:block;position:relative;width:200px;` +
+            `height:30px;color:#000;background:#fff">${
+              id === 'child' ? '<span data-id="inner">Label</span>' : 'Label'
+            }</x-${id}>`
+        )
+        .join('')
+    );
+    await page.evaluate(() => {
+      const shadow = (tag: string, html: string): void => {
+        document.querySelector(tag)!.attachShadow({ mode: 'open' }).innerHTML = html;
+      };
+      shadow('x-ok', '<div style="color:#fff;background:#000"><slot></slot></div>');
+      shadow('x-low', '<div style="color:#999;background:#aaa"><slot></slot></div>');
+      // A black sheet beside the slot, painted beneath the black text.
+      shadow(
+        'x-backdrop',
+        '<div style="position:absolute;inset:0;background:#000"></div>' +
+          '<span style="position:relative"><slot></slot></span>'
+      );
+      shadow(
+        'x-overlay',
+        '<slot></slot><div style="position:absolute;inset:0;background:rgba(255,255,255,0.8)"></div>'
+      );
+      shadow('x-nested', '<x-mid><slot></slot></x-mid>');
+      document
+        .querySelector('x-nested')!
+        .shadowRoot!.querySelector('x-mid')!
+        .attachShadow({ mode: 'open' }).innerHTML =
+        '<div style="color:#fff;background:#000"><slot></slot></div>';
+      shadow('x-child', '<div style="background:#000"><slot></slot></div>');
+      shadow('x-unslotted', '<div style="background:#000">shadow only</div>');
+    });
+    const res = await assertOn(
+      page,
+      ids.map((element) => ({ type: 'contrast_meets_wcag', element }))
+    );
+    expect(verdicts(res)).toEqual([
+      ['passed', null], // white on the slot's ancestor's black
+      ['failed', null], // #999 on #aaa, inherited through the slot
+      ['failed', null], // black text on the shadow tree's black sheet
+      ['failed', null], // black under an 80% white sheet beside the slot
+      ['passed', null], // two slots deep
+      ['failed', null], // a slotted child's black on the shadow black
+      ['unknown', 'input_missing'], // no slot: the text is not rendered
+    ]);
     await page.close();
   }, 60_000);
 

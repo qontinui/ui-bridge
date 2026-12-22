@@ -372,6 +372,40 @@ export function runEnrichers(
 }
 
 /**
+ * A registered row that can answer the identity fold's two state fields without
+ * a full `getState()` (the registry sets it on every row with a DOM node).
+ */
+export interface WithIdentityState {
+  __identityState?: () => { textContent?: unknown; ariaPressed?: unknown };
+}
+
+/**
+ * The identity `createSnapshot()` would stamp now — same id, same signature,
+ * and recorded as this registry's latest, as a snapshot's is — for a caller
+ * that needs to attribute a reading and not the snapshot itself. It reads only
+ * what the fold reads (`./snapshot-signature`), so it serializes no element.
+ *
+ * With a custom snapshot enricher registered it takes a real snapshot: an
+ * enricher may rewrite `elements`, and the id covers what a caller would see.
+ */
+export function mintSnapshotIdentity(host: RegistrySnapshotHost): SnapshotIdentity {
+  if (host.snapshotExtras.size > 0) {
+    const { snapshotId, signature } = createSnapshot(host);
+    return { snapshotId, signature };
+  }
+  const identity = computeSnapshotIdentity(
+    host.registry.getAllElements().map((el) => ({
+      id: el.id,
+      category: el.category,
+      state: (el as WithIdentityState).__identityState?.() ?? el.getState(),
+      registeredAt: el.registeredAt,
+    }))
+  );
+  host.recordSnapshotIdentity(identity);
+  return identity;
+}
+
+/**
  * Create a snapshot of the current state
  */
 export function createSnapshot(

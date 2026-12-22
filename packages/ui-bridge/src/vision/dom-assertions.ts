@@ -23,12 +23,14 @@
  *   element's first rendered text run, composited bottom-up over the paint
  *   stack at that point: the DOM ancestors whose box lies under it, every
  *   element `document.elementsFromPoint` shows beneath the text, and each
- *   layer's `::before` / `::after` background. That hit test retargets shadow
- *   content to its host, so beneath the text a shadow tree's own elements
- *   are read only where they hold the text's slot: an open shadow host
- *   beneath light-DOM text laid over it is read by its own box alone, and a
- *   layer of the tree beside the slot is not seen, whatever either paints
- *   beneath the text. A background image
+ *   layer's `::before` / `::after` background. Text slotted into an OPEN
+ *   shadow tree takes its colour and font from its slot, and that tree's own
+ *   hit test gives the stack: its elements beneath the text and over it, the
+ *   slot's ancestors among them. Unslotted text is not rendered, so it is
+ *   unknown, and a CLOSED root cannot be told from light DOM. The document hit
+ *   test retargets any other shadow content to its host, so an open shadow
+ *   host beneath light-DOM text laid over it is read by its own box alone,
+ *   whatever its tree paints beneath the text. A background image
  *   (gradients included), `filter`, `backdrop-filter`, `mix-blend-mode`,
  *   replaced content (`<img>`, `<video>`, `<canvas>`, …), a layer's border,
  *   scrollbar or inset box-shadow where it reaches the text, the glyphs of a
@@ -214,6 +216,7 @@ import {
   effectiveOpacity as effectiveOpacityOf,
   inTopLayer,
   paintParent,
+  shadowRootOf,
 } from '../core/composed-tree';
 import {
   hasRedactionBoundaryBelow,
@@ -257,8 +260,12 @@ export interface VisionAssertSource {
   getAllElements(): readonly unknown[];
   /** Exact registry lookup of an operand id. */
   getElement(id: string): unknown;
-  /** The snapshot whose `snapshotId` attributes the evaluation, when the registry mints one. */
-  createSnapshot?(): unknown;
+  /**
+   * The identity of the registry as it stands, whose `snapshotId` attributes the
+   * evaluation — `UIBridgeRegistry.mintSnapshotIdentity`, which serializes
+   * nothing.
+   */
+  mintSnapshotIdentity?(): { snapshotId?: unknown };
 }
 
 export interface EvaluateVisionAssertionsOptions {
@@ -354,12 +361,11 @@ function noDomResult(assertion: VisionAssertion, detail: string): VisionAssertio
   };
 }
 
-/** `attributed` with the registry snapshot's id; `unattributed` when none is minted. */
+/** `attributed` with the snapshot id; `unattributed` when none is minted. */
 function snapshotAttributionOf(source: VisionAssertSource): SnapshotAttribution {
-  if (typeof source.createSnapshot !== 'function') return { state: 'unattributed' };
+  if (typeof source.mintSnapshotIdentity !== 'function') return { state: 'unattributed' };
   try {
-    const snapshot = source.createSnapshot();
-    const id = (snapshot as { snapshotId?: unknown } | null)?.snapshotId;
+    const id = source.mintSnapshotIdentity()?.snapshotId;
     return typeof id === 'string' && id.length > 0
       ? { state: 'attributed', snapshotId: id }
       : { state: 'unattributed' };
@@ -931,6 +937,44 @@ function shadowAbove(host: Element, owner: Element, p: { x: number; y: number })
     if (inner !== host && inner.getRootNode() === root) out.push(inner);
   }
   return out;
+}
+
+/**
+ * The hit stack around slotted text, split at it: what paints above the text
+ * and what paints beneath it. Text not drawn through any shadow tree keeps the
+ * document's split (`fallback`). Otherwise the DEEPEST tree on the text's
+ * flat-tree path is hit-tested: its list holds that tree's elements and, being
+ * unretargeted for the trees around it, every outer layer too, in paint order.
+ * The text is listed there as the first element on its own path, so everything
+ * before that paints over it. `null` when the tree does not list the text.
+ */
+function shadowSplit(
+  owner: Element,
+  hitOwner: Element,
+  p: { x: number; y: number },
+  fallback: { above: Element[]; at: number; stack: Element[] }
+): { above: Element[]; beneath: Element[] } | null {
+  const path = new Set<Element>([hitOwner]);
+  let deepest: ShadowRoot | null = null;
+  let depth = 0;
+  for (let x: Element | null = owner; x; x = composedParent(x)) {
+    path.add(x);
+    const root = shadowRootOf(x);
+    if (!root) continue;
+    let d = 0;
+    for (let r: ShadowRoot | null = root; r; r = shadowRootOf(r.host)) d += 1;
+    if (d > depth) {
+      deepest = root;
+      depth = d;
+    }
+  }
+  if (!deepest || typeof deepest.elementsFromPoint !== 'function') {
+    return { above: fallback.above, beneath: fallback.stack.slice(fallback.at) };
+  }
+  const list = deepest.elementsFromPoint(p.x, p.y);
+  const at = list.findIndex((e) => path.has(e));
+  if (at < 0) return null;
+  return { above: list.slice(0, at), beneath: list.slice(at) };
 }
 
 /** A defined custom element whose shadow tree, if any, is not open to reads. */
@@ -1901,7 +1945,9 @@ class TabMeasurement {
    * or null when `el` holds no rendered text. A run of 1 px or less is a
    * visually hidden (`sr-only`) label, not the text a reader sees.
    */
-  private firstTextRun(el: Element): { owner: Element; rect: DOMRect } | null | 'no-geometry' {
+  private firstTextRun(
+    el: Element
+  ): { owner: Element; rect: DOMRect; node: Node } | null | 'no-geometry' {
     const doc = el.ownerDocument;
     // A DOM without text geometry (jsdom has no Range#getClientRects) cannot
     // place the text; the caller lets the element's own box stand in for it,
@@ -1915,7 +1961,7 @@ class TabMeasurement {
       range.selectNodeContents(node);
       for (const rect of Array.from(range.getClientRects())) {
         if (rect.width > 1 && rect.height > 1) {
-          return { owner: node.parentElement ?? el, rect };
+          return { owner: node.parentElement ?? el, rect, node };
         }
       }
     }
@@ -1942,18 +1988,26 @@ class TabMeasurement {
       );
     }
     const run = found === 'no-geometry' ? null : found;
-    const owner = run?.owner ?? el;
-    // Text slotted into an OPEN shadow tree is painted by the shadow elements
-    // around its slot, not by the host the light-DOM text node sits in, so the
-    // host's colour and backdrop would measure the wrong layers. A CLOSED root
-    // cannot be detected (a light-DOM custom element looks the same), so a host
-    // whose root is closed is measured as light DOM — a documented limit.
-    if (owner.shadowRoot) {
-      return missing(
-        'input_missing',
-        `its text sits in ${this.describe(owner)}, a shadow host that slots it into a ` +
-          'shadow tree whose own elements paint it, so its colours were not measured'
-      );
+    // `hitOwner` is the element the hit test reports for the text (its DOM
+    // parent). `owner` is its parent in the flat tree, which it inherits its
+    // paint from: the same element, unless the text is slotted straight into a
+    // shadow host's tree, where it is the slot.
+    const hitOwner = run?.owner ?? el;
+    let owner = hitOwner;
+    // A CLOSED root cannot be detected (its `assignedSlot` reads null, and a
+    // light-DOM custom element looks the same), so such a host is measured as
+    // light DOM — a documented limit.
+    if (hitOwner.shadowRoot) {
+      const slot = run ? (run.node as Text).assignedSlot : null;
+      if (!slot) {
+        return missing(
+          'input_missing',
+          `its text sits in ${this.describe(hitOwner)}, a shadow host that slots it into a ` +
+            'shadow tree whose own elements paint it, and no slot holding that text could be ' +
+            'read, so its colours were not measured'
+        );
+      }
+      owner = slot;
     }
     const ownerSt = this.style(owner);
     const fontSize = pxValue(ownerSt.fontSize);
@@ -1999,11 +2053,11 @@ class TabMeasurement {
           'cannot be ordered'
       );
     }
-    const at = stack.indexOf(owner);
+    const at = stack.indexOf(hitOwner);
     if (at < 0) {
       return missing(
         'hit_test_unmeasurable',
-        `${this.describe(owner)} is not hit-testable at (${Math.round(p.x)}, ${Math.round(p.y)}) ` +
+        `${this.describe(hitOwner)} is not hit-testable at (${Math.round(p.x)}, ${Math.round(p.y)}) ` +
           '(pointer-events: none, or visibility: hidden), so the layers beneath its text cannot ' +
           'be ordered'
       );
@@ -2013,11 +2067,11 @@ class TabMeasurement {
     // z-index 1) lists the owner a second time, apart from its text. With
     // other layers between the listings, which one is the text's, and so
     // whether those layers lie over the text or beneath it, is not known.
-    const again = stack.indexOf(owner, at + 1);
+    const again = stack.indexOf(hitOwner, at + 1);
     if (again > at + 1) {
       return missing(
         'hit_test_unmeasurable',
-        `the hit test lists ${this.describe(owner)} more than once at (${Math.round(p.x)}, ` +
+        `the hit test lists ${this.describe(hitOwner)} more than once at (${Math.round(p.x)}, ` +
           `${Math.round(p.y)}), for its text and for a ::before / ::after of its, with ` +
           `${this.describe(stack[at + 1])} between, so whether that lies over the text or ` +
           'beneath it cannot be told'
@@ -2040,10 +2094,21 @@ class TabMeasurement {
     // negative z-index sinks the text past it ({@link sunkBeneath}): then all
     // of it paints over the text. An element the hit test lists beneath the
     // text as well paints its own box there too, and is read the same way.
-    const beneath = stack.slice(at);
+    // Text slotted into a shadow tree is painted over that tree, whose
+    // elements the document's hit test hides behind the host: split the
+    // tree's own hit test at the text instead.
+    const split = shadowSplit(owner, hitOwner, p, { above: stack.slice(0, at), at, stack });
+    if (!split) {
+      return missing(
+        'hit_test_unmeasurable',
+        `the shadow tree ${this.describe(hitOwner)} is drawn through does not list the text ` +
+          `at (${Math.round(p.x)}, ${Math.round(p.y)}), so its layers cannot be ordered`
+      );
+    }
+    const beneath = split.beneath;
     const sunkPast = new Set<Element>();
     const covers: PaintItem[][] = [];
-    for (const cover of coversAbove(stack.slice(0, at), owner, p)) {
+    for (const cover of coversAbove(split.above, hitOwner, p)) {
       if (this.effectiveOpacity(cover) === 0) continue;
       if (isClosedCustomElement(cover)) {
         return missing(
@@ -2057,7 +2122,7 @@ class TabMeasurement {
       if (sunk) sunkPast.add(cover);
       const ownBoxBeneath = holds ? !sunk : beneath.includes(cover);
       const coverItems = ownBoxBeneath
-        ? this.generatedAbove(cover, owner, p, holds, hold)
+        ? this.generatedAbove(cover, owner, hitOwner, p, holds, hold)
         : this.paintAbove(cover, owner, p, hold);
       if (coverItems instanceof ColorUnmeasured) {
         return missing(coverItems.reason.code, coverItems.reason.detail);
@@ -2271,13 +2336,14 @@ class TabMeasurement {
   private generatedAbove(
     layer: Element,
     owner: Element,
+    hitOwner: Element,
     p: { x: number; y: number },
     holds: boolean,
     hold: number
   ): PaintItem[] | ColorUnmeasured {
     const generated = this.generatedOver(layer, p, true, owner, hold);
     if (generated instanceof ColorUnmeasured) return generated;
-    if (generated || shadowAbove(layer, owner, p).length > 0) return [];
+    if (generated || shadowAbove(layer, hitOwner, p).length > 0) return [];
     const at = `at (${Math.round(p.x)}, ${Math.round(p.y)})`;
     const listed = holds
       ? `above the text ${at}, but its own box paints beneath the text,`
