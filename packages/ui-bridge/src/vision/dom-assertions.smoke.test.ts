@@ -357,6 +357,20 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
     await page.close();
   }, 60_000);
 
+  it('contrast_meets_wcag: slotted text in a stretched-link card with nothing over it is measured', async () => {
+    const page = await openPage(`
+      <style>.card::after{content:"";position:absolute;inset:0}</style>
+      <div class="card" style="position:relative;width:200px"><x-plain data-id="plain" style="display:block;position:relative;height:30px;color:#000;background:#fff">Label</x-plain></div>
+    `);
+    await page.evaluate(() => {
+      document.querySelector('x-plain')!.attachShadow({ mode: 'open' }).innerHTML =
+        '<div style="position:relative;background:#fff"><slot></slot></div>';
+    });
+    const res = await assertOn(page, [{ type: 'contrast_meets_wcag', element: 'plain' }]);
+    expect(verdicts(res)).toEqual([['passed', null]]);
+    await page.close();
+  }, 60_000);
+
   it('contrast_meets_wcag: a fixed scrim over the text tints the text and its backdrop', async () => {
     const page = await openPage(`
       <p data-id="scrimmed" style="color:#000">Black text under a white scrim</p>

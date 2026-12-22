@@ -947,7 +947,7 @@ function shadowAbove(host: Element, owner: Element, p: { x: number; y: number })
  * unretargeted for the trees around it, every outer layer too, in paint order.
  * The text is listed there as the first element on its own path, so everything
  * before that paints over it. `null` when the tree does not list the text, or
- * lists an element on its path twice with other layers between.
+ * cannot place it among the layers listed.
  */
 function shadowSplit(
   owner: Element,
@@ -977,17 +977,32 @@ function shadowSplit(
   if (at < 0) return null;
   // A ::before / ::after is listed as the element it belongs to, so an element
   // on the text's path (a stretched link's ::after) can be listed above the
-  // layers that cover the text and again, for its box, beneath them. With
-  // other layers between two listings of it, where the text paints among them
-  // cannot be told.
+  // layers that cover the text and again, for its box, beneath them. With a
+  // layer off the path between two listings of it, where the text paints among
+  // them cannot be told. Nor can it when the topmost path listing cannot be
+  // that element's own box, so is only its ::before / ::after.
+  if (!boxCanBeHit(list[at], p)) return null;
   const lastListed = new Map<Element, number>();
   for (const [i, e] of list.entries()) {
     if (!path.has(e)) continue;
     const last = lastListed.get(e);
-    if (last !== undefined && i > last + 1) return null;
+    if (last !== undefined && list.slice(last + 1, i).some((x) => !path.has(x))) return null;
     lastListed.set(e, i);
   }
   return { above: list.slice(0, at), beneath: list.slice(at) };
+}
+
+/**
+ * Whether the hit test can list `el` at `p` for its own box: it has none
+ * (`display: contents`), or one that holds `p` and takes hits.
+ */
+function boxCanBeHit(el: Element, p: { x: number; y: number }): boolean {
+  const st = window.getComputedStyle(el);
+  if (st.display === 'contents') return true;
+  if (st.visibility !== 'visible' || st.pointerEvents === 'none') return false;
+  return Array.from(el.getClientRects()).some(
+    (r) => p.x >= r.left && p.x <= r.right && p.y >= r.top && p.y <= r.bottom
+  );
 }
 
 /** A defined custom element whose shadow tree, if any, is not open to reads. */

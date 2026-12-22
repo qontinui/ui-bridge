@@ -76,9 +76,9 @@ export function logicalNameFromSearch(criteria: SearchCriteria, label?: string):
     return slugify(textPart);
   }
 
-  // Fallback: serialize keys and values, so two targets that differ only in a
-  // value (specs are JSON, and may carry keys this type does not declare) do
-  // not merge into one entry.
+  // Fallback: serialize keys and values (specs are JSON, and may carry keys this
+  // type does not declare), so targets that differ only in a value usually stay
+  // distinct. `slugify` drops punctuation, so it is not a guarantee.
   const parts = Object.entries(criteria)
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([key, value]) => `${key}-${typeof value === 'object' ? JSON.stringify(value) : value}`);
