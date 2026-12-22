@@ -220,8 +220,8 @@ export function isAssertionRequestError(err: unknown): err is AssertionRequestEr
  * criteria target selects something only through a non-blank one of these.
  * Nothing else in `SearchCriteria` selects on its own: `fuzzy`,
  * `fuzzyThreshold` and `strict` only modify a search, and the assertion search
- * reads no `selector`, `xpath`, `dataAttributes`, `contentRole`,
- * `includeContent` or `contentOnly` at all. `near` names an anchor by element
+ * reads no `includeContent` or `contentOnly` at all (nor any key outside
+ * `SearchCriteria`, such as a `selector`). `near` names an anchor by element
  * id; a description there resolves nothing.
  */
 export const SELECTING_CRITERIA: readonly string[] = Object.freeze([
@@ -269,8 +269,8 @@ function namesNothing(input: NLAssertionInput): string | undefined {
     return (
       `its search-criteria \`target\` selects by none of ${SELECTING_CRITERIA.join(', ')} ` +
       '(a blank value selects nothing; `fuzzy`, `fuzzyThreshold` and `strict` only modify a ' +
-      'search, and the assertion search does not read `selector`, `xpath`, `dataAttributes`, ' +
-      '`contentRole`, `includeContent` or `contentOnly`)'
+      'search; the assertion search does not read `includeContent` or `contentOnly`, and ' +
+      'search criteria have no `selector` or `xpath`)'
     );
   }
   return (

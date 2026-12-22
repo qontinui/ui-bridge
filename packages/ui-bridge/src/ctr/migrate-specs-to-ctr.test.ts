@@ -651,10 +651,6 @@ describe('logicalNameFromSearch', () => {
     );
   });
 
-  it('uses selector when only selector is present', () => {
-    expect(logicalNameFromSearch({ selector: '.my-widget > button' })).toBe('.my-widget-button');
-  });
-
   it('falls back to keys-based name for criteria with no standard fields', () => {
     expect(logicalNameFromSearch({ fuzzy: true, fuzzyThreshold: 0.5 })).toBe(
       'search-fuzzy-fuzzythreshold'

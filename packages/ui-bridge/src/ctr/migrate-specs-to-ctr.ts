@@ -75,9 +75,6 @@ export function logicalNameFromSearch(criteria: SearchCriteria, label?: string):
   if (textPart) {
     return slugify(textPart);
   }
-  if (criteria.selector) {
-    return slugify(criteria.selector);
-  }
 
   // Fallback: serialize criteria keys
   const keys = Object.keys(criteria).sort().join('-');

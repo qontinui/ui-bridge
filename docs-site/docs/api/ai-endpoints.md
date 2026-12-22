@@ -54,9 +54,6 @@ required; all are optional and combined with AND.
 | `role`           | `string`                | ARIA role: `"button"`, `"link"`, `"textbox"`, etc.                                                                                                    |
 | `type`           | `ElementType`           | Element type — narrower than `role` (e.g. `"input"`, `"select"`). `"input"` also matches `"textbox"`, and `"select"` also `"combobox"` / `"listbox"`. |
 | `idPattern`      | `string`                | Element-id pattern, supports `*` wildcards.                                                                                                           |
-| `selector`       | `string`                | CSS selector applied to the rendered DOM.                                                                                                             |
-| `xpath`          | `string`                | XPath expression.                                                                                                                                     |
-| `dataAttributes` | `Record<string,string>` | Match `data-*` attributes by exact value.                                                                                                             |
 | `near`           | `string`                | Spatial proximity anchor: an element **id** (e.g. `"url-input"`); a description resolves no anchor.                                                   |
 | `within`         | `string`                | Container hint (e.g. `"within the login form"`).                                                                                                      |
 | `fuzzy`          | `boolean`               | Enable fuzzy matching. Default `true` when `text`/`textContains` set.                                                                                 |
@@ -271,8 +268,8 @@ nothing runs. A criteria `target` selects only through a non-blank
 `text`, `textContent`, `textContains`, `accessibleName`, `role`, `type`,
 `near`, `within`, `idPattern`, `placeholder` or `title` (`near` takes an
 element id): the rest only modify a search (`fuzzy`, `fuzzyThreshold`,
-`strict`) or are not read by it (`selector`, `xpath`, `dataAttributes`,
-`contentRole`, `includeContent`, `contentOnly`), and a check on criteria that select
+`strict`) or are not read by it (`includeContent`, `contentOnly`; there
+is no `selector` or `xpath` criterion), and a check on criteria that select
 nothing would find no element — so `{ "target": {}, "type": "notExists" }`
 would pass without looking. A single `/ai/assert` is refused the same
 way. Through the relay the refusal is made before anything reaches a tab.
