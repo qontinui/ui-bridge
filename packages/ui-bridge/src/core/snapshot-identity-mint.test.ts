@@ -33,7 +33,11 @@ describe('mintSnapshotIdentity', () => {
     const registry = mount(PAGE);
     registry.registerElement('entity', document.querySelector('canvas')!, {
       type: 'generic',
-      geometry: () => ({ rect: { x: 0, y: 0, width: 10, height: 10 }, visible: true }),
+      geometry: () => ({
+        rect: { x: 0, y: 0, width: 10, height: 10 },
+        visible: true,
+        inViewport: true,
+      }),
     });
     const minted = registry.mintSnapshotIdentity();
     expect(registry.getLastSnapshotIdentity()).toEqual(minted);

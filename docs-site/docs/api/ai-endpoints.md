@@ -45,21 +45,21 @@ buttons in the nav").
 The body is a `SearchCriteria` object. **At least one criterion** is
 required; all are optional and combined with AND.
 
-| Field            | Type                    | Notes                                                                                                                                                 |
-| ---------------- | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `text`           | `string`                | Exact visible-text match (e.g. `"Start Extraction"`).                                                                                                 |
-| `textContains`   | `string`                | Partial visible-text match (substring).                                                                                                               |
-| `accessibleName` | `string`                | Accessible-name match (`aria-label`, associated `<label>`).                                                                                           |
-| `placeholder`    | `string`                | Input placeholder text.                                                                                                                               |
-| `role`           | `string`                | ARIA role: `"button"`, `"link"`, `"textbox"`, etc.                                                                                                    |
-| `type`           | `ElementType`           | Element type — narrower than `role` (e.g. `"input"`, `"select"`). `"input"` also matches `"textbox"`, and `"select"` also `"combobox"` / `"listbox"`. |
-| `idPattern`      | `string`                | Element-id pattern, supports `*` wildcards.                                                                                                           |
-| `near`           | `string`                | Spatial proximity anchor: an element **id** (e.g. `"url-input"`); a description resolves no anchor.                                                   |
-| `within`         | `string`                | Container hint (e.g. `"within the login form"`).                                                                                                      |
-| `fuzzy`          | `boolean`               | Enable fuzzy matching. Default `true` when `text`/`textContains` set.                                                                                 |
-| `fuzzyThreshold` | `number`                | Confidence floor for fuzzy matches, `0..1`. Default `0.7`.                                                                                            |
-| `includeContent` | `boolean`               | Include non-interactive content elements in results.                                                                                                  |
-| `contentOnly`    | `boolean`               | Restrict to content elements (paragraphs, headings, etc.).                                                                                            |
+| Field            | Type          | Notes                                                                                                                                                 |
+| ---------------- | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `text`           | `string`      | Exact visible-text match (e.g. `"Start Extraction"`).                                                                                                 |
+| `textContains`   | `string`      | Partial visible-text match (substring).                                                                                                               |
+| `accessibleName` | `string`      | Accessible-name match (`aria-label`, associated `<label>`).                                                                                           |
+| `placeholder`    | `string`      | Input placeholder text.                                                                                                                               |
+| `role`           | `string`      | ARIA role: `"button"`, `"link"`, `"textbox"`, etc.                                                                                                    |
+| `type`           | `ElementType` | Element type — narrower than `role` (e.g. `"input"`, `"select"`). `"input"` also matches `"textbox"`, and `"select"` also `"combobox"` / `"listbox"`. |
+| `idPattern`      | `string`      | Element-id pattern, supports `*` wildcards.                                                                                                           |
+| `near`           | `string`      | Spatial proximity anchor: an element **id** (e.g. `"url-input"`); a description resolves no anchor.                                                   |
+| `within`         | `string`      | Container hint (e.g. `"within the login form"`).                                                                                                      |
+| `fuzzy`          | `boolean`     | Enable fuzzy matching. Default `true` when `text`/`textContains` set.                                                                                 |
+| `fuzzyThreshold` | `number`      | Confidence floor for fuzzy matches, `0..1`. Default `0.7`.                                                                                            |
+| `includeContent` | `boolean`     | Include non-interactive content elements in results.                                                                                                  |
+| `contentOnly`    | `boolean`     | Restrict to content elements (paragraphs, headings, etc.).                                                                                            |
 
 > **Common mistake:** the documented `{ query, filters, limit }`
 > envelope from earlier docs is **partially wired**. `query` is mapped

@@ -81,7 +81,7 @@ describe('testergizer: CTR integration', () => {
       logicalName: 'nav-link',
       selectors: [
         { strategy: 'data-testid', value: 'nav-old', priority: 0, confidence: 0.05 }, // below MIN_CONFIDENCE_THRESHOLD
-        { strategy: 'css', value: '.nav-link-active', priority: 1, confidence: 0.85 },
+        { strategy: 'id', value: 'nav-link-active', priority: 1, confidence: 0.85 },
         { strategy: 'xpath', value: '//a[@class="nav"]', priority: 2, confidence: 0.7 },
       ],
       version: 1,
@@ -90,13 +90,13 @@ describe('testergizer: CTR integration', () => {
 
     const criteria = registry.resolveToSearchCriteria('nav-link');
     // The primary is below threshold, so getViableSelectors skips it.
-    // The highest-priority viable selector is the css one (priority 1).
-    expect(criteria).toEqual({ selector: '.nav-link-active', fuzzy: false });
+    // The highest-priority viable selector is the id one (priority 1).
+    expect(criteria).toEqual({ idPattern: 'nav-link-active', fuzzy: false });
 
     // Verify getViableSelectors confirms the filtering
     const viable = getViableSelectors(entry);
     expect(viable).toHaveLength(2);
-    expect(viable[0].strategy).toBe('css');
+    expect(viable[0].strategy).toBe('id');
     expect(viable[1].strategy).toBe('xpath');
   });
 
@@ -484,17 +484,17 @@ describe('agent-desktop: Batch actions with CTR targets', () => {
   });
 
   it('batch resolution reflects live selector updates', () => {
-    registry.register(createCtrEntry('target-a', [{ strategy: 'css', value: '.old-class' }]));
-    registry.register(createCtrEntry('target-b', [{ strategy: 'css', value: '.stable-class' }]));
+    registry.register(createCtrEntry('target-a', [{ strategy: 'id', value: 'old-id' }]));
+    registry.register(createCtrEntry('target-b', [{ strategy: 'id', value: 'stable-id' }]));
 
     // Update target-a's selector mid-batch
-    registry.updateSelector('target-a', 0, { value: '.new-class' });
+    registry.updateSelector('target-a', 0, { value: 'new-id' });
 
     const criteriaA = registry.resolveToSearchCriteria('target-a');
     const criteriaB = registry.resolveToSearchCriteria('target-b');
 
-    expect(criteriaA).toEqual({ selector: '.new-class', fuzzy: false });
-    expect(criteriaB).toEqual({ selector: '.stable-class', fuzzy: false });
+    expect(criteriaA).toEqual({ idPattern: 'new-id', fuzzy: false });
+    expect(criteriaB).toEqual({ idPattern: 'stable-id', fuzzy: false });
   });
 
   it('invalidating all caches does not break batch resolution', () => {
