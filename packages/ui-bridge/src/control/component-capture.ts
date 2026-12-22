@@ -23,7 +23,7 @@
  * `extractComponentFiberProps`, which redact every value unless the owning
  * component's subtree shows no password input, redaction boundary, open
  * shadow root or custom element, and the capture notes the residual gap in
- * `unknownChecks`. A redacted element's component name is dropped (`null`)
+ * `caveats`. A redacted element's component name is dropped (`null`)
  * and recorded in `unknownChecks`, never reported as a different name.
  *
  * Component targets: the root is the nearest common DOM ancestor of the
@@ -33,8 +33,15 @@
  * owning all of its registered `elementIds`. When those elements are
  * rendered by children or slotted in by a wrapper, that can name a different
  * component (e.g. a `Layout`), so a component-target capture whose owner
- * resolved carries an `unknownChecks` note saying so (and a distinct note
- * when no owning component fiber resolved).
+ * resolved carries a `caveats` note saying so. When no owning component fiber
+ * resolved, the root name and props are unknown, which is an `unknownChecks`
+ * note.
+ *
+ * `unknownChecks` versus `caveats`: the assertion answers `unknown` rather
+ * than `passed` while either side has an `unknownChecks` note, so that list
+ * holds only facts the capture could NOT read. A fact that WAS read, with a
+ * limit on how, is a caveat: it never decides the outcome. A note every
+ * capture of a kind carries must be a caveat, or that kind can never pass.
  */
 
 import { computeRoleSafe } from '../core/a11y';
@@ -43,7 +50,7 @@ import {
   projectExtendedComputedStyles,
   type ProjectedComputedStyles,
 } from '../core/computed-styles';
-import { isValueRedacted } from '../core/redaction';
+import { REDACTED_VALUE, isValueRedacted } from '../core/redaction';
 import { geometryNoNodeMessage, isGeometryRow } from '../core/geometry-element';
 import { extractComponentFiberProps, extractOwnerComponentProps } from './action-executor';
 import {
@@ -147,8 +154,13 @@ export interface ComponentCapture {
    * (`props: true` / `?props=true`), else `null` — never read by default.
    */
   props: Record<string, unknown> | null;
-  /** Capture-side notes about checks the capture could not support (bounded, counted). */
+  /**
+   * Facts the capture could not read (bounded, counted). Any entry keeps
+   * `matches_isolated_render` from answering `passed`.
+   */
   unknownChecks: string[];
+  /** Limits on how a fact that WAS read was read. Never decides an outcome. */
+  caveats: string[];
 }
 
 /** Why a capture was refused. */
@@ -368,6 +380,7 @@ function buildCapture(
   const rootRect = pageRect(root, scrollX, scrollY);
   const registeredIds = registeredIdIndex(registry);
   const componentIds = componentIdIndex(registry);
+  const caveats: string[] = [];
 
   const walk: Walk = { nodes: [], pathOf: new Map(), portalOrdinals: new Map(), truncated: false };
 
@@ -378,11 +391,15 @@ function buildCapture(
   // A value-redacted root keeps `null`.
   let rootName: string | undefined;
   if (target.kind === 'component') {
-    notes.add(
-      owner
-        ? 'componentName/props: the component fiber is resolved heuristically as the deepest component owning all its elementIds, and may name a wrapper (e.g. Layout)'
-        : 'componentName/props: no owning component fiber resolved for the elementIds; root name and props unknown'
-    );
+    if (owner) {
+      caveats.push(
+        'componentName/props: the component fiber is resolved heuristically as the deepest component owning all its elementIds, and may name a wrapper (e.g. Layout)'
+      );
+    } else {
+      notes.add(
+        'componentName/props: no owning component fiber resolved for the elementIds; root name and props unknown'
+      );
+    }
     const name = owner ? componentNameOf(owner) : undefined;
     if (name && !looksMinified(name) && !isValueRedacted(root as HTMLElement)) rootName = name;
   }
@@ -452,7 +469,7 @@ function buildCapture(
   // (not React), they are unknown.
   let props: Record<string, unknown> | null = null;
   if (options.props) {
-    notes.add(
+    caveats.push(
       'props: a closed shadow root on a standard element cannot be detected, so the fail-closed redaction may miss content inside one'
     );
     try {
@@ -463,6 +480,9 @@ function buildCapture(
       }
     } catch {
       props = null;
+    }
+    if (hasWithheldValue(props)) {
+      notes.add('props: one or more values were withheld (redacted, too deep or unreadable)');
     }
   }
 
@@ -480,7 +500,23 @@ function buildCapture(
     state,
     props,
     unknownChecks: notes.render(),
+    caveats,
   };
+}
+
+/**
+ * Whether a serialized prop bag holds a value that stands for one the capture
+ * did not read. Two such placeholders compare equal whatever they hide, so
+ * `compare_props` must not pass on them. `[Function]` is not one: nearly every
+ * component takes a callback, and a function has no comparable value.
+ */
+function hasWithheldValue(value: unknown): boolean {
+  if (value === null || typeof value !== 'object') {
+    return (
+      value === REDACTED_VALUE || value === '[MaxDepth]' || value === '[Error reading property]'
+    );
+  }
+  return Object.values(value).some(hasWithheldValue);
 }
 
 function buildNode(
