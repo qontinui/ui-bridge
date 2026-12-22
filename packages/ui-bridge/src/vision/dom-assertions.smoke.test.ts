@@ -343,6 +343,20 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
     await page.close();
   }, 60_000);
 
+  it('contrast_meets_wcag: slotted text under a sheet inside a stretched-link card is unknown', async () => {
+    const page = await openPage(`
+      <style>.card::after{content:"";position:absolute;inset:0}</style>
+      <div class="card" style="position:relative;width:200px"><x-card data-id="linked" style="display:block;position:relative;height:30px;color:#000;background:#fff">Label</x-card></div>
+    `);
+    await page.evaluate(() => {
+      document.querySelector('x-card')!.attachShadow({ mode: 'open' }).innerHTML =
+        '<slot></slot><div style="position:absolute;inset:0;background:rgba(255,255,255,0.9)"></div>';
+    });
+    const res = await assertOn(page, [{ type: 'contrast_meets_wcag', element: 'linked' }]);
+    expect(verdicts(res)).toEqual([['unknown', 'hit_test_unmeasurable']]);
+    await page.close();
+  }, 60_000);
+
   it('contrast_meets_wcag: a fixed scrim over the text tints the text and its backdrop', async () => {
     const page = await openPage(`
       <p data-id="scrimmed" style="color:#000">Black text under a white scrim</p>

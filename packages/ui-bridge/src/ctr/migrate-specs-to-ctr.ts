@@ -54,7 +54,7 @@ export function slugify(input: string): string {
  * Priority:
  *   1. label (slugified)
  *   2. {role}.{text|textContent|accessibleName|textContains}
- *   3. selector as-is
+ *   3. every remaining criteria key and value
  *   4. fallback "search-{index}" (should not happen in practice)
  */
 export function logicalNameFromSearch(criteria: SearchCriteria, label?: string): string {
@@ -76,9 +76,13 @@ export function logicalNameFromSearch(criteria: SearchCriteria, label?: string):
     return slugify(textPart);
   }
 
-  // Fallback: serialize criteria keys
-  const keys = Object.keys(criteria).sort().join('-');
-  return slugify(`search-${keys}`) || 'search-unknown';
+  // Fallback: serialize keys and values, so two targets that differ only in a
+  // value (specs are JSON, and may carry keys this type does not declare) do
+  // not merge into one entry.
+  const parts = Object.entries(criteria)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([key, value]) => `${key}-${typeof value === 'object' ? JSON.stringify(value) : value}`);
+  return slugify(`search-${parts.join('-')}`) || 'search-unknown';
 }
 
 interface CollectedTarget {

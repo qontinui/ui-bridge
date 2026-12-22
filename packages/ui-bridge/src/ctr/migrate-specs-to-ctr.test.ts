@@ -398,6 +398,25 @@ describe('migrateSpecToCtr', () => {
 // rewriteSpecWithCtr
 // =============================================================================
 
+describe('migrateSpecToCtr: legacy targets the type no longer describes', () => {
+  it('keeps targets that differ only in a value as distinct entries', () => {
+    // Specs are JSON on disk, so an old file may still carry these keys.
+    const spec: SpecConfig = JSON.parse(
+      JSON.stringify({
+        version: '1.0.0',
+        assertions: ['.a', '.b'].map((selector) => ({
+          id: selector,
+          description: selector,
+          assertionType: 'visible',
+          target: { type: 'search', criteria: { selector } },
+        })),
+      })
+    );
+    const names = migrateSpecToCtr(spec).entries.map((entry) => entry.logicalName);
+    expect(new Set(names).size).toBe(2);
+  });
+});
+
 describe('rewriteSpecWithCtr', () => {
   it('converts elementId targets to ctr targets', () => {
     const spec = makeSpecConfig({
@@ -653,7 +672,7 @@ describe('logicalNameFromSearch', () => {
 
   it('falls back to keys-based name for criteria with no standard fields', () => {
     expect(logicalNameFromSearch({ fuzzy: true, fuzzyThreshold: 0.5 })).toBe(
-      'search-fuzzy-fuzzythreshold'
+      'search-fuzzy-true-fuzzythreshold-0.5'
     );
   });
 });
