@@ -136,10 +136,10 @@
 #    that installs system packages. What this lane loses is only the browser
 #    half of the suite: the real-Chromium smokes skip themselves without a
 #    Playwright Chromium, so the `test` step below runs them skipping, exactly
-#    as ci.yml's `lint-and-test` does; they EXECUTE in `browser-smokes`, on
-#    whichever pool ci.yml's `route` job picked for a push, a dispatch or a
-#    same-repo pull_request (item 10), and on GitHub's hosted runners for a fork
-#    pull_request.
+#    as ci.yml's `lint-and-test` does; they EXECUTE in `browser-smokes`. On a
+#    first attempt of a push, a dispatch or a same-repo pull_request that runs
+#    where the lane variable and `route` say (item 10); a fork pull_request or a
+#    re-run goes to GitHub's hosted runners.
 #
 # 10. ci.yml's `route` job — NOT A GATE. On a push, workflow_dispatch or
 #    same-repo pull_request it decides whether ci.yml's other jobs run on the
