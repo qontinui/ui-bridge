@@ -20,21 +20,19 @@
  *    {@link evaluateVisionAssertion}.
  *  - the conformance test feeds it vision-core snapshots through the adapter.
  *
- * The measured model is vision-core's `Element`, plus four things the tab can
- * measure that a snapshot cannot carry, each of which a vision-core snapshot
- * maps onto exactly:
+ * The measured model is vision-core's `Element`, with four fields shaped for
+ * the tab, each of which a vision-core snapshot maps onto exactly:
  *  - `fitBox` — the box `text_fits_container` compares the scroll extents
  *    against. The tab measures it in layout pixels: a block-level element's
  *    border box, or the content box of the block an inline element's text
  *    lays out in; a snapshot has only `bbox`, which the adapter uses.
- *  - `clip` — the clip `no_clipping` checks an element against. The tab
- *    measures the padding box of the nearest ancestor that clips each axis; a
- *    snapshot has `parent_id` and `clips_children`, from which the adapter
- *    takes the bbox of the nearest ancestor not measured as not clipping, as
- *    vision-core does. One difference remains: the tab keeps only the start
- *    side of an `auto` / `scroll` ancestor (the rest is reachable by
- *    scrolling), where a snapshot's `clips_children` says only that the
- *    ancestor clips, so its whole box bounds the child.
+ *  - `clip` — the clip `no_clipping` checks an element against, one edge at a
+ *    time. The tab measures it (`./clip-measure`), and a snapshot carries the
+ *    same measurement as vision-core's `Element.clip`, which the adapter
+ *    reads as it is. An element whose snapshot row has no `clip` was not
+ *    measured: for it the adapter takes the bbox of the nearest ancestor on
+ *    the `parent_id` chain not marked `clips_children: false`, as vision-core
+ *    does.
  *  - `paintOrder` evidence for `element_above`, from the tab's hit test
  *    (`document.elementsFromPoint`). A snapshot carries `occluded_by` and
  *    `z_index` instead, which are consulted exactly as vision-core consults
@@ -99,10 +97,10 @@ export interface MeasuredUnknown {
 }
 
 /**
- * The clip `no_clipping` checks an element's box against: the padding box of
- * the nearest ancestor that clips each axis. An axis no ancestor clips is
- * unbounded (`±Infinity`). `byX` / `byY` complete "extends past …" for the
- * failure detail.
+ * The clip `no_clipping` checks an element's box against: per axis, the
+ * padding box of the nearest ancestor that clips it, or for a scroll container
+ * the one edge it scrolls from. An open side is unbounded (`±Infinity`).
+ * `byX` / `byY` complete "extends past …" for the failure detail.
  */
 export interface ClipBounds {
   left: number;
@@ -167,9 +165,11 @@ export interface MeasuredElement {
    */
   fitBox?: { w: number; h: number };
   /**
-   * The clip `no_clipping` checks this element against. `undefined`: the
-   * element's clip ancestry was not measured (a snapshot without `parent_id`).
-   * `null`: measured, and nothing clips it (or its clip ancestor has no box).
+   * The clip `no_clipping` checks this element against (vision-core `clip`).
+   * `undefined`: not measured, and a snapshot row gave no `parent_id` to walk
+   * from either. `null`: nothing to compare with — measured, and nothing
+   * clips it (`clip: {}` in a snapshot), or the walk that stands in for a
+   * missing measurement reached no clipping ancestor with a box.
    */
   clip?: ClipBounds | null;
   /** What the tab could not measure, per facet, so an unknown can name it. */
@@ -693,7 +693,7 @@ function within(inner: VisionRegion, clip: ClipBounds): boolean {
 /**
  * vision-core `eval_no_clipping`, with plan 2026-11-09 Phase 0's rule: a pair
  * is COMPARED only when the child is in scope, has a box, and its clip
- * (vision-core: its `parent_id`'s bbox) is known. Zero compared pairs answers
+ * (vision-core: its `clip`, else its clipping ancestor's bbox) is known. Zero compared pairs answers
  * nothing, so it is `unknown{input_missing}` rather than a vacuous pass —
  * whether no element carries a parent, none in scope does, or none has a box.
  */
@@ -724,9 +724,9 @@ function evalNoClipping(a: Of<'no_clipping'>, input: VisionEvalInput) {
     return unknown(
       a,
       'input_missing',
-      `no child/parent pair was compared: no element${scope ? ' in the region' : ''} has both ` +
-        'a box and a clip ancestor (vision-core: a `parent_id` element) with a box, so nothing ' +
-        'was checked'
+      `nothing was compared: no element${scope ? ' in the region' : ''} has both a box and ` +
+        'something that clips it (vision-core: a `clip` with an edge or, without a `clip`, a ' +
+        '`parent_id` chain reaching a clipping ancestor with a box)'
     );
   }
   return pass(a);
@@ -958,6 +958,49 @@ function optRegion(
   return r;
 }
 
+const CLIP_EDGES = ['left', 'top', 'right', 'bottom'] as const;
+const CLIP_KEYS: ReadonlySet<string> = new Set([...CLIP_EDGES, 'by_x', 'by_y']);
+
+/**
+ * An element's measured clip as vision-core's `ElementClip` reads it.
+ * `undefined`: absent or `null`, so not measured. `null`: measured with no
+ * edge (`{}`), so nothing clips the element. An absent or `null` edge is an
+ * open side. Refused, as vision-core refuses them: an edge that is not a
+ * finite number in the `i32` range, a far edge before its near one, and any
+ * key but the six, since a misspelt edge would otherwise read as an open side.
+ */
+function optClip(raw: Record<string, unknown>, where: string): ClipBounds | null | undefined {
+  const v = raw.clip;
+  if (v === undefined || v === null) return undefined;
+  const at = `${where}.clip`;
+  if (!isRecord(v)) throw new VisionCoreSnapshotError(`${at} is not an object of edges`);
+  const unknownKey = Object.keys(v).find((key) => !CLIP_KEYS.has(key));
+  if (unknownKey !== undefined) {
+    throw new VisionCoreSnapshotError(`${at} has an unknown key '${unknownKey}'`);
+  }
+  for (const edge of CLIP_EDGES) {
+    const n = optNumber(v, edge, at);
+    if (n !== undefined && !(n >= I32_MIN && n <= I32_MAX)) {
+      throw new VisionCoreSnapshotError(
+        `${at}.${edge} must lie within ${I32_MIN}..=${I32_MAX} px, got ${n}`
+      );
+    }
+  }
+  const clip: ClipBounds = {
+    left: optNumber(v, 'left', at) ?? -Infinity,
+    top: optNumber(v, 'top', at) ?? -Infinity,
+    right: optNumber(v, 'right', at) ?? Infinity,
+    bottom: optNumber(v, 'bottom', at) ?? Infinity,
+    byX: optString(v, 'by_x', at) ?? 'its measured horizontal clip',
+    byY: optString(v, 'by_y', at) ?? 'its measured vertical clip',
+  };
+  if (clip.right < clip.left || clip.bottom < clip.top) {
+    const [far, near] = clip.right < clip.left ? ['right', 'left'] : ['bottom', 'top'];
+    throw new VisionCoreSnapshotError(`${at}.${far} must not be less than ${at}.${near}`);
+  }
+  return CLIP_EDGES.some((edge) => Number.isFinite(clip[edge])) ? clip : null;
+}
+
 function optRgb(raw: Record<string, unknown>, key: string, where: string): VisionRgb | undefined {
   const v = raw[key];
   if (v === undefined || v === null) return undefined;
@@ -1006,11 +1049,11 @@ function nearestClippingAncestor(
  *
  * The mapping is the identity on every field vision-core's five kinds read,
  * plus the two vision-core semantics the measured model generalizes:
- * `no_clipping`'s clip is the bbox of the nearest ancestor on the `parent_id`
- * chain not measured as `clips_children: false` (see
- * {@link nearestClippingAncestor}; ids resolve to the FIRST element carrying
- * them, and no such ancestor → `null`, which compares nothing), and the
- * text-fit box is `bbox`.
+ * `no_clipping`'s clip is the element's measured `clip` or, where it has none,
+ * the bbox of the nearest ancestor on the `parent_id` chain not measured as
+ * `clips_children: false` (see {@link nearestClippingAncestor}; ids resolve to
+ * the FIRST element carrying them, and no such ancestor → `null`, which
+ * compares nothing), and the text-fit box is `bbox`.
  */
 export function evalInputFromVisionCoreSnapshot(snapshot: unknown): VisionEvalInput | null {
   if (snapshot === undefined || snapshot === null) return null;
@@ -1044,8 +1087,8 @@ export function evalInputFromVisionCoreSnapshot(snapshot: unknown): VisionEvalIn
     const raw = value as Record<string, unknown>;
     const where = `elements[${i}]`;
     const parentId = optString(raw, 'parent_id', where);
-    let clip: ClipBounds | null | undefined;
-    if (parentId !== undefined) {
+    let clip = optClip(raw, where);
+    if (clip === undefined && parentId !== undefined) {
       const found = nearestClippingAncestor(raw.id as string, parentId, byId);
       if (!found) {
         clip = null;

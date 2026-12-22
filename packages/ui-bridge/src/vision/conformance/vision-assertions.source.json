@@ -3,8 +3,8 @@
   "kind": "git",
   "repo": "qontinui/qontinui-schemas",
   "path": "rust-vision-core/tests/fixtures/vision_assertions_conformance.json",
-  "ref": "51659f12ff4966fbc8cc24afc26e67c3c2df5a6e",
-  "commit": "51659f12ff4966fbc8cc24afc26e67c3c2df5a6e",
-  "sha256": "3057847ff8b7eace65eb601f3939dc8e43c58226961e94a67533853440e26937",
-  "cases": 114
+  "ref": "8f8472d9078258cab5402b04f9897622cc8ca308",
+  "commit": "8f8472d9078258cab5402b04f9897622cc8ca308",
+  "sha256": "a020762f49f9cbf3bef345d1be73c5b26c86fa8d44c37ccb6e256ac5301af83f",
+  "cases": 128
 }
