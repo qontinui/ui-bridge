@@ -136,7 +136,8 @@
  *   listed twice with layers between — for its text and for its own
  *   positioned `::before` / `::after`, a stretched link under a veil — is
  *   `unknown{hit_test_unmeasurable}`: which listing is the text's is not
- *   known.
+ *   known. For text drawn through a shadow tree the same holds of the element
+ *   on its path the text is found at in that tree ({@link shadowSplit}).
  *
  * ROUNDING (plan 2026-11-09 Phase 0's contract): every box below is handed to
  * the evaluator UNROUNDED, and the evaluator rounds it as its kind does —
@@ -946,8 +947,8 @@ function shadowAbove(host: Element, owner: Element, p: { x: number; y: number })
  * flat-tree path is hit-tested: its list holds that tree's elements and, being
  * unretargeted for the trees around it, every outer layer too, in paint order.
  * The text is listed there at an element on its own path, so everything
- * before that paints over it. `null` when the tree does not list the text, or
- * lists nothing on its path.
+ * before that paints over it. `null` when the tree lists nothing on the path,
+ * or that element's listing cannot be told from one of its ::before / ::after.
  */
 function shadowSplit(
   owner: Element,
@@ -976,9 +977,10 @@ function shadowSplit(
   }
   const list = deepest.elementsFromPoint(p.x, p.y);
   // A ::before / ::after is listed as the element it belongs to. A box on the
-  // path paints beneath its descendants there, so a listing above one of them
-  // (a stretched link's ::after) is not that box: the text is at the first
-  // listing with nothing nearer to it on the path listed after.
+  // path paints beneath its descendants there (unless a negative z-index sinks
+  // one), so a listing above one of them (a stretched link's ::after) is not
+  // that box: the text is at the first listing with nothing nearer to it on
+  // the path listed after.
   let at = -1;
   let nearest = Infinity;
   for (let i = list.length - 1; i >= 0; i -= 1) {
@@ -988,7 +990,26 @@ function shadowSplit(
     at = i;
   }
   if (at < 0) return null;
+  // The element found may itself be listed for its ::before / ::after: it has
+  // no box there to be listed for, or it is listed again with a layer off the
+  // path between, and which listing is the text's cannot be told.
+  const found = list[at];
+  const again = list.lastIndexOf(found);
+  if (!boxCanBeHit(found, p) || list.slice(at + 1, again).some((x) => !path.has(x))) return null;
   return { above: list.slice(0, at), beneath: list.slice(at) };
+}
+
+/**
+ * Whether the hit test can list `el` at `p` for its own box: it has none
+ * (`display: contents`), or one that holds `p` and takes hits.
+ */
+function boxCanBeHit(el: Element, p: { x: number; y: number }): boolean {
+  const st = window.getComputedStyle(el);
+  if (st.display === 'contents') return true;
+  if (st.visibility !== 'visible' || st.pointerEvents === 'none') return false;
+  return Array.from(el.getClientRects()).some(
+    (r) => p.x >= r.left && p.x <= r.right && p.y >= r.top && p.y <= r.bottom
+  );
 }
 
 /** A defined custom element whose shadow tree, if any, is not open to reads. */
