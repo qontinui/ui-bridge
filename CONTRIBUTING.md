@@ -30,7 +30,7 @@ By participating in this project, you agree to maintain a respectful and inclusi
 
 ### Prerequisites
 
-- Node.js 18 or later
+- Node.js 20.19+ or 22.12+
 - npm 9 or later
 - Python 3.10+ (for ui-bridge-python)
 
