@@ -28,9 +28,10 @@ const emptyBridge: BridgeAccess = {
 /** The browser tab's answer to one command: the listener's `executeCommand`, as JSON. */
 export async function listener(
   action: string,
-  payload: Record<string, unknown>
+  payload: Record<string, unknown>,
+  bridge: BridgeAccess = emptyBridge
 ): Promise<Record<string, unknown>> {
-  return overTheWire(await executeCommand(action, payload, emptyBridge));
+  return overTheWire(await executeCommand(action, payload, bridge));
 }
 
 /**
