@@ -453,8 +453,9 @@ type Window2D = { x: Side | null; y: Side | null };
  * drawn into the viewport as `a` is, so under a mirroring transform the edges
  * change sides and under a quarter turn the axes swap. Under any other turn or
  * a skew it is the upright box that holds the drawn window: never tighter than
- * what is painted. A 3D transform is read as it is drawn flat, and a motion path
- * is taken to leave the axes as they are.
+ * what is painted. A 3D transform is read as it is drawn flat, so under a
+ * perspective an edge can be a few pixels out, and a motion path is
+ * taken to leave the axes as they are.
  */
 function windowOf(a: Element, read: ClipReaders, linear: LinearReader): Window2D {
   const axes = overflowAxes(a, read.style);
@@ -575,6 +576,10 @@ function nestedViewport(svg: SVGSVGElement): Sides | null {
   if (!m) return null;
   const w = svg.width.animVal.value;
   const h = svg.height.animVal.value;
+  if (!(w > 0 && h > 0)) {
+    // No viewport, so nothing in it is painted: an empty window.
+    return { left: m.e, top: m.f, right: m.e, bottom: m.f };
+  }
   let xs = [0, w];
   let ys = [0, h];
   const box = svg.viewBox.animVal;
@@ -589,7 +594,6 @@ function nestedViewport(svg: SVGSVGElement): Sides | null {
     const place = align >= 2 ? align - 2 : 0;
     const dx = (w - box.width * sx) * ((place % 3) / 2);
     const dy = (h - box.height * sy) * (Math.floor(place / 3) / 2);
-    if (!(sx > 0 && sy > 0)) return null;
     xs = xs.map((v) => (v - dx) / sx + box.x);
     ys = ys.map((v) => (v - dy) / sy + box.y);
   }
