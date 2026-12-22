@@ -945,9 +945,9 @@ function shadowAbove(host: Element, owner: Element, p: { x: number; y: number })
  * document's split (`fallback`). Otherwise the DEEPEST tree on the text's
  * flat-tree path is hit-tested: its list holds that tree's elements and, being
  * unretargeted for the trees around it, every outer layer too, in paint order.
- * The text is listed there as the first element on its own path, so everything
+ * The text is listed there at an element on its own path, so everything
  * before that paints over it. `null` when the tree does not list the text, or
- * cannot place it among the layers listed.
+ * lists nothing on its path.
  */
 function shadowSplit(
   owner: Element,
@@ -955,11 +955,12 @@ function shadowSplit(
   p: { x: number; y: number },
   fallback: { above: Element[]; at: number; stack: Element[] }
 ): { above: Element[]; beneath: Element[] } | null {
-  const path = new Set<Element>([hitOwner]);
+  // The text's flat-tree path, numbered from the text outward.
+  const path = new Map<Element, number>();
   let deepest: ShadowRoot | null = null;
   let depth = 0;
   for (let x: Element | null = owner; x; x = composedParent(x)) {
-    path.add(x);
+    path.set(x, path.size);
     const root = shadowRootOf(x);
     if (!root) continue;
     let d = 0;
@@ -969,40 +970,25 @@ function shadowSplit(
       depth = d;
     }
   }
+  if (!path.has(hitOwner)) path.set(hitOwner, path.size);
   if (!deepest || typeof deepest.elementsFromPoint !== 'function') {
     return { above: fallback.above, beneath: fallback.stack.slice(fallback.at) };
   }
   const list = deepest.elementsFromPoint(p.x, p.y);
-  const at = list.findIndex((e) => path.has(e));
-  if (at < 0) return null;
-  // A ::before / ::after is listed as the element it belongs to, so an element
-  // on the text's path (a stretched link's ::after) can be listed above the
-  // layers that cover the text and again, for its box, beneath them. With a
-  // layer off the path between two listings of it, where the text paints among
-  // them cannot be told. Nor can it when the topmost path listing cannot be
-  // that element's own box, so is only its ::before / ::after.
-  if (!boxCanBeHit(list[at], p)) return null;
-  const lastListed = new Map<Element, number>();
-  for (const [i, e] of list.entries()) {
-    if (!path.has(e)) continue;
-    const last = lastListed.get(e);
-    if (last !== undefined && list.slice(last + 1, i).some((x) => !path.has(x))) return null;
-    lastListed.set(e, i);
+  // A ::before / ::after is listed as the element it belongs to. A box on the
+  // path paints beneath its descendants there, so a listing above one of them
+  // (a stretched link's ::after) is not that box: the text is at the first
+  // listing with nothing nearer to it on the path listed after.
+  let at = -1;
+  let nearest = Infinity;
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    const step = path.get(list[i]);
+    if (step === undefined || step > nearest) continue;
+    nearest = step;
+    at = i;
   }
+  if (at < 0) return null;
   return { above: list.slice(0, at), beneath: list.slice(at) };
-}
-
-/**
- * Whether the hit test can list `el` at `p` for its own box: it has none
- * (`display: contents`), or one that holds `p` and takes hits.
- */
-function boxCanBeHit(el: Element, p: { x: number; y: number }): boolean {
-  const st = window.getComputedStyle(el);
-  if (st.display === 'contents') return true;
-  if (st.visibility !== 'visible' || st.pointerEvents === 'none') return false;
-  return Array.from(el.getClientRects()).some(
-    (r) => p.x >= r.left && p.x <= r.right && p.y >= r.top && p.y <= r.bottom
-  );
 }
 
 /** A defined custom element whose shadow tree, if any, is not open to reads. */
@@ -2129,8 +2115,8 @@ class TabMeasurement {
     if (!split) {
       return missing(
         'hit_test_unmeasurable',
-        `the shadow tree ${this.describe(hitOwner)} is drawn through does not place the text ` +
-          `among its layers at (${Math.round(p.x)}, ${Math.round(p.y)}), so its layers cannot be ordered`
+        `the shadow tree ${this.describe(hitOwner)} is drawn through does not list the text ` +
+          `at (${Math.round(p.x)}, ${Math.round(p.y)}), so its layers cannot be ordered`
       );
     }
     const beneath = split.beneath;

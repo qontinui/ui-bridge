@@ -343,7 +343,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
     await page.close();
   }, 60_000);
 
-  it('contrast_meets_wcag: slotted text under a sheet inside a stretched-link card is unknown', async () => {
+  it('contrast_meets_wcag: slotted text under a sheet inside a stretched-link card is measured', async () => {
     const page = await openPage(`
       <style>.card::after{content:"";position:absolute;inset:0}</style>
       <div class="card" style="position:relative;width:200px"><x-card data-id="linked" style="display:block;position:relative;height:30px;color:#000;background:#fff">Label</x-card></div>
@@ -353,7 +353,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
         '<slot></slot><div style="position:absolute;inset:0;background:rgba(255,255,255,0.9)"></div>';
     });
     const res = await assertOn(page, [{ type: 'contrast_meets_wcag', element: 'linked' }]);
-    expect(verdicts(res)).toEqual([['unknown', 'hit_test_unmeasurable']]);
+    expect(verdicts(res)).toEqual([['failed', null]]);
     await page.close();
   }, 60_000);
 
@@ -368,6 +368,32 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
     });
     const res = await assertOn(page, [{ type: 'contrast_meets_wcag', element: 'plain' }]);
     expect(verdicts(res)).toEqual([['passed', null]]);
+    await page.close();
+  }, 60_000);
+
+  it('contrast_meets_wcag: a stretched-link card never paints over the text box inside it', async () => {
+    const card = (id: string, outer: string, inner: string) =>
+      `<div class="card" style="position:relative;width:200px;background:${outer}">` +
+      `<x-inner data-id="${id}" style="display:block;position:relative;height:30px;color:#000;` +
+      `background:${inner}">Label</x-inner></div>`;
+    const page = await openPage(
+      '<style>.card::after{content:"";position:absolute;inset:0}</style>' +
+        card('readable', '#000', '#fff') +
+        card('unreadable', '#fff', '#000')
+    );
+    await page.evaluate(() => {
+      for (const el of Array.from(document.querySelectorAll('x-inner'))) {
+        el.attachShadow({ mode: 'open' }).innerHTML = '<slot></slot>';
+      }
+    });
+    const res = await assertOn(
+      page,
+      ['readable', 'unreadable'].map((element) => ({ type: 'contrast_meets_wcag', element }))
+    );
+    expect(verdicts(res)).toEqual([
+      ['passed', null],
+      ['failed', null],
+    ]);
     await page.close();
   }, 60_000);
 
