@@ -37,6 +37,10 @@ import * as sha256Module from '../../core/sha256';
 import type { NativeServerConfig } from '../types';
 import { fakeExecutor, okAction, emptyFind } from '../../control/__fixtures__/action-executor';
 
+// The relay client reads `Platform.OS`; react-native's own entry is Flow and does
+// not parse under Node.
+vi.mock('react-native', () => ({ Platform: { OS: 'ios' } }));
+
 const DEVICE_ID = 'device-abc';
 const APP_INFO = {
   appId: 'io.qontinui.mobile',
