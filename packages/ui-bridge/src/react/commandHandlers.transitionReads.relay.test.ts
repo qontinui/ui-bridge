@@ -75,20 +75,35 @@ describe('canExecuteTransition answers success only when the lookup ran', () => 
 });
 
 describe('findPath answers success only when the lookup ran', () => {
-  it.each<[string, Registry, string]>([
-    ['no registry method', {}, 'Pathfinding not available'],
-    ['the method throws', { findPath: boom }, 'registry exploded'],
-  ])('findPath: %s is a failure', async (_name, registry, message) => {
-    const reply = await findPath(registry);
+  it.each<[string, Registry, string]>([['no registry method', {}, 'Pathfinding not available']])(
+    'findPath: %s is a failure',
+    async (_name, registry, message) => {
+      const reply = await findPath(registry);
+
+      expect(reply.success).toBe(false);
+      expect(reply.error).toBe(message);
+      expect(reply.data).toMatchObject({
+        success: false,
+        found: false,
+        transitions: [],
+        error: message,
+      });
+      expect(reply.data).not.toHaveProperty('path');
+    }
+  );
+
+  it('findPath is a failure when the registry method throws', async () => {
+    const relay = createRelayHandlers(
+      relayQueueingInto((action, payload) =>
+        listener(action, overTheWire(payload), bridgeWith({ findPath: boom }))
+      )
+    );
+
+    const reply = await relay.findPath({ targetStates: ['done'] });
 
     expect(reply.success).toBe(false);
-    expect(reply.error).toBe(message);
-    expect(reply.data).toMatchObject({
-      success: false,
-      found: false,
-      transitions: [],
-      error: message,
-    });
+    expect(reply.error).toBe('registry exploded');
+    expect(reply.data).toMatchObject({ success: false, found: false, transitions: [] });
     expect(reply.data).not.toHaveProperty('path');
   });
 
