@@ -4,12 +4,13 @@
  * Both error arms once answered without a `success` field, so the relay (and
  * the runner's WS dispatch) reported a lookup that never ran as a success. Each
  * case enters through `createRelayHandlers`, crosses JSON, and lands in the
- * listener's `executeCommand` over a registry stub.
+ * browser listener over a registry stub.
  */
 
 import { describe, it, expect } from 'vitest';
-import { executeCommand, type BridgeAccess } from './commandHandlers';
-import { overTheWire, relayDispatchingTo } from './__tests__/relay-into-listener';
+import type { BridgeAccess } from './commandHandlers';
+import { createRelayHandlers } from '../server/relay-handlers';
+import { listener, overTheWire, relayQueueingInto } from './__tests__/relay-into-listener';
 
 type Registry = BridgeAccess['registry'];
 
@@ -24,8 +25,10 @@ function bridgeWith(registry: Registry): BridgeAccess {
 }
 
 function relayOver(registry: Registry) {
-  return relayDispatchingTo(async (action, payload) =>
-    overTheWire(await executeCommand(action, overTheWire(payload), bridgeWith(registry)))
+  return createRelayHandlers(
+    relayQueueingInto((action, payload) =>
+      listener(action, overTheWire(payload), bridgeWith(registry))
+    )
   );
 }
 
