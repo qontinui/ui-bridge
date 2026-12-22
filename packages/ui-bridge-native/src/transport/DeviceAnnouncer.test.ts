@@ -1,7 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
+const platform = vi.hoisted(() => ({ OS: 'ios' }));
+
 vi.mock('react-native', () => ({
-  Platform: { OS: 'ios' },
+  Platform: platform,
 }));
 
 import { DeviceAnnouncer } from './DeviceAnnouncer';
@@ -27,6 +29,8 @@ const CLOUD_TOKEN = 'super-secret-device-token';
 
 interface FakeSocket {
   url: string;
+  protocols?: string | string[];
+  options?: { headers?: Record<string, string> };
   onopen: (() => void) | null;
   onmessage: ((event: unknown) => void) | null;
   onclose: ((event: unknown) => void) | null;
@@ -45,7 +49,11 @@ class FakeWebSocket implements FakeSocket {
   onerror: ((event: unknown) => void) | null = null;
   readyState = 1;
 
-  constructor(url: string) {
+  constructor(
+    url: string,
+    readonly protocols?: string | string[],
+    readonly options?: { headers?: Record<string, string> }
+  ) {
     this.url = url;
     sockets.push(this);
   }
@@ -87,17 +95,14 @@ describe('DeviceAnnouncer — cloud relay diagnostics and token hygiene', () => 
     logSpy.mockRestore();
   });
 
-  it('still dials the relay with the real token', async () => {
-    const announcer = newAnnouncer();
-    await announcer.connectCloudRelay();
-
-    // Redaction is a LOGGING concern — the socket must still carry the token.
-    expect(sockets[0]!.url).toContain(`token=${encodeURIComponent(CLOUD_TOKEN)}`);
-    await announcer.stop();
-  });
-
-  it('never writes the auth token to any log sink', async () => {
-    const announcer = newAnnouncer();
+  it('never writes a credential to any log sink', async () => {
+    // The token is off the URL; a user-configured URL can still carry one.
+    const announcer = new DeviceAnnouncer({
+      deviceId: 'device-1',
+      appId: 'io.qontinui.mobile',
+      cloudRelayUrl: `${RELAY_URL}?key=configured-secret`,
+      cloudToken: CLOUD_TOKEN,
+    });
     await announcer.connectCloudRelay();
     const socket = sockets[0]!;
     socket.onerror?.({ message: 'boom' });
@@ -106,7 +111,8 @@ describe('DeviceAnnouncer — cloud relay diagnostics and token hygiene', () => 
 
     const emitted = [...warnSpy.mock.calls, ...logSpy.mock.calls].flat().map(String).join(' ');
     expect(emitted).not.toContain(CLOUD_TOKEN);
-    expect(emitted).toContain('token=<redacted>');
+    expect(emitted).not.toContain('configured-secret');
+    expect(emitted).toContain('key=<redacted>');
     // …and the failure is still diagnosable from what IS emitted.
     expect(emitted).toContain('code=1008');
     expect(emitted).toContain('reason=unauthorized');
@@ -379,5 +385,69 @@ describe('DeviceAnnouncer — mDNS advertisement through a Promise-returning Zer
 
     expect(mdnsWarnings()).toEqual([]);
     expect(listenersRemoved).toBe(1);
+  });
+});
+
+describe('DeviceAnnouncer — the bearer stays off the URL', () => {
+  let originalWebSocket: unknown;
+  let warnSpy: ReturnType<typeof vi.spyOn>;
+  let logSpy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    sockets = [];
+    originalWebSocket = (globalThis as Record<string, unknown>).WebSocket;
+    (globalThis as Record<string, unknown>).WebSocket = FakeWebSocket;
+    warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    (globalThis as Record<string, unknown>).WebSocket = originalWebSocket;
+    platform.OS = 'ios';
+    warnSpy.mockRestore();
+    logSpy.mockRestore();
+  });
+
+  it.each(['ios', 'android'])('sends an Authorization header on %s', async (os) => {
+    platform.OS = os;
+    const announcer = newAnnouncer();
+    await announcer.connectCloudRelay();
+
+    expect(sockets[0]!.url).toBe(RELAY_URL);
+    expect(sockets[0]!.options?.headers).toEqual({ Authorization: `Bearer ${CLOUD_TOKEN}` });
+    expect(sockets[0]!.protocols).toBeUndefined();
+    await announcer.stop();
+  });
+
+  it('offers the qontinui.bearer subprotocol pair on web', async () => {
+    platform.OS = 'web';
+    const announcer = newAnnouncer();
+    await announcer.connectCloudRelay();
+
+    expect(sockets[0]!.url).toBe(RELAY_URL);
+    expect(sockets[0]!.protocols).toEqual(['qontinui.bearer', CLOUD_TOKEN]);
+    await announcer.stop();
+  });
+
+  it('retries, and never logs the token, when the constructor throws it back', async () => {
+    platform.OS = 'web';
+    vi.useFakeTimers();
+    let attempts = 0;
+    (globalThis as Record<string, unknown>).WebSocket = class {
+      constructor(_url: string, protocols?: string[]) {
+        attempts += 1;
+        throw new SyntaxError(`The subprotocol '${protocols?.[1]}' is invalid.`);
+      }
+    };
+    const announcer = newAnnouncer();
+    await announcer.connectCloudRelay();
+
+    vi.advanceTimersByTime(2_000);
+    expect(attempts).toBe(2);
+    const emitted = [...warnSpy.mock.calls, ...logSpy.mock.calls].flat().map(String).join(' ');
+    expect(emitted).toContain('SyntaxError');
+    expect(emitted).not.toContain(CLOUD_TOKEN);
+    await announcer.stop();
+    vi.useRealTimers();
   });
 });
