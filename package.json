@@ -94,5 +94,8 @@
     "react",
     "ai",
     "debugging"
-  ]
+  ],
+  "overrides": {
+    "parse5": "^8.1.1"
+  }
 }
