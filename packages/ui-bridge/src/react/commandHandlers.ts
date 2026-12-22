@@ -5630,15 +5630,24 @@ export async function executeCommand(
 
     case 'canExecuteTransition': {
       if (!bridge.registry?.canExecuteTransition)
-        return { canExecute: false, error: 'Transitions not available' };
+        return { success: false, canExecute: false, error: 'Transitions not available' };
       try {
         const canExec = bridge.registry.canExecuteTransition(payload.id as string);
-        return { canExecute: canExec, transitionId: payload.id, timestamp: Date.now() };
+        return {
+          success: true,
+          canExecute: canExec,
+          transitionId: payload.id,
+          timestamp: Date.now(),
+        };
       } catch (err) {
-        return { canExecute: false, error: (err as Error).message, timestamp: Date.now() };
+        return {
+          success: false,
+          canExecute: false,
+          error: (err as Error).message,
+          timestamp: Date.now(),
+        };
       }
     }
-
     case 'executeTransition': {
       if (!bridge.registry?.executeTransition)
         return { success: false, error: 'Transitions not available', timestamp: Date.now() };
@@ -5651,21 +5660,30 @@ export async function executeCommand(
     }
 
     case 'findPath': {
+      // A lookup that did not run is a failure (`success: false`); a lookup
+      // that ran and found no route is a success carrying `found: false`.
       if (!bridge.registry?.findPath)
         return {
-          path: [],
+          success: false,
           found: false,
+          transitions: [],
           error: 'Pathfinding not available',
           timestamp: Date.now(),
         };
       const { targetStates } = payload as { targetStates: string[] };
       try {
-        return bridge.registry.findPath(targetStates);
+        const result = bridge.registry.findPath(targetStates);
+        return { success: true, ...(result as Record<string, unknown>) };
       } catch (err) {
-        return { path: [], found: false, error: (err as Error).message, timestamp: Date.now() };
+        return {
+          success: false,
+          found: false,
+          transitions: [],
+          error: (err as Error).message,
+          timestamp: Date.now(),
+        };
       }
     }
-
     case 'navigateTo': {
       if (!bridge.registry?.navigateTo)
         return { success: false, error: 'Navigation not available', timestamp: Date.now() };
