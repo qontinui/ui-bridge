@@ -100,7 +100,7 @@ const MIRRORED_JOBS = ['lint-and-test', 'docs'];
 const EXCLUDED_JOBS = new Map([
   [
     'browser-smokes',
-    'It installs a browser with `npx playwright install --with-deps chromium`, and ' +
+    'On hosted runners it installs a browser with `npx playwright install --with-deps chromium`, and ' +
       '`--with-deps` runs `sudo apt-get` on Linux: on the local-CI lane that fails every ' +
       'dispatch without passwordless sudo or installs system packages as root. The smokes ' +
       'it runs skip themselves without Chromium, so the mirrored `test` step runs them ' +
