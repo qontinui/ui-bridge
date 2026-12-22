@@ -1,0 +1,178 @@
+# SELF-HOSTED ONLY: give Playwright's Chromium the system libraries and fonts
+# this host lacks, for the rest of this job, without root.
+#
+# WHY. `playwright install --with-deps` runs `sudo apt-get`, which a pool job
+# must not, and pool hosts do not all have Chromium's libraries (ui-bridge#760
+# failed on one with "libatk-1.0.so.0: cannot open shared object file"). Tooling
+# is provisioned PER JOB, never by hand on a host, so this follows
+# ensure-pyyaml: use what the host has, else unpack the rest under $RUNNER_TEMP,
+# which the runner empties when the job ends.
+#
+# Call it after `npx playwright install chromium`, in the workspace that has
+# playwright installed. Needs apt-get and dpkg-deb only when something is missing.
+#
+# The script is inline because ci-integrity.yml's guard reads every file under
+# .github/actions as YAML; a .sh here would fail it on every PR that touches it.
+name: ensure-chromium-libs
+description: Self-hosted only. Use the host's Chromium system libraries, else unpack the missing ones under $RUNNER_TEMP without root.
+runs:
+  using: composite
+  steps:
+    - name: Provide Chromium's system libraries for this job
+      shell: bash
+      run: |
+        # 1. Ask the loader what the installed browsers miss, and launch one: a host can
+        #    have every library and still draw text 0px high because it has no fonts.
+        # 2. If anything is missing, let apt resolve Playwright's own package list for
+        #    this OS against a PRIVATE index (signatures are checked as usual), download
+        #    what the host lacks, unpack it under $RUNNER_TEMP, and export
+        #    LD_LIBRARY_PATH and FONTCONFIG_FILE. Nothing on the host is written.
+        # 3. Repeat the checks of 1, and fail naming what is still missing.
+        set -euo pipefail
+
+        fail() { echo "::error title=ensure-chromium-libs::$*"; exit 1; }
+
+        [ "${RUNNER_ENVIRONMENT:-}" = "self-hosted" ] \
+          || fail "this action is for self-hosted runners only (RUNNER_ENVIRONMENT='${RUNNER_ENVIRONMENT:-}'). Guard the step with: if: runner.environment == 'self-hosted'"
+
+        # executablePath() names the full browser only. The smokes launch the headless
+        # shell, a sibling build with its own library list, so check both.
+        exe=$(node -p "require('playwright').chromium.executablePath()")
+        browsers=$(dirname "$(dirname "$(dirname "$exe")")")
+        bins=()
+        for name in chrome chrome-headless-shell; do
+          mapfile -t found < <(find "$browsers" -mindepth 3 -maxdepth 3 -type f -name "$name")
+          [ "${#found[@]}" -gt 0 ] \
+            || fail "no $name under $browsers; run 'npx playwright install chromium' first"
+          bins+=("${found[@]}")
+        done
+
+        # Prints the libraries the loader cannot find, one a line. Fails if ldd does:
+        # an unreadable binary is not a binary with nothing missing.
+        missing_libs() {
+          local bin out all=""
+          for bin in "${bins[@]}"; do
+            out=$(ldd "$bin" 2>&1) || { echo "ldd failed on $bin: $out" >&2; return 1; }
+            all+="$out"$'\n'
+          done
+          awk '/=> not found/ {print $1}' <<<"$all" | sort -u
+        }
+
+        # Launches headless Chromium and requires a line of text to have a height.
+        text_renders() {
+          timeout -k 5 90 node -e "
+            const { chromium } = require('playwright');
+            (async () => {
+              const browser = await chromium.launch();
+              const page = await browser.newPage();
+              await page.setContent('<h1>text</h1>');
+              const h = await page.evaluate(() => document.querySelector('h1').getBoundingClientRect().height);
+              await browser.close();
+              console.log('headless Chromium ' + browser.version() + ' draws text ' + h + 'px high');
+              process.exit(h > 0 ? 0 : 1);
+            })().catch((e) => { console.log(String(e.message).split('\n').slice(0, 12).join('\n')); process.exit(1); });
+          "
+        }
+
+        missing=$(missing_libs) || fail "could not read which libraries Chromium needs"
+        if [ -z "$missing" ]; then
+          if text_renders; then
+            echo "Chromium's system libraries and fonts are already on ${RUNNER_NAME:-this host}"
+            exit 0
+          fi
+          missing="(no library; Chromium did not launch and draw text, above)"
+        fi
+        missing=${missing//$'\n'/ }
+        echo "missing on ${RUNNER_NAME:-this host}: $missing"
+        for tool in apt-get dpkg-deb; do
+          command -v "$tool" >/dev/null 2>&1 || fail "$tool is not on this host, so these cannot be provisioned: $missing"
+        done
+
+        work="$RUNNER_TEMP/chromium-libs"
+        root="$work/root"
+        rm -rf "$work"
+        mkdir -p "$work"/{state/lists/partial,cache/archives/partial,parts,debs,fontconfig-cache} "$root"
+
+        # apt reads the $APT_CONFIG file BEFORE /etc/apt/apt.conf.d, so a #clear there
+        # would be undone by the host's hooks (which need root). Hence a private copy of
+        # that directory with the #clear lines in the file that sorts last.
+        for f in /etc/apt/apt.conf.d/*; do
+          if [ -f "$f" ] && [ -r "$f" ]; then cp "$f" "$work/parts/"; fi
+        done
+        cat > "$work/parts/zz-ci-private.conf" <<'CONF'
+        #clear APT::Update::Post-Invoke;
+        #clear APT::Update::Post-Invoke-Success;
+        #clear DPkg::Post-Invoke;
+        CONF
+        cat > "$work/apt.conf" <<CONF
+        Dir::State "$work/state";
+        Dir::State::status "/var/lib/dpkg/status";
+        Dir::Cache "$work/cache";
+        Dir::Etc::parts "$work/parts";
+        Acquire::Retries "3";
+        CONF
+        # A file and not flags, so the apt-get that Playwright runs reads it as well.
+        export APT_CONFIG="$work/apt.conf"
+        # One dead third-party source must not end the job: whatever the index then
+        # lacks fails below, by name.
+        timeout -k 5 240 apt-get -q update \
+          || echo "::warning title=ensure-chromium-libs::apt-get update failed for at least one of this host's sources (above); continuing with what it fetched"
+
+        # Playwright's dry run exits 1 and prints "Missing system dependencies (N):"
+        # and then N indented names, dependencies included. Anything else, a changed
+        # format too, fails here with the raw output rather than provisioning less.
+        rc=0
+        plan=$(timeout -k 5 120 npx playwright install-deps --dry-run chromium 2>&1) || rc=$?
+        count=$(sed -n 's/^Missing system dependencies (\([0-9][0-9]*\)):$/\1/p' <<<"$plan")
+        mapfile -t packages < <(sed -n 's/^  \([a-z0-9][a-z0-9.+-]*\)$/\1/p' <<<"$plan")
+        if [ "$rc" -ne 1 ] || [ -z "$count" ] || [ "${#packages[@]}" -eq 0 ] || [ "${#packages[@]}" -ne "$count" ]; then
+          echo "$plan"
+          fail "cannot read a package list from 'playwright install-deps --dry-run chromium' (exit $rc, '$count' announced, ${#packages[@]} read)"
+        fi
+
+        (cd "$work/debs" && timeout -k 5 420 apt-get -q download "${packages[@]}") \
+          || fail "could not download the ${#packages[@]} packages this host lacks (apt's error is above)"
+        for deb in "$work"/debs/*.deb; do
+          dpkg-deb -x "$deb" "$root"
+        done
+        rm -rf "$work/debs"
+
+        # The host's font configuration if it has one, else fontconfig's default set.
+        # Unpacked, conf.d holds absolute links that dangle, so copy each target by
+        # name; including all of conf.avail instead turns text off.
+        if [ -r /etc/fonts/fonts.conf ]; then
+          include=/etc/fonts/fonts.conf
+        else
+          include="$work/fonts.d"
+          mkdir -p "$include"
+          for link in "$root"/etc/fonts/conf.d/*.conf; do
+            target="$root/usr/share/fontconfig/conf.avail/${link##*/}"
+            if [ -f "$target" ]; then cp "$target" "$include/"; fi
+          done
+        fi
+        cat > "$work/fonts.conf" <<XML
+        <?xml version="1.0"?>
+        <!DOCTYPE fontconfig SYSTEM "fonts.dtd">
+        <fontconfig>
+          <include ignore_missing="yes">$include</include>
+          <dir>$root/usr/share/fonts</dir>
+          <cachedir>$work/fontconfig-cache</cachedir>
+        </fontconfig>
+        XML
+        export FONTCONFIG_FILE="$work/fonts.conf"
+
+        libdirs=""
+        for d in "$root"/usr/lib/*-linux-gnu* "$root"/lib/*-linux-gnu*; do
+          if [ -d "$d" ]; then libdirs+="${libdirs:+:}$d"; fi
+        done
+        [ -n "$libdirs" ] || fail "the ${#packages[@]} unpacked packages hold no library directory"
+        export LD_LIBRARY_PATH="$libdirs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+
+        still=$(missing_libs) || fail "could not read which libraries Chromium needs"
+        [ -z "$still" ] || fail "still missing after unpacking ${#packages[@]} packages: ${still//$'\n'/ }"
+        text_renders || fail "Chromium has its libraries but did not launch and draw text (above)"
+        {
+          echo "LD_LIBRARY_PATH=$LD_LIBRARY_PATH"
+          echo "FONTCONFIG_FILE=$FONTCONFIG_FILE"
+        } >> "$GITHUB_ENV"
+        echo "Chromium libraries provisioned: ${#packages[@]} packages under $root"

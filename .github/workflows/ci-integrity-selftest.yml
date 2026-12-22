@@ -114,6 +114,12 @@ jobs:
         if: runner.environment == 'self-hosted'
         uses: ./.github/actions/self-hosted-job-env
 
+      # The scripts below import yaml. After the HOME step, which hides a PyYAML
+      # that lives in the pool account's ~/.local. No `if:`: it does nothing
+      # where python3 already has one.
+      - name: PyYAML for the guard scripts
+        uses: ./.github/actions/ensure-pyyaml
+
       - name: Shell decision logic (real run-block, stubbed gh)
         run: bash scripts/tests/ci-integrity/run-scenarios.sh
 
