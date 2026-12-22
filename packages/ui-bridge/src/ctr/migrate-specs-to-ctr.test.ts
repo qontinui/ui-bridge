@@ -413,7 +413,7 @@ describe('migrateSpecToCtr: legacy targets the type no longer describes', () => 
       })
     );
     const names = migrateSpecToCtr(spec).entries.map((entry) => entry.logicalName);
-    expect(new Set(names).size).toBe(2);
+    expect(names).toEqual(['search-selector-.a', 'search-selector-.b']);
   });
 });
 
