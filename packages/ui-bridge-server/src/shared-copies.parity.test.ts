@@ -21,6 +21,7 @@
  *   body the way the standalone server does). The two copies had drifted only
  *   in the ORDER of two cases. They are kept identical for the same reason as
  *   the robustness tests.
+ * - `__fixtures__/raw-upload.ts`: the raw client both of those tests upload with.
  *
  * This package cannot import these files: `@qontinui/ui-bridge` does not
  * export them, in 0.70.0 (this package's dependency floor) or any release
@@ -45,6 +46,7 @@ const SHARED_FILES = [
   'standalone.robustness.test.ts',
   'websocket-handler.non-object.test.ts',
   'express.body-limit.test.ts',
+  '__fixtures__/raw-upload.ts',
 ];
 
 describe('server sources shared with @qontinui/ui-bridge', () => {

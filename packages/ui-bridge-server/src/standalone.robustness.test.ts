@@ -18,6 +18,7 @@ import { connect } from 'node:net';
 import { WebSocket } from 'ws';
 import { StandaloneServer } from './standalone';
 import type { UIBridgeServerHandlers } from './types';
+import { rawUploadReadOffWithin } from './__fixtures__/raw-upload';
 import { makeServerHandlers } from './__fixtures__/server-handlers';
 
 type Call = { handler: string; args: unknown[] };
@@ -42,21 +43,18 @@ let server: StandaloneServer | undefined;
 afterEach(async () => {
   await server?.stop();
   server = undefined;
-  lastRequestEnded = undefined;
 });
 
-/** Settles when the server has read the last request it received to its end. */
-let lastRequestEnded: Promise<void> | undefined;
-
-/**
- * Whether the server read the last request's upload to its end within `ms`:
- * a request it stopped reading (paused) never ends, and its connection never
- * goes idle.
- */
-async function uploadReadOffWithin(ms: number): Promise<boolean> {
-  const timedOut = new Promise<false>((resolve) => setTimeout(() => resolve(false), ms));
-  return Promise.race([lastRequestEnded!.then(() => true as const), timedOut]);
-}
+/** Whether the refused upload, sent whole by a raw client, is read off in time. */
+const readsOff = (port: number, chunked = false) =>
+  rawUploadReadOffWithin(server!['server']!, {
+    port,
+    path: '/ui-bridge/control/element/e1/action',
+    // Past the 10 MB limit by more than one read, so the 413 precedes the last bytes.
+    length: 11 * 1024 * 1024,
+    ms: 3000,
+    chunked,
+  });
 
 async function start(calls: Call[], config: Record<string, unknown> = {}) {
   server = new StandaloneServer(recordingHandlers(calls), {
@@ -66,12 +64,6 @@ async function start(calls: Call[], config: Record<string, unknown> = {}) {
     ...config,
   });
   await server.start();
-  // The Node server the StandaloneServer listens with.
-  const http = server['server'];
-  if (!http) throw new Error('the standalone server is not listening');
-  http.on('request', (req) => {
-    lastRequestEnded = new Promise((resolve) => req.on('end', resolve));
-  });
   const port = server.getAddress()!.port;
   return { port, base: `http://127.0.0.1:${port}/ui-bridge` };
 }
@@ -193,7 +185,7 @@ describe('the standalone server reads the request the client sent', () => {
 
   it('refuses a body over the limit with a 413', async () => {
     const calls: Call[] = [];
-    const { base } = await start(calls);
+    const { port, base } = await start(calls);
     const res = await fetch(`${base}/control/element/e1/action`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -202,7 +194,7 @@ describe('the standalone server reads the request the client sent', () => {
     expect(res.status).toBe(413);
     expect(res.headers.get('connection')).toBe('keep-alive');
     expect(calls).toEqual([]);
-    expect(await uploadReadOffWithin(3000)).toBe(true);
+    expect(await readsOff(port)).toBe(true);
   });
 
   it('answers a streamed over-limit body with a 413 rather than a reset', async () => {
@@ -210,7 +202,7 @@ describe('the standalone server reads the request the client sent', () => {
     // connection then (`Connection: close`) was a TCP reset, which on Windows
     // lost the 413 to ECONNRESET; the server now discards the rest instead.
     const calls: Call[] = [];
-    const { base } = await start(calls);
+    const { port, base } = await start(calls);
     const chunk = new Uint8Array(1024 * 1024);
     let sent = 0;
     const body = new ReadableStream<Uint8Array>({
@@ -235,7 +227,7 @@ describe('the standalone server reads the request the client sent', () => {
     expect(JSON.parse(await res.text())).toMatchObject({ error: 'Request body too large' });
     expect(calls).toEqual([]);
     // The rest of the upload is read off, so the connection can go idle.
-    expect(await uploadReadOffWithin(3000)).toBe(true);
+    expect(await readsOff(port, true)).toBe(true);
   });
 
   /**
