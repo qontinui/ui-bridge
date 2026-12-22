@@ -1,7 +1,8 @@
 /**
  * The clip measurer: what `no_clipping` holds an element to, read from the
- * live layout. The ONE CSS walk behind it — the tab's assertions
- * (`./dom-assertions`) call it in process.
+ * live layout. The ONE CSS walk behind it: the tab's assertions
+ * (`./dom-assertions`) call it in process, and `./clip-bundle` publishes it as
+ * a script for a producer that sends vision-core a snapshot.
  *
  * {@link clipOf} resolves the clip of one element. The layout reads under it
  * (padding boxes, overflow axes, containing blocks) are exported because the
@@ -407,4 +408,32 @@ function clipReason(st: CSSStyleDeclaration, prop: string): string {
 
 function positionMode(st: CSSStyleDeclaration): 'all' | 'absolute' | 'fixed' {
   return st.position === 'absolute' ? 'absolute' : st.position === 'fixed' ? 'fixed' : 'all';
+}
+
+/** vision-core's `Element.clip` as JSON: an absent edge is an open side, `{}` is "nothing clips it". */
+export interface WireClip {
+  left?: number;
+  top?: number;
+  right?: number;
+  bottom?: number;
+  by_x?: string;
+  by_y?: string;
+}
+
+/**
+ * A measured clip in vision-core's wire form. A clip box narrower than its own
+ * frame can measure a far edge before its near one, which vision-core refuses,
+ * and with it the whole snapshot. Such a box shows nothing, so both edges are
+ * sent at the near one: an empty window.
+ */
+export function wireClipOf(clip: ClipBounds | null): WireClip {
+  const wire: WireClip = {};
+  if (!clip) return wire;
+  if (Number.isFinite(clip.left)) wire.left = clip.left;
+  if (Number.isFinite(clip.top)) wire.top = clip.top;
+  if (Number.isFinite(clip.right)) wire.right = Math.max(clip.right, clip.left);
+  if (Number.isFinite(clip.bottom)) wire.bottom = Math.max(clip.bottom, clip.top);
+  if (wire.left !== undefined || wire.right !== undefined) wire.by_x = clip.byX;
+  if (wire.top !== undefined || wire.bottom !== undefined) wire.by_y = clip.byY;
+  return wire;
 }
