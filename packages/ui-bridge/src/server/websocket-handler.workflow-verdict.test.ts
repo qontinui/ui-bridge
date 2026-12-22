@@ -62,9 +62,21 @@ function realHandlers() {
   return createHandlers(registryLike, createActionExecutor(registry));
 }
 
+/**
+ * The server's wait where the test expects the run's own verdict. It is far
+ * longer than the stubbed polls need, so a loaded machine cannot use it up
+ * before the terminal poll (a 200 ms wait did expire in ui-bridge-server's
+ * twin of this file). A test about the wait running out passes its own short
+ * one.
+ */
+const VERDICT_WAIT = { timeoutMs: 30_000, pollIntervalMs: 1 };
+
+/** How long a test waits for the handler: longer than any wait `executeWorkflow` is given here. */
+const REPLY_TIMEOUT_MS = 60_000;
+
 async function executeWorkflow(
   payload: Record<string, unknown> = {},
-  workflowVerdict: Record<string, unknown> = { timeoutMs: 200, pollIntervalMs: 1 },
+  workflowVerdict: Record<string, unknown> = VERDICT_WAIT,
   handlers: ConstructorParameters<typeof UIBridgeWSHandler>[0] = realHandlers()
 ) {
   const handler = new UIBridgeWSHandler(handlers, { log: () => {}, workflowVerdict });
@@ -81,7 +93,7 @@ async function executeWorkflow(
   });
   const replies = () => ws.sent.slice(before).map((raw) => JSON.parse(raw));
   await vi.waitFor(() => expect(replies().some((r) => r.type === 'response')).toBe(true), {
-    timeout: 3000,
+    timeout: REPLY_TIMEOUT_MS,
   });
   const all = replies();
   const responses = all.filter((r) => r.type === 'response');
@@ -186,7 +198,10 @@ describe('UIBridgeWSHandler executeWorkflow waits for the final verdict (real ha
   it('ignores a timeoutMs that is not a finite number >= 0, and clamps a huge one', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     stubRunner(START, [status({ status: 'running' })]);
-    const asString = await executeWorkflow({ timeoutMs: '5000' });
+    const asString = await executeWorkflow(
+      { timeoutMs: '5000' },
+      { timeoutMs: 200, pollIntervalMs: 1 }
+    );
     expect(asString.error).toContain('within 200ms');
 
     stubRunner(START, [status({ status: 'running' })]);
@@ -213,7 +228,9 @@ describe('UIBridgeWSHandler executeWorkflow waits for the final verdict (real ha
     const calls = stubRunner(START, [status({ status: 'running' })]);
     const handler = new UIBridgeWSHandler(realHandlers(), {
       log: () => {},
-      workflowVerdict: { timeoutMs: 5_000, pollIntervalMs: 5 },
+      // Longer than the test waits for the first poll, so only the disconnect
+      // can stop the polling.
+      workflowVerdict: { timeoutMs: 2 * REPLY_TIMEOUT_MS, pollIntervalMs: 5 },
     });
     const ws = fakeWs();
     handler.handleConnection(ws);
@@ -226,7 +243,7 @@ describe('UIBridgeWSHandler executeWorkflow waits for the final verdict (real ha
       }),
     });
     const polls = () => calls.filter((u) => u.includes('/task-runs/tr-1')).length;
-    await vi.waitFor(() => expect(polls()).toBeGreaterThan(0));
+    await vi.waitFor(() => expect(polls()).toBeGreaterThan(0), { timeout: REPLY_TIMEOUT_MS });
     ws.onclose!();
     await new Promise((resolve) => setTimeout(resolve, 20));
     const afterClose = polls();
@@ -272,11 +289,7 @@ class InstanceHandlers {
 
 describe('executeWorkflow status polls (review round 9)', () => {
   it('calls a class-instance getWorkflowStatus with its `this`', async () => {
-    const reply = await executeWorkflow(
-      {},
-      { timeoutMs: 200, pollIntervalMs: 1 },
-      new InstanceHandlers()
-    );
+    const reply = await executeWorkflow({}, VERDICT_WAIT, new InstanceHandlers());
 
     expect(reply.success).toBe(true);
     expect(reply.data).toMatchObject({ runId: 'tr-1', outcome: 'passed' });
