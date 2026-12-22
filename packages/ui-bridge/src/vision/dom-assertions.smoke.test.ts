@@ -3304,11 +3304,11 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
       ['passed', null],
     ]);
     expect(originsRes.results[0].detail).toContain(
-      "element 'badge' extends past the top edge of the scrollable area of 'wrap' " +
-        '(overflow-y: auto), which no scroll position reaches past'
+      "element 'badge' extends past the scrollable area of 'wrap' " +
+        '(overflow-y: auto), whose top edge no scroll position reaches past'
     );
     expect(originsRes.results[2].detail).toContain(
-      "element 'rtlbadge' extends past the right edge of the scrollable area of 'rtlbox'"
+      "element 'rtlbadge' extends past the scrollable area of 'rtlbox' (overflow-x: auto), whose right edge"
     );
     await origins.close();
 
@@ -3449,10 +3449,10 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
         ['passed', null],
       ]);
       expect(res.results[1].detail).toContain(
-        "element 'past' extends past the right edge of the scrollable area of 'rtlv'"
+        "element 'past' extends past the scrollable area of 'rtlv' (overflow-x: auto), whose right edge"
       );
       expect(res.results[4].detail).toContain(
-        "element 'pastgutter' extends past the left edge of the scrollable area of 'gutters'"
+        "element 'pastgutter' extends past the scrollable area of 'gutters' (overflow-x: auto), whose left edge"
       );
     } finally {
       await shown.close();
