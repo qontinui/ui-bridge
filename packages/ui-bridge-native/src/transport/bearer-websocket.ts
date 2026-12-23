@@ -38,6 +38,6 @@ export function openBearerWebSocket(url: string, token: string): WebSocket {
     return new WebSocket(url, [WS_BEARER_SUBPROTOCOL, token]);
   }
   // Resolved at call time, so the global in force when the socket opens is used.
-  const Ctor = WebSocket as unknown as HeaderWebSocketConstructor;
+  const Ctor: HeaderWebSocketConstructor = WebSocket;
   return new Ctor(url, undefined, { headers: { Authorization: `Bearer ${token}` } });
 }
