@@ -597,7 +597,14 @@ function splitCommand(cmd) {
 function npmView(...args) {
   const override = process.env.RELEASE_NPM_VIEW;
   const [cmd, ...pre] = override ? splitCommand(override) : [...npmCommand(), 'view'];
-  const r = spawnSync(cmd, [...pre, ...args], { encoding: 'utf8' });
+  // `npm run --silent` hands its loglevel down, and a silent npm prints no E404:
+  // a name npm has never held would then read as UNKNOWN. npm reads the variable
+  // in any case, and Windows keeps one spelling of it, so drop them all first.
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([k]) => k.toLowerCase() !== 'npm_config_loglevel')
+  );
+  env.npm_config_loglevel = 'error';
+  const r = spawnSync(cmd, [...pre, ...args], { encoding: 'utf8', env });
   // Not an unanswered version: waiting on it could never end any other way.
   if (r.error) throw new ReleaseError(2, `cannot run ${cmd}: ${r.error.message}`);
   return r;

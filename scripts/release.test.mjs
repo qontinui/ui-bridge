@@ -860,7 +860,9 @@ test(
       [
         'const [spec, field] = process.argv.slice(2);',
         "if (field === 'version') { console.log(spec.slice(spec.lastIndexOf('@') + 1)); process.exit(0); }",
-        "if (spec === process.env.STUB_404) { console.error('npm error code E404'); process.exit(1); }",
+        // Like npm, a silent loglevel (in any case) fails without printing why.
+        "const silent = Object.entries(process.env).some(([k, v]) => k.toLowerCase() === 'npm_config_loglevel' && v === 'silent');",
+        "if (spec === process.env.STUB_404) { if (!silent) console.error('npm error code E404'); process.exit(1); }",
         "if (spec === process.env.STUB_UNKNOWN) { console.error('npm error code ETIMEDOUT'); process.exit(1); }",
         '',
       ].join('\n')
@@ -885,7 +887,20 @@ test(
     assert.match(missing.stderr, /cannot run .*no-such-npm/);
 
     // server is a leaf: the other packages are tagged and the run is clean.
-    const leaf = release(fx.root, ['tag'], { ...env, STUB_404: '@qontinui/ui-bridge-server' });
+    // An inherited uppercase loglevel must not hide the E404 either.
+    const upper = release(fx.root, ['tag', '--dry-run'], {
+      ...env,
+      STUB_404: '@qontinui/ui-bridge-server',
+      NPM_CONFIG_LOGLEVEL: 'silent',
+    });
+    assert.equal(upper.status, 0, `upper: exit ${upper.status}: ${upper.stderr}${upper.stdout}`);
+
+    // Run as `npm run --silent` runs it: the E404 must still be read as an answer.
+    const leaf = release(fx.root, ['tag'], {
+      ...env,
+      STUB_404: '@qontinui/ui-bridge-server',
+      npm_config_loglevel: 'silent',
+    });
     assert.equal(leaf.status, 0, `leaf: exit ${leaf.status}: ${leaf.stderr}${leaf.stdout}`);
     assert.match(leaf.stdout, /first-publish-pending {2}ui-bridge-server-v0\.10\.1 {2}/);
     const tags = remoteTags(fx.remote);
