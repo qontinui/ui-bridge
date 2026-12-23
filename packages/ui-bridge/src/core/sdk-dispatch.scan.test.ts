@@ -1057,6 +1057,7 @@ const DISPATCH_HELPERS = new Set([
   'dispatchRightClick',
   'performDragSequence',
   'primaryClick',
+  'primaryClickSyncAt',
   'scrollIntoViewVerified',
 ]);
 
