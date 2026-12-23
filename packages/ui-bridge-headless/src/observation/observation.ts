@@ -107,7 +107,8 @@ export type UnknownCode =
    * The hit-test looked and cannot tell whether a pointer reaches the target: a null hit, a hit
    * on a shadow host on the target's composed path, a cross-origin frame, no
    * `document.elementFromPoint`, a target computing `pointer-events: none`, or sample points
-   * that were covered beside unmeasurable ones, with none measured as the target's own.
+   * that were covered beside unmeasurable ones, with none measured as the target's own. Also a
+   * geometry-backed element whose reader returned no measurement.
    */
   | 'hit_test_unmeasurable';
 
