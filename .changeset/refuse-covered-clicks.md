@@ -26,8 +26,9 @@ same refusals as an element action, a disabled target included. `clickByText`
 clicks the first match that is rendered.
 
 Breaking for a host that calls the page primitives itself: `clickByTextPrimitive`
-and `clickBySelectorPrimitive` are async and take an async clicker that may
-refuse. Pass `gatedPrimaryClick`, exported from `@qontinui/ui-bridge/control`.
+and `clickBySelectorPrimitive` are async and take an async clicker that answers
+`null` once it clicked, or a refusal. Pass `gatedPrimaryClick`, exported from
+`@qontinui/ui-bridge/control`.
 
 `UB-ELEM-NOT-INTERACTABLE` no longer covers an overlaid element, and
 `UB-ELEM-BLOCKED` no longer suggests a `click close button` command.

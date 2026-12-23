@@ -25,5 +25,5 @@ a held hover in place.
 
 Breaking for a host that passes its own clicker to `clickByTextPrimitive` or
 `clickBySelectorPrimitive`: it answers `{ ok: true, actuation }` once it clicked,
-or `{ ok: false, code, error }` for a refusal. `gatedPrimaryClick` answers the
-same.
+not `null`, or `{ ok: false, code, error }` for a refusal. `gatedPrimaryClick`
+answers the same.
