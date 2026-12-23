@@ -153,7 +153,7 @@ The action timed out waiting for a condition to be met.
 
 - **Increase the timeout duration (the wait gave up after ${waitDurationMs}ms)** — confidence: 0.8, retryable: yes, priority: 1
 - **Check if the condition '${waitCondition}' can ever be met** — confidence: 0.7, retryable: no, priority: 2
-- **Verify the page is responding** — command: `check page status`, confidence: 0.6, retryable: yes, priority: 3
+- **Verify the page is responding** — confidence: 0.6, retryable: yes, priority: 3
 
 ### See also
 
@@ -792,7 +792,7 @@ The bridge, the runner, or the app behind it could not be reached, so nothing wa
 
 ### Default recovery template
 
-- **Check the app/runner is running and reachable, then observe again** — command: `check health`, confidence: 0.7, retryable: yes, priority: 1
+- **Check the app/runner is running and reachable, then observe again** — confidence: 0.7, retryable: yes, priority: 1
 
 ### See also
 

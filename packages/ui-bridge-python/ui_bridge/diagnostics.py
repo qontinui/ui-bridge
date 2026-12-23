@@ -188,7 +188,7 @@ DIAGNOSTICS: dict[str, dict[str, Any]] = {
         "recoveryTemplate": [
             {"suggestion": "Increase the timeout duration (the wait gave up after ${waitDurationMs}ms)", "confidence": 0.8, "retryable": True, "priority": 1},
             {"suggestion": "Check if the condition '${waitCondition}' can ever be met", "confidence": 0.7, "retryable": False, "priority": 2},
-            {"suggestion": "Verify the page is responding", "command": "check page status", "confidence": 0.6, "retryable": True, "priority": 3},
+            {"suggestion": "Verify the page is responding", "confidence": 0.6, "retryable": True, "priority": 3},
         ],
         "category": "action",
     },
@@ -579,7 +579,7 @@ DIAGNOSTICS: dict[str, dict[str, Any]] = {
             "The runner a proxied call needs is not running",
         ],
         "recoveryTemplate": [
-            {"suggestion": "Check the app/runner is running and reachable, then observe again", "command": "check health", "confidence": 0.7, "retryable": True, "priority": 1},
+            {"suggestion": "Check the app/runner is running and reachable, then observe again", "confidence": 0.7, "retryable": True, "priority": 1},
         ],
         "category": "network",
     },
