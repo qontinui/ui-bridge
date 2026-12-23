@@ -28,6 +28,7 @@ const relays: CommandRelay[] = [];
 
 afterEach(() => {
   for (const relay of relays.splice(0)) relay.destroy();
+  vi.useRealTimers();
 });
 
 /**
@@ -282,7 +283,10 @@ describe('§4.2 · recordRegistration ownership-transfer proof gate', () => {
     }
   });
 
-  it('a dead or lease-closed stream still binds its tab until it is gone', async () => {
+  it('a dead or lease-closed stream still binds its tab until it is gone', () => {
+    // The graces run on the fake clock. On the real one a loaded host can spend
+    // both 20 ms graces before the assertions below run, and the tabs are free.
+    vi.useFakeTimers();
     const relay = freshRelay({
       tabActiveWindowMs: 0,
       reconnectGraceMs: 20,
@@ -302,7 +306,7 @@ describe('§4.2 · recordRegistration ownership-transfer proof gate', () => {
     }
     // Once the slot expires and the lease-return grace runs out, the tab is
     // free: bob's stream opens and binds it.
-    await new Promise((resolve) => setTimeout(resolve, 60));
+    vi.advanceTimersByTime(60);
     for (const tabId of ['dead-tab', 'leased-tab']) {
       relay.openCommandStream(() => {}, tabId, 'bob');
       expect(

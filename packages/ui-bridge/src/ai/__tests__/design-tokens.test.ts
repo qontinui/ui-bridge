@@ -1180,13 +1180,14 @@ describe('design tokens', () => {
     const card = add('div', 'card');
     const el = add('h2', 't', card);
     let frames = 0;
+    // The frame is served in a microtask, so it always beats the capture's own
+    // frame fallback timer. A frame served by a timer can lose that race on a
+    // loaded host, and the second viewport is then read before the value is set.
     vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
-      setTimeout(() => {
-        frames++;
-        // Between the first viewport's read and the second's.
-        if (frames === 2) card.style.setProperty('--user', 'Alice');
-        cb(0);
-      }, 0);
+      frames++;
+      // Between the first viewport's read and the second's.
+      if (frames === 2) card.style.setProperty('--user', 'Alice');
+      queueMicrotask(() => cb(0));
       return frames;
     });
     const capture = await captureResponsiveSnapshots(
@@ -1205,15 +1206,14 @@ describe('design tokens', () => {
     const el = add('h2', 't', card);
     let frames = 0;
     vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
-      setTimeout(() => {
-        frames++;
-        // Between the first viewport's read and the second's: the rule that
-        // declares --x now builds it from the script value, edited in place.
-        if (frames === 2) {
-          (style.sheet!.cssRules[1] as CSSStyleRule).style.setProperty('--x', 'var(--user)');
-        }
-        cb(0);
-      }, 0);
+      frames++;
+      // Between the first viewport's read and the second's: the rule that
+      // declares --x now builds it from the script value, edited in place.
+      if (frames === 2) {
+        (style.sheet!.cssRules[1] as CSSStyleRule).style.setProperty('--x', 'var(--user)');
+      }
+      // In a microtask, for the reason given in the test above.
+      queueMicrotask(() => cb(0));
       return frames;
     });
     const capture = await captureResponsiveSnapshots(
