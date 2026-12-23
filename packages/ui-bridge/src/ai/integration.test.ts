@@ -726,6 +726,23 @@ describe('AI Module Integration: Error Recovery', () => {
       expect(context.searchResults.nearestMatch!.whyNotSelected).toContain('Confidence');
     });
 
+    it('names the nearest match without offering to click it', () => {
+      const searchEngine = createSearchEngine();
+      searchEngine.updateElements(elements);
+      const found = searchEngine.search({ text: 'Submitt' }).bestMatch!;
+      const match = { ...found, element: { ...found.element, description: 'Submit the form' } };
+      const didYouMean = createErrorContext(
+        'UB-LOW-CONFIDENCE',
+        'click the Submitt button',
+        elements,
+        { text: 'Submitt' },
+        match
+      ).suggestions.find((s) => s.suggestion.startsWith('Did you mean'));
+
+      expect(didYouMean?.suggestion).toBe('Did you mean: "Submit the form"?');
+      expect(didYouMean).not.toHaveProperty('command');
+    });
+
     it('should detect possible blockers (dialogs)', () => {
       const elementsWithDialog = [
         ...elements,
