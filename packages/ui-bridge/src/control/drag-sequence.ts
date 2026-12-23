@@ -143,7 +143,13 @@ export async function performDragSequence(
   // down event and the whole path off by the scroll distance.
   let targetElement: HTMLElement | SVGElement | null = null;
   if (!options?.targetPosition && options?.target) {
-    targetElement = resolveTarget(options.target);
+    try {
+      targetElement = resolveTarget(options.target);
+    } catch (error) {
+      // `querySelector` throws on a selector that is not valid CSS. Any other
+      // throw is the door's own refusal.
+      if ((error as Error).name !== 'SyntaxError') throw error;
+    }
     if (!targetElement) {
       return {
         ok: false,

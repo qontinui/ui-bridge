@@ -11,7 +11,7 @@ import type {
   ElementState,
   StandardAction,
 } from '../core/types';
-import type { DiscoveredElement, ActionExecutor } from '../control/types';
+import type { ActionExecutor, ControlActionResponse, DiscoveredElement } from '../control/types';
 import type {
   NLActionRequest,
   NLActionResponse,
@@ -58,6 +58,24 @@ export const DEFAULT_EXECUTOR_CONFIG: NLActionExecutorConfig = {
   maxAlternatives: 3,
   verbose: false,
 };
+
+/** An element action that answered `success: false`, with how it ran if it did. */
+class ActionFailedError extends Error {
+  readonly actuation?: ActionActuation;
+
+  constructor(response: ControlActionResponse) {
+    super(response.error || 'Action failed');
+    this.name = 'ActionFailedError';
+    this.actuation = response.actuation;
+  }
+}
+
+/** `failure`, carrying the actuation of the action that failed when it was dispatched. */
+function withActuation(error: unknown, failure: NLActionResponse): NLActionResponse {
+  return error instanceof ActionFailedError && error.actuation
+    ? { ...failure, actuation: error.actuation }
+    : failure;
+}
 
 /**
  * Natural Language Action Executor
@@ -184,15 +202,18 @@ export class NLActionExecutor {
         .filter((r) => r !== searchResponse.bestMatch)
         .slice(0, this.config.maxAlternatives);
 
-      return this.createFailureResponse(
-        startTime,
-        'UB-ACTION-FAILED',
-        errorMessage,
-        request.instruction,
-        alternatives,
-        threshold,
-        searchCriteria,
-        searchResponse.bestMatch
+      return withActuation(
+        error,
+        this.createFailureResponse(
+          startTime,
+          'UB-ACTION-FAILED',
+          errorMessage,
+          request.instruction,
+          alternatives,
+          threshold,
+          searchCriteria,
+          searchResponse.bestMatch
+        )
       );
     }
   }
@@ -257,17 +278,20 @@ export class NLActionExecutor {
         timestamp: Date.now(),
       };
     } catch (error) {
-      return this.createFailureResponse(
-        startTime,
-        'UB-ACTION-FAILED',
-        error instanceof Error ? error.message : String(error),
-        parsed.rawInstruction,
-        searchResponse.results
-          .filter((r) => r !== searchResponse.bestMatch)
-          .slice(0, this.config.maxAlternatives),
-        confidenceThreshold,
-        searchCriteria,
-        searchResponse.bestMatch
+      return withActuation(
+        error,
+        this.createFailureResponse(
+          startTime,
+          'UB-ACTION-FAILED',
+          error instanceof Error ? error.message : String(error),
+          parsed.rawInstruction,
+          searchResponse.results
+            .filter((r) => r !== searchResponse.bestMatch)
+            .slice(0, this.config.maxAlternatives),
+          confidenceThreshold,
+          searchCriteria,
+          searchResponse.bestMatch
+        )
       );
     }
   }
@@ -420,7 +444,7 @@ export class NLActionExecutor {
     const response = await this.actionExecutor.executeAction(element.id, actionRequest);
 
     if (!response.success) {
-      throw new Error(response.error || 'Action failed');
+      throw new ActionFailedError(response);
     }
 
     return { elementState: response.elementState!, actuation: response.actuation };
@@ -449,7 +473,7 @@ export class NLActionExecutor {
         params: { direction: parsed.scrollDirection, amount: NL_PAGE_SCROLL_STEP },
       });
       if (!response.success) {
-        throw new Error(response.error || 'Action failed');
+        throw new ActionFailedError(response);
       }
       const page = placeholderElement('page', 'The page (page scroll)', true);
       return {
@@ -464,13 +488,16 @@ export class NLActionExecutor {
       };
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
-      return this.createFailureResponse(
-        startTime,
-        'UB-ACTION-FAILED',
-        errorMessage,
-        instruction,
-        [],
-        threshold
+      return withActuation(
+        error,
+        this.createFailureResponse(
+          startTime,
+          'UB-ACTION-FAILED',
+          errorMessage,
+          instruction,
+          [],
+          threshold
+        )
       );
     }
   }
