@@ -532,8 +532,14 @@ jobs:
     # push, dispatch or same-repo PR run when the lane says so, else the floor.
     # coord-pools: [self-hosted, Linux, X64, ram-16g] | [ubuntu-24.04]
     runs-on: ${{ fromJSON(github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (vars.UIBRIDGE_CI_LINUX_LANE == 'self-hosted' && '["self-hosted","Linux","X64","ram-16g"]' || needs.route.outputs.labels) || '["ubuntu-24.04"]') }}
-    # Backstop for a hung job (slowest seen 2026-11-03: 5.3 min hosted, 8.5 pool).
-    timeout-minutes: 30
+    # Backstop for a hung job. Sized 2026-12-23: the 23 latest passing pool jobs
+    # took 10 to 24 min, and the old 30-minute bound cut this job in two merge
+    # candidates of #764 on a loaded host. Job 158962475551 had passed every
+    # step and was cut while completing; job 158943284494 was 3 min into the
+    # ~10-minute smokes after a 25-minute Build, so ~37 min uncut. Every step
+    # slows together, which is host load, not suite growth; 75 is ~2x that
+    # tail. A false timeout costs a whole candidate cycle, a later one a slot.
+    timeout-minutes: 75
 
     steps:
       - uses: actions/checkout@v5
