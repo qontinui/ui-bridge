@@ -14,11 +14,13 @@ import type {
   WaitResult,
 } from '../control/types';
 import type { UiBridgeErrorCode } from '../diagnostics';
+import { ActuationRecorder } from '../control/actuation';
 import { makeControlSnapshot } from '../control/__fixtures__/control-snapshot';
 import { makeElementState } from '../core/__fixtures__/element-builders';
 import { scrubContentRequired, verdictOf } from '../core/redaction';
-import { createNLActionExecutor } from './nl-action-executor';
+import { createNLActionExecutor, type NLActionExecutor } from './nl-action-executor';
 import { parseNLInstruction } from './nl-action-parser';
+import type { NLActionResponse } from './types';
 
 const GO = scrubContentRequired('Go', verdictOf(document.createElement('div')));
 
@@ -109,6 +111,29 @@ describe('NLActionExecutor failure codes', () => {
     const response = await executor.execute({ instruction: 'scroll down' });
     expect(response.success).toBe(false);
     expect(response.errorCode).toBe('UB-ACTION-TIMEOUT');
+  });
+
+  it.each<[string, (executor: NLActionExecutor) => Promise<NLActionResponse>]>([
+    ['an instruction', (executor) => executor.execute({ instruction: 'click Go' })],
+    ['a parsed action', (executor) => executor.executeParsed(parseNLInstruction('click Go')!)],
+    ['a page scroll', (executor) => executor.execute({ instruction: 'scroll down' })],
+  ])('%s that failed after it ran answers its code, advice and actuation', async (_door, run) => {
+    const action = failing('timed out', 'UB-ACTION-TIMEOUT');
+    action.failureDetails!.suggestedActions = [
+      { suggestion: 'Increase the timeout (it was 150ms)', confidence: 1, retryable: true },
+    ];
+    action.actuation = ActuationRecorder.forElement(
+      document.createElement('button'),
+      'click',
+      undefined,
+      false
+    ).report();
+    const response = await run(setup({ action }).executor);
+
+    expect(response.success).toBe(false);
+    expect(response.errorCode).toBe('UB-ACTION-TIMEOUT');
+    expect(response.suggestions).toEqual(['Increase the timeout (it was 150ms)']);
+    expect(response.actuation).toBe(action.actuation);
   });
 
   it('23: a visible wait that ran out on an unmeasured element is unmeasurable', async () => {
