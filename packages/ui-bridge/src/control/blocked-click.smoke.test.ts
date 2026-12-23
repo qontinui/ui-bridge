@@ -310,6 +310,16 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('covered click, real Chromium', () => {
     expect(await drive(page, '#b', 'check')).toMatchObject({ occludedBy: 'div#overlay' });
   });
 
+  it.each(['pointer-events: none', 'display: none'])(
+    'a field under an overlay is refused though its label is %s',
+    async (style) => {
+      const page = await openPage(
+        `<label for="name" style="${style}">Name</label><input id="name">${OVERLAY}`
+      );
+      expect(await drive(page, '#name', 'click')).toMatchObject({ occludedBy: 'div#overlay' });
+    }
+  );
+
   it('an item scrolled out of an inner scroller is not refused for the footer under it', async () => {
     const page = await openPage(`
       <div style="height:60px;overflow:auto"><div style="height:200px"></div>

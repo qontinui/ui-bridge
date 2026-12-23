@@ -248,6 +248,12 @@ function labelsOf(element: Element): HTMLLabelElement[] {
   return labels ? Array.from(labels) : [];
 }
 
+/** Whether a press on `node` counts as one on `label` around it: a link or a button inside keeps its own. */
+function passesToLabel(node: Element, label: Element): boolean {
+  const interactive = node.closest(INTERACTIVE_CONTENT);
+  return interactive === null || interactive === label || !label.contains(interactive);
+}
+
 /**
  * Who owns an in-clip, non-null, non-own hit. The path is COMPOSED:
  * `document.elementFromPoint` retargets a hit inside a shadow tree to its host,
@@ -269,14 +275,12 @@ function foreignHitOwner(
   // A light node slotted into the target's own shadow tree is its composed
   // descendant, though `contains` does not see it.
   if (composedAncestry(hit).includes(element)) return 'owned';
-  if (labelsOf(element).some((label) => label.contains(hit))) return 'owned';
+  const pressesLabel = (label: Element) => label.contains(hit) && passesToLabel(hit, label);
+  if (labelsOf(element).some(pressesLabel)) return 'owned';
   // The other way round: a label's transparent control drawn over its text. A
-  // press there activates the control the label stands for. A link or a button in
-  // the label is no such text: the press never reaches it.
+  // press there activates the control the label stands for.
   const label = element.closest('label');
-  if (label?.control === hit && !label.contains(element.closest(INTERACTIVE_CONTENT))) {
-    return 'owned';
-  }
+  if (label?.control === hit && passesToLabel(element, label)) return 'owned';
   if (
     element instanceof HTMLCanvasElement &&
     hit instanceof HTMLCanvasElement &&
@@ -326,7 +330,13 @@ export function measureReachability(
   if (reading.verdict !== 'blocked' && !visuallyHidden) return reading;
 
   const labels = aim.viaLabel ? labelsOf(element).map((label) => measureReachability(label)) : [];
-  const clear = labels.find((r) => r.verdict === 'reachable' || r.verdict === 'unknown');
+  // In a frame or a shadow root an uncovered label reads `unknown`. Any other
+  // `unknown` is a label no one can press: not rendered, or `pointer-events: none`.
+  const clear = labels.find(
+    (r) =>
+      r.verdict === 'reachable' ||
+      (r.verdict === 'unknown' && (r.arm === 'embedding-frame' || r.arm === 'shadow-host'))
+  );
   if (clear) return clear;
   if (!visuallyHidden) return reading;
   // A visually hidden control is clipped to nothing, so a neighbour's text at its
