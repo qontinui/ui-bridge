@@ -80,12 +80,15 @@ function withActuation(error: unknown, failure: NLActionResponse): NLActionRespo
 class ActionFailedError extends Error {
   readonly errorCode?: string;
   readonly actuation?: ActionActuation;
+  /** The executor's advice, rendered with this failure's own values. */
+  readonly suggestions: string[];
 
   constructor(response: Pick<ControlActionResponse, 'error' | 'failureDetails' | 'actuation'>) {
     super(response.error || 'Action failed');
     this.name = 'ActionFailedError';
     this.errorCode = response.failureDetails?.errorCode;
     this.actuation = response.actuation;
+    this.suggestions = (response.failureDetails?.suggestedActions ?? []).map((a) => a.suggestion);
   }
 }
 
@@ -93,6 +96,11 @@ class ActionFailedError extends Error {
 function failureCodeOf(error: unknown): UiBridgeErrorCode {
   const code = error instanceof ActionFailedError ? error.errorCode : undefined;
   return isCatalogCode(code) ? code : 'UB-ACTION-FAILED';
+}
+
+/** The advice that came with the action executor's failure, if any. */
+function adviceOf(error: unknown): string[] {
+  return error instanceof ActionFailedError ? error.suggestions : [];
 }
 
 function isCatalogCode(code: string | undefined): code is UiBridgeErrorCode {
@@ -111,11 +119,10 @@ const WAIT_CONDITIONS: Readonly<Record<string, WaitOptions>> = (() => {
     visible,
     shown: visible,
     displayed: visible,
-    appear: visible,
+    loaded: visible,
     hidden,
     gone: hidden,
     invisible: hidden,
-    disappear: hidden,
     enabled: { visible: false, enabled: true },
     disabled: { visible: false, enabled: false, state: { enabled: false } },
     focused: { visible: false, enabled: false, focused: true },
@@ -265,7 +272,8 @@ export class NLActionExecutor {
           alternatives,
           threshold,
           searchCriteria,
-          searchResponse.bestMatch
+          searchResponse.bestMatch,
+          adviceOf(error)
         )
       );
     }
@@ -343,7 +351,8 @@ export class NLActionExecutor {
             .slice(0, this.config.maxAlternatives),
           confidenceThreshold,
           searchCriteria,
-          searchResponse.bestMatch
+          searchResponse.bestMatch,
+          adviceOf(error)
         )
       );
     }
@@ -573,7 +582,10 @@ export class NLActionExecutor {
           errorMessage,
           instruction,
           [],
-          threshold
+          threshold,
+          undefined,
+          undefined,
+          adviceOf(error)
         )
       );
     }
@@ -590,14 +602,16 @@ export class NLActionExecutor {
     alternatives: SearchResult[],
     threshold: number,
     searchCriteria?: SearchCriteria,
-    nearestMatch?: SearchResult
+    nearestMatch?: SearchResult,
+    executorAdvice: string[] = []
   ): NLActionResponse {
     // Generate suggestions
     const suggestions = this.generateSuggestions(
       errorCode,
       instruction,
       alternatives,
-      nearestMatch
+      nearestMatch,
+      executorAdvice
     );
 
     // Create a dummy element for the response
@@ -626,7 +640,8 @@ export class NLActionExecutor {
     errorCode: UiBridgeErrorCode,
     instruction: string,
     alternatives: SearchResult[],
-    nearestMatch?: SearchResult
+    nearestMatch?: SearchResult,
+    executorAdvice: string[] = []
   ): string[] {
     const suggestions: string[] = [];
 
@@ -663,8 +678,13 @@ export class NLActionExecutor {
         break;
 
       default:
-        // A code with no advice of its own here gets the catalog's.
-        suggestions.push(...getRecoverySuggestions(errorCode).map((r) => r.suggestion));
+        // A code with no advice of its own here gets the catalog's: as the
+        // executor rendered it, else the raw text.
+        suggestions.push(
+          ...(executorAdvice.length > 0
+            ? executorAdvice
+            : getRecoverySuggestions(errorCode).map((r) => r.suggestion))
+        );
     }
 
     return suggestions;

@@ -88,6 +88,16 @@ describe('NLActionExecutor failure codes', () => {
     ]);
   });
 
+  it("the advice is the executor's, with this failure's values filled in", async () => {
+    const response = failing('timed out', 'UB-ACTION-TIMEOUT');
+    response.failureDetails!.suggestedActions = [
+      { suggestion: 'Increase the timeout (it was 150ms)', confidence: 1, retryable: true },
+    ];
+    const { executor } = setup({ action: response });
+    const { suggestions } = await executor.execute({ instruction: 'click Go' });
+    expect(suggestions).toEqual(['Increase the timeout (it was 150ms)']);
+  });
+
   it('18: so does a parsed action', async () => {
     const { executor } = setup({ action: failing('no sample', 'UB-OBS-HIT-TEST-UNMEASURABLE') });
     const response = await executor.executeParsed(parseNLInstruction('click Go')!);
@@ -140,6 +150,12 @@ describe('NLActionExecutor wait conditions', () => {
     ['wait for Go to be Visible', { visible: true }],
     ['wait for Go to appear', { visible: true }],
     ['wait for Go to disappear', { visible: false, enabled: false, state: { visible: false } }],
+    ['wait for Go to become visible', { visible: true }],
+    ['wait for Go to load', { visible: true }],
+    ['wait until Go appears', { visible: true }],
+    ['wait until Go disappears', { visible: false, enabled: false, state: { visible: false } }],
+    ['wait  until Go is gone', { visible: false, enabled: false, state: { visible: false } }],
+    ['wait for Go to be hidden.', { visible: false, enabled: false, state: { visible: false } }],
     ['wait until Go is gone', { visible: false, enabled: false, state: { visible: false } }],
     ['wait for Go to be enabled', { visible: false, enabled: true }],
     ['wait for Go to be disabled', { visible: false, enabled: false, state: { enabled: false } }],

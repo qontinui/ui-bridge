@@ -83,4 +83,11 @@ describe('waits on an unmeasured visibility', () => {
     register(HIDDEN);
     expect((await waitForHidden()).met).toBe(true);
   });
+
+  it('an entity unregistered during a wait for hidden meets it', async () => {
+    register(null);
+    setTimeout(() => registry.unregisterElement('ship'), 30);
+    const result = await waitForHidden();
+    expect(result.met).toBe(true);
+  });
 });

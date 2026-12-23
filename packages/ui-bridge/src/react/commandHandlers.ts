@@ -4118,6 +4118,7 @@ export async function executeCommand(
         passed: outcome.found,
         observedState,
         durationMs: outcome.durationMs,
+        ...(outcome.visibilityUnmeasured ? VISIBILITY_UNMEASURED_TIMEOUT : {}),
       };
     }
 
@@ -5300,24 +5301,23 @@ export async function executeCommand(
           // Track "closest match" — predicate-matched but requirement-failed
           // element, so timeouts surface why they failed. Re-read the live
           // registry for the same reason as `attempt()`.
+          const matches: ReturnType<typeof serializeRegisteredElement>[] = [];
           if (requirement !== 'registered') {
             try {
               for (const el of registry.getAllElements()) {
                 const domEl = ownNodeOf(el);
-                if (predicateMatches(el, domEl)) {
-                  lastPartial = serializeRegisteredElement(el);
-                  break;
-                }
+                if (predicateMatches(el, domEl)) matches.push(serializeRegisteredElement(el));
               }
             } catch {
               /* ignore */
             }
           }
+          lastPartial = matches[0] ?? lastPartial;
 
           if (elapsed >= timeoutMs) {
             done = true;
             resolve({
-              ...visibleWaitTimeoutReason(requirement, lastPartial),
+              ...visibleWaitTimeoutReason(requirement, matches),
               elapsedMs: elapsed,
               closestMatch: lastPartial,
             });
@@ -5394,7 +5394,7 @@ export async function executeCommand(
         return true;
       };
 
-      // Whether the last row the current poll judged for `visible` reads
+      // Whether any row the current poll judged for `visible` reads
       // unmeasured: a timeout then answers UNKNOWN, not "never visible".
       let visibleReadUnmeasured = false;
 
@@ -5414,7 +5414,7 @@ export async function executeCommand(
               : domEl
                 ? readElementVisibility(domEl)
                 : undefined;
-            visibleReadUnmeasured = isVisibilityUnmeasured(read);
+            visibleReadUnmeasured ||= isVisibilityUnmeasured(read);
             return read?.visible === true;
           }
           case 'clickable': {

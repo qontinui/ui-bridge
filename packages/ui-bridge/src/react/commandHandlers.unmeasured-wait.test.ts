@@ -18,8 +18,10 @@ const bridge: BridgeAccess = {
   workflows: [],
 };
 
-function register(value: GeometryReading | null) {
-  getGlobalRegistry().registerElement('go', makeSceneHost(), {
+const HIDDEN = reading({ visible: false, visibilityReason: 'hidden' });
+
+function register(value: GeometryReading | null, id = 'go') {
+  getGlobalRegistry().registerElement(id, makeSceneHost(), {
     geometry: readerOf(value),
     label: 'Go',
     customActions: { click: { id: 'click', handler: () => 'clicked' } },
@@ -33,10 +35,13 @@ describe('relay waits on an unmeasured visibility', () => {
     document.body.innerHTML = '';
   });
 
-  const waitVisible = () =>
+  const waitVisible = (
+    predicate: { id: string } | { label: string } = { id: 'go' },
+    timeoutMs = 100
+  ) =>
     executeCommand(
       'waitForElementRegistered',
-      { predicate: { id: 'go' }, requirement: 'visible', timeoutMs: 100, pollMs: 50 },
+      { predicate, requirement: 'visible', timeoutMs, pollMs: 50 },
       bridge
     );
 
@@ -50,21 +55,26 @@ describe('relay waits on an unmeasured visibility', () => {
   });
 
   it('over a hidden element it times out', async () => {
-    register(reading({ visible: false, visibilityReason: 'hidden' }));
+    register(HIDDEN);
     const answer = await waitVisible();
     expect(answer).toMatchObject({ reason: 'timeout' });
     expect(answer).not.toHaveProperty('code');
   });
 
+  const conditionWait = () =>
+    executeCommand(
+      'waitForElementByCondition',
+      { selector: { aria_label: 'Go' }, condition: 'visible', timeout_ms: 100 },
+      bridge
+    );
+
   it('34: waitForElementByCondition answers unmeasured', async () => {
     register(null);
-    expect(
-      await executeCommand(
-        'waitForElementByCondition',
-        { selector: { aria_label: 'Go' }, condition: 'visible', timeout_ms: 100 },
-        bridge
-      )
-    ).toMatchObject({ matched: false, reason: 'unmeasured', code: 'hit_test_unmeasurable' });
+    expect(await conditionWait()).toMatchObject({
+      matched: false,
+      reason: 'unmeasured',
+      code: 'hit_test_unmeasurable',
+    });
   });
 
   it('35: a click that waited for it to be visible answers unmeasurable', async () => {
@@ -83,4 +93,37 @@ describe('relay waits on an unmeasured visibility', () => {
       failureDetails: { errorCode: 'UB-OBS-HIT-TEST-UNMEASURABLE' },
     });
   });
+
+  it.each([
+    ['the unmeasured row first', null, HIDDEN],
+    ['the hidden row first', HIDDEN, null],
+  ])('both waits answer unmeasured when any match is: %s', async (_order, first, second) => {
+    register(first, 'go-1');
+    register(second, 'go-2');
+    expect(await waitVisible({ label: 'Go' })).toMatchObject({ reason: 'unmeasured' });
+    expect(await conditionWait()).toMatchObject({ reason: 'unmeasured' });
+  });
+
+  it('an element removed during the wait is a timeout, not unmeasured', async () => {
+    register(null);
+    setTimeout(() => getGlobalRegistry().unregisterElement('go'), 200);
+    expect(await waitVisible({ id: 'go' }, 500)).toMatchObject({
+      reason: 'timeout',
+      closestMatch: { id: 'go' },
+    });
+  });
+
+  it.each(['visible', 'absent'])(
+    'an expectation of %s that could not be measured says so',
+    async (state) => {
+      register(null);
+      const live: BridgeAccess = {
+        ...bridge,
+        getElement: (id) => getGlobalRegistry().getElement(id),
+      };
+      expect(
+        await executeCommand('expectElement', { id: 'go', request: { state, timeout: 0 } }, live)
+      ).toMatchObject({ passed: false, reason: 'unmeasured', code: 'hit_test_unmeasurable' });
+    }
+  );
 });

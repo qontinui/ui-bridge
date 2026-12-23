@@ -2689,6 +2689,7 @@ export function createHandlers(
           passed: false,
           observedState,
           durationMs: outcome.durationMs,
+          ...(outcome.visibilityUnmeasured ? VISIBILITY_UNMEASURED_TIMEOUT : {}),
         },
         timestamp: Date.now(),
         httpStatus: 422,
@@ -7112,7 +7113,7 @@ export function createHandlers(
         });
       }
 
-      // Whether the last row the current poll judged for `visible` reads
+      // Whether any row the current poll judged for `visible` reads
       // unmeasured: a timeout then answers UNKNOWN, not "never visible".
       let visibleReadUnmeasured = false;
 
@@ -7140,7 +7141,7 @@ export function createHandlers(
             const read = domEl
               ? readElementVisibility(domEl)
               : (el.state as { visible?: unknown; visibilityReason?: string } | undefined);
-            visibleReadUnmeasured = isVisibilityUnmeasured(read);
+            visibleReadUnmeasured ||= isVisibilityUnmeasured(read);
             return read?.visible === true;
           }
 
@@ -7595,6 +7596,7 @@ export function createHandlers(
           // Track a "closest match" — an element that matched the predicate
           // but failed the requirement (visibility/layout). Helps callers
           // debug why their wait timed out.
+          const matches: Record<string, unknown>[] = [];
           if (requirement !== 'registered') {
             try {
               const raw = registry.getAllElements() as Record<string, unknown>[];
@@ -7608,21 +7610,19 @@ export function createHandlers(
                 const domEl: HTMLElement | null = isGeometryRow(rawEl)
                   ? null
                   : (rawEl?.element ?? null);
-                if (predicateMatches(el, domEl)) {
-                  lastPartial = el;
-                  break;
-                }
+                if (predicateMatches(el, domEl)) matches.push(el);
               }
             } catch {
               /* ignore */
             }
           }
+          lastPartial = matches[0] ?? lastPartial;
 
           if (elapsed >= timeoutMs) {
             done = true;
             resolve(
               success<WaitForElementTimeoutResponse>({
-                ...visibleWaitTimeoutReason(requirement, lastPartial),
+                ...visibleWaitTimeoutReason(requirement, matches),
                 elapsedMs: elapsed,
                 closestMatch: lastPartial,
               })

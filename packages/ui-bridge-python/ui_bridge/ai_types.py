@@ -531,6 +531,8 @@ class SemanticSnapshot(BaseModel):
     focused_element: str | None = Field(None, alias="focusedElement")
     summary: str
     element_counts: dict[str, int] = Field(alias="elementCounts")
+    visibility_unmeasured: list[str] = Field(default_factory=list, alias="visibilityUnmeasured")
+    """Ids whose visibility was not measured: unknown, not hidden."""
 
     model_config = {"populate_by_name": True}
 

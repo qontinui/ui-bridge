@@ -371,6 +371,14 @@ export interface ElementExpectResponse {
   } | null;
   /** Wall-clock duration of the wait in ms. */
   durationMs: number;
+  /**
+   * Set when `passed` is false because the element's visibility could not be
+   * measured, for a `visible` or `absent` expectation: whether it holds is not
+   * known, and `passed: false` does not say it failed.
+   */
+  reason?: 'unmeasured';
+  /** The unknown's code, beside `reason: 'unmeasured'`. */
+  code?: 'hit_test_unmeasurable';
 }
 
 /**
@@ -1796,9 +1804,9 @@ export interface WaitForElementByConditionResponse {
   /** How long we actually waited in ms */
   waited_ms: number;
   /**
-   * Set when a `visible` wait timed out and the last row its selector matched
-   * could not be measured: whether it is visible is not known. Absent on any
-   * other timeout.
+   * Set when a `visible` wait timed out and some row its selector matched on
+   * the last poll could not be measured: whether it is visible is not known.
+   * Absent on any other timeout.
    */
   reason?: 'unmeasured';
   /** The unknown's code, beside `reason: 'unmeasured'`. */

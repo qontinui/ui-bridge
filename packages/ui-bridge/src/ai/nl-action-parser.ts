@@ -31,6 +31,19 @@ interface ActionPattern {
 }
 
 /**
+ * The condition each verb of a wait names: "to appear" waits for `visible`. An
+ * element that has loaded is one that is shown.
+ */
+const WAIT_VERBS: Readonly<Record<string, string>> = {
+  appear: 'visible',
+  appears: 'visible',
+  load: 'visible',
+  loads: 'visible',
+  disappear: 'hidden',
+  disappears: 'hidden',
+};
+
+/**
  * Action patterns for natural language parsing
  */
 const ACTION_PATTERNS: ActionPattern[] = [
@@ -292,13 +305,17 @@ const ACTION_PATTERNS: ActionPattern[] = [
   // Wait patterns
   {
     // Not `wait until …`: that is the next pattern, which reads its condition.
-    regex: /^wait\s+(?!until\s)(?:for\s+)?(?:the\s+)?(.+?)(?:\s+to\s+(?:be\s+)?(.+))?$/i,
+    // " to " starts a condition only before "be", "become" or a verb of
+    // `WAIT_VERBS`; anywhere else it belongs to the target ("Add to cart").
+    regex:
+      /^wait(?!\s+until\s)\s+(?:for\s+)?(?:the\s+)?(.+?)(?:\s+to\s+(?:(?:be|become)\s+(.+?)|(appear|disappear|load))[.!]*)?$/i,
     action: 'wait',
     targetGroup: 1,
     confidence: 0.85,
   },
   {
-    regex: /^wait\s+until\s+(?:the\s+)?(.+?)(?:\s+(?:is|becomes)\s+(.+))?$/i,
+    regex:
+      /^wait\s+until\s+(?:the\s+)?(.+?)(?:\s+(?:(?:is|becomes)\s+(.+?)|(appears|disappears|loads))[.!]*)?$/i,
     action: 'wait',
     targetGroup: 1,
     confidence: 0.85,
@@ -396,7 +413,7 @@ export function parseNLInstruction(instruction: string): ParsedAction | null {
 
       // Handle wait condition
       if (pattern.action === 'wait') {
-        const waitCondition = match[2];
+        const waitCondition = match[2] ?? WAIT_VERBS[match[3]?.toLowerCase()];
         if (waitCondition) {
           parsed.waitCondition = waitCondition;
         }
