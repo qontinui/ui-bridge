@@ -4,7 +4,7 @@
  *
  * jsdom has neither layout nor a hit-test, so both are stubbed.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getGlobalRegistry } from '../core/registry';
 import { makeSceneHost, reading } from '../core/__fixtures__/geometry-scene';
 import type { ActionActuation } from '../core/types';
@@ -32,6 +32,8 @@ const doors: Array<[string, Door]> = [
   ['executor', (id, request) => executor().executeAction(id, request)],
   ['relay', (id, request) => executeCommand('executeElementAction', { id, request }, emptyBridge)],
 ];
+
+const FAST_DRAG = { steps: 1, holdDelay: 0, releaseDelay: 0 };
 
 const byId = (id: string) => document.getElementById(id)!;
 const actuationOf = (res: unknown) => readField(res, 'actuation') as ActionActuation | undefined;
@@ -200,6 +202,86 @@ describe.each(doors)('actuation — %s', (_name, act) => {
     expect(actuationOf(res)).toMatchObject({ path: 'handler-invoke' });
   });
 
+  it('a drag is a user-equivalent pointer sequence', async () => {
+    mount('<div id="target" draggable="true"></div>');
+    expect(await run('drag', { ...FAST_DRAG, targetPosition: { x: 400, y: 300 } })).toMatchObject({
+      path: 'pointer-sequence',
+      userEquivalent: true,
+      reachability: { value: 'reachable' },
+    });
+  });
+
+  it('a drag whose drop target scrolled its source out of view is not user-equivalent', async () => {
+    mount('<div id="target" draggable="true"></div><div id="drop"></div>');
+    byId('drop').scrollIntoView = () => box(byId('target'), 100, -900, 200, 40);
+    expect(await run('drag', { ...FAST_DRAG, target: { elementId: 'drop' } })).toMatchObject({
+      path: 'pointer-sequence',
+      userEquivalent: false,
+      reachability: { value: 'off-screen' },
+    });
+  });
+
+  it.each([{}, { target: { elementId: 'nope' } }])(
+    'a drag with nowhere to drop (%j) sends nothing and carries none',
+    async (params) => {
+      mount('<div id="target" draggable="true"></div>');
+      const pressed = vi.fn();
+      byId('target').addEventListener('mousedown', pressed);
+      const res = await act('target', { action: 'drag', params });
+      expect(readField(res, 'success')).toBe(false);
+      expect(pressed).not.toHaveBeenCalled();
+      expect(actuationOf(res)).toBeUndefined();
+    }
+  );
+
+  it.each(['scroll', 'scrollIntoView'])('a %s that moved nothing still ran', async (action) => {
+    mount('<div id="target"></div>');
+    box(byId('target'), 100, 5000, 200, 40);
+    window.scrollBy = byId('target').scrollBy = document.documentElement.scrollBy = () => {};
+    byId('target').scrollIntoView = () => {};
+    const res = await act('target', { action });
+    expect(readField(res, 'code'), JSON.stringify(res)).toBe('NO_SCROLL_EFFECT');
+    expect(actuationOf(res)).toMatchObject({
+      path: 'programmatic-state',
+      userEquivalent: false,
+      reachability: { value: 'off-screen' },
+    });
+  });
+
+  it('a combobox select reports its trigger as it was once its cover had left', async () => {
+    mount(
+      '<button id="target" role="combobox" aria-expanded="true" aria-controls="list">Pick</button>' +
+        '<div id="list" role="listbox"><div role="option" data-value="a">a</div></div>' +
+        '<div id="cover"></div>',
+      () => document.getElementById('cover') ?? byId('target')
+    );
+    setTimeout(() => byId('cover').remove(), 60);
+    const res = await act('target', { action: 'select', params: { value: 'a' } });
+    expect(actuationOf(res)).toMatchObject({
+      path: 'programmatic-state',
+      userEquivalent: false,
+      reachability: { value: 'reachable' },
+    });
+  });
+
+  it('a geometry click whose hook throws before the press carries none', async () => {
+    getGlobalRegistry().registerElement('target', makeSceneHost(), {
+      geometry: () => reading(),
+      pointerTarget: () => ({
+        ok: true,
+        x: 120,
+        y: 65,
+        detail: { dom: 'clear' },
+        beforeDispatch: () => {
+          throw new Error('lost');
+        },
+      }),
+    });
+    const res = await act('target', { action: 'click' });
+    expect(readField(res, 'success')).toBe(false);
+    expect(actuationOf(res)).toBeUndefined();
+  });
+
   it.each([
     ['clear', { status: 'measured', value: 'reachable' }, true],
     ['not-measured', { unknown: { detail: 'geometry-dom-not-measured' } }, false],
@@ -298,6 +380,41 @@ describe('the reachability observation', () => {
 });
 
 describe('actuation — the other doors', () => {
+  it('a click sent through the relay says it was a pointer sequence a user could make', async () => {
+    mount('<button id="target">Save</button>');
+    const res = await executeCommand(
+      'executeElementAction',
+      { id: 'target', request: { action: 'click' } },
+      emptyBridge
+    );
+    expect(actuationOf(res)).toMatchObject({ path: 'pointer-sequence', userEquivalent: true });
+  });
+
+  it('a relayed aiExecute forwards what its element action reported, on success and on a throw', async () => {
+    mount('<button id="target">Save</button>');
+    const bridge = (): BridgeAccess => ({
+      ...emptyBridge,
+      elements: getGlobalRegistry().getAllElements(),
+      getElement: (id) => getGlobalRegistry().getElement(id),
+    });
+    const say = () => executeCommand('aiExecute', { instruction: 'click Save' }, bridge());
+    expect(actuationOf(await say())).toMatchObject({ path: 'pointer-sequence' });
+    getGlobalRegistry().registerElement('target', byId('target'), {
+      type: 'button',
+      customActions: {
+        click: {
+          id: 'click',
+          handler: () => {
+            throw new Error('boom');
+          },
+        },
+      },
+    });
+    const failed = await say();
+    expect(readField(failed, 'success')).toBe(false);
+    expect(actuationOf(failed)).toMatchObject({ path: 'handler-invoke' });
+  });
+
   it('a component action is a handler invocation, on success and on a throw', async () => {
     getGlobalRegistry().registerComponent('panel', {
       name: 'Panel',

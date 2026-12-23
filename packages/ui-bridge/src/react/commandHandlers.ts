@@ -1119,6 +1119,8 @@ async function executeGeometryPointerArm(
     params,
     pointer.target.detail
   ).report();
+  // A hover's enter events are sent even when its hook throws; a press's are not.
+  let pressed = action === 'hover' || action === 'hoverClick';
   try {
     const out = await dispatchRelayPointerVerb(
       pointer.host,
@@ -1128,7 +1130,12 @@ async function executeGeometryPointerArm(
       (applied) => {
         forcedHover = { applied };
       },
-      { beforeDispatch: pointer.beforeDispatch }
+      {
+        beforeDispatch: () => {
+          pointer.beforeDispatch?.();
+          pressed = true;
+        },
+      }
     );
     // A refusal touched nothing, so it keeps a held hover.
     if (!out.ok && out.refusal) return createKindRefusalFailure(id, action, out.refusal, startTime);
@@ -1140,7 +1147,11 @@ async function executeGeometryPointerArm(
       `Action failed: ${(err as Error).message}`,
       startTime
     );
-    return { ...failure, ...(forcedHover ? { forcedHover } : {}), actuation };
+    return {
+      ...failure,
+      ...(forcedHover ? { forcedHover } : {}),
+      ...(pressed ? { actuation } : {}),
+    };
   }
   await released();
   return {
@@ -3791,6 +3802,7 @@ export async function executeCommand(
                 if (blocked) return refuse(createBlockedFailure(id, 'select', blocked, startTime));
                 const changed = stateFailure(dom, false);
                 if (changed) return refuse(changed);
+                actuation.remeasure();
               }
               const outcome = await comboboxSelect(dom, {
                 value: request.params?.value as string,
@@ -3950,8 +3962,13 @@ export async function executeCommand(
                   return findElementByIdentifier(t.elementId);
                 }
                 return t.selector ? document.querySelector<HTMLElement>(t.selector) : null;
-              }
+              },
+              actuation.remeasure
             );
+            if (!dragOutcome.ok)
+              return refuse(
+                createActionFailure(id, 'UB-ACTION-FAILED', dragOutcome.message, startTime)
+              );
             dragWarning = dragOutcome.warning;
             break;
           }
@@ -4836,6 +4853,7 @@ export async function executeCommand(
               error?: string;
               forcedHover?: unknown;
               failureDetails?: unknown;
+              actuation?: ActionActuation;
             };
             if (delegated?.success !== true) {
               return {
@@ -4844,6 +4862,7 @@ export async function executeCommand(
                 error: `Action failed: ${delegated?.error ?? 'unknown error'}`,
                 errorCode: 'ACTION_REJECTED',
                 ...(delegated?.failureDetails ? { failureDetails: delegated.failureDetails } : {}),
+                ...(delegated?.actuation ? { actuation: delegated.actuation } : {}),
                 elementUsed: best.element,
                 confidence: best.confidence,
                 durationMs: performance.now() - t0,
@@ -4856,6 +4875,7 @@ export async function executeCommand(
               elementUsed: best.element,
               confidence: best.confidence,
               ...(delegated.forcedHover ? { forcedHover: delegated.forcedHover } : {}),
+              ...(delegated.actuation ? { actuation: delegated.actuation } : {}),
               durationMs: performance.now() - t0,
               timestamp: Date.now(),
             };

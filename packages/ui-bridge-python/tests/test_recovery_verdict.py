@@ -30,6 +30,7 @@ from ui_bridge import (
     ORIGINAL_OUTCOME_UNKNOWN_CODE,
     ORIGINAL_RETRIED_AND_FAILED_CODE,
 )
+from ui_bridge.ai_types import NLActionResponse
 from ui_bridge.async_client import AsyncUIBridgeClient
 from ui_bridge.client import UIBridgeClient
 from ui_bridge.recovery_types import (
@@ -740,6 +741,12 @@ async def test_a_performed_recovery_without_a_final_result_borrows_nothing(
     assert result.element_state is None
     assert result.confidence is None
     assert result.duration_ms is None
+
+
+def test_an_nl_action_response_keeps_actuation() -> None:
+    actuation = {"path": "pointer-sequence", "userEquivalent": True}
+    parsed = NLActionResponse.model_validate({**_WIRE_FAILED_RESULT, "actuation": actuation})
+    assert parsed.actuation == actuation
 
 
 def test_a_stated_success_inside_a_failed_5xx_is_unknown() -> None:
