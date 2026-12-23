@@ -31,7 +31,11 @@
  * {@link waitForActionTarget}; what each one waits on is stated there.
  */
 
-import { getElementState, isRenderedForAction } from '../core/element-state';
+import {
+  getElementState,
+  isRenderedForAction,
+  isVisibilityUnmeasured,
+} from '../core/element-state';
 import { isInteractionBlocked, readInteractionBlockers } from '../core/a11y';
 import { isGeometryPointerVerb, type GeometryRegisteredElement } from '../core/geometry-element';
 import type { SnapshotFreshness } from '../core/snapshot-signature';
@@ -600,6 +604,9 @@ export async function waitForState(
         waitedMs: performance.now() - startTime,
         state,
         error: `Timeout waiting for conditions after ${opts.timeout}ms`,
+        ...(waitsOnlyOnUnmeasuredVisibility(state, opts, readers)
+          ? { visibilityUnmeasured: true as const }
+          : {}),
       };
     }
     // Never sleep past the deadline: the poll there is the last one.
@@ -615,11 +622,28 @@ function conditionsMet(
   if (opts.visible && !readers.visible(state)) return false;
   if (opts.enabled && !readers.enabled(state)) return false;
   if (opts.focused && !state.focused) return false;
-  // Custom state conditions read the strict state, whatever the readers.
+  // Custom state conditions read the strict state, whatever the readers. An
+  // unmeasured `visible: false` is unknown, so it does not meet a wait for
+  // `visible: false`.
   for (const [key, value] of Object.entries(opts.state)) {
     if (state[key as keyof ElementState] !== value) return false;
+    if (key === 'visible' && isVisibilityUnmeasured(state)) return false;
   }
   return true;
+}
+
+/**
+ * Whether an unmeasured visibility is the ONLY thing between this state and a
+ * `state: { visible: true }` wait: every other awaited condition holds.
+ */
+function waitsOnlyOnUnmeasuredVisibility(
+  state: ElementState,
+  opts: Required<WaitOptions>,
+  readers: ConditionReaders
+): boolean {
+  if (opts.state.visible !== true || !isVisibilityUnmeasured(state)) return false;
+  const { visible: _awaited, ...others } = opts.state;
+  return conditionsMet(state, { ...opts, state: others }, readers);
 }
 
 /**
@@ -759,8 +783,11 @@ function geometryWaitReaders(entry: GeometryRegisteredElement, action: string): 
 }
 
 /**
- * The `UB-ACTION-TIMEOUT` failure an element action answers when its wait ran
- * out: the awaited condition, the time waited and the state the last poll read
+ * The failure an element action answers when its wait ran out:
+ * `UB-ACTION-TIMEOUT`, or `UB-OBS-HIT-TEST-UNMEASURABLE` when all it still
+ * waited on was a visibility that could not be measured
+ * (`WaitResult.visibilityUnmeasured`), which waiting longer does not answer.
+ * It carries the awaited condition, the time waited and the state the last poll read
  * (so a caller sees WHY, e.g. `visibilityReason: 'occluded'`). Nothing was
  * dispatched. One shape whichever door ran the action.
  */
@@ -786,12 +813,16 @@ export function buildActionWaitTimeoutFailure(
   }
   const waitCondition = conds.length > 0 ? conds.join(', ') : 'element condition';
   const roundedWait = Math.round(waitResult.waitedMs);
+  const failureCode = waitResult.visibilityUnmeasured
+    ? 'UB-OBS-HIT-TEST-UNMEASURABLE'
+    : 'UB-ACTION-TIMEOUT';
   return {
     success: false,
     error: message,
     elementState: waitResult.state,
-    failureDetails: buildActionFailureDetails('UB-ACTION-TIMEOUT', message, {
+    failureDetails: buildActionFailureDetails(failureCode, message, {
       elementId,
+      visibilityReason: waitResult.visibilityUnmeasured ? 'unmeasured' : undefined,
       waitCondition,
       waitTimedOutAfterMs: roundedWait,
       timeoutType: 'computation',

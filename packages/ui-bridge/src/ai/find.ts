@@ -19,6 +19,7 @@ import { probeLiteralMatches } from './search-engine';
 import { decomposeTarget, isSoftTypeHint } from './target-decomposer';
 import type { DecomposedTarget } from './target-decomposer';
 import { answersToNamedType } from '../core/element-kind';
+import { isVisibilityUnmeasured } from '../core/element-state';
 
 // ============================================================================
 // Types
@@ -121,7 +122,11 @@ export interface FindResultAmbiguous {
 export interface FindResultNotFound {
   found: false;
   ambiguous: false;
-  /** Why no match was found */
+  /**
+   * Why no match was found. When a `visible` or `hidden` state filter left
+   * nothing and some candidates' visibility was not measured, it names them:
+   * they are neither proven visible nor proven hidden.
+   */
   reason: string;
   /** Partial matches that were below the find-API threshold but still
    *  cleared the underlying engine's fuzzy gate. Always populated when any
@@ -348,9 +353,20 @@ export function find(
   // Apply context-aware adjustments
   let results = applyContextScoring(searchResponse.results, opts.context || {}, engine);
 
-  // Apply state filter if decomposed has one
+  // Apply state filter if decomposed has one. When it leaves nothing, keep the
+  // ids it dropped only because their visibility was not measured, so a miss
+  // can say so. Each search pass below replaces them with its own.
+  let visibilityUnmeasured: string[] = [];
+  const filterByState = (candidates: SearchResult[], stateFilter: string): SearchResult[] => {
+    const kept = applyStateFilter(candidates, stateFilter);
+    visibilityUnmeasured =
+      kept.length === 0 && (stateFilter === 'visible' || stateFilter === 'hidden')
+        ? candidates.filter((r) => isVisibilityUnmeasured(r.element.state)).map((r) => r.element.id)
+        : [];
+    return kept;
+  };
   if (decomposed.stateFilter) {
-    results = applyStateFilter(results, decomposed.stateFilter);
+    results = filterByState(results, decomposed.stateFilter);
   }
 
   // Apply ordinal filter
@@ -405,7 +421,7 @@ export function find(
     searchResponse = engine.search(relaxed);
     results = applyContextScoring(searchResponse.results, opts.context || {}, engine);
     if (decomposed.stateFilter) {
-      results = applyStateFilter(results, decomposed.stateFilter);
+      results = filterByState(results, decomposed.stateFilter);
     }
     if (decomposed.ordinal) {
       results = applyOrdinalFilter(results, decomposed.ordinal);
@@ -438,7 +454,7 @@ export function find(
       searchResponse = engine.search(relaxed);
       results = applyContextScoring(searchResponse.results, opts.context || {}, engine);
       if (decomposed.stateFilter) {
-        results = applyStateFilter(results, decomposed.stateFilter);
+        results = filterByState(results, decomposed.stateFilter);
       }
       if (decomposed.ordinal) {
         results = applyOrdinalFilter(results, decomposed.ordinal);
@@ -484,7 +500,9 @@ export function find(
       reason:
         results.length > 0
           ? `Best match confidence (${(results[0].confidence * 100).toFixed(0)}%) below threshold (${(opts.confidenceThreshold * 100).toFixed(0)}%)`
-          : `No elements matching "${decomposed.elementText}" found`,
+          : visibilityUnmeasured.length > 0
+            ? `No element matching "${decomposed.elementText}" is proven ${decomposed.stateFilter}: visibility unmeasured (hit_test_unmeasurable) for: ${visibilityUnmeasured.join(', ')}`
+            : `No elements matching "${decomposed.elementText}" found`,
       partialMatches: results.slice(0, opts.maxResults).map((r) => toCandidate(r)),
       // Diagnostic: how many elements were considered before filtering.
       // Helps agents distinguish "searched 200 elements, none matched" from
@@ -724,7 +742,8 @@ function isNearElement(
 // ============================================================================
 
 /**
- * Filter results by element state
+ * Filter results by element state. `visible` and `hidden` each keep only what
+ * was measured to be so: an element whose visibility is unmeasured is neither.
  */
 function applyStateFilter(results: SearchResult[], stateFilter: string): SearchResult[] {
   return results.filter((r) => {
@@ -739,7 +758,7 @@ function applyStateFilter(results: SearchResult[], stateFilter: string): SearchR
       case 'visible':
         return state.visible;
       case 'hidden':
-        return !state.visible;
+        return !state.visible && !isVisibilityUnmeasured(state);
       case 'checked':
         return state.checked === true;
       case 'selected':

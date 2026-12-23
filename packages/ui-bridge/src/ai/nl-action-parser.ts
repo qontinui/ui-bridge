@@ -291,7 +291,8 @@ const ACTION_PATTERNS: ActionPattern[] = [
 
   // Wait patterns
   {
-    regex: /^wait\s+(?:for\s+)?(?:the\s+)?(.+?)(?:\s+to\s+(?:be\s+)?(.+))?$/i,
+    // Not `wait until …`: that is the next pattern, which reads its condition.
+    regex: /^wait\s+(?!until\s)(?:for\s+)?(?:the\s+)?(.+?)(?:\s+to\s+(?:be\s+)?(.+))?$/i,
     action: 'wait',
     targetGroup: 1,
     confidence: 0.85,

@@ -224,7 +224,11 @@ export function serializeRegisteredElement(
     // the tracker-maintained cache as fallback for detached/hidden elements.
     // Runners use this to dispatch clicks via DOM coords without VLM grounding.
     bbox: geometryState ? geometryBbox(geometryState) : (freshBbox?.bbox ?? el.bbox),
-    visible: geometryState ? geometryState.visible : (freshBbox?.visible ?? el.visible),
+    // `visible` is the bounding-box hint on every row, a geometry row included:
+    // its reader's verdict is `state.visible`.
+    visible: geometryState
+      ? geometryState.rect.width > 0 && geometryState.rect.height > 0
+      : (freshBbox?.visible ?? el.visible),
     // `'hook'` for explicit useUIElement registrations, `'auto'` for
     // DOM-walker entries from useAutoRegister. Snapshot consumers that care
     // about developer-instrumented vs. scanner-discovered elements filter here.

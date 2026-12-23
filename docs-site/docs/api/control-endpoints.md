@@ -1002,7 +1002,9 @@ React `find` command) is judged by its `getState().visible`, the value the row
 reports, including a post-action override the registry holds. A DOM-fallback
 or executor row is judged by the `state.visible` it already carries. A relay
 row from a cached snapshot is judged by its cached `state.visible`, else its
-top-level `visible`. A row with no visibility signal at all is kept. A
+top-level `visible`. A row with no visibility signal at all is kept, and so is
+a row whose `state.visibilityReason` is `unmeasured`: its visibility was not
+measured. A
 registered row's top-level `visible` is a separate bounding-box hint and is
 not what this filter reads. To get below-the-fold rows, pass
 `include_hidden: true`, which is the default.
@@ -1056,7 +1058,12 @@ either wait falls back to the row's `state.visible`; the relay arm of
 `wait-for-element` falls back to the registry's tracked `visible` (a
 bounding-box hint); the relay arm of `wait-for-element-condition` has no
 fallback and is not visible. An occluded or off-screen element now reads
-`visible: false` from `findByText` and satisfies neither `visible` wait. The
+`visible: false` from `findByText` and satisfies neither `visible` wait. When a
+`visible` wait times out on an element whose visibility was not measured
+(`visibilityReason: "unmeasured"`), it answers that as unknown, with
+`reason: "unmeasured"` and `code: "hit_test_unmeasurable"`: `wait-for-element`
+in place of `reason: "timeout"`, beside `closestMatch`, and
+`wait-for-element-condition` beside `matched: false`. The
 `clickable` condition is deliberately NOT the visibility verdict: it means the
 next click on that arm would not be refused, so it mirrors each arm's own click
 path. Both arms share one render check: the node is connected, has no

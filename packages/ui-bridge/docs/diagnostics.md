@@ -869,11 +869,13 @@ Observation unknown: the hit-test looked and cannot tell whether a pointer reach
 - The runtime has no `document.elementFromPoint`
 - The target computes `pointer-events: none` when measured, so the hit-test skips it
 - Some sample points were covered and the rest unmeasurable, so no point was measured as the target's own
+- A geometry-backed element's reader returned no measurement, so the scene has not said where the element is or whether it is shown
 
 ### Default recovery template
 
 - **Read `unknown.detail` for the hit-test arm that could not measure, and treat the target's reachability as not known rather than as reachable** — confidence: 0.6, retryable: no, priority: 1
 - **Measure in a real browser layout, with the target scrolled into view and in a same-origin frame, then act again** — confidence: 0.5, retryable: yes, priority: 2
+- **For a geometry-backed element, re-read once the scene has rendered the entity, or check the geometry reader** — confidence: 0.5, retryable: yes, priority: 3
 
 ### See also
 

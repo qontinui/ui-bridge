@@ -155,7 +155,8 @@ describe('attemptRecovery · one verdict field (attemptSucceeded)', () => {
   });
 
   // A throw out of execute() is pre-action: NLActionExecutor.execute catches
-  // its own performAction / scrollPage and answers UB-ACTION-FAILED, so only
+  // its own performAction / scrollPage and answers `success: false` with the
+  // action executor's code, or UB-ACTION-FAILED when it named none, so only
   // parsing, validation or search can throw (see the comment at the strategy
   // loop's catch in `attemptRecovery`, handlers.ts).
   it('strategies that throw are not-acted, not a success', async () => {

@@ -49,6 +49,7 @@ import {
   requestedRole,
   roleAttrForMatching,
 } from '../core/a11y';
+import { isVisibilityUnmeasured } from '../core/element-state';
 
 /**
  * Returns true when the `UI_BRIDGE_DEBUG_FIND` find-diagnostic flag is enabled
@@ -809,10 +810,13 @@ export class SearchEngine {
       this.updateElements(elements);
     }
 
-    // Filter visible elements if needed
+    // Drop hidden elements if needed. One whose visibility was not measured is
+    // not known to be hidden, so it stays.
     let searchableElements = this.cachedElements;
     if (!this.config.includeHidden && !criteria.fuzzy) {
-      searchableElements = searchableElements.filter((el) => el.state.visible);
+      searchableElements = searchableElements.filter(
+        (el) => el.state.visible || isVisibilityUnmeasured(el.state)
+      );
     }
 
     // -------------------------------------------------------------------

@@ -616,8 +616,17 @@ export interface SemanticSnapshot {
   elementsTruncated: boolean;
   /** Form states */
   forms: FormState[];
-  /** Active modals */
+  /** Active modals. Only dialogs measured to be visible: see {@link visibilityUnmeasured}. */
   activeModals: ModalState[];
+  /**
+   * Ids of the page's elements whose visibility was not measured
+   * (`state.visibilityReason: 'unmeasured'`), before any cap or pruning.
+   * {@link activeModals}, {@link forms} and `page.activeModals` list only what
+   * was measured to be visible, so a dialog or button named here may be on
+   * screen without appearing there. Always present; empty when every element
+   * was measured.
+   */
+  visibilityUnmeasured: string[];
   /** Currently focused element */
   focusedElement?: string;
   /** LLM-readable summary */

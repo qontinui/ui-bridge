@@ -112,6 +112,7 @@ function makeEmptySnapshot(): SemanticSnapshot {
     page: { url: 'http://localhost/test', title: 't', activeModals: [] },
     elements: [],
     forms: [],
+    visibilityUnmeasured: [],
     activeModals: [],
     summary: 's',
     elementCounts: {},

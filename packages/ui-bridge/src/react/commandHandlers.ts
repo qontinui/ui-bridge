@@ -12,6 +12,7 @@ import type {
   ElementAssertionSpec,
   ElementAssertionFailure,
   ElementAssertionResult,
+  ElementAssertionUnknown,
 } from '../core/types';
 import {
   captureDocumentVisibility,
@@ -223,7 +224,16 @@ import {
   readTitleAttr,
   registeredRowRole,
 } from '../core/a11y';
-import { isRenderedForAction, readElementVisibility } from '../core/element-state';
+import {
+  isRenderedForAction,
+  isVisibilityUnmeasured,
+  readElementVisibility,
+} from '../core/element-state';
+import {
+  VISIBILITY_UNMEASURED_TIMEOUT,
+  visibleWaitTimeoutReason,
+} from '../core/visible-wait-timeout';
+import type { AssertionOutcome } from '../observation/outcome';
 import { readLiveValue, readLiveText } from '../control/value-mutation';
 import {
   pollWaitForElement,
@@ -5305,7 +5315,7 @@ export async function executeCommand(
           if (elapsed >= timeoutMs) {
             done = true;
             resolve({
-              reason: 'timeout',
+              ...visibleWaitTimeoutReason(requirement, lastPartial),
               elapsedMs: elapsed,
               closestMatch: lastPartial,
             });
@@ -5382,6 +5392,10 @@ export async function executeCommand(
         return true;
       };
 
+      // Whether the last row the current poll judged for `visible` reads
+      // unmeasured: a timeout then answers UNKNOWN, not "never visible".
+      let visibleReadUnmeasured = false;
+
       const checkCondition = (
         el: RegisteredElement,
         domEl: HTMLElement | SVGElement | null
@@ -5393,9 +5407,13 @@ export async function executeCommand(
             // The canonical verdict (`core/element-state`): laid out, not
             // hidden, in the viewport and not fully occluded or clipped. A
             // geometry element's verdict is its reading's.
-            if (isGeometryElement(el)) return el.getState().visible;
-            if (!domEl) return false;
-            return readElementVisibility(domEl).visible;
+            const read = isGeometryElement(el)
+              ? el.getState()
+              : domEl
+                ? readElementVisibility(domEl)
+                : undefined;
+            visibleReadUnmeasured = isVisibilityUnmeasured(read);
+            return read?.visible === true;
           }
           case 'clickable': {
             // "The next click would not be refused" by THIS arm's click path,
@@ -5440,6 +5458,7 @@ export async function executeCommand(
         const poll = () => {
           if (done) return;
           const waited_ms = Date.now() - started;
+          visibleReadUnmeasured = false;
 
           try {
             // Re-read the live registry each tick so elements registered
@@ -5464,7 +5483,11 @@ export async function executeCommand(
 
           if (waited_ms >= timeoutMs) {
             done = true;
-            resolve({ matched: false, waited_ms });
+            resolve({
+              matched: false,
+              waited_ms,
+              ...(visibleReadUnmeasured ? VISIBILITY_UNMEASURED_TIMEOUT : {}),
+            });
             return;
           }
 
@@ -7617,9 +7640,11 @@ export async function executeCommand(
       if (!el) {
         return {
           passed: false,
+          outcome: 'unknown',
           checked: 0,
           passedCount: 0,
           failures: [],
+          unknown: [],
           error: 'ELEMENT_NOT_FOUND',
           errorMessage: `Element '${elementId}' not found in registry`,
         };
@@ -7631,9 +7656,11 @@ export async function executeCommand(
       if (!el.element.isConnected) {
         return {
           passed: false,
+          outcome: 'unknown',
           checked: 0,
           passedCount: 0,
           failures: [],
+          unknown: [],
           error: 'ELEMENT_STALE',
           errorMessage: `Element '${elementId}' exists in registry but is detached from DOM`,
         };
@@ -7644,10 +7671,14 @@ export async function executeCommand(
       // class is read off its host canvas.
       const htmlEl = ownNodeOf(el);
       const failures: ElementAssertionFailure[] = [];
+      const unknown: ElementAssertionUnknown[] = [];
       let checked = 0;
 
-      // visible
-      if (spec.visible !== undefined) {
+      // visible — an unmeasured visibility is neither value: the predicate is
+      // not evaluated.
+      if (spec.visible !== undefined && isVisibilityUnmeasured(state)) {
+        unknown.push({ field: 'visible', code: 'hit_test_unmeasurable' });
+      } else if (spec.visible !== undefined) {
         checked++;
         if (state.visible !== spec.visible) {
           failures.push({
@@ -7870,6 +7901,7 @@ export async function executeCommand(
       const elementSnapshot = {
         id: el.id,
         visible: state.visible,
+        visibilityReason: state.visibilityReason,
         enabled: state.enabled,
         focused: state.focused,
         textContent: state.textContent,
@@ -7878,11 +7910,15 @@ export async function executeCommand(
         rect: state.rect,
       };
 
+      const outcome: AssertionOutcome =
+        failures.length > 0 ? 'failed' : unknown.length > 0 ? 'unknown' : 'passed';
       const result: ElementAssertionResult = {
-        passed: failures.length === 0,
+        passed: outcome === 'passed',
+        outcome,
         checked,
         passedCount: checked - failures.length,
         failures,
+        unknown,
         elementSnapshot,
       };
       return result;

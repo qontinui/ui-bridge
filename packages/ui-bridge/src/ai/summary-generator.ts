@@ -14,6 +14,7 @@ import type {
 } from './types';
 import { truncateCodePoints } from '../core/text';
 import { answersToNamedType, namedTypeFamily } from '../core/element-kind';
+import { isVisibilityUnmeasured } from '../core/element-state';
 
 /**
  * Configuration for summary generation
@@ -153,7 +154,8 @@ export function generateElementDescription(element: AIDiscoveredElement): string
 
   // State indicators
   const stateIndicators: string[] = [];
-  if (!element.state.visible) stateIndicators.push('hidden');
+  if (isVisibilityUnmeasured(element.state)) stateIndicators.push('visibility unmeasured');
+  else if (!element.state.visible) stateIndicators.push('hidden');
   if (!element.state.enabled) stateIndicators.push('disabled');
   if (element.state.focused) stateIndicators.push('focused');
   if (element.state.checked) stateIndicators.push('checked');

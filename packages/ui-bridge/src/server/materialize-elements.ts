@@ -179,7 +179,11 @@ export function materializeElements(
       // else the tracker-maintained cache for SDK-registered elements;
       // absent entirely for detached DOM-fallback scans.
       bbox: geometry ? geometryState && geometryBbox(geometryState) : (freshBbox?.bbox ?? el.bbox),
-      visible: geometry ? geometryState?.visible === true : (freshBbox?.visible ?? el.visible),
+      // A geometry row's `visible` is the same bounding-box hint, not its
+      // reader's verdict (`state.visible`).
+      visible: geometry
+        ? !!geometryState && geometryState.rect.width > 0 && geometryState.rect.height > 0
+        : (freshBbox?.visible ?? el.visible),
     };
   }) as ControlSnapshot['elements'];
 }

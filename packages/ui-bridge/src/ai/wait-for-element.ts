@@ -18,6 +18,7 @@
  */
 
 import type { RegisteredElement, ElementState } from '../core/types';
+import { isVisibilityUnmeasured } from '../core/element-state';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -126,7 +127,8 @@ export interface ElementSnapshot {
  *   - value-empty:     registered AND value is empty/missing
  *   - checked:         registered AND checked === true
  *   - unchecked:       registered AND (checked === false OR no checked field)
- *   - absent:          NOT registered OR visible === false
+ *   - absent:          NOT registered OR measured not visible (a `visible: false`
+ *                      whose reason is `unmeasured` is unknown, so not absent)
  */
 export function evaluateElementPredicate(
   snapshot: ElementSnapshot,
@@ -137,7 +139,7 @@ export function evaluateElementPredicate(
   switch (predicate) {
     case 'absent': {
       if (!registered) return true;
-      if (state && state.visible === false) return true;
+      if (state && state.visible === false && !isVisibilityUnmeasured(state)) return true;
       return false;
     }
 

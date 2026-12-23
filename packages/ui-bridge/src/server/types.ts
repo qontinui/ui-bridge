@@ -4,6 +4,7 @@
  * Shared types for server adapters.
  */
 
+import type { WaitForElementTimeoutResponse } from '../core/visible-wait-timeout';
 import type { UIBridgeConfig, ElementHistoryOptions } from '../core';
 import type { UiBridgeErrorCode } from '../diagnostics';
 import type {
@@ -1570,12 +1571,7 @@ export interface UIBridgeServerHandlers {
   waitForElementRegistered: (
     request: WaitForElementRequest,
     context?: HandlerContext
-  ) => Promise<
-    APIResponse<
-      | WaitForElementSuccessResponse
-      | { reason: 'timeout'; elapsedMs: number; closestMatch?: Record<string, unknown> }
-    >
-  >;
+  ) => Promise<APIResponse<WaitForElementSuccessResponse | WaitForElementTimeoutResponse>>;
 
   /**
    * Tier 3.2 — Execute a heterogeneous sequence of element actions, component
@@ -1799,6 +1795,14 @@ export interface WaitForElementByConditionResponse {
   element?: unknown;
   /** How long we actually waited in ms */
   waited_ms: number;
+  /**
+   * Set when a `visible` wait timed out and the last row its selector matched
+   * could not be measured: whether it is visible is not known. Absent on any
+   * other timeout.
+   */
+  reason?: 'unmeasured';
+  /** The unknown's code, beside `reason: 'unmeasured'`. */
+  code?: 'hit_test_unmeasurable';
 }
 
 /**
