@@ -402,7 +402,8 @@ describe('actuation — the other doors', () => {
           },
         },
       });
-      const res = await server().aiExecute({ instruction: 'click Save', withDiff } as never);
+      const request = { instruction: 'click Save', withDiff };
+      const res = await server().aiExecute(request);
       expect(JSON.stringify(res)).toContain('"actuation":{"path":"handler-invoke"');
     }
   );
