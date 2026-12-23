@@ -243,20 +243,16 @@ export class ElementNotVisibleError extends Error {
 
 /**
  * A click-like action refused because another element was measured covering its
- * target ({@link refuseWhenBlocked}). `afterHover` is a `hoverClick` refused
- * once its hover was already applied: the page changed, so the hold is
- * released with the response instead of kept for a retry.
+ * target ({@link refuseWhenBlocked}).
  */
 export class ElementBlockedError extends Error {
   readonly occludedBy: string;
   readonly occludedPct: number;
-  readonly afterHover: boolean;
-  constructor(action: string, reading: BlockedReading, afterHover = false) {
+  constructor(action: string, reading: BlockedReading) {
     super(blockedMessage(action, reading));
     this.name = 'ElementBlockedError';
     this.occludedBy = reading.occludedBy;
     this.occludedPct = reading.occludedPct;
-    this.afterHover = afterHover;
   }
 }
 

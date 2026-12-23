@@ -46,6 +46,7 @@ import {
   readScrubbedText,
 } from '../core/redaction';
 import { readDisabledSignals } from '../core/a11y';
+import { isRenderedForAction } from '../core/element-state';
 import { readElementVisibility } from '../core/element-state';
 import {
   findElementsByText,
@@ -360,7 +361,7 @@ export function findByTextPrimitive(
 }
 
 /**
- * `clickByText` — click the first element whose visible text matches, then
+ * `clickByText` — click the first rendered element whose text matches, then
  * echo a redaction-safe descriptor of it. The caller supplies the click
  * mechanism; both dispatchers pass `gatedPrimaryClick`
  * (`control/gated-click.ts`) at the request's `position`, whose refusal is
@@ -378,7 +379,8 @@ export async function clickByTextPrimitive(
   if (matches.length === 0) {
     return { ok: false, error: `No element found with text "${text}"`, code: 'ELEMENT_NOT_FOUND' };
   }
-  const el = matches[0];
+  // A page often renders one label twice, for two layouts, and hides one.
+  const el = matches.find(isRenderedForAction) ?? matches[0];
   const refusal = await doClick(el);
   if (refusal) return { ok: false, ...refusal };
   return { ok: true, data: { clicked: true, element: buildClickEcho(el) } };

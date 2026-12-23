@@ -36,6 +36,7 @@ import { isInteractionBlocked, readInteractionBlockers } from '../core/a11y';
 import { isGeometryPointerVerb, type GeometryRegisteredElement } from '../core/geometry-element';
 import type { SnapshotFreshness } from '../core/snapshot-signature';
 import type { ElementState, WaitOptions } from '../core/types';
+import { composedAncestry } from '../core/composed-tree';
 import { measureReachability, type ReachabilityReading } from '../core/reachability';
 import { buildActionFailureDetails } from '../diagnostics';
 import { checkArm, clickTargetArm, toggleArm } from './element-arms';
@@ -253,28 +254,64 @@ export function getClickRefusal(
 export type BlockedReading = Extract<ReachabilityReading, { verdict: 'blocked' }>;
 
 /**
- * Measure whether a user's pointer could reach `target`, at `params.position`
- * alone when the caller aimed (the point the click is dispatched at), else over
- * its box. A `blocked` reading is taken twice: a cover may be a dialog still
- * fading out, so the running animations are awaited (bounded) and only the
- * second reading stands. Any other reading is returned synchronously, so a
- * click nothing covers yields no turn between its gates and its dispatch.
+ * Whether a user's pointer could reach `target` now, at `params.position` alone
+ * when the caller aimed (the point the click is dispatched at), else over its box.
+ */
+export function readReachability(
+  target: HTMLElement | SVGElement,
+  params: Record<string, unknown> | undefined
+): ReachabilityReading {
+  const position = (params as MouseAction | undefined)?.position;
+  if (!Number.isFinite(position?.x) && !Number.isFinite(position?.y)) {
+    return measureReachability(target);
+  }
+  const { clientX, clientY } = clientPointOf(target, { position });
+  return measureReachability(target, { x: clientX, y: clientY });
+}
+
+/**
+ * Bring a covered `target` to the middle of its scrollers and read it again: a
+ * user scrolls a control out from under a sticky header or a fixed footer. When
+ * it is still covered the scroll offsets are put back, so a refusal leaves the
+ * page where it was.
+ */
+function readScrolledClear(
+  target: HTMLElement | SVGElement,
+  params: Record<string, unknown> | undefined,
+  covered: BlockedReading
+): ReachabilityReading {
+  if (typeof target.scrollIntoView !== 'function') return covered;
+  const offsets = composedAncestry(target).map((el) => [el, el.scrollLeft, el.scrollTop] as const);
+  // `instant`: a page's `scroll-behavior: smooth` would leave it mid-scroll here.
+  target.scrollIntoView({ behavior: 'instant', block: 'center', inline: 'nearest' });
+  const reading = readReachability(target, params);
+  if (reading.verdict === 'reachable') return reading;
+  for (const [el, left, top] of offsets) {
+    if (el.scrollLeft !== left || el.scrollTop !== top) {
+      el.scrollTo({ left, top, behavior: 'instant' });
+    }
+  }
+  return covered;
+}
+
+/**
+ * {@link readReachability}, with a `blocked` reading given every chance a user
+ * has: a cover may be a dialog still fading out, so the running animations are
+ * awaited (bounded), and a target still covered is scrolled clear
+ * ({@link readScrolledClear}). Any other first reading is returned
+ * synchronously, so a click nothing covers yields no turn between its gates and
+ * its dispatch. A promise means time passed: the caller re-runs its other gates.
  */
 export function measureSettledReachability(
   target: HTMLElement | SVGElement,
   params: Record<string, unknown> | undefined
 ): ReachabilityReading | Promise<ReachabilityReading> {
-  const measure = (): ReachabilityReading => {
-    const position = (params as MouseAction | undefined)?.position;
-    if (!Number.isFinite(position?.x) && !Number.isFinite(position?.y)) {
-      return measureReachability(target);
-    }
-    const { clientX, clientY } = clientPointOf(target, { position });
-    return measureReachability(target, { x: clientX, y: clientY });
-  };
-  const first = measure();
+  const first = readReachability(target, params);
   if (first.verdict !== 'blocked') return first;
-  return settleAfter(document, new Set(), DEFAULT_SETTLE_TIMEOUT_MS).then(measure);
+  return settleAfter(document, new Set(), DEFAULT_SETTLE_TIMEOUT_MS).then(() => {
+    const settled = readReachability(target, params);
+    return settled.verdict === 'blocked' ? readScrolledClear(target, params, settled) : settled;
+  });
 }
 
 /**
@@ -306,7 +343,9 @@ export function isProgrammaticDispatch(params: Record<string, unknown> | undefin
  * {@link getClickRefusal}: the reading that refuses a click-like `action`, or
  * `null` to dispatch. It answers `null` synchronously unless the first reading
  * is `blocked`; a caller awaits only a promise, so an action that is not
- * refused still runs in the turn its gates ran in. Only a target MEASURED covered is refused; a point the
+ * refused still runs in the turn its gates ran in, and re-runs those gates when
+ * a promise answered `null`: the target can be removed or disabled while a cover
+ * is waited out. Only a target MEASURED covered is refused; a point the
  * hit-test cannot judge, a clipped target and an off-screen one all dispatch
  * (`core/reachability.ts`).
  *
@@ -368,8 +407,11 @@ export type ActionTarget = HTMLElement | SVGElement | GeometryRegisteredElement;
  * a geometry element is judged by its arm (`geometryElementArm`) for `action`.
  */
 export interface ActionGate {
-  /** The action the door will dispatch. */
+  /** The action the door will dispatch, and its params. */
   readonly action: string;
+  readonly params?: Record<string, unknown>;
+  /** The element's own registration handles `action`. */
+  readonly custom: boolean;
   /** The door's visibility gate accepts the node. */
   rendered(element: HTMLElement | SVGElement): boolean;
   /** The door's disabled refusals let the action through on the node. */
@@ -509,10 +551,10 @@ function conditionsMet(
  * this action, so the wait never passes a target that door then refuses, nor
  * waits on one it would accept:
  *
- * - `visible`: `gate.rendered(node)`, and the polled state not
- *   `visibilityReason: 'occluded'` — except where {@link occlusionWaived}:
- *   `unhover`, and a `pointer-events: none` node under an action whose gate
- *   does not refuse `pointer-events: none`. The HTTP executor's gate is
+ * - `visible`: `gate.rendered(node)`, and no cover the action waits out
+ *   ({@link waitsOnCover}). The one target it waits on that the door may still
+ *   accept is a covered one the door would scroll clear, since a poll never
+ *   scrolls. The HTTP executor's gate is
  *   {@link actionVisibilityReason} — for a click-like action
  *   {@link getClickVisibilityReason} (the render check plus an inline zero
  *   size and an inline -9999px offset), for any other action the render check
@@ -540,11 +582,30 @@ export function waitForActionTarget(
     return waitForState(() => target.getState(), options, geometryWaitReaders(target, gate.action));
   }
   return waitForState(() => getElementState(target), options, {
-    visible: (state) =>
-      (state.visibilityReason !== 'occluded' || occlusionWaived(target, gate.action)) &&
-      gate.rendered(target),
+    visible: (state) => !waitsOnCover(target, state, gate) && gate.rendered(target),
     enabled: () => gate.enabled(target),
   });
+}
+
+/**
+ * Whether the wait holds `gate.action` back for something over `element`. A
+ * click-like action waits on the reading its covered-target refusal takes; every
+ * other verb, and `hoverClick`, which is measured only once hovered, waits on
+ * the polled `'occluded'` unless {@link occlusionWaived}. A programmatic
+ * dispatch waits on neither.
+ */
+function waitsOnCover(
+  element: HTMLElement | SVGElement,
+  state: ElementState,
+  gate: ActionGate
+): boolean {
+  const { action, params, custom } = gate;
+  if (isProgrammaticDispatch(params)) return false;
+  if (CLICK_LIKE_ACTIONS.has(action) && action !== 'hoverClick') {
+    const node = pressedNode(element, action, custom);
+    return node !== null && readReachability(node, params).verdict === 'blocked';
+  }
+  return state.visibilityReason === 'occluded' && !occlusionWaived(element, action);
 }
 
 /**

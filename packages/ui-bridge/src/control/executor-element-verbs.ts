@@ -214,8 +214,11 @@ export async function performAction(
   if (action !== 'unhover' && !(action === 'scroll' && target.pageSentinel)) {
     assertActionable(element, action, customAction !== undefined);
     const covered = refuseWhenBlocked(element, action, params, customAction !== undefined);
-    const blocked = covered && (await covered);
-    if (blocked) throw new ElementBlockedError(action, blocked);
+    if (covered) {
+      const blocked = await covered;
+      if (blocked) throw new ElementBlockedError(action, blocked);
+      assertActionable(element, action, customAction !== undefined);
+    }
   }
 
   // Custom-action precedence — a registered handler wins over a same-named
@@ -520,9 +523,13 @@ async function performHoverClick(
     },
   });
   try {
-    if (hooks.measureAfterHover && !isProgrammaticDispatch(params)) {
-      const reading = await measureSettledReachability(clickArm.target, params);
-      if (reading.verdict === 'blocked') throw new ElementBlockedError('hoverClick', reading, true);
+    if (hooks.measureAfterHover) {
+      if (!isProgrammaticDispatch(params)) {
+        const reading = await measureSettledReachability(clickArm.target, params);
+        if (reading.verdict === 'blocked') throw new ElementBlockedError('hoverClick', reading);
+      }
+      // The hover's settle waited: the target can have gone or been disabled.
+      assertActionable(element, 'hoverClick', false);
     }
     // After the hover's settle, which may have waited frames, the click
     // runs the hook before each of its own groups.
@@ -690,8 +697,12 @@ async function performSelect(
   // disagree about the same element — see `control/combobox-select.ts`.
   if (arm.arm === 'combobox') {
     // Opening it is a click on the trigger, so a covered trigger is refused.
-    const blocked = await refuseWhenBlocked(element, 'click', params, false);
-    if (blocked) throw new ElementBlockedError('select', blocked);
+    const covered = refuseWhenBlocked(element, 'click', params, false);
+    if (covered) {
+      const blocked = await covered;
+      if (blocked) throw new ElementBlockedError('select', blocked);
+      assertActionable(element, 'select', false);
+    }
     const outcome = await comboboxSelect(element, options);
     if (!outcome.ok) {
       // A dead end is a typed failure, never a resolved promise the caller

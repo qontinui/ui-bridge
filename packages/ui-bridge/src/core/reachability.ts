@@ -153,14 +153,20 @@ export interface HitPoint {
   clipBox(): ClipBox;
 }
 
-/** The box sample points of `rect`, in client pixels: the centre, plus the perimeter on a large box. */
-function boxPoints(rect: DOMRect): Array<readonly [number, number]> {
-  // Adaptive: the centre alone for small elements, the full perimeter for
-  // elements big enough to be partially covered in a way a reader would
-  // notice.
-  const large =
-    rect.width >= OCCLUSION_PERIMETER_MIN_PX || rect.height >= OCCLUSION_PERIMETER_MIN_PX;
-  const points = large ? OCCLUSION_SAMPLE_POINTS : OCCLUSION_SAMPLE_POINTS.slice(0, 1);
+/**
+ * Adaptive: the centre alone for small elements, the full perimeter for
+ * elements big enough to be partially covered in a way a reader would notice.
+ */
+function samplesPerimeter(rect: DOMRect): boolean {
+  return rect.width >= OCCLUSION_PERIMETER_MIN_PX || rect.height >= OCCLUSION_PERIMETER_MIN_PX;
+}
+
+/** The box sample points of `rect`, in client pixels: the centre, plus the perimeter when asked. */
+function boxPoints(
+  rect: DOMRect,
+  perimeter = samplesPerimeter(rect)
+): Array<readonly [number, number]> {
+  const points = perimeter ? OCCLUSION_SAMPLE_POINTS : OCCLUSION_SAMPLE_POINTS.slice(0, 1);
   return points.map(([fx, fy]) => [rect.left + rect.width * fx, rect.top + rect.height * fy]);
 }
 
@@ -297,7 +303,12 @@ export function measureReachability(
   // coordinates, so a hit-test in this one would judge an unrelated point.
   if (element.ownerDocument !== document) return unknown('embedding-frame');
 
-  const samples = sampleHitPoints(element, rect, aim ? [[aim.x, aim.y]] : undefined);
+  let samples = sampleHitPoints(element, rect, aim ? [[aim.x, aim.y]] : undefined);
+  // A small box is judged by its centre alone, where a corner badge can sit: look
+  // at the rest of it before calling it covered.
+  if (!aim && !samplesPerimeter(rect) && !samples.some((point) => point.own)) {
+    samples = sampleHitPoints(element, rect, boxPoints(rect, true));
+  }
   if (samples.length === 0) {
     const boxOutside =
       rect.right <= 0 ||

@@ -4,7 +4,7 @@
  * a hover. `DefaultActionExecutor` (`action-executor.ts`), the React relay
  * (`react/commandHandlers.ts`), the combobox trigger (`combobox-select.ts`)
  * and the standalone server's `clickByText` / `clickBySelector`
- * (`server/handlers.ts`, through {@link primaryClickSyncAt}) all call it,
+ * (`server/handlers.ts`, through `gatedPrimaryClick`) all call it,
  * so a click lands the same way through each of those doors. Some callers
  * keep a native `element.click()` on purpose, because each activates a control
  * rather than performing a pointer gesture: the `check`, `uncheck` and
@@ -64,8 +64,7 @@
  *
  * - {@link primaryClickSync}: one click, no hold, in ONE scope. It returns
  *   `void` with the whole sequence delivered, for a caller that must itself
- *   return `void`: {@link primaryClickSyncAt}, the `clickByText` /
- *   `clickBySelector` adapter of both the relay and the standalone server.
+ *   return `void`, as {@link primaryClickSyncAt} does.
  * - {@link primaryClick}: any `clickCount` and `holdDuration`. Every press and
  *   every release is its own scope, and the hold is awaited BETWEEN them, never
  *   inside one. Callers await it.
@@ -382,9 +381,9 @@ export function primaryClickSync(element: Element, aim?: PointerAim): void {
 
 /**
  * {@link primaryClickSync} at `position` (the centre when unset): the one
- * synchronous, `void` click the relay's and the standalone server's
- * `clickByText` / `clickBySelector` pass the page primitives as their
- * `doClick` adapter (`server/page-primitives.ts`). The press focuses the
+ * synchronous, `void`, UNGATED click, exported for a host with a transport of
+ * its own. The SDK's click-by doors pass `gatedPrimaryClick`
+ * (`control/gated-click.ts`) instead. The press focuses the
  * target as every other click does (right after `mousedown`), so a caller adds
  * no focus and no `sdkDispatch` scope of its own.
  */

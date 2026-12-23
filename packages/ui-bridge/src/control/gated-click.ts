@@ -45,6 +45,30 @@ export async function gatedPrimaryClick(
   element: HTMLElement | SVGElement,
   position?: MouseAction['position']
 ): Promise<ClickRefusal | null> {
+  const refusal = stateRefusal(element);
+  if (refusal) return refusal;
+  const arm = clickTargetArm(element);
+  if (!arm.ok) return { code: 'UB-ACTION-FAILED', error: arm.message };
+  const covered = refuseWhenBlocked(element, 'click', { position }, false);
+  if (covered) {
+    const blocked = await covered;
+    if (blocked) {
+      return {
+        code: 'UB-ELEM-BLOCKED',
+        error: blockedMessage('click', blocked),
+        occludedBy: blocked.occludedBy,
+        occludedPct: blocked.occludedPct,
+      };
+    }
+    const changed = stateRefusal(element);
+    if (changed) return changed;
+  }
+  await primaryClick(arm.target, { position });
+  return null;
+}
+
+/** The refusal of a click the element's own state makes impossible: not rendered, or disabled. */
+function stateRefusal(element: HTMLElement | SVGElement): ClickRefusal | null {
   const hidden = getClickVisibilityReason(element);
   if (hidden) {
     return {
@@ -59,17 +83,5 @@ export async function gatedPrimaryClick(
       error: `element is disabled (${disabled.reasons.join(', ')}); click was not dispatched`,
     };
   }
-  const arm = clickTargetArm(element);
-  if (!arm.ok) return { code: 'UB-ACTION-FAILED', error: arm.message };
-  const blocked = await refuseWhenBlocked(element, 'click', { position }, false);
-  if (blocked) {
-    return {
-      code: 'UB-ELEM-BLOCKED',
-      error: blockedMessage('click', blocked),
-      occludedBy: blocked.occludedBy,
-      occludedPct: blocked.occludedPct,
-    };
-  }
-  await primaryClick(arm.target, { position });
   return null;
 }

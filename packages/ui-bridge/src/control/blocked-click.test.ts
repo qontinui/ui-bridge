@@ -23,7 +23,11 @@ const emptyBridge: BridgeAccess = {
 const realElementFromPoint = document.elementFromPoint;
 const CLICK_LIKE = ['click', 'doubleClick', 'rightClick', 'middleClick', 'hoverClick'];
 
-type Request = { action: string; params?: Record<string, unknown> };
+type Request = {
+  action: string;
+  params?: Record<string, unknown>;
+  waitOptions?: { timeout: number };
+};
 type Door = (id: string, request: Request) => Promise<unknown>;
 
 const doors: Array<[string, Door]> = [
@@ -75,7 +79,13 @@ afterEach(async () => {
   document.body.innerHTML = '';
 });
 
-describe.each(doors)('blocked click — %s', (_name, act) => {
+/** Each door's own spelling of the same two refusals. */
+const CODES: Record<string, { hidden: string; disabled: string }> = {
+  executor: { hidden: 'UB-ELEM-NOT-VISIBLE', disabled: 'UB-ELEM-DISABLED' },
+  relay: { hidden: 'ELEMENT_NOT_VISIBLE', disabled: 'ELEMENT_NOT_ENABLED' },
+};
+
+describe.each(doors)('blocked click — %s', (name, act) => {
   const PAGE =
     '<button id="save">Save</button><input id="agree" type="checkbox"><div id="modal"></div>';
 
@@ -118,6 +128,64 @@ describe.each(doors)('blocked click — %s', (_name, act) => {
     document.elementFromPoint = () => (++reads <= 9 ? byId('modal') : byId('save'));
     expect(readField(await act('save', { action: 'click' }), 'success')).toBe(true);
     expect(reads).toBeGreaterThanOrEqual(18);
+  });
+
+  it.each([
+    ['removed', (el: HTMLElement) => el.remove(), 'hidden'],
+    ['disabled', (el: HTMLElement) => el.setAttribute('disabled', ''), 'disabled'],
+    ['aria-disabled', (el: HTMLElement) => el.setAttribute('aria-disabled', 'true'), 'disabled'],
+  ] as const)(
+    'a target %s while its cover is waited out is refused',
+    async (_how, change, kind) => {
+      let pressed = 0;
+      byId('save').addEventListener('click', () => pressed++);
+      let reads = 0;
+      document.elementFromPoint = () => {
+        // The ninth point ends the first reading; the page changes before the second.
+        if (++reads === 9) queueMicrotask(() => change(byId('save')));
+        return reads <= 9 ? byId('modal') : byId('save');
+      };
+      const res = await act('save', { action: 'click' });
+      expect(readField(res, 'success')).toBe(false);
+      expect(readField(res, 'failureDetails')).toMatchObject({ errorCode: CODES[name][kind] });
+      expect(pressed).toBe(0);
+    }
+  );
+
+  it('a hoverClick target disabled by its own hover is refused, and the hover is released', async () => {
+    document.elementFromPoint = () => byId('save');
+    byId('save').addEventListener('mouseover', () => byId('save').setAttribute('disabled', ''));
+    const res = await act('save', { action: 'hoverClick' });
+    expect(readField(res, 'failureDetails')).toMatchObject({ errorCode: CODES[name].disabled });
+    expect(presses).not.toContain('click');
+    expect(getForcedPseudoState()).toBeNull();
+  });
+
+  it('a small target covered only at its centre is clicked', async () => {
+    box(byId('save'), 100, 100, 40, 40);
+    document.elementFromPoint = (x, y) => (x >= 120 && y >= 120 ? byId('modal') : byId('save'));
+    expect(readField(await act('save', { action: 'click' }), 'success')).toBe(true);
+    coverWith(byId('modal'));
+    expect(readField(await act('save', { action: 'click' }), 'success')).toBe(false);
+  });
+
+  it("with waitOptions, 'programmatic' does not wait for the cover, and the default does", async () => {
+    coverWith(byId('modal'));
+    const waitOptions = { timeout: 0 };
+    const plain = await act('save', { action: 'click', waitOptions });
+    expect(readField(plain, 'failureDetails')).toMatchObject({ errorCode: 'UB-ACTION-TIMEOUT' });
+    const params = { dispatchMode: 'programmatic' };
+    const forced = await act('save', { action: 'click', params, waitOptions });
+    expect(readField(forced, 'success')).toBe(true);
+  });
+
+  it('the wait accepts what the refusal accepts: a checkbox under its own label', async () => {
+    mount('<label id="lab"><input id="tick" type="checkbox"><span id="face"></span></label>', [
+      'tick',
+    ]);
+    coverWith(byId('face'));
+    const res = await act('tick', { action: 'check', waitOptions: { timeout: 0 } });
+    expect(readField(res, 'success')).toBe(true);
   });
 
   it("dispatchMode 'programmatic' bypasses the refusal", async () => {
@@ -235,6 +303,29 @@ describe('blocked click — the click-by doors', () => {
     coverWith(byId('save'));
     await click();
     expect(presses).toContain('click');
+  });
+
+  it('clickByText clicks the first match that is rendered', async () => {
+    mount(
+      '<button id="mobile" style="display:none">Go</button><button id="desktop">Go</button>',
+      []
+    );
+    let clicked = '';
+    document.body.addEventListener('click', (e) => (clicked = (e.target as Element).id));
+    await relay('clickByText', { text: 'Go', tag: 'button' });
+    expect(clicked).toBe('desktop');
+  });
+
+  it('a target disabled while its cover is waited out is refused', async () => {
+    let reads = 0;
+    document.elementFromPoint = () => {
+      if (++reads === 9) queueMicrotask(() => byId('save').setAttribute('disabled', ''));
+      return reads <= 9 ? byId('modal') : byId('save');
+    };
+    expect(await relay('clickBySelector', { selector: '#save' })).toMatchObject({
+      success: false,
+      code: 'UB-ELEM-DISABLED',
+    });
   });
 
   it('a disabled target is refused, not reported clicked', async () => {

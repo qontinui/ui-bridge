@@ -1026,14 +1026,6 @@ function isPresent(value: unknown): boolean {
 }
 
 /**
- * Create an error response.
- *
- * The optional `code` accepts historical loosely-typed internal strings;
- * it is mapped to a canonical `UiBridgeErrorCode` via the single-source
- * diagnostics mapper (plan Phase 1). Prose `message` is retained as the
- * dual-audience human field (goal #3).
- */
-/**
  * A failed click-by primitive as an envelope. A covered target's occluder rides
  * in `data`, since the envelope itself has no field for it.
  */
@@ -1047,6 +1039,14 @@ function clickRefused<T>(r: {
   return error(r.error, r.code, { occludedBy: r.occludedBy, occludedPct: r.occludedPct });
 }
 
+/**
+ * Create an error response.
+ *
+ * The optional `code` accepts historical loosely-typed internal strings;
+ * it is mapped to a canonical `UiBridgeErrorCode` via the single-source
+ * diagnostics mapper (plan Phase 1). Prose `message` is retained as the
+ * dual-audience human field (goal #3).
+ */
 function error<T = unknown>(message: string, code?: string, data?: unknown): APIResponse<T> {
   return {
     success: false,
