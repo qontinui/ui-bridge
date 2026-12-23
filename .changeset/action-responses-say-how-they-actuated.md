@@ -17,7 +17,11 @@ have done the same. Element actions, component actions, `clickByText`,
   or an `unknown` naming what could not be judged. `occludedBy` names a cover.
 
 An action refused before it dispatched carries none. `ui-bridge-python` keeps the
-object as `actuation` on `ActionResponse` and `ComponentActionResponse`.
+object as `actuation` on `ActionResponse`, `ComponentActionResponse` and
+`NLActionResponse`.
+
+A `drag` whose drop target is missing or not found is now a refusal, so it leaves
+a held hover in place.
 
 Breaking for a host that passes its own clicker to `clickByTextPrimitive` or
 `clickBySelectorPrimitive`: it answers `{ ok: true, actuation }` once it clicked,

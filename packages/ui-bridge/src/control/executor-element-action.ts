@@ -940,7 +940,10 @@ export async function executeAction(
       elementResolution,
       snapshotFreshness,
       ...forcedHoverOnFailure(error, heldRelease),
-      ...(actuation && !refusedBeforeDispatch(error) ? { actuation: actuation.report() } : {}),
+      // A scroll that moved nothing did run.
+      ...(actuation && (error instanceof NoScrollEffectError || !refusedBeforeDispatch(error))
+        ? { actuation: actuation.report() }
+        : {}),
       durationMs: performance.now() - startTime,
       timestamp: Date.now(),
       requestId,

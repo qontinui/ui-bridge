@@ -172,6 +172,8 @@ class NLActionResponse(BaseModel):
     suggestions: list[str] | None = None
     alternatives: list[SearchResult] | None = None
     failure_info: StructuredFailureInfo | None = Field(None, alias="failureInfo")
+    # How the action was actuated, as on ``ActionResponse``.
+    actuation: dict[str, Any] | None = None
 
     model_config = {"populate_by_name": True}
 

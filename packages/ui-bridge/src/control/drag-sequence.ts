@@ -116,12 +116,17 @@ function dispatchDragPair(
  *
  * Optionally dispatches HTML5 drag events (dragstart/dragover/drop/dragend)
  * for apps that use the HTML5 Drag and Drop API instead of mouse events.
+ *
+ * A drag with nowhere to drop is refused (`ok: false`) before any event.
+ * `beforePress` runs immediately before the press, after the drop target was
+ * scrolled into view, which can have moved the source.
  */
 export async function performDragSequence(
   sourceElement: HTMLElement | SVGElement,
   options: DragAction | undefined,
-  resolveTarget: (target: NonNullable<DragAction['target']>) => HTMLElement | SVGElement | null
-): Promise<{ warning?: string }> {
+  resolveTarget: (target: NonNullable<DragAction['target']>) => HTMLElement | SVGElement | null,
+  beforePress?: () => void
+): Promise<{ ok: true; warning?: string } | { ok: false; message: string }> {
   const modifiers = modifierFlagsOf(options?.modifiers);
   // Check if element appears to be draggable
   const computedStyle = window.getComputedStyle(sourceElement);
@@ -140,7 +145,10 @@ export async function performDragSequence(
   if (!options?.targetPosition && options?.target) {
     targetElement = resolveTarget(options.target);
     if (!targetElement) {
-      throw new Error(`Drag target element not found: ${JSON.stringify(options.target)}`);
+      return {
+        ok: false,
+        message: `Drag target element not found: ${JSON.stringify(options.target)}`,
+      };
     }
     // A real user can only drop on what is on screen. `instant`, so a page
     // with `scroll-behavior: smooth` has finished scrolling before the rects
@@ -164,13 +172,15 @@ export async function performDragSequence(
     targetX = targetRect.left + (options?.targetOffset?.x ?? targetRect.width / 2);
     targetY = targetRect.top + (options?.targetOffset?.y ?? targetRect.height / 2);
   } else {
-    throw new Error('Drag requires either target or targetPosition');
+    return { ok: false, message: 'Drag requires either target or targetPosition' };
   }
 
   const steps = options?.steps ?? 10;
   const holdDelay = options?.holdDelay ?? 100;
   const releaseDelay = options?.releaseDelay ?? 50;
   const stepDelay = options?.stepDelay ?? 0;
+
+  beforePress?.();
 
   // 1. Dispatch pointerdown + mousedown on source (primary button held)
   dispatchDragPair(sourceElement, 'pointerdown', 'mousedown', sourceX, sourceY, 1, modifiers);
@@ -265,6 +275,7 @@ export async function performDragSequence(
   }
 
   return {
+    ok: true,
     warning: isDraggable
       ? undefined
       : 'Element does not appear to be draggable (no draggable attribute, aria-grabbed, or grab/move cursor). Drag events were dispatched but may have no effect.',
