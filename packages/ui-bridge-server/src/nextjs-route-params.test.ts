@@ -21,8 +21,9 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { createUIBridgeHandler } from './nextjs';
+import { createNextRouteHandlers, createUIBridgeHandler } from './nextjs';
 import { makeNextRequest, type AdapterNextRequest } from './__fixtures__/next-request';
+import type { UIBridgeServerHandlers } from './types';
 
 /**
  * A catch-all route request, as Next constructs it for `/api/ui-bridge/*`.
@@ -74,6 +75,28 @@ describe('Next.js route params', () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ status: 'ok' });
   });
+
+  // Next decodes each segment before it hands them over, so an id holding a `/`
+  // arrives as ONE array entry and must not become two path segments.
+  it.each(['nav-/admin/coord/ci', '50%25 off', '100%', 'a b?c#d'])(
+    'keeps a decoded id as one segment and hands it over verbatim: %j',
+    async (id) => {
+      const seen: string[] = [];
+      const routes = createNextRouteHandlers({
+        getElement: async (requested: string) => {
+          seen.push(requested);
+          return { success: true, data: { id: requested }, timestamp: 0 };
+        },
+      } as unknown as UIBridgeServerHandlers);
+
+      const res = await routes.GET(request(`/control/element/${encodeURIComponent(id)}`), {
+        params: Promise.resolve({ path: ['control', 'element', id] }),
+      });
+
+      expect(res.status).toBe(200);
+      expect(seen).toEqual([id]);
+    }
+  );
 
   it('404s an unknown path rather than mistaking it for the catch-all root', async () => {
     const res = await handler(request('/nope'), {

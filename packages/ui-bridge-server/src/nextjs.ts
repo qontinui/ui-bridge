@@ -157,8 +157,7 @@ export function createNextRouteHandlers(
 
       // Extract path from catch-all route. `params` is a Promise on Next
       // >= 13.4 and a plain object before it; awaiting covers both.
-      const pathParam = (await context.params).path;
-      const path = Array.isArray(pathParam) ? '/' + pathParam.join('/') : '/' + pathParam;
+      const path = pathFromCatchAll((await context.params).path);
       const method = request.method;
 
       // Health check. Served here for parity with the other two adapters —
@@ -256,6 +255,18 @@ export function createNextRouteHandlers(
 }
 
 /**
+ * Rebuild the request path from the catch-all's `path` param.
+ *
+ * Next hands the segments over DECODED, so one can hold a literal `/` (or `%`).
+ * Each is encoded again before the join, so it stays one segment for the route
+ * match; whoever reads a segment out of the path decodes it (`extractParams`).
+ */
+function pathFromCatchAll(param: string | string[] | undefined): string {
+  const segments = Array.isArray(param) ? param : String(param).split('/');
+  return '/' + segments.map(encodeURIComponent).join('/');
+}
+
+/**
  * Find a matching route definition
  */
 function findMatchingRoute(path: string, method: string): RouteDefinition | null {
@@ -288,7 +299,7 @@ function extractParams(path: string, route: RouteDefinition): Record<string, str
     const routePart = routeParts[i];
     if (routePart.startsWith(':')) {
       const paramName = routePart.slice(1);
-      params[paramName] = pathParts[i];
+      params[paramName] = decodeURIComponent(pathParts[i]);
     }
   }
 

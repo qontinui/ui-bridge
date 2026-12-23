@@ -21,9 +21,16 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { createControlHandlers, createUIBridgeHandler, type NextRouteHandler } from './nextjs';
+import {
+  createControlHandlers,
+  createNextRouteHandlers,
+  createUIBridgeHandler,
+  type NextJSAdapterConfig,
+  type NextRouteHandler,
+} from './nextjs';
 import { createHandlers, type ActionExecutorLike, type RegistryLike } from './handlers';
 import type { ControlSnapshot } from '../control';
+import type { UIBridgeServerHandlers } from './types';
 
 type NextRequest = Parameters<NextRouteHandler>[0];
 
@@ -68,6 +75,55 @@ describe('Next.js route params', () => {
     // `/control/components` is only reachable once `path` resolved; a params
     // shape the handler cannot read would build `/undefined` and 404 instead.
     expect(await res.json()).toMatchObject({ success: true, data: { components: [] } });
+  });
+
+  // Next decodes each segment before it hands them over, so an id holding a `/`
+  // arrives as ONE array entry and must not become two path segments.
+  it.each(['nav-/admin/coord/ci', '50%25 off', '100%', 'a b?c#d'])(
+    'keeps a decoded id as one segment and hands it over verbatim: %j',
+    async (id) => {
+      const seen: string[] = [];
+      const routes = createNextRouteHandlers({
+        getElement: async (requested: string) => {
+          seen.push(requested);
+          return { success: true, data: { id: requested }, timestamp: 0 };
+        },
+      } as unknown as UIBridgeServerHandlers);
+
+      const res = await routes.GET(request(`/control/element/${encodeURIComponent(id)}`), {
+        params: Promise.resolve({ path: ['control', 'element', id] }),
+      });
+
+      expect(res.status).toBe(200);
+      expect(seen).toEqual([id]);
+    }
+  );
+
+  // The relay's tab routes read their id out of the same path.
+  it.each(['100%', '50%25', 'tab/1'])('targets the tab a decoded id names: %j', async (tabId) => {
+    const targets: unknown[] = [];
+    const routes = createNextRouteHandlers(
+      {},
+      {
+        relay: {
+          queueCommand: async (
+            _action: string,
+            _payload: unknown,
+            options?: { targetTabId?: string }
+          ) => {
+            targets.push(options?.targetTabId);
+            return { ok: true };
+          },
+        } as unknown as NonNullable<NextJSAdapterConfig['relay']>,
+      }
+    );
+
+    const res = await routes.POST(request(`/tabs/${encodeURIComponent(tabId)}/activate`, 'POST'), {
+      params: Promise.resolve({ path: ['tabs', tabId, 'activate'] }),
+    });
+
+    expect(res.status).toBe(200);
+    expect(targets).toEqual([tabId]);
   });
 
   it('404s an unknown path rather than mistaking it for the catch-all root', async () => {
