@@ -386,7 +386,17 @@ export class DefaultActionExecutor implements ActionExecutor {
     const registered = this.registry.getElement(elementId);
     // A geometry element waits on its own reading, never on its host's state.
     if (isGeometryElement(registered)) {
-      return waitForState(() => registered.getState(), options);
+      // The registry is read on every poll: an entity unregistered during the
+      // wait is no longer drawn, and its reader may answer nothing at all.
+      return waitForState(
+        () =>
+          this.registry.getElement(elementId)?.getState() ?? {
+            ...registered.getState(),
+            visible: false,
+            visibilityReason: 'no-layout',
+          },
+        options
+      );
     }
     let element: HTMLElement | SVGElement | null = registered?.element ?? null;
 

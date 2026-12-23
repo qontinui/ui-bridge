@@ -19,8 +19,8 @@ const HIDDEN = reading({ visible: false, visibilityReason: 'hidden' });
 const makeHandlers = () =>
   createHandlers(makeRegistryLike(), createActionExecutor(getGlobalRegistry()));
 
-function register(value: GeometryReading | null) {
-  getGlobalRegistry().registerElement('go', makeSceneHost(), {
+function register(value: GeometryReading | null, id = 'go') {
+  getGlobalRegistry().registerElement(id, makeSceneHost(), {
     geometry: () => {
       // As a scene that has not rendered the entity: it then reads `unmeasured`.
       if (value === null) throw new Error('no reading for this entity');
@@ -48,12 +48,15 @@ describe('server waits on an unmeasured visibility', () => {
     expect(res.data).toMatchObject({ errorCode: 'UB-OBS-HIT-TEST-UNMEASURABLE' });
   });
 
-  const waitVisible = async () =>
+  const waitVisible = async (
+    predicate: { id: string } | { label: string } = { id: 'go' },
+    timeoutMs = 100
+  ) =>
     (
       await makeHandlers().waitForElementRegistered({
-        predicate: { id: 'go' },
+        predicate,
         requirement: 'visible',
-        timeoutMs: 100,
+        timeoutMs,
         pollMs: 50,
       })
     ).data;
@@ -97,5 +100,46 @@ describe('server waits on an unmeasured visibility', () => {
     const data = await conditionWait();
     expect(data?.matched).toBe(false);
     expect(data).not.toHaveProperty('reason');
+  });
+
+  it.each([
+    ['the unmeasured row first', null, HIDDEN],
+    ['the hidden row first', HIDDEN, null],
+  ])('both waits answer unmeasured when any match is: %s', async (_order, first, second) => {
+    register(first, 'go-1');
+    register(second, 'go-2');
+    expect(await waitVisible({ label: 'Go' })).toMatchObject({ reason: 'unmeasured' });
+    expect(await conditionWait()).toMatchObject({ reason: 'unmeasured' });
+  });
+
+  it('an element removed during the wait is a timeout, not unmeasured', async () => {
+    register(null);
+    setTimeout(() => getGlobalRegistry().unregisterElement('go'), 200);
+    const data = await waitVisible({ id: 'go' }, 500);
+    expect(data).toMatchObject({ reason: 'timeout', closestMatch: { id: 'go' } });
+  });
+
+  const expectState = async (state: 'visible' | 'absent' | 'disabled') =>
+    makeHandlers().expectElement!('go', { state, timeout: 0 });
+
+  it.each(['visible', 'absent'] as const)(
+    'an expectation of %s that could not be measured says so',
+    async (state) => {
+      register(null);
+      const res = await expectState(state);
+      expect(res.data).toMatchObject({
+        passed: false,
+        reason: 'unmeasured',
+        code: 'hit_test_unmeasurable',
+      });
+    }
+  );
+
+  it('a failed expectation that was measured, or reads no visibility, names no reason', async () => {
+    register(null);
+    expect((await expectState('disabled')).data).not.toHaveProperty('reason');
+    resetGlobalRegistry();
+    register(HIDDEN);
+    expect((await expectState('visible')).data).not.toHaveProperty('reason');
   });
 });

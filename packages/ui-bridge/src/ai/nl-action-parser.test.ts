@@ -427,9 +427,23 @@ describe('NLActionParser', () => {
       const result = parseNLInstruction('wait until the modal is hidden');
 
       expect(result?.action).toBe('wait');
-      // The regex captures differently - the whole "until..." part is captured as target
-      // This is due to how the pattern is structured
-      expect(result?.targetDescription).toContain('modal');
+      expect(result?.targetDescription).toBe('modal');
+      expect(result?.waitCondition).toBe('hidden');
+    });
+
+    it.each(['wait for Add to cart', 'wait for the Add to cart button'])(
+      'keeps a " to " that names no condition in the target: "%s"',
+      (instruction) => {
+        const result = parseNLInstruction(instruction);
+        expect(result?.targetDescription).toContain('Add to cart');
+        expect(result?.waitCondition).toBeUndefined();
+      }
+    );
+
+    it('reads the condition after a target that has a " to " of its own', () => {
+      const result = parseNLInstruction('wait for Add to cart to be enabled');
+      expect(result?.targetDescription).toBe('Add to cart');
+      expect(result?.waitCondition).toBe('enabled');
     });
   });
 

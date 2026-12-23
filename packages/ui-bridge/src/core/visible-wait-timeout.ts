@@ -18,20 +18,26 @@ export type WaitForElementTimeoutResponse = (
   | typeof VISIBILITY_UNMEASURED_TIMEOUT
 ) & {
   elapsedMs: number;
-  /** An element that matched the predicate but not the requirement. */
+  /**
+   * The last element that matched the predicate but not the requirement. It
+   * may be gone by the time the wait ran out, so `reason` is not read from it.
+   */
   closestMatch?: Record<string, unknown>;
 };
 
 /**
  * The reason an element wait ran out: unmeasured when it waited for `visible`
- * and its closest match's visibility was not measured, else a timeout.
+ * and the visibility of any row its last poll matched was not measured, else a
+ * timeout.
  */
 export function visibleWaitTimeoutReason(
   requirement: string,
-  closestMatch: Record<string, unknown> | undefined
+  lastMatches: ReadonlyArray<Record<string, unknown>>
 ): { reason: 'timeout' } | typeof VISIBILITY_UNMEASURED_TIMEOUT {
-  const state = closestMatch?.state as { visibilityReason?: string } | undefined;
-  return requirement === 'visible' && isVisibilityUnmeasured(state)
+  const unmeasured = lastMatches.some((row) =>
+    isVisibilityUnmeasured(row.state as { visibilityReason?: string } | undefined)
+  );
+  return requirement === 'visible' && unmeasured
     ? VISIBILITY_UNMEASURED_TIMEOUT
     : { reason: 'timeout' };
 }

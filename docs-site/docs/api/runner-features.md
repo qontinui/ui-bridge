@@ -958,7 +958,10 @@ the other keys hit the registry directly. Defaults: `pollMs` 100
 Response on match: `{ element: {id, label, type, ...}, durationMs }`.
 Response on timeout: `{ reason: "timeout", durationMs, closestMatch? }`
 where `closestMatch` is populated when a predicate-matching element
-exists but fails the `requirement` filter. (Pre-2026-05 builds used
+exists but fails the `requirement` filter. A `"visible"` wait answers
+`{ reason: "unmeasured", code: "hit_test_unmeasurable", … }` instead when the
+last poll matched an element whose visibility could not be measured: it may be
+visible. (Pre-2026-05 builds used
 `elapsedMs` — see "Duration key — `durationMs` is canonical" below.)
 
 The legacy state-shape above (with `elementId` + `state`) and the

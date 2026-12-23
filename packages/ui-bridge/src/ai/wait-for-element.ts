@@ -270,6 +270,11 @@ export interface PollWaitForElementOutcome {
    * the element was never registered.
    */
   observed: ElementSnapshot | null;
+  /**
+   * Set on failure when the predicate reads visibility (`visible`, `absent`)
+   * and the last poll could not measure it: whether it holds is not known.
+   */
+  visibilityUnmeasured?: true;
 }
 
 /**
@@ -322,6 +327,11 @@ export function pollWaitForElement(
           found: false,
           durationMs: elapsed,
           observed: lastObserved,
+          ...((predicate === 'visible' || predicate === 'absent') &&
+          snapshot.registered &&
+          isVisibilityUnmeasured(snapshot.state)
+            ? { visibilityUnmeasured: true as const }
+            : {}),
         });
         return;
       }

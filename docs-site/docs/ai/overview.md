@@ -29,7 +29,7 @@ executor.setActionExecutor(createActionExecutor(registry));
 executor.updateElements(registry.getAllElements());
 
 const result = await executor.execute({ instruction: 'click the Sign In button' });
-// result.success, result.executedAction, result.confidence, result.failureInfo
+// result.success, result.executedAction, result.confidence, result.errorCode
 ```
 
 Over HTTP: `POST /ai/execute`.
