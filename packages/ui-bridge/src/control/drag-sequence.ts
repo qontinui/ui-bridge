@@ -143,17 +143,22 @@ export async function performDragSequence(
   // down event and the whole path off by the scroll distance.
   let targetElement: HTMLElement | SVGElement | null = null;
   if (!options?.targetPosition && options?.target) {
+    let invalidSelector = false;
     try {
       targetElement = resolveTarget(options.target);
     } catch (error) {
       // `querySelector` throws on a selector that is not valid CSS. Any other
       // throw is the door's own refusal.
       if ((error as Error).name !== 'SyntaxError') throw error;
+      // An odd `elementId` throws the same way, and the caller sent no selector.
+      invalidSelector = !options.target.elementId;
     }
     if (!targetElement) {
       return {
         ok: false,
-        message: `Drag target element not found: ${JSON.stringify(options.target)}`,
+        message: invalidSelector
+          ? `Drag target selector is not valid CSS: ${JSON.stringify(options.target)}`
+          : `Drag target element not found: ${JSON.stringify(options.target)}`,
       };
     }
     // A real user can only drop on what is on screen. `instant`, so a page

@@ -221,6 +221,16 @@ describe.each(doors)('actuation — %s', (_name, act) => {
     });
   });
 
+  it.each([
+    [{ selector: '[[' }, 'Drag target selector is not valid CSS'],
+    [{ selector: '#nope' }, 'Drag target element not found'],
+    [{ elementId: 'a"b' }, 'Drag target element not found'],
+  ])('a refused drag to %j says why', async (target, why) => {
+    mount('<div id="target" draggable="true"></div>');
+    const res = await act('target', { action: 'drag', params: { target } });
+    expect(readField(res, 'error')).toContain(why);
+  });
+
   it.each([{}, { target: { elementId: 'nope' } }, { target: { selector: '[[' } }])(
     'a drag with nowhere to drop (%j) sends nothing and carries none',
     async (params) => {
