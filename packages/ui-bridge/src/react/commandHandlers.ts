@@ -4720,6 +4720,12 @@ export async function executeCommand(
       // own `pageScroll`, rather than fuzzy-searching for an element called
       // "down" (which failed, or scrolled a "Download" button's container).
       if (isPageScroll(parsed)) {
+        const actuation = ActuationRecorder.forElement(
+          pageScrollContainer(),
+          'scroll',
+          undefined,
+          false
+        ).report();
         const scrolled = (await executeCommand(
           'pageScroll',
           pageScrollDelta(parsed.scrollDirection),
@@ -4738,6 +4744,7 @@ export async function executeCommand(
           success: true,
           executedAction: `pageScroll ${parsed.scrollDirection}`,
           confidence: 1,
+          actuation,
           durationMs: performance.now() - t0,
           timestamp: Date.now(),
         };

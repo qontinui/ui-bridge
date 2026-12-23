@@ -433,6 +433,13 @@ describe('actuation — the other doors', () => {
     expect(actuationOf(failed)).toMatchObject({ path: 'handler-invoke' });
   });
 
+  it('a relayed instruction to scroll the page says a script moved it', async () => {
+    document.documentElement.scrollBy = window.scrollBy = () => {};
+    const res = await executeCommand('aiExecute', { instruction: 'scroll down' }, emptyBridge);
+    expect(readField(res, 'success'), JSON.stringify(res)).toBe(true);
+    expect(actuationOf(res)).toMatchObject({ path: 'programmatic-state', userEquivalent: false });
+  });
+
   it('a component action is a handler invocation, on success and on a throw', async () => {
     getGlobalRegistry().registerComponent('panel', {
       name: 'Panel',
