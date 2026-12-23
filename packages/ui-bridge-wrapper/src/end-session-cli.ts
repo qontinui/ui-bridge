@@ -39,6 +39,8 @@ const DEFAULT_REFRESH_KEY = 'auth_bearer_refresh_token';
 /** Where the app keeps its bearer. qontinui-web stores the ID token here, so it carries `aud`. */
 const BEARER_KEY = 'auth_bearer_access_token';
 const DEFAULT_TIMEOUT_MS = 15_000;
+/** Node turns a longer timer into a 1 ms one. */
+const MAX_TIMEOUT_MS = 2_147_483_647;
 const LOGOUT_PATH = '/logout';
 
 export const USAGE = `ui-bridge-end-session — revoke a captured session's refresh token and read it back
@@ -47,7 +49,9 @@ Required:
   --storage-state <path>   Artifact written by ui-bridge-login-web --storage-state-out.
 
 Options:
-  --check                  Only read whether the refresh token still works; change nothing.
+  --check                  Only read whether the refresh token still works. If the issuer
+                           rotates refresh tokens, even a read uses the stored one up
+                           and ends the session; "rotation_detected" says so.
   --origin <origin>        App origin whose sessionStorage holds the token (default: the
                            only origin in the artifact that holds it).
   --refresh-key <key>      sessionStorage key of the refresh token
@@ -69,11 +73,13 @@ Prints ONE JSON line. "refresh_token" and the exit code say how it ended:
                (what --check answers after a sign-out)
   2  usage error
 
+The exit code is about the refresh token only. The hosted cookie session ended if
+"hosted_logout.redirects_to_logout_uri" is true; keep the artifact until it is.
 Access and ID tokens already issued stay usable until they expire;
 "residue.bearer_exp" is when the stored one does.
 
 Examples:
-  ui-bridge-end-session --storage-state auth.json && rm auth.json
+  ui-bridge-end-session --storage-state auth.json
   ui-bridge-end-session --storage-state auth.json --check
 `;
 
@@ -130,8 +136,24 @@ function parseBareOrigin(flag: string, raw: string): URL {
   return url;
 }
 
+/**
+ * Refuse stray and repeated arguments. ArgReader ignores `check` and `-check`,
+ * and ignoring either one would end a session the caller meant only to read.
+ */
+function rejectStrayArgs(argv: readonly string[]): void {
+  const seen = new Set<string>();
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (!KNOWN_FLAGS.has(arg)) throw argError(`Unexpected argument #${i + 1}: not a known flag`);
+    if (seen.has(arg)) throw argError(`${arg} was given more than once`);
+    seen.add(arg);
+    if (VALUE_FLAGS.has(arg)) i++; // the next token is this flag's value
+  }
+}
+
 export function parseArgs(argv: readonly string[]): EndSessionCliArgs {
   const reader = new ArgReader(argv, KNOWN_FLAGS, argError, VALUE_FLAGS);
+  rejectStrayArgs(argv);
   const value = (flag: string): string | null => {
     const v = rejectEmptyValue(flag, reader.value(flag), argError);
     // A trailing `--hosted-ui` must not fall back to the default host in silence.
@@ -158,6 +180,9 @@ export function parseArgs(argv: readonly string[]): EndSessionCliArgs {
     throw argError('--logout-uri expects an absolute http(s) URL');
   }
   const timeout = value('--timeout');
+  const timeoutMs =
+    timeout === null ? DEFAULT_TIMEOUT_MS : parsePositiveInt('--timeout', timeout, argError);
+  if (timeoutMs > MAX_TIMEOUT_MS) throw argError(`--timeout must be at most ${MAX_TIMEOUT_MS}`);
 
   return {
     help,
@@ -168,8 +193,7 @@ export function parseArgs(argv: readonly string[]): EndSessionCliArgs {
     hostedUi: hostedOrigin,
     clientId: value('--client-id'),
     logoutUri,
-    timeoutMs:
-      timeout === null ? DEFAULT_TIMEOUT_MS : parsePositiveInt('--timeout', timeout, argError),
+    timeoutMs,
   };
 }
 
@@ -297,7 +321,7 @@ function readCookies(artifact: StorageStateArtifact): ArtifactCookie[] {
   );
 }
 
-/** Exact host only. A parent-domain cookie belongs to the app too and logout does not need it. */
+/** Exact host only: a parent-domain cookie may belong to other hosts too, so it is not sent. */
 function isForHost(cookie: ArtifactCookie, hostname: string): boolean {
   return cookie.domain.replace(/^\./, '').toLowerCase() === hostname;
 }
@@ -464,7 +488,9 @@ function describeSetCookie(header: string): { name: string; expires_now: boolean
     maxAge !== undefined
       ? Number(maxAge) <= 0
       : Date.parse(attribute('expires') ?? '') <= Date.now();
-  return { name: pair.split('=')[0].trim(), expires_now: expiresNow };
+  // With no `=` the whole text is the VALUE of a nameless cookie.
+  const eq = pair.indexOf('=');
+  return { name: eq < 0 ? '' : pair.slice(0, eq).trim(), expires_now: expiresNow };
 }
 
 /** Everything the run needs that the flags left to the artifact. */
@@ -581,6 +607,9 @@ async function endSession(args: EndSessionCliArgs): Promise<EndSessionResult> {
   if (result.before !== null) {
     result.rotation_detected = [result.before, result.after].some((r) => r?.reason === 'rotated');
     result.refresh_token = conclude(result.before, result.after, result.rotation_detected);
+    if (result.refresh_token === 'unknown') {
+      result.reason = result.rotation_detected ? 'rotated' : (result.after ?? result.before).reason;
+    }
   }
   return result;
 }

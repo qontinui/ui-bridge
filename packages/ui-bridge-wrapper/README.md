@@ -183,7 +183,7 @@ of the peers above:
 ```bash
 ui-bridge-login-web --url "https://qontinui.io/login" --storage-state-out auth.json
 # ... drive pages with ui-bridge-inject --storage-state auth.json ...
-ui-bridge-end-session --storage-state auth.json && rm auth.json
+ui-bridge-end-session --storage-state auth.json
 ```
 
 | `refresh_token` | Exit | Meaning                                                                                                                               |
@@ -193,10 +193,18 @@ ui-bridge-end-session --storage-state auth.json && rm auth.json
 | `unknown`       | 4    | Nothing settled it, or the artifact holds no refresh token. `reason` says which.                                                      |
 | `refused`       | 5    | The issuer refuses the token, but this run never saw it work. A wrong token reads the same way, so this is not reported as `revoked`. |
 
-A usage error exits 2. `--check` only reads, and answers `refused` once a session
-has ended. The access and ID tokens already issued stay usable until they expire;
-`residue.bearer_exp` names when. For an app other than qontinui.io, pass its
-issuer with `--hosted-ui`.
+A usage error exits 2. The exit code is about the refresh token only: the hosted
+cookie session ended if `hosted_logout.redirects_to_logout_uri` is true, so keep
+`auth.json` until it is, then delete it. The access and ID tokens already issued
+stay usable until they expire; `residue.bearer_exp` names when.
+
+`--check` only reads, and answers `refused` once a session has ended. If the
+issuer rotates refresh tokens, even that read uses the stored token up and ends
+the session, and `rotation_detected` says so.
+
+The issuer must be a Cognito-style hosted UI (`/oauth2/token`, `/oauth2/revoke`,
+`/logout`). For an app other than qontinui.io pass it with `--hosted-ui`, and add
+`--client-id` when the stored bearer does not name exactly one client.
 
 ### Reading and acting on one element (`ui-bridge-inject` exec mode)
 
