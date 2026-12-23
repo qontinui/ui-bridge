@@ -7142,7 +7142,8 @@ export function createHandlers(
             // node whose id now resolves to a replacement is judged on the
             // replacement. A host executor
             // without `probeActionTarget` falls back to the registry node
-            // while it is connected. Not clickable only when nothing resolves.
+            // while it is connected. Not clickable only when the probe finds
+            // nothing (beside a pre-0.25.0 target registry it finds nothing there).
             // A geometry element is clicked through its own `click` custom
             // action or its pointer reader (`geometryElementArm`, the dispatch
             // the executor runs): clickable exactly when that arm would
