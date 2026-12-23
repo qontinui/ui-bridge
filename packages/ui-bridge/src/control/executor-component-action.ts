@@ -53,6 +53,8 @@ import {
   paramGateFailureDetails,
   readHandlerErrorEnvelope,
 } from './executor-support';
+import type { ActionActuation } from '../core/types';
+import { ActuationRecorder } from './actuation';
 import type { ExecutorContext } from './executor-context';
 
 /**
@@ -310,6 +312,8 @@ export async function executeComponentAction(
   // The detector this action's wait is checked against and runs on, read
   // once, as on the element path.
   const idleDetector = ctx.getIdleDetector();
+  // Set when the handler is called, and read by every response after it.
+  let actuation: ActionActuation | undefined;
 
   try {
     const component = ctx.registry.getComponent(componentId);
@@ -418,11 +422,13 @@ export async function executeComponentAction(
     // *raced* against it (enforced abandonment) — a handler that ignores its
     // signal must still be abandonable at the caller. Phase 3 of plan
     // 2026-08-20-ui-bridge-action-declaration-shape.
-    const runHandler = () =>
-      runAbortable((signal) => action.handler(request.params, { signal }), {
+    const runHandler = () => {
+      actuation = ActuationRecorder.forHandlerWithoutBox('component-action').report();
+      return runAbortable((signal) => action.handler(request.params, { signal }), {
         signal: options.signal,
         timeoutMs,
       });
+    };
 
     let outcome: Awaited<ReturnType<typeof runHandler>>;
     let effectVerification: EffectVerification | undefined;
@@ -525,6 +531,7 @@ export async function executeComponentAction(
         // how a caller learns that the handler it gave up on had in fact
         // fired — dropping it would hide exactly the case worth seeing.
         effectVerification,
+        actuation,
         durationMs: performance.now() - startTime,
         timestamp: Date.now(),
         requestId: request.requestId,
@@ -566,6 +573,7 @@ export async function executeComponentAction(
             durationMs: performance.now() - startTime,
           }),
           effectVerification,
+          actuation,
           durationMs: performance.now() - startTime,
           timestamp: Date.now(),
           requestId: request.requestId,
@@ -578,6 +586,7 @@ export async function executeComponentAction(
       success: true,
       result: outcome.result,
       effectVerification,
+      actuation,
       ...(idleWait !== undefined
         ? { idleWaitMs: idleWait.idleWaitMs, idleWaitOutcome: idleWait.outcome }
         : {}),
@@ -612,6 +621,7 @@ export async function executeComponentAction(
         }
       ),
       stack: !unavailable && error instanceof Error ? error.stack : undefined,
+      ...(actuation && !unavailable ? { actuation } : {}),
       durationMs: performance.now() - startTime,
       timestamp: Date.now(),
       requestId: request.requestId,

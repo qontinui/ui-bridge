@@ -14,6 +14,7 @@ import { build } from 'esbuild';
 import { chromium, type Browser, type Frame, type Page } from 'playwright';
 import { chromiumAvailable } from '../../../../test-support/chromium-gate.mjs';
 import type { ActionRequest } from '../core/types';
+import type { GatedClickOutcome } from './gated-click';
 import type { ControlActionResponse } from './types';
 
 const PLAYWRIGHT_AVAILABLE = chromiumAvailable();
@@ -40,7 +41,7 @@ declare global {
   interface Window {
     presses: number;
     act(selector: string, request: ActionRequest): Promise<ControlActionResponse>;
-    clickBy(selector: string): Promise<{ code: string; occludedBy?: string } | null>;
+    clickBy(selector: string): Promise<GatedClickOutcome>;
   }
 }
 

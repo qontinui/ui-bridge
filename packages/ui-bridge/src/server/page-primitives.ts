@@ -37,7 +37,8 @@
  * (Phase 1 — de-duplicate handlers.ts ↔ commandHandlers.ts).
  */
 
-import type { ClickRefusal } from '../control/gated-click';
+import type { GatedClickOutcome } from '../control/gated-click';
+import type { ActionActuation } from '../core/types';
 import {
   REDACTED_VALUE,
   isValueRedacted,
@@ -83,10 +84,18 @@ export type PrimitiveResult<T> =
     };
 
 /**
- * A click mechanism that may refuse before dispatching anything, answering why
- * (`gatedPrimaryClick`, `control/gated-click.ts`), or `null` once it clicked.
+ * A click mechanism that may refuse before dispatching anything, answering why,
+ * or how it was actuated once it clicked (`gatedPrimaryClick`,
+ * `control/gated-click.ts`).
  */
-export type GatedClicker = (el: HTMLElement) => Promise<ClickRefusal | null>;
+export type GatedClicker = (el: HTMLElement) => Promise<GatedClickOutcome>;
+
+/** What a click primitive answers once it clicked. */
+export interface ClickByResult {
+  clicked: true;
+  element: ClickEcho;
+  actuation: ActionActuation;
+}
 
 /** One hit from `findByText`. */
 export interface FindByTextHit {
@@ -370,7 +379,7 @@ export async function clickByTextPrimitive(
   text: string | undefined,
   options: { tag?: string; exact?: boolean },
   doClick: GatedClicker
-): Promise<PrimitiveResult<{ clicked: true; element: ClickEcho }>> {
+): Promise<PrimitiveResult<ClickByResult>> {
   if (!text?.trim()) {
     return { ok: false, error: 'text is required and must not be empty', code: 'INVALID_PARAMS' };
   }
@@ -380,9 +389,12 @@ export async function clickByTextPrimitive(
   }
   // A page often renders one label twice, for two layouts, and hides one.
   const el = matches.find(isRenderedForAction) ?? matches[0];
-  const refusal = await doClick(el);
-  if (refusal) return { ok: false, ...refusal };
-  return { ok: true, data: { clicked: true, element: buildClickEcho(el) } };
+  const click = await doClick(el);
+  if (!click.ok) return click;
+  return {
+    ok: true,
+    data: { clicked: true, element: buildClickEcho(el), actuation: click.actuation },
+  };
 }
 
 /**
@@ -393,7 +405,7 @@ export async function clickBySelectorPrimitive(
   selector: string | undefined,
   index: number | undefined,
   doClick: GatedClicker
-): Promise<PrimitiveResult<{ clicked: true; element: ClickEcho }>> {
+): Promise<PrimitiveResult<ClickByResult>> {
   if (!selector?.trim()) {
     return {
       ok: false,
@@ -409,9 +421,12 @@ export async function clickBySelectorPrimitive(
       code: 'ELEMENT_NOT_FOUND',
     };
   }
-  const refusal = await doClick(el);
-  if (refusal) return { ok: false, ...refusal };
-  return { ok: true, data: { clicked: true, element: buildClickEcho(el) } };
+  const click = await doClick(el);
+  if (!click.ok) return click;
+  return {
+    ok: true,
+    data: { clicked: true, element: buildClickEcho(el), actuation: click.actuation },
+  };
 }
 
 /**

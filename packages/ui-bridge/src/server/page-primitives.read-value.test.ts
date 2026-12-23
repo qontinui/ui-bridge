@@ -20,9 +20,15 @@ import {
   clickByTextPrimitive,
   findByTextPrimitive,
 } from './page-primitives';
+import { ActuationRecorder } from '../control/actuation';
 import { REDACTED_VALUE, readScrubbedText } from '../core/redaction';
 import { computeElementFingerprint } from '../core/element-fingerprint';
 import { computeAccessibleNameSafe, computeVisibleText, resolveAccessibleName } from '../core/a11y';
+
+const CLICKED = {
+  ok: true,
+  actuation: ActuationRecorder.forHandlerWithoutBox('test clicker').report(),
+} as const;
 
 afterEach(() => {
   document.body.innerHTML = '';
@@ -97,7 +103,7 @@ describe('ancestor selection does not read through a redaction boundary', () => 
 
   it('the click echo of a containing element is scrubbed too', async () => {
     document.body.innerHTML = page;
-    const r = await clickBySelectorPrimitive('#card', undefined, async () => null);
+    const r = await clickBySelectorPrimitive('#card', undefined, async () => CLICKED);
     expect(r.ok && r.data.element.text).toBe(`Token: ${REDACTED_VALUE} (expires soon)`);
   });
 
@@ -155,7 +161,7 @@ describe('text search is no confirmation oracle for redacted text', () => {
     let clicked = 0;
     const r = await clickByTextPrimitive('tok-SECRET-123', {}, async () => {
       clicked += 1;
-      return null;
+      return CLICKED;
     });
     expect(r.ok).toBe(false);
     expect(!r.ok && r.code).toBe('ELEMENT_NOT_FOUND');

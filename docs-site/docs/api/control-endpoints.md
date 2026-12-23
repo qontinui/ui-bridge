@@ -296,10 +296,39 @@ lack of a detector in the order above.
       "visible": true,
       "enabled": true,
       "value": "Hello World"
+    },
+    "actuation": {
+      "path": "programmatic-state",
+      "userEquivalent": false,
+      "reachability": { "status": "measured", "value": "reachable", "provenance": {} }
     }
   }
 }
 ```
+
+(`provenance` is shortened here.)
+
+**How the action was actuated.** Every action that was dispatched, one that then
+failed included, carries `actuation`. An action refused before its dispatch
+carries none.
+
+| `path`               | Actions                                                                                                                                             |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pointer-sequence`   | `click`, `doubleClick`, `rightClick`, `middleClick`, `drag`, the click-by endpoints, and `check` / `toggle` on a control that is toggled by a click |
+| `key-sequence`       | `sendKeys` to a target that reads keys itself (a terminal, a code editor)                                                                           |
+| `programmatic-state` | `type`, `setValue`, `clear`, `select`, `focus`, `blur`, `scroll`, `submit`, `sendKeys` into an `<input>` or `<textarea>`, and the rest              |
+| `handler-invoke`     | a custom action, even one named like a built-in verb, and every component action                                                                    |
+| `emulated-hover`     | `hover`, `unhover`, `hoverClick`                                                                                                                    |
+
+`userEquivalent` is `true` only for a `pointer-sequence` on a target measured
+`reachable`, or a `key-sequence` whose target held focus, and never under
+`dispatchMode: "programmatic"`. It describes the path taken. It does not claim a
+user acted: every activation is dispatched by script.
+
+`reachability` is measured immediately before the dispatch: `reachable`,
+`blocked` (then `occludedBy` names the cover), `off-screen` or `clipped`. When
+the page could not judge it, `status` is `unknown` and `unknown.detail` says why.
+Never read `unknown` as reachable.
 
 **Failure response:**
 
@@ -585,7 +614,8 @@ focusable inclusive ancestor of the target right after an un-prevented
 standalone server and the React relay send the same sequence. A match meets the
 `click` verb's refusals and answers their codes: not rendered, disabled, or
 covered by another element (`UB-ELEM-BLOCKED`, with `occludedBy`). A match on a
-`<details>` is clicked through its `<summary>`.
+`<details>` is clicked through its `<summary>`. The answer carries the same
+`actuation` an element action's does.
 
 ## Components
 
@@ -695,10 +725,22 @@ component, the action and `timeoutMs`.
     "result": {
       "userId": "123",
       "token": "abc..."
+    },
+    "actuation": {
+      "path": "handler-invoke",
+      "userEquivalent": false,
+      "reachability": {
+        "status": "unknown",
+        "unknown": { "code": "input_missing", "detail": "component-action" },
+        "provenance": {}
+      }
     }
   }
 }
 ```
+
+`actuation` is described under Execute Element Action. A component has no box, so
+its `reachability` is always `unknown`.
 
 ### Capture Component / Element
 

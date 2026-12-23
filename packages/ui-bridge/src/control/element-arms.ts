@@ -41,7 +41,7 @@ import {
 } from '../core/element-kind';
 import { sdkDispatch } from '../core/sdk-dispatch';
 import { isGeometryPointerVerb, type GeometryRegisteredElement } from '../core/geometry-element';
-import type { CustomAction } from '../core/types';
+import type { ActuationPath, CustomAction } from '../core/types';
 import { isComboboxLike } from './combobox-select';
 import { applyValueMutation } from './value-mutation';
 import { sleep } from './sleep';
@@ -246,6 +246,13 @@ function dispatchClick(el: HTMLElement | SVGElement): void {
   });
 }
 
+/** What `check`, `uncheck` and `toggle` do to this element: a press, or a state written by script. */
+interface CheckedStateArm {
+  apply: () => void;
+  /** Read before {@link apply} runs. */
+  path: Extract<ActuationPath, 'pointer-sequence' | 'programmatic-state'>;
+}
+
 /**
  * `check` / `uncheck`. A checkbox or radio `<input>` is set directly; an ARIA
  * switch, checkbox or menu checkbox item is clicked when `aria-checked`
@@ -255,11 +262,12 @@ function dispatchClick(el: HTMLElement | SVGElement): void {
 export function checkArm(
   element: HTMLElement | SVGElement,
   checked: boolean
-): ArmOutcome<{ apply: () => void }> {
+): ArmOutcome<CheckedStateArm> {
   const input = checkableInput(element);
   if (input) {
     return {
       ok: true,
+      path: 'programmatic-state',
       apply: () => {
         if (input.checked === checked) return;
         input.checked = checked;
@@ -269,11 +277,13 @@ export function checkArm(
   }
   const mode = ariaCheckedClickMode(element);
   if (mode === 'flip' || (mode === 'select-only' && checked)) {
+    const clicks = () => (element.getAttribute('aria-checked') === 'true') !== checked;
     return {
       ok: true,
+      // Already in the asked state: nothing is pressed.
+      path: clicks() ? 'pointer-sequence' : 'programmatic-state',
       apply: () => {
-        const isChecked = element.getAttribute('aria-checked') === 'true';
-        if (isChecked !== checked) dispatchClick(element);
+        if (clicks()) dispatchClick(element);
       },
     };
   }
@@ -292,12 +302,13 @@ export function checkArm(
  * refused rather than clicked, so a toggle that changed nothing never reports
  * success.
  */
-export function toggleArm(element: HTMLElement | SVGElement): ArmOutcome<{ apply: () => void }> {
+export function toggleArm(element: HTMLElement | SVGElement): ArmOutcome<CheckedStateArm> {
   // A checkbox <input>: flip `checked` and fire `change`.
   const input = checkableInput(element);
   if (input?.type === 'checkbox') {
     return {
       ok: true,
+      path: 'programmatic-state',
       apply: () => {
         input.checked = !input.checked;
         input.dispatchEvent(new Event('change', { bubbles: true }));
@@ -312,6 +323,7 @@ export function toggleArm(element: HTMLElement | SVGElement): ArmOutcome<{ apply
   if (details) {
     return {
       ok: true,
+      path: 'programmatic-state',
       apply: () => {
         details.open = !details.open;
         details.dispatchEvent(new Event('toggle', { bubbles: false }));
@@ -324,6 +336,7 @@ export function toggleArm(element: HTMLElement | SVGElement): ArmOutcome<{ apply
   if (dialog) {
     return {
       ok: true,
+      path: 'programmatic-state',
       apply: () => {
         if (dialog.open) {
           dialog.close();
@@ -345,6 +358,7 @@ export function toggleArm(element: HTMLElement | SVGElement): ArmOutcome<{ apply
   if (hasExpandedState(element)) {
     return {
       ok: true,
+      path: 'programmatic-state',
       apply: () => {
         const next = element.getAttribute('aria-expanded') === 'true' ? 'false' : 'true';
         element.setAttribute('aria-expanded', next);
@@ -358,7 +372,7 @@ export function toggleArm(element: HTMLElement | SVGElement): ArmOutcome<{ apply
   // so the click is the gesture, and the attribute follows it. A radio or menu
   // radio item only selects, so it is refused here.
   if (hasClickToggledState(element)) {
-    return { ok: true, apply: () => dispatchClick(element) };
+    return { ok: true, path: 'pointer-sequence', apply: () => dispatchClick(element) };
   }
 
   return refused(

@@ -62,6 +62,7 @@ import { describe, expect, it } from 'vitest';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import ts from 'typescript';
+import type { ActuationPath } from './types';
 
 const SRC = path.resolve(__dirname, '..');
 
@@ -867,5 +868,253 @@ describe('sdkDispatch ratchet', () => {
         'control/pointer-input.ts::createPointerEvent: exported, so a call from another file goes unchecked',
       ]);
     });
+  });
+});
+
+/**
+ * The class each site that activates or writes page state belongs to: the
+ * `actuation.path` a caller reads for it (`control/actuation.ts`), or why it has
+ * none. `by-arm`: `element-arms.ts` declares it on the arm. `by-caller`: a
+ * helper several verbs share, classed where it is called.
+ */
+type SiteClass =
+  | ActuationPath
+  | 'by-arm'
+  | 'by-caller'
+  /** The relay's one switch: each element verb records its own path, clipboard and window commands none. */
+  | 'by-case'
+  /** Not an element or component action: it carries no `actuation`. */
+  | 'no-action'
+  /** Moves the page to look at it, and is not itself the action. */
+  | 'reveal';
+
+/**
+ * Every such site, keyed `<file under src>::<nearest named function>::<kind>`,
+ * with its exact count. A new site fails until it is classed here, which is when
+ * to ask what `actuation.path` its action reports.
+ */
+const ACTUATION_ROSTER: Record<string, readonly [SiteClass, number]> = {
+  'ai/design-inspector.ts::applyFocus::blur()': ['no-action', 1],
+  'ai/design-inspector.ts::applyFocus::focus()': ['no-action', 3],
+  'ai/design-inspector.ts::restoreAncestorFocus::blur()': ['no-action', 1],
+  'ai/design-inspector.ts::restoreAncestorFocus::focus()': ['no-action', 1],
+  'control/action-wait.ts::readScrolledClear::scrollBy()': ['reveal', 1],
+  'control/action-wait.ts::readScrolledClear::scrollTo()': ['reveal', 1],
+  'control/combobox-select.ts::actuateTrigger::primaryClick()': ['programmatic-state', 1],
+  'control/combobox-select.ts::autocompleteSelect::applyValueMutation()': ['programmatic-state', 2],
+  'control/combobox-select.ts::autocompleteSelect::click()': ['programmatic-state', 1],
+  'control/combobox-select.ts::tryFindOption::click()': ['programmatic-state', 1],
+  'control/drag-sequence.ts::performDragSequence::dispatchDragPair()': ['pointer-sequence', 3],
+  'control/drag-sequence.ts::performDragSequence::scrollIntoView()': ['reveal', 1],
+  'control/element-arms.ts::apply::.checked=': ['by-arm', 2],
+  'control/element-arms.ts::apply::.open=': ['by-arm', 1],
+  'control/element-arms.ts::apply::.value=': ['by-arm', 1],
+  'control/element-arms.ts::apply::[aria-expanded]=': ['by-arm', 1],
+  'control/element-arms.ts::apply::[open]=': ['by-arm', 1],
+  'control/element-arms.ts::apply::applyValueMutation()': ['by-arm', 4],
+  'control/element-arms.ts::apply::close()': ['by-arm', 1],
+  'control/element-arms.ts::apply::dispatchClick()': ['by-arm', 3],
+  'control/element-arms.ts::apply::showModal()': ['by-arm', 1],
+  'control/element-arms.ts::dispatchClick::click()': ['by-caller', 1],
+  'control/executor-element-verbs.ts::afterMark::dispatchHoverEnterChain()': ['emulated-hover', 2],
+  'control/executor-element-verbs.ts::performBlur::blur()': ['programmatic-state', 1],
+  'control/executor-element-verbs.ts::performClick::primaryClick()': ['pointer-sequence', 1],
+  'control/executor-element-verbs.ts::performMiddleClick::dispatchMiddleClick()': [
+    'pointer-sequence',
+    1,
+  ],
+  'control/executor-element-verbs.ts::performReset::reset()': ['programmatic-state', 1],
+  'control/executor-element-verbs.ts::performRightClick::dispatchRightClick()': [
+    'pointer-sequence',
+    1,
+  ],
+  'control/executor-element-verbs.ts::performScroll::scrollBy()': ['programmatic-state', 5],
+  'control/executor-element-verbs.ts::performScroll::scrollTo()': ['programmatic-state', 1],
+  'control/executor-element-verbs.ts::performSendKeys::focus()': ['key-sequence', 1],
+  'control/executor-support.ts::requestFormSubmit::requestSubmit()': ['programmatic-state', 2],
+  'control/fill-form.ts::fillSingleField::.checked=': ['no-action', 1],
+  'control/fill-form.ts::fillSingleField::.selected=': ['no-action', 1],
+  'control/fill-form.ts::fillSingleField::.value=': ['no-action', 1],
+  'control/fill-form.ts::fillSingleField::applyValueMutation()': ['no-action', 1],
+  'control/fill-form.ts::fillSingleField::blur()': ['no-action', 2],
+  'control/fill-form.ts::fillSingleField::focus()': ['no-action', 2],
+  'control/gated-click.ts::gatedPrimaryClick::primaryClick()': ['pointer-sequence', 1],
+  'control/native-select.ts::selectNativeOptions::.selected=': ['programmatic-state', 2],
+  'control/pointer-input.ts::dispatchPrimaryPress::focus()': ['pointer-sequence', 1],
+  'control/scroll-visibility.ts::scrollIntoViewVerified::scrollIntoView()': ['by-caller', 1],
+  'control/set-files.ts::performSetFiles::.files=': ['programmatic-state', 1],
+  'control/value-mutation.ts::applyValueMutation::blur()': ['programmatic-state', 1],
+  'control/value-mutation.ts::applyValueMutation::focus()': ['programmatic-state', 1],
+  'control/value-mutation.ts::setNativeValue::.value=': ['programmatic-state', 1],
+  'core/composed-tree.ts::focusAndReadBack::focus()': ['programmatic-state', 1],
+  'react/commandHandlers.ts::afterMark::dispatchHoverEnterChain()': ['emulated-hover', 2],
+  'react/commandHandlers.ts::dispatchRelayPointerVerb::dispatchMiddleClick()': [
+    'pointer-sequence',
+    1,
+  ],
+  'react/commandHandlers.ts::dispatchRelayPointerVerb::dispatchRightClick()': [
+    'pointer-sequence',
+    1,
+  ],
+  'react/commandHandlers.ts::dispatchRelayPointerVerb::primaryClick()': ['pointer-sequence', 2],
+  'react/commandHandlers.ts::executeCommand::.value=': ['by-case', 2],
+  'react/commandHandlers.ts::executeCommand::blur()': ['by-case', 1],
+  'react/commandHandlers.ts::executeCommand::click()': ['by-case', 1],
+  'react/commandHandlers.ts::executeCommand::close()': ['by-case', 1],
+  'react/commandHandlers.ts::executeCommand::execCommand()': ['by-case', 2],
+  'react/commandHandlers.ts::executeCommand::focus()': ['by-case', 5],
+  'react/commandHandlers.ts::executeCommand::reset()': ['by-case', 1],
+  'react/commandHandlers.ts::executeCommand::scrollBy()': ['by-case', 2],
+  'react/commandHandlers.ts::executeCommand::scrollTo()': ['by-case', 1],
+  'react/commandHandlers.ts::reactAwareFill::.value=': ['no-action', 2],
+  'react/commandHandlers.ts::reactAwareFill::execCommand()': ['no-action', 1],
+  'react/commandHandlers.ts::reactAwareFill::focus()': ['no-action', 2],
+  'server/handlers.ts::typeInto::.value=': ['no-action', 1],
+  'server/handlers.ts::typeInto::execCommand()': ['no-action', 1],
+  'server/handlers.ts::typeInto::focus()': ['no-action', 1],
+  'server/page-primitives.ts::sendKeysToPagePrimitive::dispatchKeySequence()': ['no-action', 1],
+};
+
+/** Functions whose matching names are not page writes: sockets, streams, saved form values, patched XHR. */
+const NOT_PAGE_STATE = new Set([
+  'adapters/formik.ts::instanceToFormState',
+  'adapters/react-hook-form.ts::instanceToFormState',
+  'ai/form-diff.ts::diffFields',
+  'ai/nl-action-parser.ts::parseNLInstruction',
+  'control/action-window-registry.ts::anchorSettle',
+  'control/action-window-registry.ts::end',
+  'control/action-window-registry.ts::pruneExpired',
+  'control/executor-support.ts::pickRefreshFields',
+  'control/media-override.ts::pixelSize',
+  'core/a11y.ts::shallow',
+  'core/element-state.ts::getElementState',
+  'core/redaction.ts::elementRedaction',
+  'core/registry.ts::refreshElement',
+  'core/websocket-client.ts::connect',
+  'core/websocket-client.ts::disconnect',
+  'ctr/registry.ts::updateSelector',
+  'debug/network-chain.ts::install',
+  'idle/network-idle.ts::destroy',
+  'idle/network-idle.ts::installXHRInterceptor',
+  'network/tracker.ts::destroy',
+  'network/tracker.ts::installXHRInterceptor',
+  'react/CaptureHostFrame.tsx::CaptureHostFrame',
+  'react/useBuildIdWatcher.ts::useBuildIdWatcher',
+  'react/useUIState.ts::useActiveStates',
+  'react/useUITransition.ts::useAvailableTransitions',
+  'server/command-relay.ts::addCommandListener',
+  'server/command-relay.ts::pruneStaleTabs',
+  'server/handlers.ts::closeAllSpawnedHeadlessTabs',
+  'server/handlers.ts::spawnHeadless',
+  'server/nextjs.ts::close',
+  'server/nextjs.ts::start',
+  'server/sse-handler.ts::dispose',
+  'server/standalone.ts::stop',
+  'server/stream-lease.ts::end',
+  'server/websocket-handler.ts::disconnectAll',
+  'server/websocket-handler.ts::handleConnection',
+]);
+
+const PAGE_PROPERTIES = new Set(['checked', 'files', 'open', 'selected', 'value']);
+const PAGE_METHODS = new Set([
+  'blur',
+  'close',
+  'focus',
+  'reset',
+  'scrollBy',
+  'scrollIntoView',
+  'scrollTo',
+  'showModal',
+]);
+/** The SDK's own dispatch helpers, called by name. */
+const DISPATCH_HELPERS = new Set([
+  'applyValueMutation',
+  'dispatchClick',
+  'dispatchDragPair',
+  'dispatchHoverEnterChain',
+  'dispatchKeySequence',
+  'dispatchMiddleClick',
+  'dispatchRightClick',
+  'primaryClick',
+]);
+
+/** What an activation or page-state write at `node` is called in the roster, else null. */
+function pageWriteKind(node: ts.Node): string | null {
+  if (
+    ts.isBinaryExpression(node) &&
+    node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+    ts.isPropertyAccessExpression(node.left)
+  ) {
+    const name = node.left.name.text;
+    return PAGE_PROPERTIES.has(name) ? `.${name}=` : null;
+  }
+  if (!ts.isCallExpression(node)) return null;
+  const callee = node.expression;
+  if (ts.isIdentifier(callee)) {
+    return DISPATCH_HELPERS.has(callee.text) ? `${callee.text}()` : null;
+  }
+  const name = memberName(callee);
+  if (name === null) return null;
+  if (name === 'setAttribute') {
+    const attribute = node.arguments[0];
+    return isStringLiteralLike(attribute) && ['open', 'aria-expanded'].includes(attribute.text)
+      ? `[${attribute.text}]=`
+      : null;
+  }
+  return PAGE_METHODS.has(name) || ACTIVATION_METHODS.has(name) ? `${name}()` : null;
+}
+
+/** Add `text`'s sites to `counts`; `native/` drives React Native, not a page. */
+function countPageWrites(rel: string, text: string, counts: Map<string, number>): void {
+  if (rel.startsWith('native/')) return;
+  const visit = (node: ts.Node) => {
+    const kind = pageWriteKind(node);
+    if (kind !== null) {
+      const site = `${rel}::${nearestNamedFunction(node) ?? '<top level>'}`;
+      const key = `${site}::${kind}`;
+      if (!NOT_PAGE_STATE.has(site)) counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(ts.createSourceFile(rel, text, ts.ScriptTarget.Latest, true));
+}
+
+describe('actuation roster', () => {
+  it('every activation and page-state write is classed, at its exact count', () => {
+    const counts = new Map<string, number>();
+    for (const file of sourceFiles(SRC)) {
+      const rel = path.relative(SRC, file).split(path.sep).join('/');
+      countPageWrites(rel, fs.readFileSync(file, 'utf8'), counts);
+    }
+    const classed = Object.entries(ACTUATION_ROSTER).map(([key, [, count]]) => [key, count]);
+    expect(Object.fromEntries(counts)).toEqual(Object.fromEntries(classed));
+  });
+
+  it('sees each guarded shape', () => {
+    const counts = new Map<string, number>();
+    const shapes = [
+      'el.click()',
+      'form.requestSubmit()',
+      'primaryClick(el)',
+      "applyValueMutation(el, { value: 'x' })",
+      'el.checked = true',
+      "el.value = 'x'",
+      'option.selected = true',
+      'details.open = true',
+      "dialog.setAttribute('open', '')",
+      "el.setAttribute('aria-expanded', 'true')",
+      'dialog.showModal()',
+      'dialog.close()',
+      'form.reset()',
+      'el.focus()',
+      'el.blur()',
+      'el.scrollTo({ top: 1 })',
+      'el.scrollBy?.({ top: 1 })',
+      'el.scrollIntoView()',
+    ];
+    shapes.forEach((shape, i) =>
+      countPageWrites('planted/writes.ts', `function f${i}() { ${shape}; }`, counts)
+    );
+    expect(counts.size).toBe(shapes.length);
   });
 });

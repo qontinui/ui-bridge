@@ -6,6 +6,7 @@
 
 import type { ForcedHoverActionReport } from './forced-hover';
 import type {
+  ActionActuation,
   ActionRequest,
   ActionResponse,
   ActionFailureDetails,
@@ -370,6 +371,12 @@ export interface ComponentActionResponse {
    * declared.
    */
   effectVerification?: EffectVerification;
+  /**
+   * How the action was actuated: always `handler-invoke`, never user-equivalent,
+   * with an `unknown` reachability, since a component action has no box of its
+   * own. Present whenever the handler ran; a refused action carries none.
+   */
+  actuation?: ActionActuation;
   /**
    * Time spent waiting for idle after the action (ms), when the wait ran to its
    * end. Absent when the request asked for no wait, when the wait was refused

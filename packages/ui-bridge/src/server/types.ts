@@ -23,7 +23,7 @@ import type {
   ComponentActionPredictRequest,
   ComponentActionPredictResponse,
 } from '../control';
-import type { ElementState, FillResult } from '../core/types';
+import type { ActionActuation, ElementState, FillResult } from '../core/types';
 import type { ControlBatchRequest, ControlBatchResponse } from '../control/control-batch';
 import type { ElementProjection } from '../core/element-projection';
 import type { SdkDiagnostics } from '../core/sdk-diagnostics';
@@ -1604,7 +1604,7 @@ export interface UIBridgeServerHandlers {
       windowLabel?: string;
     },
     context?: HandlerContext
-  ) => Promise<APIResponse<{ clicked: boolean; element?: unknown }>>;
+  ) => Promise<APIResponse<{ clicked: boolean; element?: unknown; actuation?: ActionActuation }>>;
 
   clickBySelector: (
     request: {
@@ -1619,7 +1619,7 @@ export interface UIBridgeServerHandlers {
       windowLabel?: string;
     },
     context?: HandlerContext
-  ) => Promise<APIResponse<{ clicked: boolean; element?: unknown }>>;
+  ) => Promise<APIResponse<{ clicked: boolean; element?: unknown; actuation?: ActionActuation }>>;
 
   typeInto: (
     request: {
