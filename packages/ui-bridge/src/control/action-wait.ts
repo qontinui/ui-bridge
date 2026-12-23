@@ -686,6 +686,10 @@ function waitsOnlyOnUnmeasuredVisibility(
  * see {@link geometryWaitReaders}.
  *
  * `focused` and `state` read the polled `ElementState` as they are.
+ *
+ * The wait is on `target` as the door resolved it, which is what the action is
+ * then dispatched to: an element unregistered during the wait does not hand it
+ * to another one registered under its id, and the wait times out.
  */
 export function waitForActionTarget(
   target: ActionTarget,
