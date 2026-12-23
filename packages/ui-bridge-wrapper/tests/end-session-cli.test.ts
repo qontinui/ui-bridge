@@ -2,7 +2,7 @@
  * `ui-bridge-end-session` against a fake issuer on loopback. Every token,
  * cookie and claim here is made up, and no request leaves the machine.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { execFile } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
@@ -80,6 +80,7 @@ async function startIssuer(): Promise<FakeServer> {
             `session=${MARK}-cleared; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT`,
             'gone=; Max-Age=0',
             `csrf=${MARK}-csrf; Path=/`,
+            `${MARK}-nameless; Path=/`,
           ],
         })
         .end(),
@@ -201,6 +202,7 @@ describe('ending a session', () => {
           { name: 'session', expires_now: true },
           { name: 'gone', expires_now: true },
           { name: 'csrf', expires_now: false },
+          { name: '', expires_now: false },
         ],
         redirects_to_logout_uri: true,
       },
@@ -277,6 +279,14 @@ describe('ending a session', () => {
     const { line } = await end(artifact());
     expect(line.hosted_logout).toMatchObject({ status: 302, redirects_to_logout_uri: false });
   });
+
+  it('keeps the exit code about the token when only the logout fails', async () => {
+    issuer.answers['/logout'] = json(500, {});
+    const { code, line } = await end(artifact());
+    expect(line.hosted_logout).toMatchObject({ status: 500, redirects_to_logout_uri: false });
+    expect(line.refresh_token).toBe('revoked');
+    expect(code).toBe(0);
+  });
 });
 
 describe('--check', () => {
@@ -335,6 +345,7 @@ describe('--check', () => {
     issuer.answers['/oauth2/token'] = answer;
     const { code, line } = await end(artifact(), '--check');
     expect(line.before).toEqual({ refresh_token: 'unknown', ...expected });
+    expect(line.reason).toBe(expected.reason);
     expect(line.refresh_token).toBe('unknown');
     expect(code).toBe(4);
   });
@@ -373,7 +384,7 @@ describe('a rotating issuer', () => {
         : json(400, { error: 'invalid_grant' })(res, seen);
     const { code, line } = await end(artifact());
     expect(line.after.refresh_token).toBe('refused');
-    expect(line.refresh_token).toBe('unknown');
+    expect(line).toMatchObject({ refresh_token: 'unknown', reason: 'rotated' });
     expect(code).toBe(4);
   });
 
@@ -463,6 +474,21 @@ describe('where secrets go', () => {
     expect(code).toBe(2);
     expect(out).toBe('');
     expect(err).toContain('--hosted-ui is required');
+  });
+
+  it('uses the default issuer when the artifact holds its cookie', async () => {
+    const fetched: string[] = [];
+    vi.stubGlobal('fetch', async (url: URL) => {
+      fetched.push(url.href);
+      return new Response(null, { status: 503 });
+    });
+    try {
+      const path = artifact({ cookies: [cookie({ domain: 'auth.qontinui.io' })] });
+      expect((await run(['--storage-state', path, '--check'])).code).toBe(4);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(fetched).toEqual(['https://auth.qontinui.io/oauth2/token']);
   });
 });
 
@@ -564,6 +590,10 @@ describe('arguments', () => {
     [['--storage-state', 'a', '--hosted-ui']],
     [['--storage-state', 'a', '--hosted-ui', '--check']],
     [['--storage-state', 'a', '--timeout', '0']],
+    [['--storage-state', 'a', '--timeout', '3000000000']],
+    [['--storage-state', 'a', '-check']],
+    [['--storage-state', 'a', 'check']],
+    [['--storage-state', 'a', '--storage-state', 'b']],
     [['--storage-state', 'a', '--origin', 'https://app.example.test/login']],
     [['--storage-state', 'a', '--logout-uri', '/login']],
     [['--storage-state', 'a', '--nope']],
