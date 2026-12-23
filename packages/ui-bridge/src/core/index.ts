@@ -279,6 +279,14 @@ export type {
 // builder is a ninth emitter outside this repo and must not re-implement it.
 export { serializeElementCustomActions } from './element-actions';
 
+// Used with `event.isTrusted`, never alone: it marks the TRUSTED events the
+// browser fires synchronously because of an SDK click, submit or `execCommand`.
+// The SDK's own synthetic events are untrusted, and most run outside the scope
+// (sdk-dispatch.ts states the gaps left open). Only the check is public:
+// `sdkDispatch`, which opens the scope, would let a host mark its own events as
+// the SDK's.
+export { isSdkDispatching } from './sdk-dispatch';
+
 // Dev controls — the opt-in gate for page-altering commands (the media
 // override). See dev-controls.ts for who may opt in and why.
 export {

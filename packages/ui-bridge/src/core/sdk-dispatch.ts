@@ -17,7 +17,7 @@
  * A depth COUNTER (nested and re-entrant scopes are safe), held only for the
  * synchronous call.
  *
- * What this scope does NOT cover — two gaps, both left open:
+ * What this scope does NOT cover, all left open:
  *
  *   1. Asynchronous consequences. An async callback's continuation is not
  *      covered (deliberately: an agent's awaited waits and snapshots must not
@@ -32,6 +32,9 @@
  *      passes through
  *      this module, so no `sdkDispatch` scope can mark it. In-page, it is
  *      indistinguishable from a human; passive capture records it as one.
+ *   3. Other native calls. Most of the SDK's `focus()` and `blur()` calls, and
+ *      its `form.reset()`, scroll, dialog and details calls, run outside the
+ *      scope, and the browser fires trusted events for them.
  *
  * globalThis-backed so every bundle copy of this module (the injected runtime
  * and the React entry on one page) shares one counter.
