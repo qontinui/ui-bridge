@@ -492,8 +492,8 @@ export interface ActionGate {
   /** The action the door will dispatch, and its params. */
   readonly action: string;
   readonly params?: Record<string, unknown>;
-  /** The element's own registration handles `action`. */
-  readonly custom: boolean;
+  /** The registration that owns the node right now handles `action`. */
+  custom(element: HTMLElement | SVGElement): boolean;
   /** The door's visibility gate accepts the node. */
   rendered(element: HTMLElement | SVGElement): boolean;
   /** The door's disabled refusals let the action through on the node. */
@@ -586,19 +586,25 @@ const STRICT_READERS: ConditionReaders = {
  * last poll is taken at the deadline and counts. Options resolve through
  * {@link resolveWaitOptions}, so the loop always ends.
  *
+ * A poll whose reader answers `null` found no target. It meets no conditions,
+ * whatever they are, and the wait goes on to the same deadline; a wait that
+ * runs out there reports the last state it did read, and says the element was
+ * gone.
+ *
  * `readers` answer the `visible` and `enabled` conditions from the polled
  * state; they default to the strict `ElementState` fields (a plain `waitFor`).
  * An action's wait passes its door's gate instead — see
  * {@link waitForActionTarget}.
  */
 export async function waitForState(
-  readState: () => ElementState,
+  readState: () => ElementState | null,
   options: WaitOptions,
   readers: ConditionReaders = STRICT_READERS
 ): Promise<WaitResult> {
   const opts = resolveWaitOptions(options);
   const startTime = performance.now();
   const deadline = startTime + opts.timeout;
+  let lastState: ElementState | undefined;
 
   // `performance.now()` throughout: the loop guard must share the time base
   // `deadline` uses. Comparing epoch-millis `Date.now()` (~10¹²) against a
@@ -606,7 +612,8 @@ export async function waitForState(
   // action-executor wait-precondition regression test.
   for (;;) {
     const state = readState();
-    if (conditionsMet(state, opts, readers)) {
+    if (state) lastState = state;
+    if (state && conditionsMet(state, opts, readers)) {
       return { met: true, waitedMs: performance.now() - startTime, state };
     }
     const remaining = deadline - performance.now();
@@ -614,9 +621,11 @@ export async function waitForState(
       return {
         met: false,
         waitedMs: performance.now() - startTime,
-        state,
-        error: `Timeout waiting for conditions after ${opts.timeout}ms`,
-        ...(waitsOnlyOnUnmeasuredVisibility(state, opts, readers)
+        state: lastState,
+        error:
+          `Timeout waiting for conditions after ${opts.timeout}ms` +
+          (state ? '' : ' (the element left the page and did not come back)'),
+        ...(state && waitsOnlyOnUnmeasuredVisibility(state, opts, readers)
           ? { visibilityUnmeasured: true as const }
           : {}),
       };
@@ -687,27 +696,52 @@ function waitsOnlyOnUnmeasuredVisibility(
  *
  * `focused` and `state` read the polled `ElementState` as they are.
  *
- * The wait is on `target` as the door resolved it, which is what the action is
- * then dispatched to, never on another element registered under its id
- * meanwhile. A geometry entity unregistered during the wait never meets the
- * `visible` condition again.
+ * A DOM target is resolved again on every poll with the door's own `resolve`,
+ * because a React remount replaces the node under an id: the wait goes on with
+ * the new node, to the deadline it started with. The answer's `target` is the
+ * node the last poll read, and the door dispatches to THAT one, with the
+ * registration that owns it now. When `resolve` finds nothing:
+ *
+ * - and the last node is still in the document, the wait stays on it (an older
+ *   page's target registry has no read-only probe, so `resolve` can miss a node
+ *   the door itself found);
+ * - otherwise the poll found no target, and meets no conditions. `unhover` is
+ *   exempt: it releases the page's single forced hover whatever element it
+ *   names, an unmounted one included.
+ *
+ * A geometry target is never resolved again: the wait is on the entity the door
+ * resolved, never on another one registered under its id meanwhile. An entity
+ * unregistered during the wait never meets the `visible` condition again.
  */
-export function waitForActionTarget(
+export async function waitForActionTarget(
   target: ActionTarget,
   options: WaitOptions,
-  gate: ActionGate
-): Promise<WaitResult> {
+  gate: ActionGate,
+  resolve: () => HTMLElement | SVGElement | null
+): Promise<WaitResult & { target: ActionTarget }> {
   if (isGeometryTarget(target)) {
-    return waitForState(
+    const waited = await waitForState(
       () => geometryStateNow(target),
       options,
       geometryWaitReaders(target, gate.action)
     );
+    return { ...waited, target };
   }
-  return waitForState(() => getElementState(target), options, {
-    visible: (state) => !waitsOnCover(target, state, gate) && gate.rendered(target),
-    enabled: () => gate.enabled(target),
-  });
+  let node = target;
+  const waited = await waitForState(
+    () => {
+      const found = resolve();
+      if (found?.isConnected) node = found;
+      else if (!node.isConnected && gate.action !== 'unhover') return null;
+      return getElementState(node);
+    },
+    options,
+    {
+      visible: (state) => !waitsOnCover(node, state, gate) && gate.rendered(node),
+      enabled: () => gate.enabled(node),
+    }
+  );
+  return { ...waited, target: node };
 }
 
 /**
@@ -722,10 +756,10 @@ function waitsOnCover(
   state: ElementState,
   gate: ActionGate
 ): boolean {
-  const { action, params, custom } = gate;
+  const { action, params } = gate;
   if (isProgrammaticDispatch(params)) return false;
   if (CLICK_LIKE_ACTIONS.has(action) && action !== 'hoverClick') {
-    const node = pressedNode(element, action, custom);
+    const node = pressedNode(element, action, gate.custom(element));
     return node !== null && readReachability(node, params, action).verdict === 'blocked';
   }
   return state.visibilityReason === 'occluded' && !occlusionWaived(element, action);

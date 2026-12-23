@@ -199,6 +199,14 @@ Execute an action on an element.
 }
 ```
 
+`waitOptions` holds the action back until its target meets the conditions, up to
+`timeout`. An element that remounts under the same id during the wait (a React
+re-render that replaces its node) is followed to the new node, within the same
+`timeout`, and the action runs on that node. While the element is off the page
+no condition is met; a wait that runs out answers `UB-ACTION-TIMEOUT`. An element
+that had already left the page when the request arrived is refused at once with
+`UB-STALE-ELEMENT`.
+
 A param may also be sent at the request root, beside `action`, instead of
 inside `params`: `{"action": "type", "text": "Hello World", "clear": true}`
 sends the same `text` and `clear` as the body above. A root key is read as the

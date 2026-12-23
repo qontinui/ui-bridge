@@ -867,6 +867,145 @@ describe('DefaultActionExecutor - waitOptions precondition', () => {
     expect(details.open).toBe(true);
     expect(result.waitDurationMs).toBe(0);
   });
+
+  /** A laid-out button registered as `id`, and the clicks it received. */
+  function mountButton(
+    id: string,
+    options: { disabled?: boolean; onPick?: () => void } = {}
+  ): { el: HTMLButtonElement; clicks: () => number; unmount: () => void } {
+    const el = document.createElement('button');
+    el.disabled = options.disabled ?? false;
+    container.appendChild(el);
+    stubRect(el, { x: 50, y: 50, width: 120, height: 32 });
+    registry.registerElement(id, el, {
+      type: 'button',
+      ...(options.onPick
+        ? { customActions: { pick: { id: 'pick', label: 'Pick', handler: options.onPick } } }
+        : {}),
+    });
+    let clicks = 0;
+    el.addEventListener('click', () => clicks++);
+    return {
+      el,
+      clicks: () => clicks,
+      unmount: () => {
+        el.remove();
+        registry.unregisterElement(id);
+      },
+    };
+  }
+
+  it('follows an element that remounts during the wait and clicks the new node', async () => {
+    const before = mountButton('remounts', { disabled: true });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    const run = track(
+      executor.executeAction('remounts', {
+        action: 'click',
+        waitOptions: { enabled: true, timeout: 1000 },
+      })
+    );
+    before.unmount();
+    await vi.advanceTimersByTimeAsync(150);
+    expect(run.state, run.why).toBe('pending');
+    const after = mountButton('remounts');
+    await vi.advanceTimersByTimeAsync(50);
+    expect(run.state, run.why).toBe('fulfilled');
+    const result = await run.result;
+    expect(result.error, `unexpected error: ${result.error}`).toBeUndefined();
+    expect(result.success).toBe(true);
+    expect(result.waitDurationMs).toBe(200);
+    expect(after.clicks()).toBe(1);
+    expect(before.clicks()).toBe(0);
+  });
+
+  it('runs the handler of the registration that remounted, not the unmounted one', async () => {
+    const picked: string[] = [];
+    const before = mountButton('repick', { disabled: true, onPick: () => picked.push('old') });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    const run = track(
+      executor.executeAction('repick', { action: 'pick', waitOptions: { timeout: 1000 } })
+    );
+    before.unmount();
+    mountButton('repick', { onPick: () => picked.push('new') });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(run.state, run.why).toBe('fulfilled');
+    const result = await run.result;
+    expect(result.error, `unexpected error: ${result.error}`).toBeUndefined();
+    expect(picked).toEqual(['new']);
+  });
+
+  it('times out on an element that unmounts during the wait and never comes back', async () => {
+    const before = mountButton('gone', { disabled: true });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    const run = track(
+      executor.executeAction('gone', { action: 'click', waitOptions: { timeout: 300 } })
+    );
+    before.unmount();
+    await vi.advanceTimersByTimeAsync(300);
+    expect(run.state, run.why).toBe('fulfilled');
+    const result = await run.result;
+    expect(result.success).toBe(false);
+    expect(result.failureDetails?.errorCode).toBe('UB-ACTION-TIMEOUT');
+    expect(result.error).toContain('left the page');
+    expect(before.clicks()).toBe(0);
+  });
+
+  it('reports an element already gone before the wait as stale, at once', async () => {
+    const before = mountButton('stale');
+    before.el.remove();
+    const result = await executor.executeAction('stale', {
+      action: 'click',
+      waitOptions: { timeout: 5000 },
+    });
+    expect(result.failureDetails?.errorCode).toBe('UB-STALE-ELEMENT');
+    expect(result.waitDurationMs).toBeUndefined();
+  });
+
+  it('waitFor follows an element that remounts under its id', async () => {
+    const before = mountButton('wait-remount', { disabled: true });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    const run = track(executor.waitFor('wait-remount', { enabled: true, timeout: 1000 }));
+    before.unmount();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(run.state, run.why).toBe('pending');
+    mountButton('wait-remount');
+    await vi.advanceTimersByTimeAsync(100);
+    expect(run.state, run.why).toBe('fulfilled');
+    expect(await run.result).toMatchObject({ met: true, waitedMs: 200 });
+  });
+
+  it('waitFor still reads an element that left the page as not visible', async () => {
+    const before = mountButton('wait-leaves');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    const run = track(
+      executor.waitFor('wait-leaves', { visible: false, state: { visible: false }, timeout: 1000 })
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(run.state, run.why).toBe('pending');
+    before.el.getBoundingClientRect = () => new DOMRect(0, 0, 0, 0);
+    before.unmount();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(run.state, run.why).toBe('fulfilled');
+    expect((await run.result).met).toBe(true);
+  });
+
+  it.each([
+    ['timeout: Infinity', { timeout: Infinity }, 'waitOptions.timeout'],
+    ['timeout: NaN', { timeout: NaN }, 'waitOptions.timeout'],
+    ['a negative timeout', { timeout: -1 }, 'waitOptions.timeout'],
+    ['interval: 0', { interval: 0 }, 'waitOptions.interval'],
+  ])('waitFor refuses %s at once instead of waiting a default', async (_name, options, field) => {
+    mountButton('wait-malformed', { disabled: true });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    const run = track(executor.waitFor('wait-malformed', options));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(run.state, run.why).toBe('fulfilled');
+    expect(await run.result).toEqual({
+      met: false,
+      waitedMs: 0,
+      error: expect.stringContaining(field),
+    });
+  });
 });
 
 // ---------------------------------------------------------------------------
