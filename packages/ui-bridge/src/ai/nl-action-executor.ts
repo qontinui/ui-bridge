@@ -123,6 +123,8 @@ const WAIT_CONDITIONS: Readonly<Record<string, WaitOptions>> = (() => {
     hidden,
     gone: hidden,
     invisible: hidden,
+    'not visible': hidden,
+    'no longer visible': hidden,
     enabled: { visible: false, enabled: true },
     disabled: { visible: false, enabled: false, state: { enabled: false } },
     focused: { visible: false, enabled: false, focused: true },

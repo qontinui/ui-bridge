@@ -31,17 +31,50 @@ interface ActionPattern {
 }
 
 /**
- * The condition each verb of a wait names: "to appear" waits for `visible`. An
- * element that has loaded is one that is shown.
+ * The condition each verb of a wait names, keyed by its base form: "to appear"
+ * and "appears" wait for `visible`. An element that has loaded is one that is
+ * shown.
  */
 const WAIT_VERBS: Readonly<Record<string, string>> = {
   appear: 'visible',
-  appears: 'visible',
   load: 'visible',
-  loads: 'visible',
   disappear: 'hidden',
-  disappears: 'hidden',
+  vanish: 'hidden',
+  close: 'hidden',
+  'go away': 'hidden',
+  'not be visible': 'hidden',
+  'no longer be visible': 'hidden',
+  // What "finished" looks like is not known: the condition is refused by name.
+  finish: 'finished',
 };
+
+/** The base form of a `WAIT_VERBS` verb as "until" spells it. */
+const WAIT_VERB_FORMS: Readonly<Record<string, string>> = {
+  appears: 'appear',
+  'has appeared': 'appear',
+  loads: 'load',
+  'has loaded': 'load',
+  disappears: 'disappear',
+  'has disappeared': 'disappear',
+  vanishes: 'vanish',
+  closes: 'close',
+  'has closed': 'close',
+  'goes away': 'go away',
+  finishes: 'finish',
+  'has finished': 'finish',
+};
+
+/** The condition a wait's verb names, in either form; undefined for no verb. */
+function waitVerbCondition(verb: string | undefined): string | undefined {
+  if (verb === undefined) return undefined;
+  const key = verb.toLowerCase().replace(/\s+/g, ' ');
+  return WAIT_VERBS[WAIT_VERB_FORMS[key] ?? key];
+}
+
+/** A regex alternation of `phrases`, any run of whitespace between words. */
+function anyOf(phrases: string[]): string {
+  return phrases.map((p) => p.replace(/ /g, '\\s+')).join('|');
+}
 
 /**
  * Action patterns for natural language parsing
@@ -302,20 +335,29 @@ const ACTION_PATTERNS: ActionPattern[] = [
     confidence: 0.85,
   },
 
-  // Wait patterns
+  // Wait patterns. The two that name a condition come first, and split at the
+  // LAST " to " or " is " that starts one, so a target may hold its own ("Add
+  // to cart", "What is new"). Group 2 is the condition, group 3 its verb.
   {
-    // Not `wait until …`: that is the next pattern, which reads its condition.
-    // " to " starts a condition only before "be", "become" or a verb of
-    // `WAIT_VERBS`; anywhere else it belongs to the target ("Add to cart").
-    regex:
-      /^wait(?!\s+until\s)\s+(?:for\s+)?(?:the\s+)?(.+?)(?:\s+to\s+(?:(?:be|become)\s+(.+?)|(appear|disappear|load))[.!]*)?$/i,
+    regex: new RegExp(
+      `^wait(?!\\s+until\\s)\\s+(?:for\\s+)?(?:the\\s+)?(.+)\\s+to\\s+(?:(?:be|become)\\s+(.+?)|(${anyOf(Object.keys(WAIT_VERBS))}))[.!?]*$`,
+      'i'
+    ),
     action: 'wait',
     targetGroup: 1,
     confidence: 0.85,
   },
   {
-    regex:
-      /^wait\s+until\s+(?:the\s+)?(.+?)(?:\s+(?:(?:is|becomes)\s+(.+?)|(appears|disappears|loads))[.!]*)?$/i,
+    regex: new RegExp(
+      `^wait\\s+until\\s+(?:the\\s+)?(.+)\\s+(?:(?:is|becomes)\\s+(.+?)|(${anyOf(Object.keys(WAIT_VERB_FORMS))}))[.!?]*$`,
+      'i'
+    ),
+    action: 'wait',
+    targetGroup: 1,
+    confidence: 0.85,
+  },
+  {
+    regex: /^wait\s+(?:until\s+|for\s+)?(?:the\s+)?(.+)$/i,
     action: 'wait',
     targetGroup: 1,
     confidence: 0.85,
@@ -413,7 +455,7 @@ export function parseNLInstruction(instruction: string): ParsedAction | null {
 
       // Handle wait condition
       if (pattern.action === 'wait') {
-        const waitCondition = match[2] ?? WAIT_VERBS[match[3]?.toLowerCase()];
+        const waitCondition = match[2] ?? waitVerbCondition(match[3]);
         if (waitCondition) {
           parsed.waitCondition = waitCondition;
         }

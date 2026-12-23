@@ -31,7 +31,7 @@ import { getElementState } from '../core/element-state';
 // The ONE element-action wait, shared with the React relay's
 // `executeElementAction` (plan
 // `2026-12-08-the-ui-bridge-relay-drops-the-wait-an-element-action-asks-for`).
-import { sleep, waitForState } from './action-wait';
+import { geometryStateNow, sleep, waitForState } from './action-wait';
 import { isGeometryElement } from '../core/geometry-element';
 import type { WaitOptions, FillResult, FillFieldResult, RegisteredElement } from '../core/types';
 import type { BrowserEventCapture } from '../debug/browser-capture';
@@ -386,17 +386,12 @@ export class DefaultActionExecutor implements ActionExecutor {
     const registered = this.registry.getElement(elementId);
     // A geometry element waits on its own reading, never on its host's state.
     if (isGeometryElement(registered)) {
-      // The registry is read on every poll: an entity unregistered during the
-      // wait is no longer drawn, and its reader may answer nothing at all.
-      return waitForState(
-        () =>
-          this.registry.getElement(elementId)?.getState() ?? {
-            ...registered.getState(),
-            visible: false,
-            visibilityReason: 'no-layout',
-          },
-        options
-      );
+      // The registry is read on every poll: the entity may be unregistered or
+      // replaced during the wait.
+      return waitForState(() => {
+        const current = this.registry.getElement(elementId) ?? registered;
+        return isGeometryElement(current) ? geometryStateNow(current) : current.getState();
+      }, options);
     }
     let element: HTMLElement | SVGElement | null = registered?.element ?? null;
 
