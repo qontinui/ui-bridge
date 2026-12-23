@@ -1,5 +1,40 @@
 <!-- Written by scripts/release.mjs from .changeset fragments; do not edit by hand. -->
 
+## 0.91.0
+
+- The Next.js adapter serves ids that contain a `/`. Next decodes each catch-all segment before the handler sees it, so an element id such as `nav-/admin/coord/ci` was split into several path segments and `/control/element/:id` (and every other `:id` route) answered 404 or matched a different route. Each segment now stays one path segment, and the id reaches the handler exactly as registered. The `/tabs/:tabId/*` routes no longer decode an id twice, so a tab id holding a `%` is served too. (ff0b8d8e22b3)
+- An injected runtime no longer fails on a page that ships an older SDK. It works on the registry that page created, and it called methods the registry may not have. On a page older than 0.80.0, commands that let the page settle first (`visionAssert`, `aiFind`, a click) answered `onIdleSignalsChanged is not a function` from the second one on, and explicit waits such as `waitForIdle` were refused from the first. On a page older than 0.81.0, `getSemanticSnapshot` and `getSemanticDiff` always failed. On a page older than 0.25.0, so did an element action with `fromSnapshotId`. Such a page now contributes no idle signals and no semantic contributions, and a cited snapshot reads `indeterminate` where the page cannot check it. (63877ebe73a4)
+
+  The runtime also no longer shares its action windows with a page older than 0.53.0. With 0.26.0 to 0.52.0, the side that used them second failed on every component action that verifies its effect, sometimes after the action had run.
+- A click on a target another element covers is refused instead of dispatched. (c84444938938)
+  `click`, `doubleClick`, `rightClick`, `middleClick`, `hoverClick`, `check`,
+  `uncheck`, `toggle`, and `select` on a combobox trigger now hit-test the target
+  first. When every point a user could press belongs to another element, nothing is
+  dispatched and the action answers `UB-ELEM-BLOCKED`, with `occludedBy` and
+  `occludedPct` in `failureDetails`. `hoverClick` is measured after its hover. A
+  partly covered target, or one the page cannot measure, is still clicked. A cover
+  that is animating away is waited out, and a target under a sticky header is
+  scrolled clear, before the refusal, moving only what a user can scroll; a target
+  still covered leaves the page's scroll position as it was. With `waitOptions` a
+  target that stays covered, a sticky header included, still answers
+  `UB-ACTION-TIMEOUT`: the wait does not scroll.
+
+  Breaking for embedders: an automation that relied on clicking through an overlay
+  now fails. Close the overlay first, or pass `params.dispatchMode: 'programmatic'`
+  to dispatch without the check.
+
+  `clickByText`, `clickBySelector` and `aiExecute`'s `click` and `type` meet the
+  same refusals as an element action, a disabled target included. `clickByText`
+  clicks the first match that is rendered.
+
+  Breaking for a host that calls the page primitives itself: `clickByTextPrimitive`
+  and `clickBySelectorPrimitive` are async and take an async clicker that answers
+  `null` once it clicked, or a refusal. Pass `gatedPrimaryClick`, exported from
+  `@qontinui/ui-bridge/control`.
+
+  `UB-ELEM-NOT-INTERACTABLE` no longer covers an overlaid element, and
+  `UB-ELEM-BLOCKED` no longer suggests a `click close button` command.
+
 ## 0.90.0
 
 - A component capture (`GET /control/{component,element}/{id}/capture`) carries a new `caveats` list beside `unknownChecks`. `unknownChecks` now holds only facts the capture could not read; a limit on how a fact that was read was read is a caveat. The heuristic-owner note, which every React component capture carried, and the closed-shadow-root note, which every `?props=true` capture carried, move to `caveats`. `matches_isolated_render` answers `unknown` rather than `passed` while either side has an `unknownChecks` entry, so before this a component capture could never pass, even against itself. A `?props=true` capture with a withheld prop value (redacted, too deep or unreadable) gains an `unknownChecks` note of its own, so two redacted prop bags never compare as equal. (c853d82bb8f4)
