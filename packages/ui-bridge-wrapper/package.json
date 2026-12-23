@@ -26,7 +26,8 @@
   "bin": {
     "ui-bridge-inject": "./dist/inject-cli.cjs",
     "ui-bridge-login-web": "./dist/login-web-cli.cjs",
-    "ui-bridge-capture-specs": "./dist/capture-specs-cli.cjs"
+    "ui-bridge-capture-specs": "./dist/capture-specs-cli.cjs",
+    "ui-bridge-end-session": "./dist/end-session-cli.cjs"
   },
   "files": [
     "dist",

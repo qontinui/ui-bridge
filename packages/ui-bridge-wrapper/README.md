@@ -104,6 +104,7 @@ or a global/dev install:
 | `ui-bridge-inject`        | Drive the injected transport against a UI-Bridge-free page (exec one-shot actions, register as a relay tab, or capture frame-and-snapshot pairs — one, or a viewport × DPR × colour-scheme matrix).                                                                                                                          |
 | `ui-bridge-login-web`     | Automated web login via the injected transport — drives the full Cognito OAuth redirect chain in one headless tab. Optionally asserts on-page text (`--expect-text`) and screenshots the authed landing (`--screenshot`/`--scroll-to`). Prints one JSON result line; exit 0 = login confirmed AND all expected text present. |
 | `ui-bridge-capture-specs` | Log in (same flow) then `goto` + snapshot a set of authed pages, writing one `<slug>.snapshot.json` per page.                                                                                                                                                                                                                |
+| `ui-bridge-end-session`   | End a captured session at its issuer: revoke the artifact's refresh token, end the hosted cookie session, and read back that the token stopped working. No browser. Prints one JSON result line; exit 0 = seen working before and refused after.                                                                             |
 
 Each bin supports `--help`.
 
@@ -172,6 +173,30 @@ ui-bridge-login-web \
 # capture the default admin coord pages
 ui-bridge-capture-specs --out ./spec-capture
 ```
+
+### Ending a captured session
+
+`--storage-state-out` writes a refresh token to disk, and deleting the file does
+not end that session. `ui-bridge-end-session` does. It needs no browser and none
+of the peers above:
+
+```bash
+ui-bridge-login-web --url "https://qontinui.io/login" --storage-state-out auth.json
+# ... drive pages with ui-bridge-inject --storage-state auth.json ...
+ui-bridge-end-session --storage-state auth.json && rm auth.json
+```
+
+| `refresh_token` | Exit | Meaning                                                                                                                               |
+| --------------- | ---- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `revoked`       | 0    | The token worked before the revoke and is refused after it.                                                                           |
+| `valid`         | 3    | The token still works.                                                                                                                |
+| `unknown`       | 4    | Nothing settled it, or the artifact holds no refresh token. `reason` says which.                                                      |
+| `refused`       | 5    | The issuer refuses the token, but this run never saw it work. A wrong token reads the same way, so this is not reported as `revoked`. |
+
+A usage error exits 2. `--check` only reads, and answers `refused` once a session
+has ended. The access and ID tokens already issued stay usable until they expire;
+`residue.bearer_exp` names when. For an app other than qontinui.io, pass its
+issuer with `--hosted-ui`.
 
 ### Reading and acting on one element (`ui-bridge-inject` exec mode)
 
