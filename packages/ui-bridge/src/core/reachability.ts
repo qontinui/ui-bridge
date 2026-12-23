@@ -209,6 +209,7 @@ export type UnmeasuredArm =
   | 'shadow-host'
   | 'canvas-layer'
   | 'pointer-events-none'
+  | 'visually-hidden'
   | 'embedding-frame'
   | 'no-sample-point';
 
@@ -224,8 +225,9 @@ export interface UnmeasuredPoint {
  *
  * - `reachable`: at least one sample point is owned by the target, so a
  *   partial cover is still reachable;
- * - `blocked`: at least one in-clip point was sampled and EVERY in-clip point
- *   is covered by another element. `occludedBy` names the one covering most;
+ * - `blocked`: at least one in-clip point was sampled, EVERY in-clip point is
+ *   covered by another element, and so is every label whose press would activate
+ *   the target. `occludedBy` names the element covering most;
  * - `clipped`: every sampled point is cut off by an ancestor's overflow;
  * - `off-screen`: the box (or the aimed point) is outside the viewport;
  * - `unknown`: no owned point and at least one that could not be judged. `arm`
@@ -265,6 +267,9 @@ function foreignHitOwner(
   // descendant, though `contains` does not see it.
   if (composedAncestry(hit).includes(element)) return 'owned';
   if (labelsOf(element).some((label) => label.contains(hit))) return 'owned';
+  // The other way round: a label's transparent control drawn over its text. A
+  // press there activates the control the label stands for.
+  if (element.closest('label')?.control === hit) return 'owned';
   if (
     element instanceof HTMLCanvasElement &&
     hit instanceof HTMLCanvasElement &&
@@ -363,6 +368,19 @@ export function measureReachability(
     return unknown('pointer-events-none', unmeasured);
   }
   if (unmeasured.length > 0) return unknown(unmeasured[0].arm, unmeasured);
+
+  // A box of at most a pixel is a visually hidden control, clipped to nothing: a
+  // neighbour's text at that pixel covers nothing a user would press.
+  const visuallyHidden = rect.width <= 1 && rect.height <= 1;
+  // An aimed press lands on the point, not on a label.
+  const labels = aim ? [] : labelsOf(element);
+  const readings = labels.map((label) => measureReachability(label as HTMLElement));
+  const byLabel =
+    readings.find((r) => r.verdict === 'reachable') ??
+    readings.find((r) => r.verdict === 'unknown' && r.arm === 'embedding-frame') ??
+    (visuallyHidden ? readings.find((r) => r.verdict === 'blocked') : undefined);
+  if (byLabel) return byLabel;
+  if (visuallyHidden) return unknown('visually-hidden');
 
   const [occludedBy] = [...blame].reduce((worst, next) => (next[1] > worst[1] ? next : worst));
   return {

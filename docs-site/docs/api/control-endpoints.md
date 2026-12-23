@@ -228,16 +228,16 @@ table (`control/request-field-handling.ts`). A refusal answers
 `failureDetails.errorCode` `UB-VALIDATION-ERROR`, names each field and why, and
 lists them in `failureDetails.context.fields`.
 
-| Field | HTTP executor | React relay |
-| --- | --- | --- |
-| `action`, `params`, `waitOptions`, `fromSnapshotId` | read | read |
-| `requestId` | echoed on every answer | echoed on every answer |
-| `windowLabel` | `''` or the default `'main'`: runs as a bare call; any other label refused (this door serves one window; send a window label to the runner's control route, which resolves the window) | the same |
-| `retryOptions` | refused (no door retries an element action) | refused |
-| `captureAfter` | honoured by this HTTP route, around the executor; refused by the bare executor | refused |
-| `waitAfter` | read with an idle detector (this HTTP route wires one), refused without; a shape no wait reads is refused | read with its own idle detector; refused when that detector failed to load, naming why; `waitAfterTimeout` bounded at 29000 ms |
-| `waitAfterTimeout`, `waitAfterMinStable` | read with `waitAfter`; nothing without it | read with `waitAfter`; nothing without it |
-| `verifyEffect`, `includeResolutionAlternates` | read | refused |
+| Field                                               | HTTP executor                                                                                                                                                                          | React relay                                                                                                                    |
+| --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `action`, `params`, `waitOptions`, `fromSnapshotId` | read                                                                                                                                                                                   | read                                                                                                                           |
+| `requestId`                                         | echoed on every answer                                                                                                                                                                 | echoed on every answer                                                                                                         |
+| `windowLabel`                                       | `''` or the default `'main'`: runs as a bare call; any other label refused (this door serves one window; send a window label to the runner's control route, which resolves the window) | the same                                                                                                                       |
+| `retryOptions`                                      | refused (no door retries an element action)                                                                                                                                            | refused                                                                                                                        |
+| `captureAfter`                                      | honoured by this HTTP route, around the executor; refused by the bare executor                                                                                                         | refused                                                                                                                        |
+| `waitAfter`                                         | read with an idle detector (this HTTP route wires one), refused without; a shape no wait reads is refused                                                                              | read with its own idle detector; refused when that detector failed to load, naming why; `waitAfterTimeout` bounded at 29000 ms |
+| `waitAfterTimeout`, `waitAfterMinStable`            | read with `waitAfter`; nothing without it                                                                                                                                              | read with `waitAfter`; nothing without it                                                                                      |
+| `verifyEffect`, `includeResolutionAlternates`       | read                                                                                                                                                                                   | refused                                                                                                                        |
 
 A field asks when it carries any value but `null` (`0`, `''` and `{}` ask), except
 the flags `captureAfter`, `verifyEffect` and `includeResolutionAlternates`,
@@ -387,8 +387,8 @@ clicks, so no activation, and no retargeting or refusal.
 Every pointer event carries `pointerId: 1`, Chromium's always-active mouse id,
 which `setPointerCapture` accepts (so a handler that captures the pointer on
 `pointerdown` does not throw), and `buttons` is `0` from the release on. The
-events are dispatched on the element, not on whatever lies at the point: the
-point is neither hit-tested nor clamped to the element's box. A canvas that
+events are dispatched on the element, not on whatever lies at the point, and
+the point is not clamped to the element's box. A canvas that
 hit-tests the event's own point (React Three Fiber raycasts from `offsetX` /
 `offsetY`) therefore sees the point that was aimed. `offsetX` / `offsetY` are
 measured from the element's padding edge, not its border edge, so they equal
@@ -406,6 +406,21 @@ them. Any other value decides on both, by JavaScript truthiness: `true` adds
 them and `false` leaves them out. A drag whose source does not look draggable
 (no `draggable` attribute, `aria-grabbed`, or grab/move cursor) still runs, and
 answers `result: { "warning": "…" }` saying so, on both doors.
+
+**A covered target is refused.** `click`, `doubleClick`, `rightClick`,
+`middleClick`, `hoverClick`, `check`, `uncheck`, `toggle`, and `select` on a
+combobox trigger hit-test the target first, at `position` when the caller aims,
+else over its box. When every point a user could press belongs to another
+element, nothing is clicked and the action answers `UB-ELEM-BLOCKED`, with
+`occludedBy` and `occludedPct` in `failureDetails`. A cover that is animating
+away is waited out first, and a target under a sticky header or footer is
+scrolled clear where a user could scroll it. A partly covered target, and one the
+page cannot measure, are dispatched. `params.dispatchMode: "programmatic"`
+dispatches without the check:
+
+```json
+{ "action": "click", "params": { "dispatchMode": "programmatic" } }
+```
 
 `scroll` also reads `params.position`, with an unrelated meaning: it is not an
 aim point and not measured from the element's top-left. It is an absolute
@@ -567,10 +582,10 @@ centre when `position` is unset (an axis that is not a finite number falls back
 to the centre on its own). As a browser's press does, it focuses the nearest
 focusable inclusive ancestor of the target right after an un-prevented
 `mousedown`, so a previously focused field can see `blur` / `change`. The
-standalone server and the React relay send the same sequence. Unlike the `click` verb, no click-target retargeting is
-applied: a match on a `<details>` is clicked on the `<details>` itself, not
-its `<summary>`, and is not refused. Before this, the standalone server called the element's native
-`click()`, whose event carries `clientX` / `clientY` 0 and no pointer events.
+standalone server and the React relay send the same sequence. A match meets the
+`click` verb's refusals and answers their codes: not rendered, disabled, or
+covered by another element (`UB-ELEM-BLOCKED`, with `occludedBy`). A match on a
+`<details>` is clicked through its `<summary>`.
 
 ## Components
 
@@ -1198,11 +1213,11 @@ it does not belong to) counts as clipped and is never hit-tested or blamed.
 
 Clipped elements are listed in `clipped`, never in `occlusions`:
 
-| Field             | Meaning                                                                                                                                |
-| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `element`         | Registry id of the clipped element.                                                                                                    |
-| `label`, `text`   | As for an occlusion entry.                                                                                                             |
-| `ratio`           | Fraction of the element's sample points clipped away, 0..1. Filtered by `minRatio`; worst first.                                       |
+| Field             | Meaning                                                                                                                              |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `element`         | Registry id of the clipped element.                                                                                                  |
+| `label`, `text`   | As for an occlusion entry.                                                                                                           |
+| `ratio`           | Fraction of the element's sample points clipped away, 0..1. Filtered by `minRatio`; worst first.                                     |
 | `scrollReachable` | `true` when every clipping ancestor is `auto`/`scroll` on the clipped axis (scroll to reveal it); `false` for a `hidden`/`clip` cut. |
 
 `scrollReachable` speaks for a user's scroll, and it is a bound rather than a
