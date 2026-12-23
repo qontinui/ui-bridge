@@ -5,7 +5,12 @@
  * and performing the requested actions with confidence scoring.
  */
 
-import type { RegisteredElement, ElementState, StandardAction } from '../core/types';
+import type {
+  ActionActuation,
+  RegisteredElement,
+  ElementState,
+  StandardAction,
+} from '../core/types';
 import type { DiscoveredElement, ActionExecutor } from '../control/types';
 import type {
   NLActionRequest,
@@ -169,6 +174,7 @@ export class NLActionExecutor {
         elementUsed: searchResponse.bestMatch.element,
         confidence: searchResponse.bestMatch.confidence,
         elementState: result.elementState,
+        actuation: result.actuation,
         durationMs: performance.now() - startTime,
         timestamp: Date.now(),
       };
@@ -246,6 +252,7 @@ export class NLActionExecutor {
         elementUsed: searchResponse.bestMatch.element,
         confidence: searchResponse.bestMatch.confidence,
         elementState: result.elementState,
+        actuation: result.actuation,
         durationMs: performance.now() - startTime,
         timestamp: Date.now(),
       };
@@ -327,7 +334,7 @@ export class NLActionExecutor {
     parsed: ParsedAction,
     element: AIDiscoveredElement,
     timeout: number
-  ): Promise<{ elementState: ElementState }> {
+  ): Promise<{ elementState: ElementState; actuation?: ActionActuation }> {
     if (!this.actionExecutor) {
       throw new Error('No action executor configured');
     }
@@ -416,7 +423,7 @@ export class NLActionExecutor {
       throw new Error(response.error || 'Action failed');
     }
 
-    return { elementState: response.elementState! };
+    return { elementState: response.elementState!, actuation: response.actuation };
   }
 
   /**
@@ -451,6 +458,7 @@ export class NLActionExecutor {
         elementUsed: page,
         confidence: 1,
         elementState: response.elementState ?? page.state,
+        actuation: response.actuation,
         durationMs: performance.now() - startTime,
         timestamp: Date.now(),
       };

@@ -24,6 +24,7 @@ import { getElementState } from '../core/element-state';
 import {
   isProgrammaticDispatch,
   measureSettledReachability,
+  readReachability,
   refuseCoveredTrigger,
   refuseWhenBlocked,
   sleep,
@@ -99,6 +100,7 @@ import {
   geometryDropTargetRefusal,
   geometryElementArm,
 } from './element-arms';
+import { ActuationRecorder } from './actuation';
 import {
   unknownActionHintFor,
   ForcedHoverResult,
@@ -138,7 +140,8 @@ export async function performGeometryAction(
   entry: GeometryRegisteredElement,
   action: string,
   params: Record<string, unknown> | undefined,
-  onPointer: (target: NonNullable<ControlActionResponse['pointerTarget']>) => void
+  onPointer: (target: NonNullable<ControlActionResponse['pointerTarget']>) => void,
+  onActuation: (actuation: ActuationRecorder) => void
 ): Promise<unknown> {
   const arm = geometryElementArm(entry, action);
   if (!arm.ok) {
@@ -152,6 +155,9 @@ export async function performGeometryAction(
   if ('pointer' in arm) {
     const { host, position, target, beforeDispatch } = arm.pointer;
     onPointer(target);
+    onActuation(
+      ActuationRecorder.forGeometryPointer(action as GeometryPointerVerb, params, target.detail)
+    );
     // The reader's `beforeDispatch` runs immediately before each dispatched
     // event group (the hover chain, every press and release), after any
     // frame the hover's settle or a click's hold waited: a scene's
@@ -166,6 +172,7 @@ export async function performGeometryAction(
     );
   }
   assertParamsPassGate(arm, action, params, entry.id);
+  onActuation(ActuationRecorder.forHandlerWithoutBox('geometry-entity'));
   return arm.handler(params, { signal: inertAbortSignal() });
 }
 
@@ -186,14 +193,16 @@ export function failureStateOf(ctx: ExecutorContext, elementId: string): Element
  * `registered` is the id-resolved registration from `executeAction`. It is
  * threaded down so custom-action precedence (below) is decided on the
  * resolved element's OWN registration rather than on a global name check.
+ * `onActuation` receives the action's actuation record once the gates pass.
  */
 export async function performAction(
   ctx: ExecutorContext,
   element: HTMLElement | SVGElement,
   action: string,
-  params?: Record<string, unknown>,
-  registered?: RegisteredElement | null,
-  target: { pageSentinel?: boolean } = {}
+  params: Record<string, unknown> | undefined,
+  registered: RegisteredElement | null | undefined,
+  target: { pageSentinel?: boolean },
+  onActuation: (actuation: ActuationRecorder) => void
 ): Promise<unknown> {
   // The pre-dispatch gate — the FIRST thing every element action meets,
   // ahead of custom-action precedence, the hover verbs and the built-in
@@ -221,6 +230,14 @@ export async function performAction(
       assertActionable(element, action, customAction !== undefined);
     }
   }
+
+  const actuation = ActuationRecorder.forElement(
+    element,
+    action,
+    params,
+    customAction !== undefined
+  );
+  onActuation(actuation);
 
   // Custom-action precedence — a registered handler wins over a same-named
   // built-in.
@@ -279,12 +296,12 @@ export async function performAction(
     case 'hover':
     case 'hoverClick':
       return performPointerVerb(ctx, element, action as GeometryPointerVerb, params, {
-        measureAfterHover: true,
+        actuation,
       });
     case 'type':
       return performType(element, params as unknown as TypeAction);
     case 'sendKeys':
-      return performSendKeys(element, params as unknown as SendKeysAction);
+      return performSendKeys(element, params as unknown as SendKeysAction, actuation);
     case 'clear':
       return performClear(element);
     case 'select':
@@ -337,6 +354,7 @@ export async function performAction(
       const registered = ctx.registry.findByDOMElement(element);
       if (registered?.customActions?.[action]) {
         assertParamsPassGate(registered.customActions[action], action, params, registered.id);
+        onActuation(ActuationRecorder.forElement(element, action, params, true));
         // The options bag is ALWAYS supplied — `ActionHandlerOptions`
         // promises it, and a handler written the documented way
         // (`(params, { signal }) => …`) throws on `undefined`. An element
@@ -367,16 +385,17 @@ export async function performAction(
  * `beforeDispatch` (a geometry reader's) runs immediately before each
  * dispatched event group: the hover's enter chain, each press and each
  * release of a click (after the click arm accepts the target and after any
- * hold), the right and middle clicks' single group. `measureAfterHover` (a DOM
- * element's dispatch) refuses a `hoverClick` whose target is covered once the
- * hover has revealed it; a geometry reader hit-tests and refuses for itself.
+ * hold), the right and middle clicks' single group. `actuation` (a DOM
+ * element's dispatch) takes the reading of a `hoverClick`'s target once the
+ * hover has revealed it, and a target covered then is refused; a geometry reader
+ * hit-tests and refuses for itself.
  */
 async function performPointerVerb(
   ctx: ExecutorContext,
   element: HTMLElement | SVGElement,
   action: GeometryPointerVerb,
   params?: Record<string, unknown>,
-  hooks: { beforeDispatch?: () => void; measureAfterHover?: boolean } = {}
+  hooks: { beforeDispatch?: () => void; actuation?: ActuationRecorder } = {}
 ): Promise<unknown> {
   const { beforeDispatch } = hooks;
   switch (action) {
@@ -503,7 +522,7 @@ async function performHoverClick(
   ctx: ExecutorContext,
   element: HTMLElement | SVGElement,
   params?: Record<string, unknown>,
-  hooks: { beforeDispatch?: () => void; measureAfterHover?: boolean } = {}
+  hooks: { beforeDispatch?: () => void; actuation?: ActuationRecorder } = {}
 ): Promise<ForcedHoverResult> {
   const { beforeDispatch } = hooks;
   const options = params as MouseAction | undefined;
@@ -524,10 +543,14 @@ async function performHoverClick(
     },
   });
   try {
-    if (hooks.measureAfterHover) {
-      if (!isProgrammaticDispatch(params)) {
-        const reading = await measureSettledReachability(clickArm.target, params, 'hoverClick');
-        if (reading.verdict === 'blocked') throw new ElementBlockedError('hoverClick', reading);
+    if (hooks.actuation) {
+      const programmatic = isProgrammaticDispatch(params);
+      const reading = programmatic
+        ? readReachability(clickArm.target, params, 'hoverClick')
+        : await measureSettledReachability(clickArm.target, params, 'hoverClick');
+      hooks.actuation.measured(reading);
+      if (!programmatic && reading.verdict === 'blocked') {
+        throw new ElementBlockedError('hoverClick', reading);
       }
       // The hover's settle waited: the target can have gone or been disabled.
       assertActionable(element, 'hoverClick', false);
@@ -602,7 +625,8 @@ async function performType(element: HTMLElement | SVGElement, options?: TypeActi
  */
 async function performSendKeys(
   element: HTMLElement | SVGElement,
-  options?: SendKeysAction
+  options: SendKeysAction | undefined,
+  actuation: ActuationRecorder
 ): Promise<void> {
   // Validate that the caller provided a non-empty `keys` array, and no
   // `text`. The previous `if (!options?.keys?.length) return;` returned
@@ -632,6 +656,7 @@ async function performSendKeys(
   }
 
   element.focus();
+  actuation.focused(element);
   const delay = options.delay || 0;
   // A key edits the VALUE of a text field only. The value of a checkbox, a
   // file, a colour or a button <input> is not text a key edits: writing into

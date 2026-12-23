@@ -1872,6 +1872,50 @@ export interface ActionRequest {
 }
 
 /**
+ * The mechanism an action ran through:
+ *
+ * - `pointer-sequence`: the pointer, mouse and click events a press sends;
+ * - `key-sequence`: key events to a target that reads them itself (a terminal,
+ *   a code editor, a canvas);
+ * - `programmatic-state`: a value, state, focus or scroll position written by
+ *   script;
+ * - `handler-invoke`: a registered handler called directly;
+ * - `emulated-hover`: the CSS `:hover` state forced by script.
+ *
+ * A composite takes the class of its least user-equivalent step.
+ */
+export type ActuationPath =
+  | 'pointer-sequence'
+  | 'key-sequence'
+  | 'programmatic-state'
+  | 'handler-invoke'
+  | 'emulated-hover';
+
+/**
+ * How an action was actuated, and whether a user's own input could have done
+ * the same. Every activation is dispatched by script: `userEquivalent` is
+ * evidence about the path taken, not a claim that a user acted.
+ */
+export interface ActionActuation {
+  path: ActuationPath;
+  /**
+   * A `pointer-sequence` on a target measured `reachable`, or a `key-sequence`
+   * whose target held focus; `false` for every other path, for a reachability
+   * that is unknown, and under `params.dispatchMode: 'programmatic'`.
+   */
+  userEquivalent: boolean;
+  /**
+   * Whether a user's pointer could reach the target, measured immediately
+   * before the dispatch. `unknown` is never a pass: its `detail` names what
+   * could not be judged, and the points that could not be judged beside a
+   * measured verdict are in `provenance.coverage.unmeasured`.
+   */
+  reachability: Observation<'reachable' | 'blocked' | 'off-screen' | 'clipped'>;
+  /** With a measured `blocked`: the element covering most of the target. */
+  occludedBy?: string;
+}
+
+/**
  * Response from an action execution
  */
 export interface ActionResponse {
@@ -1973,6 +2017,12 @@ export interface ActionResponse {
    * dispatched through that reader.
    */
   pointerTarget?: { x: number; y: number; detail?: Record<string, unknown> };
+  /**
+   * How the action was actuated ({@link ActionActuation}). Present on every
+   * action that was dispatched, one that then failed included. A refused
+   * action dispatched nothing and carries none.
+   */
+  actuation?: ActionActuation;
 }
 
 /**

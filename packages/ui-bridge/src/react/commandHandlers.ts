@@ -87,6 +87,7 @@ import {
   getClickRefusal,
   isProgrammaticDispatch,
   measureSettledReachability,
+  readReachability,
   refuseCoveredTrigger,
   refuseWhenBlocked,
   refusedWhenNativelyDisabled,
@@ -113,7 +114,7 @@ import {
 } from '../control/forced-hover';
 import { captureStateVariations, INTERACTION_STATES } from '../ai/design-inspector';
 import { invalidStatesMessage } from '../ai/interaction-states';
-import type { GeometryPointerVerb, InteractionStateName } from '../core/types';
+import type { ActionActuation, GeometryPointerVerb, InteractionStateName } from '../core/types';
 import { inertAbortSignal } from '../core/abortable';
 import type {
   AutocompleteAction,
@@ -125,6 +126,7 @@ import type {
 } from '../control/types';
 import { workflowCommandAnswer } from '../control/workflow-command-answer';
 import { autocompleteSelect, comboboxSelect } from '../control/combobox-select';
+import { ActuationRecorder } from '../control/actuation';
 import { gatedPrimaryClick } from '../control/gated-click';
 import { selectNativeOptions } from '../control/native-select';
 import { findScrollToElement } from '../control/scroll-to-element';
@@ -1050,6 +1052,7 @@ async function executeGeometryElementAction(
   });
   if (!gate.ok) return createParamGateFailure(id, action, gate, startTime);
   let heldRelease: ForcedPseudoReleaseReport | undefined;
+  const actuation = ActuationRecorder.forHandlerWithoutBox('geometry-entity').report();
   try {
     const result = await arm.handler(params, { signal: inertAbortSignal() });
     heldRelease = await releaseHeldAfterDispatch(action);
@@ -1060,6 +1063,7 @@ async function executeGeometryElementAction(
       result,
       snapshotFreshness,
       ...(heldRelease ? { forcedHover: { released: heldRelease } } : {}),
+      actuation,
       durationMs: performance.now() - startTime,
       timestamp: Date.now(),
     };
@@ -1072,7 +1076,10 @@ async function executeGeometryElementAction(
       `Action failed: ${(err as Error).message}`,
       startTime
     );
-    const released = heldRelease ? { forcedHover: { released: heldRelease } } : {};
+    const released = {
+      ...(heldRelease ? { forcedHover: { released: heldRelease } } : {}),
+      actuation,
+    };
     if (!handlerError) return { ...failure, ...released };
     return {
       ...failure,
@@ -1107,6 +1114,11 @@ async function executeGeometryPointerArm(
     const heldRelease = await releaseHeldAfterDispatch(action);
     if (heldRelease) forcedHover = { ...forcedHover, released: heldRelease };
   };
+  const actuation = ActuationRecorder.forGeometryPointer(
+    action,
+    params,
+    pointer.target.detail
+  ).report();
   try {
     const out = await dispatchRelayPointerVerb(
       pointer.host,
@@ -1128,7 +1140,7 @@ async function executeGeometryPointerArm(
       `Action failed: ${(err as Error).message}`,
       startTime
     );
-    return { ...failure, ...(forcedHover ? { forcedHover } : {}) };
+    return { ...failure, ...(forcedHover ? { forcedHover } : {}), actuation };
   }
   await released();
   return {
@@ -1138,6 +1150,7 @@ async function executeGeometryPointerArm(
     snapshotFreshness,
     ...(forcedHover ? { forcedHover } : {}),
     pointerTarget: pointer.target,
+    actuation,
     durationMs: performance.now() - startTime,
     timestamp: Date.now(),
   };
@@ -3361,14 +3374,22 @@ export async function executeCommand(
         relayDispatched = false;
         return failure;
       };
+      const actuation = ActuationRecorder.forElement(
+        dom,
+        request.action,
+        request.params,
+        registered?.customActions?.[request.action] !== undefined
+      );
       const settleDispatched = async <T extends object>(
         response: T
-      ): Promise<T | (T & { forcedHover: ForcedHoverActionReport })> => {
+      ): Promise<T & { actuation: ActionActuation; forcedHover?: ForcedHoverActionReport }> => {
         releaseSettled = true;
         heldRelease = await releaseHeldAfterDispatch(request.action);
-        return heldRelease
-          ? { ...response, forcedHover: { ...forcedHover, released: heldRelease } }
-          : response;
+        return {
+          ...response,
+          ...(heldRelease ? { forcedHover: { ...forcedHover, released: heldRelease } } : {}),
+          actuation: actuation.report(),
+        };
       };
       // A missing or non-string verb never reaches this point: the payload
       // grammar at the top of this case refuses it as INVALID_REQUEST, so
@@ -3446,15 +3467,13 @@ export async function executeCommand(
               },
               {
                 refuseAfterHover: async (target) => {
-                  if (!isProgrammaticDispatch(request.params)) {
-                    const reading = await measureSettledReachability(
-                      target,
-                      request.params,
-                      'hoverClick'
-                    );
-                    if (reading.verdict === 'blocked')
-                      return createBlockedFailure(id, request.action, reading, startTime);
-                  }
+                  const programmatic = isProgrammaticDispatch(request.params);
+                  const reading = programmatic
+                    ? readReachability(target, request.params, 'hoverClick')
+                    : await measureSettledReachability(target, request.params, 'hoverClick');
+                  actuation.measured(reading);
+                  if (!programmatic && reading.verdict === 'blocked')
+                    return createBlockedFailure(id, request.action, reading, startTime);
                   return stateFailure(dom, false);
                 },
               }
@@ -3518,9 +3537,11 @@ export async function executeCommand(
               inline: sivInline,
             });
             if (!siv.alreadyVisible && !siv.scrolled) {
-              return createNoScrollEffectFailure(id, noScrollIntoViewMessage(), startTime);
+              return settleDispatched(
+                createNoScrollEffectFailure(id, noScrollIntoViewMessage(), startTime)
+              );
             }
-            return {
+            return settleDispatched({
               success: true,
               action: 'scrollIntoView',
               elementId: id,
@@ -3529,7 +3550,7 @@ export async function executeCommand(
               scrolled: siv.scrolled,
               visible: siv.visible,
               timestamp: Date.now(),
-            };
+            });
           }
           case 'scroll': {
             type ScrollDir = 'up' | 'down' | 'left' | 'right';
@@ -3616,22 +3637,24 @@ export async function executeCommand(
             if (!scrollChanged && !revealed) {
               // Not scrollable that way, or already at the boundary: nothing
               // moved, and no `toElement` was brought into view.
-              return createNoScrollEffectFailure(
-                id,
-                'scroll had no effect: the scroll position did not change (the target is not ' +
-                  'scrollable in that direction, or is already at its boundary)',
-                startTime,
-                scrollInfo
+              return settleDispatched(
+                createNoScrollEffectFailure(
+                  id,
+                  'scroll had no effect: the scroll position did not change (the target is not ' +
+                    'scrollable in that direction, or is already at its boundary)',
+                  startTime,
+                  scrollInfo
+                )
               );
             }
-            return {
+            return settleDispatched({
               success: true,
               action: 'scroll',
               elementId: id,
               durationMs: performance.now() - startTime,
               scrollInfo,
               timestamp: Date.now(),
-            };
+            });
           }
           case 'toggle': {
             // The executor's arms, shared: a checkbox, details/summary, dialog,
@@ -3849,6 +3872,7 @@ export async function executeCommand(
                 )
               );
             dom.focus();
+            actuation.focused(dom);
             const keyDelay = (request.params?.delay as number | undefined) || 0;
             // A key edits the value of a text field only, with the helper the
             // executor's sendKeys uses (`applyKeyToTextField`): this door used
@@ -4008,6 +4032,7 @@ export async function executeCommand(
         // as the executor answers it.
         ...(dragWarning !== undefined ? { result: { warning: dragWarning } } : {}),
         ...(setFilesResult !== undefined ? { result: setFilesResult } : {}),
+        actuation: actuation.report(),
         durationMs: performance.now() - startTime,
         timestamp: Date.now(),
       };

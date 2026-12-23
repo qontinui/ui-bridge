@@ -262,7 +262,7 @@ const UNMOUNT_POLL_MS = 25;
 export type BlockedReading = Extract<ReachabilityReading, { verdict: 'blocked' }>;
 
 /** The actions a press on the control's label performs as well: it passes on one plain `click`. */
-const LABEL_PRESS_ACTIONS = new Set(['click', 'check', 'uncheck', 'toggle']);
+export const LABEL_PRESS_ACTIONS = new Set(['click', 'check', 'uncheck', 'toggle']);
 
 /** The client point `params.position` aims at on `target`, or `undefined` when the caller aimed at none. */
 function aimedPoint(

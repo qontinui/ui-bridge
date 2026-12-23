@@ -168,7 +168,7 @@ import {
 import { geometryElementArm } from '../control/element-arms';
 import { isDomElement } from '../core/dom-node';
 import { isContentRedacted, scrubContent, readScrubbedText } from '../core/redaction';
-import type { ElementState } from '../core/types';
+import type { ActionActuation, ElementState } from '../core/types';
 import type { RenderLogEntry } from '../render-log';
 import type { ActionFailureDetails, FillResult } from '../core';
 import type { UiBridgeErrorCode } from '../diagnostics';
@@ -3889,7 +3889,9 @@ export function createHandlers(
       tag?: string;
       exact?: boolean;
       position?: { x: number; y: number };
-    }): Promise<APIResponse<{ clicked: boolean; element?: unknown }>> => {
+    }): Promise<
+      APIResponse<{ clicked: boolean; element?: unknown; actuation?: ActionActuation }>
+    > => {
       try {
         const r = await clickByTextPrimitive(
           request.text,
@@ -3906,7 +3908,9 @@ export function createHandlers(
       selector: string;
       index?: number;
       position?: { x: number; y: number };
-    }): Promise<APIResponse<{ clicked: boolean; element?: unknown }>> => {
+    }): Promise<
+      APIResponse<{ clicked: boolean; element?: unknown; actuation?: ActionActuation }>
+    > => {
       try {
         const r = await clickBySelectorPrimitive(request.selector, request.index, (el) =>
           gatedPrimaryClick(el, request.position)
