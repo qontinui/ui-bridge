@@ -250,7 +250,7 @@ describe('under enforce, every door refuses invalid params before the handler ru
     // The moved verb function, on the executor's own context (element access
     // reaches the private field without widening the executor's type).
     await expect(
-      performAction(executor['ctx'], el, 'pay', BAD_PARAMS, alias)
+      performAction(executor['ctx'], el, 'pay', BAD_PARAMS, alias, {}, () => {})
     ).rejects.toMatchObject({
       refusal: { errorCode: 'UB-ACTION-REJECTED' },
     });

@@ -37,6 +37,7 @@ describe('measureReachability', () => {
       occludedBy: 'modal',
       occludedPct: 100,
       unmeasured: [],
+      sampled: 9,
     });
   });
 

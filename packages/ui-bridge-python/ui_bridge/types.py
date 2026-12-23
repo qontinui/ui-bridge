@@ -829,6 +829,11 @@ class ActionResponse(BaseModel):
     # present only when verification ran. Kept as the raw wire object so a
     # new SDK field is never dropped here.
     effect_verification: dict[str, Any] | None = Field(None, alias="effectVerification")
+    # How the action was actuated: ``path``, ``userEquivalent``, ``reachability``
+    # (an observation: ``status`` ``measured`` or ``unknown``) and ``occludedBy``.
+    # Absent when it was refused before its dispatch. Kept as the raw wire object
+    # so a new SDK field is never dropped here.
+    actuation: dict[str, Any] | None = None
     forced_hover: dict[str, Any] | None = Field(None, alias="forcedHover")
     """What a ``hover``/``hoverClick``/``unhover`` forced or released:
     ``applied`` (``rulesRewritten``, ``revealed``, ``settled``, ``unreadableSheets``,
@@ -945,6 +950,9 @@ class ComponentActionResponse(BaseModel):
     # ``verify_effect=True``, the executor-wide flag, or a declared signature.
     # Kept as the raw wire object so a new SDK field is never dropped here.
     effect_verification: dict[str, Any] | None = Field(None, alias="effectVerification")
+    # How the action was actuated, as on ``ActionResponse``: ``path`` is always
+    # ``handler-invoke``.
+    actuation: dict[str, Any] | None = None
     # Time spent waiting for idle after the action (ms), when the wait ran to
     # its end. Absent when no wait was asked for, or the wait was refused or
     # abandoned. ``idle_wait_outcome`` says how it ended.

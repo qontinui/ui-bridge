@@ -234,7 +234,11 @@ export interface UnmeasuredPoint {
  * - `unknown`: no owned point and at least one that could not be judged. `arm`
  *   says why. Never read it as clear, nor as covered.
  */
-export type ReachabilityReading = { readonly unmeasured: readonly UnmeasuredPoint[] } & (
+export type ReachabilityReading = {
+  readonly unmeasured: readonly UnmeasuredPoint[];
+  /** How many points were hit-tested: 0 when the box alone decided. */
+  readonly sampled: number;
+} & (
   | { readonly verdict: 'reachable' | 'clipped' | 'off-screen' }
   | { readonly verdict: 'blocked'; readonly occludedBy: string; readonly occludedPct: number }
   | { readonly verdict: 'unknown'; readonly arm: UnmeasuredArm }
@@ -296,7 +300,7 @@ function foreignHitOwner(
  * the frame is outside this document's hit-test, so an owned point in here is
  * not proof a user can reach it.
  */
-function isEmbedded(): boolean {
+export function isEmbedded(): boolean {
   return window.parent !== window;
 }
 
@@ -349,6 +353,7 @@ export function measureReachability(
       verdict: 'unknown',
       arm: 'visually-hidden',
       unmeasured: [],
+      sampled: 0,
     }
   );
 }
@@ -359,8 +364,9 @@ function measureBox(
   aim: PressAim['point']
 ): ReachabilityReading {
   const rect = element.getBoundingClientRect();
+  let samples: HitPoint[] = [];
   const unknown = (arm: UnmeasuredArm, unmeasured: UnmeasuredPoint[] = []) =>
-    ({ verdict: 'unknown', arm, unmeasured }) as const;
+    ({ verdict: 'unknown', arm, unmeasured, sampled: samples.length }) as const;
 
   if (rect.width === 0 || rect.height === 0) return unknown('zero-rect');
   if (typeof document.elementFromPoint !== 'function') return unknown('no-hit-test');
@@ -368,7 +374,7 @@ function measureBox(
   // coordinates, so a hit-test in this one would judge an unrelated point.
   if (element.ownerDocument !== document) return unknown('embedding-frame');
 
-  let samples = sampleHitPoints(element, rect, aim ? [[aim.x, aim.y]] : undefined);
+  samples = sampleHitPoints(element, rect, aim ? [[aim.x, aim.y]] : undefined);
   // A small box is judged by its centre alone, where a corner badge can sit: look
   // at the rest of it before calling it covered.
   if (!aim && !samplesPerimeter(rect) && !samples.some((point) => point.own)) {
@@ -381,7 +387,7 @@ function measureBox(
       rect.left >= window.innerWidth ||
       rect.top >= window.innerHeight;
     return aim || boxOutside
-      ? { verdict: 'off-screen', unmeasured: [] }
+      ? { verdict: 'off-screen', unmeasured: [], sampled: 0 }
       : unknown('no-sample-point');
   }
 
@@ -419,9 +425,11 @@ function measureBox(
   if (owned > 0) {
     return isEmbedded()
       ? unknown('embedding-frame', unmeasured)
-      : { verdict: 'reachable', unmeasured };
+      : { verdict: 'reachable', unmeasured, sampled: samples.length };
   }
-  if (clipped === samples.length) return { verdict: 'clipped', unmeasured };
+  if (clipped === samples.length) {
+    return { verdict: 'clipped', unmeasured, sampled: samples.length };
+  }
   // The hit-test skips a `pointer-events: none` node, so the sibling beneath it
   // is an artefact, not a cover.
   if (readInteractionBlockers(element).pointerEventsNone) {
@@ -435,5 +443,6 @@ function measureBox(
     occludedBy,
     occludedPct: Math.round((covered / (samples.length - clipped)) * 100),
     unmeasured,
+    sampled: samples.length,
   };
 }

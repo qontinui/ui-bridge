@@ -6,6 +6,7 @@
  */
 
 import type {
+  ActionActuation,
   ElementState,
   ElementType,
   ContentMetadata,
@@ -392,6 +393,8 @@ export interface NLActionResponse {
   confidence: number;
   /** Element state after the action */
   elementState: ElementState;
+  /** How the executed action was actuated. Absent for a `wait`, and on failure. */
+  actuation?: ActionActuation;
   /** Action duration */
   durationMs: number;
   /** Timestamp */

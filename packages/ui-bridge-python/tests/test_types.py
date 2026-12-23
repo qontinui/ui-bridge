@@ -12,6 +12,7 @@ from ui_bridge.types import (
     ActionRequest,
     ActionResponse,
     ComponentActionRequest,
+    ComponentActionResponse,
     DiscoveredElement,
     ElementIdentifier,
     ElementRect,
@@ -875,3 +876,15 @@ def test_an_unknown_code_this_build_does_not_know_passes_through() -> None:
     assert batch.results[0].code == "a_code_from_the_future"
     assert batch.results[1].code is UnknownCode.INPUT_MISSING
     assert batch.unknown_codes == ["a_code_from_the_future", UnknownCode.INPUT_MISSING]
+
+
+@pytest.mark.parametrize("model", [ActionResponse, ComponentActionResponse])
+def test_action_responses_keep_actuation(model):
+    actuation = {
+        "path": "handler-invoke",
+        "userEquivalent": False,
+        "reachability": {"status": "unknown", "unknown": {"code": "input_missing", "detail": "x"}},
+    }
+    wire = {"success": True, "durationMs": 1.0, "timestamp": 1}
+    assert model.model_validate({**wire, "actuation": actuation}).actuation == actuation
+    assert model.model_validate(wire).actuation is None

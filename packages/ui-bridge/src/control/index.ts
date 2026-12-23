@@ -122,7 +122,7 @@ export { primaryClickSyncAt } from './pointer-input';
 // The gated click those two doors pass the primitives: `primaryClickSyncAt`
 // behind the refusals an element action's `click` meets.
 export { gatedPrimaryClick } from './gated-click';
-export type { ClickRefusal } from './gated-click';
+export type { ClickRefusal, GatedClickOutcome } from './gated-click';
 
 // Component capture — the structural wire shape the vision-core
 // `matches_isolated_render` assertion compares (plan

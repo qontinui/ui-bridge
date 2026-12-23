@@ -88,6 +88,7 @@ import {
   readHandlerErrorEnvelope,
   pickRefreshFields,
 } from './executor-support';
+import type { ActuationRecorder } from './actuation';
 import { failureStateOf, performAction, performGeometryAction } from './executor-element-verbs';
 import type { ExecutorContext } from './executor-context';
 
@@ -254,6 +255,8 @@ export async function executeAction(
   // A held forced hover released by this action's dispatch — reported on the
   // failure response too, not only on success.
   let heldRelease: ForcedHoverActionReport['released'];
+  // Set once the action's gates pass, and read by both responses.
+  let actuation: ActuationRecorder | undefined;
   // Echoed on every response below. See `validRequestId`.
   const requestId = validRequestId(request);
 
@@ -591,15 +594,31 @@ export async function executeAction(
     // release a held hover.
     let reachedDispatch = false;
     let pointerTarget: ControlActionResponse['pointerTarget'];
+    const onActuation = (recorder: ActuationRecorder) => {
+      actuation = recorder;
+    };
     const dispatch = (): Promise<unknown> => {
       reachedDispatch = true;
       return isGeometryTarget(target)
-        ? performGeometryAction(ctx, target, request.action, actionParams, (p) => {
-            pointerTarget = p;
-          })
-        : performAction(ctx, target, request.action, actionParams, registered, {
-            pageSentinel,
-          });
+        ? performGeometryAction(
+            ctx,
+            target,
+            request.action,
+            actionParams,
+            (p) => {
+              pointerTarget = p;
+            },
+            onActuation
+          )
+        : performAction(
+            ctx,
+            target,
+            request.action,
+            actionParams,
+            registered,
+            { pageSentinel },
+            onActuation
+          );
     };
     // Verify when the executor-wide flag is on OR the caller opted in for this
     // single request via `verifyEffect: true`. The per-request override lets a
@@ -659,22 +678,7 @@ export async function executeAction(
           heldRelease = report;
         },
         dispatched: () => reachedDispatch,
-        // A `hoverClick` refused after its hover did change the page.
-        notDispatched: (err) =>
-          !(err instanceof Error && appliedBeforeFailure.has(err)) &&
-          (err instanceof ElementDisabledError ||
-            err instanceof ElementNotVisibleError ||
-            err instanceof ElementBlockedError ||
-            // Also covers `GeometryPointerRefusalError` (a geometry reader
-            // refused the verb; nothing was dispatched, as on the relay),
-            // which subclasses it.
-            err instanceof ActionValidationError ||
-            // A param-gate refusal: the handler never ran.
-            err instanceof ParamGateRefusalError ||
-            // An unknown verb is refused, not dispatched. Defensive today:
-            // only a write-class verb releases, and every write-class verb
-            // has a `performAction` arm, so none reaches this throw.
-            err instanceof UnknownActionError),
+        notDispatched: refusedBeforeDispatch,
       }
     );
     // `hover` / `hoverClick` / `unhover` return their forced-hover report as
@@ -781,6 +785,7 @@ export async function executeAction(
       ...(forcedHover ? { forcedHover } : {}),
       // Where a geometry element's pointer verb landed (its reader's point).
       ...(pointerTarget ? { pointerTarget } : {}),
+      ...(actuation ? { actuation: actuation.report() } : {}),
       durationMs: performance.now() - startTime,
       timestamp: Date.now(),
       requestId,
@@ -938,12 +943,33 @@ export async function executeAction(
       elementResolution,
       snapshotFreshness,
       ...forcedHoverOnFailure(error, heldRelease),
+      ...(actuation && !refusedBeforeDispatch(error) ? { actuation: actuation.report() } : {}),
       durationMs: performance.now() - startTime,
       timestamp: Date.now(),
       requestId,
       waitDurationMs,
     };
   }
+}
+
+/**
+ * Whether `err` refused the action with nothing dispatched. A `hoverClick`
+ * refused after its hover did change the page, so it is not one.
+ */
+function refusedBeforeDispatch(err: unknown): boolean {
+  return (
+    !(err instanceof Error && appliedBeforeFailure.has(err)) &&
+    (err instanceof ElementDisabledError ||
+      err instanceof ElementNotVisibleError ||
+      err instanceof ElementBlockedError ||
+      // Also covers `GeometryPointerRefusalError` (a geometry reader refused the
+      // verb; nothing was dispatched, as on the relay), which subclasses it.
+      err instanceof ActionValidationError ||
+      // A param-gate refusal: the handler never ran.
+      err instanceof ParamGateRefusalError ||
+      // An unknown verb is refused, not dispatched.
+      err instanceof UnknownActionError)
+  );
 }
 
 // ---------------------------------------------------------------------------
