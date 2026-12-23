@@ -3196,35 +3196,52 @@ export async function executeCommand(
       // the answer is the executor's `UB-ACTION-TIMEOUT` failure. A page
       // sentinel resolves through no registration and never waits (a malformed
       // `waitOptions` on it is still refused above).
-      const waitForTarget = async (target: ActionTarget) => {
-        if (!waitOptions) return undefined;
+      // `registration` answers the registration the door would act through right
+      // now, asked again on every poll: a remount replaces it with its node. The
+      // answer's `target` is the node the last poll read.
+      const waitForTarget = async (
+        target: ActionTarget,
+        registration: () => RegisteredElement,
+        resolve: () => HTMLElement | SVGElement | null
+      ): Promise<{
+        target: ActionTarget;
+        failure?: ReturnType<typeof buildActionWaitTimeoutFailure>;
+      }> => {
+        if (!waitOptions) return { target };
         // The relay's own gate below, so the wait passes exactly what that
         // gate accepts: `isRenderedForAction` (none for `unhover`), then the
         // click refusal / native-disabled refusal.
         const action = request.action;
-        const custom = getElement(id)?.customActions?.[action] !== undefined;
-        const waitResult = await waitForActionTarget(target, waitOptions, {
-          action,
-          params: request.params,
-          custom,
-          rendered: (node) =>
-            action === 'unhover' ||
-            takesFilesUnrendered(node, action, custom) ||
-            isRenderedForAction(node),
-          enabled: (node) => actionAcceptsAsEnabled(node, action, custom),
-        });
+        const custom = () => registration().customActions?.[action] !== undefined;
+        const waitResult = await waitForActionTarget(
+          target,
+          waitOptions,
+          {
+            action,
+            params: request.params,
+            custom,
+            rendered: (node) =>
+              action === 'unhover' ||
+              takesFilesUnrendered(node, action, custom()) ||
+              isRenderedForAction(node),
+            enabled: (node) => actionAcceptsAsEnabled(node, action, custom()),
+          },
+          resolve
+        );
         // Reported on the answer, success or failure, as the executor does.
         if (elementActionRun) elementActionRun.waitDurationMs = waitResult.waitedMs;
-        return waitResult.met
-          ? undefined
-          : buildActionWaitTimeoutFailure(
-              id,
-              waitOptions,
-              waitResult,
-              startTime,
-              snapshotFreshness,
-              undefined
-            );
+        if (waitResult.met) return { target: waitResult.target };
+        return {
+          target: waitResult.target,
+          failure: buildActionWaitTimeoutFailure(
+            id,
+            waitOptions,
+            waitResult,
+            startTime,
+            snapshotFreshness,
+            undefined
+          ),
+        };
       };
 
       // The refusals the element's own state decides, before and after any wait
@@ -3290,17 +3307,22 @@ export async function executeCommand(
       if (pageScrollTarget) {
         dom = pageScrollTarget;
       } else {
-        const el = getElement(id);
-        if (!el)
+        const found = getElement(id);
+        if (!found)
           return createActionFailure(id, 'ELEMENT_NOT_FOUND', `Element ${id} not found`, startTime);
+        let el: RegisteredElement = found;
         // A geometry element is dispatched by its own arm: never against the
         // host canvas, and gated on its reading rather than the canvas's.
-        if (isGeometryElement(el)) {
-          const waitFailure = await waitForTarget(el);
-          if (waitFailure) return waitFailure;
+        if (isGeometryElement(found)) {
+          const { failure } = await waitForTarget(
+            found,
+            () => found,
+            () => null
+          );
+          if (failure) return failure;
           return executeGeometryElementAction(
             id,
-            el,
+            found,
             request.action,
             request.params,
             startTime,
@@ -3308,8 +3330,8 @@ export async function executeCommand(
             revealSourceOf(registry)
           );
         }
-        const domEl = (el.element ?? null) as HTMLElement | null;
-        if (!domEl)
+        const foundNode = (el.element ?? null) as HTMLElement | null;
+        if (!foundNode)
           return createActionFailure(
             id,
             'ELEMENT_NOT_FOUND',
@@ -3324,7 +3346,7 @@ export async function executeCommand(
         // it names, an unmounted one included, as the gates below exempt it.
         // Its details come from the shared catalog builder the executor uses, so
         // both doors give the same re-find advice and retry hint.
-        if (!domEl.isConnected && request.action !== 'unhover') {
+        if (!foundNode.isConnected && request.action !== 'unhover') {
           const message = `Element not found: ${id}. Element '${id}' was registered but is no longer in the DOM (component may have unmounted). Try re-discovering with find() or navigate to the page containing this element.`;
           return {
             success: false,
@@ -3342,8 +3364,23 @@ export async function executeCommand(
             snapshotFreshness,
           };
         }
-        const waitFailure = await waitForTarget(domEl);
-        if (waitFailure) return waitFailure;
+        // The wait may end on another node than it began on (the element
+        // remounted under its id). Everything below reads that node and the
+        // registration that came with it, never the ones resolved above, or the
+        // action would run the unmounted component's own handler.
+        const waited = await waitForTarget(
+          foundNode,
+          () => el,
+          () => {
+            const now = getElement(id);
+            // A geometry entity's `element` is the canvas it shares.
+            if (!now || isGeometryElement(now) || !now.element?.isConnected) return null;
+            el = now;
+            return now.element;
+          }
+        );
+        if (waited.failure) return waited.failure;
+        const domEl = waited.target as HTMLElement;
         // A target another element covers: no user could make this press. The
         // executor's gate, awaited where the executor awaits it, before
         // custom-action precedence. It dispatched nothing, so a held forced

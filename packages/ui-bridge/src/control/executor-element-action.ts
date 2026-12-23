@@ -467,8 +467,9 @@ export async function executeAction(
     const wantAlternates = request.includeResolutionAlternates === true;
     const hits: ElementResolutionCandidate[] = [];
     // The registration (connected or not) still feeds the action itself and
-    // the effect signature below.
-    const registered = ctx.registry.getElement(elementId);
+    // the effect signature below. A wait that follows the element to a new
+    // node replaces it with the registration that owns that node.
+    let registered = ctx.registry.getElement(elementId);
     // Set when the id resolved as a page sentinel ("document" / "body" /
     // "window" → `<html>`): a `scroll` on it is exempt from the dispatch
     // gate in `performAction`. That arm runs only when nothing else
@@ -489,7 +490,8 @@ export async function executeAction(
       },
     });
     if (geometry) hits.push(scoreResolution('registry-id', elementId));
-    const target: HTMLElement | SVGElement | GeometryRegisteredElement | null = geometry ?? element;
+    const resolved: HTMLElement | SVGElement | GeometryRegisteredElement | null =
+      geometry ?? element;
 
     // First hit wins, exactly as before — `hits[0]` is the arm that actually
     // produced `element`. Later entries exist only when the caller asked for
@@ -498,7 +500,7 @@ export async function executeAction(
       ? buildElementResolution(hits[0], wantAlternates ? hits.slice(1) : undefined)
       : undefined;
 
-    if (!target) {
+    if (!resolved) {
       // Build diagnostic hint for AI consumers
       const wasRegistered = ctx.registry.getElement(elementId);
       const wasInCache = ctx.discoveryIds.has(elementId);
@@ -543,22 +545,37 @@ export async function executeAction(
 
     // Wait for conditions if specified. A page sentinel names the page, not
     // an element with a state to wait on, so it never waits (as on the relay).
+    // What the action is dispatched to: the target resolved above, or the node
+    // the wait's last poll read.
+    let target: HTMLElement | SVGElement | GeometryRegisteredElement = resolved;
     if (waitOptions && !pageSentinel) {
       // This door's own gate, as `performAction` then applies it: none for
       // `unhover`, else `assertActionable`'s visibility and disabled verdicts.
       const action = request.action;
-      const owner = registered ?? (element ? ctx.registry.findByDOMElement(element) : undefined);
-      const custom = owner?.customActions?.[action] !== undefined;
-      const waitResult = await waitForActionTarget(target, waitOptions, {
-        action,
-        params: actionParams,
-        custom,
-        rendered: (node) =>
-          action === 'unhover' ||
-          takesFilesUnrendered(node, action, custom) ||
-          actionVisibilityReason(node, action) === null,
-        enabled: (node) => actionAcceptsAsEnabled(node, action, custom),
-      });
+      const custom = (node: HTMLElement | SVGElement) =>
+        (registered ?? ctx.registry.findByDOMElement(node))?.customActions?.[action] !== undefined;
+      const waitResult = await waitForActionTarget(
+        resolved,
+        waitOptions,
+        {
+          action,
+          params: actionParams,
+          custom,
+          rendered: (node) =>
+            action === 'unhover' ||
+            takesFilesUnrendered(node, action, custom(node)) ||
+            actionVisibilityReason(node, action) === null,
+          enabled: (node) => actionAcceptsAsEnabled(node, action, custom(node)),
+        },
+        () => {
+          const now = ctx.registry.getElement(elementId);
+          const node = probeActionTarget(ctx, elementId);
+          // With no node (a geometry entity took the id, or nothing holds it),
+          // the wait keeps the node it has, and that node's registration.
+          if (node) registered = now;
+          return node;
+        }
+      );
       waitDurationMs = waitResult.waitedMs;
       if (!waitResult.met) {
         return buildActionWaitTimeoutFailure(
@@ -569,6 +586,23 @@ export async function executeAction(
           snapshotFreshness,
           requestId
         );
+      }
+      if (waitResult.target !== resolved) {
+        target = waitResult.target;
+        // The reported resolution describes the node acted on.
+        hits.length = 0;
+        resolveActionTarget(ctx, elementId, {
+          wantAlternates,
+          action: request.action,
+          probe: true,
+          onHit: (strategy) => hits.push(scoreResolution(strategy, elementId)),
+        });
+        if (hits[0]) {
+          elementResolution = buildElementResolution(
+            hits[0],
+            wantAlternates ? hits.slice(1) : undefined
+          );
+        }
       }
     }
 

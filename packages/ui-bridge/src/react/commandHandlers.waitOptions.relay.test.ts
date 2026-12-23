@@ -125,6 +125,62 @@ describe('relay executeElementAction — waitOptions', () => {
     expect(clicks()).toBe(1);
   });
 
+  it('follows an element that remounts during the wait and clicks the new node', async () => {
+    const before = button('save');
+    before.el.disabled = true;
+    const run = track(relay('save', { action: 'click', waitOptions: { timeout: 1000 } }));
+    before.el.remove();
+    getGlobalRegistry().unregisterElement('save');
+    await vi.advanceTimersByTimeAsync(150);
+    expect(run.state, run.why).toBe('pending');
+    const after = button('save');
+    await vi.advanceTimersByTimeAsync(50);
+    expect(run.state, run.why).toBe('fulfilled');
+    const result = await run.result;
+    expect(result.error, `unexpected error: ${result.error}`).toBeUndefined();
+    expect(result.success).toBe(true);
+    expect(result.waitDurationMs).toBe(200);
+    expect(after.clicks()).toBe(1);
+    expect(before.clicks()).toBe(0);
+  });
+
+  it('runs the handler of the registration that remounted, not the unmounted one', async () => {
+    const picked: string[] = [];
+    const mount = (name: string, disabled: boolean) => {
+      const el = document.createElement('button');
+      el.disabled = disabled;
+      container.appendChild(el);
+      stubRect(el, { x: 50, y: 50, width: 120, height: 32 });
+      const pick: CustomAction = { id: 'pick', label: 'Pick', handler: () => picked.push(name) };
+      getGlobalRegistry().registerElement('row', el, { type: 'button', customActions: { pick } });
+      return el;
+    };
+    const before = mount('old', true);
+    const run = track(relay('row', { action: 'pick', waitOptions: { timeout: 1000 } }));
+    before.remove();
+    getGlobalRegistry().unregisterElement('row');
+    mount('new', false);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(run.state, run.why).toBe('fulfilled');
+    const result = await run.result;
+    expect(result.error, `unexpected error: ${result.error}`).toBeUndefined();
+    expect(picked).toEqual(['new']);
+  });
+
+  it('times out on an element that unmounts during the wait and never comes back', async () => {
+    const { el, clicks } = button('save');
+    el.disabled = true;
+    const run = track(relay('save', { action: 'click', waitOptions: { timeout: 300 } }));
+    el.remove();
+    getGlobalRegistry().unregisterElement('save');
+    await vi.advanceTimersByTimeAsync(300);
+    expect(run.state, run.why).toBe('fulfilled');
+    const result = await run.result;
+    expect(result.failureDetails?.errorCode).toBe('UB-ACTION-TIMEOUT');
+    expect(result.error).toContain('left the page');
+    expect(clicks()).toBe(0);
+  });
+
   it('fails with UB-ACTION-TIMEOUT naming `enabled` when the wait runs out, and does not click', async () => {
     const { el, clicks } = button('save');
     el.disabled = true;

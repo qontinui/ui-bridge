@@ -8,7 +8,9 @@ import {
   MAX_ACTION_WAIT_TIMEOUT_MS,
   MIN_WIRE_WAIT_INTERVAL_MS,
   readWaitOptions,
+  waitForActionTarget,
   waitForState,
+  type ActionGate,
 } from './action-wait';
 import type { ElementState } from '../core/types';
 import { track } from '../core/__tests__/tracked-run';
@@ -209,5 +211,88 @@ describe('waitForState', () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(run.state, run.why).toBe('fulfilled');
     expect(await run.result).toMatchObject({ met: true, waitedMs: 150 });
+  });
+});
+
+describe('waitForActionTarget — a target that remounts', () => {
+  /** A gate that takes any node still marked ready. */
+  const gate = (action = 'focus'): ActionGate => ({
+    action,
+    custom: () => false,
+    rendered: (node) => node.hasAttribute('data-ready'),
+    enabled: () => true,
+  });
+
+  function mount(ready: boolean): HTMLElement {
+    const node = document.createElement('button');
+    if (ready) node.setAttribute('data-ready', '');
+    document.body.appendChild(node);
+    return node;
+  }
+
+  afterEach(() => {
+    vi.useRealTimers();
+    document.body.innerHTML = '';
+  });
+
+  it('follows a remount to the new node, across a gap, and answers that node', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    const first = mount(false);
+    let current: HTMLElement | null = first;
+    const run = track(
+      waitForActionTarget(first, { timeout: 1000, interval: 100 }, gate(), () => current)
+    );
+    first.remove();
+    current = null;
+    await vi.advanceTimersByTimeAsync(200);
+    expect(run.state, run.why).toBe('pending');
+
+    current = mount(true);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(run.state, run.why).toBe('fulfilled');
+    const result = await run.result;
+    expect(result).toMatchObject({ met: true, waitedMs: 300 });
+    expect(result.target).toBe(current);
+  });
+
+  it('keeps the deadline it started with when the node changes', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    const first = mount(false);
+    let current = first;
+    const run = track(
+      waitForActionTarget(first, { timeout: 300, interval: 100 }, gate(), () => current)
+    );
+    await vi.advanceTimersByTimeAsync(200);
+    first.remove();
+    current = mount(false);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(run.state, run.why).toBe('fulfilled');
+    expect(await run.result).toMatchObject({ met: false, waitedMs: 300 });
+  });
+
+  it('meets nothing while there is no node, whatever is awaited', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    const first = mount(true);
+    first.remove();
+    const run = track(
+      waitForActionTarget(
+        first,
+        { visible: false, enabled: false, state: { visible: false }, timeout: 200 },
+        gate(),
+        () => null
+      )
+    );
+    await vi.advanceTimersByTimeAsync(200);
+    const result = await run.result;
+    expect(result.met).toBe(false);
+    expect(result.error).toContain('Timeout waiting for conditions after 200ms');
+    expect(result.error).toContain('left the page');
+  });
+
+  it('stays on the last node while it is in the document and the door finds none', async () => {
+    const first = mount(true);
+    const result = await waitForActionTarget(first, { timeout: 0 }, gate(), () => null);
+    expect(result.met).toBe(true);
+    expect(result.target).toBe(first);
   });
 });

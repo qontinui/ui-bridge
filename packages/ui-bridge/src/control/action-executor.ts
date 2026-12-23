@@ -31,7 +31,7 @@ import { getElementState } from '../core/element-state';
 // The ONE element-action wait, shared with the React relay's
 // `executeElementAction` (plan
 // `2026-12-08-the-ui-bridge-relay-drops-the-wait-an-element-action-asks-for`).
-import { geometryStateNow, sleep, waitForState } from './action-wait';
+import { geometryStateNow, readWaitOptions, sleep, waitForState } from './action-wait';
 import { isGeometryElement } from '../core/geometry-element';
 import type { WaitOptions, FillResult, FillFieldResult, RegisteredElement } from '../core/types';
 import type { BrowserEventCapture } from '../debug/browser-capture';
@@ -380,9 +380,21 @@ export class DefaultActionExecutor implements ActionExecutor {
   }
 
   /**
-   * Wait for a condition on an element
+   * Wait for a condition on an element.
+   *
+   * Malformed options are refused (`met: false`, `waitedMs: 0`, why in
+   * `error`) before anything is looked up, as on an element action: a wait
+   * with no finite deadline would poll forever. There is no upper bound on
+   * `timeout` here.
+   *
+   * The element is resolved again on every poll, so one that remounts under
+   * its id is followed to its new node. One that left the page reads as its
+   * last node does, detached: not visible.
    */
   async waitFor(elementId: string, options: WaitOptions): Promise<WaitResult> {
+    const reading = readWaitOptions(options);
+    if (!reading.ok) return { met: false, waitedMs: 0, error: reading.message };
+    const waitOptions = reading.waitOptions ?? {};
     const registered = this.registry.getElement(elementId);
     // A geometry element waits on its own reading, never on its host's state.
     if (isGeometryElement(registered)) {
@@ -391,15 +403,11 @@ export class DefaultActionExecutor implements ActionExecutor {
       return waitForState(() => {
         const current = this.registry.getElement(elementId) ?? registered;
         return isGeometryElement(current) ? geometryStateNow(current) : current.getState();
-      }, options);
+      }, waitOptions);
     }
-    let element: HTMLElement | SVGElement | null = registered?.element ?? null;
+    const node = registered?.element ?? findElementByIdentifier(elementId);
 
-    if (!element) {
-      element = findElementByIdentifier(elementId);
-    }
-
-    if (!element) {
+    if (!node) {
       return {
         met: false,
         waitedMs: 0,
@@ -407,8 +415,18 @@ export class DefaultActionExecutor implements ActionExecutor {
       };
     }
 
-    const node = element;
-    return waitForState(() => getElementState(node), options);
+    let last: HTMLElement | SVGElement = node;
+    return waitForState(() => {
+      const current = this.registry.getElement(elementId);
+      // An id a geometry entity took over: its `element` is the host canvas.
+      if (!isGeometryElement(current)) {
+        const now = current?.element?.isConnected
+          ? current.element
+          : findElementByIdentifier(elementId);
+        if (now) last = now;
+      }
+      return getElementState(last);
+    }, waitOptions);
   }
 
   /**
