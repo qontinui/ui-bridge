@@ -7,7 +7,12 @@
 
 import { describe, expect, it } from 'vitest';
 import { makeActionExecutorLike } from './__fixtures__/action-executor';
-import { makeElementRow, makeElementState, type ElementRow } from './__fixtures__/element-rows';
+import {
+  makeElementRow,
+  makeElementState,
+  scrubbedText,
+  type ElementRow,
+} from './__fixtures__/element-rows';
 import { fakeRegistryLike, makeControlSnapshot } from './__fixtures__/registry-like';
 import { createHandlers } from './handlers';
 import { diagnosePageHealth } from './page-health';
@@ -61,7 +66,7 @@ describe('an unmeasured visibility in ui-bridge-server', () => {
       type: 'paragraph',
       state: makeElementState({
         normalizedRect: rect(0.4, 0.01, 0.1, 0.02),
-        textContent: 'Something went wrong',
+        textContent: scrubbedText('Something went wrong'),
       }),
     });
 
