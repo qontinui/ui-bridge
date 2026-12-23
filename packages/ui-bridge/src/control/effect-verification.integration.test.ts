@@ -158,6 +158,34 @@ describe('DefaultActionExecutor — D3 effect verification wiring', () => {
     expect(res.effectVerification?.predicted.elementsAppear).toEqual([{ id: 'user-menu' }]);
   });
 
+  it('predicts from the registration a wait followed the element to', async () => {
+    const executor = new DefaultActionExecutor(registry);
+    const mount = (revealId: string, disabled: boolean) => {
+      const btn = makeButton('remounts');
+      btn.disabled = disabled;
+      btn.getBoundingClientRect = () => new DOMRect(50, 50, 120, 32);
+      registry.registerElement('remounts', btn, {
+        type: 'button',
+        label: 'Menu',
+        reveals: [revealId],
+      });
+      return btn;
+    };
+    const before = mount('old-menu', true);
+    const run = executor.executeAction('remounts', {
+      action: 'click',
+      verifyEffect: true,
+      waitOptions: { timeout: 2000, interval: 10 },
+    });
+    before.remove();
+    registry.unregisterElement('remounts');
+    mount('new-menu', false);
+
+    const res = await run;
+    expect(res.success).toBe(true);
+    expect(res.effectVerification?.predicted.elementsAppear).toEqual([{ id: 'new-menu' }]);
+  });
+
   it('Failure: a click whose predicted reveal never appears', async () => {
     const executor = new DefaultActionExecutor(registry, undefined, {
       enableEffectVerification: true,

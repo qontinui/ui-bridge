@@ -206,7 +206,8 @@ re-render that replaces its node) is followed to the new node, within the same
 no condition is met (except for `unhover`, which needs no element on the page); a
 wait that runs out answers `UB-ACTION-TIMEOUT`. An element that is not there when
 the request arrives is refused at once: as not found, or with `UB-STALE-ELEMENT`
-when it is still registered but its node has left the page.
+when it is still registered, its node has left the page and nothing else there
+answers to its id.
 
 A param may also be sent at the request root, beside `action`, instead of
 inside `params`: `{"action": "type", "text": "Hello World", "clear": true}`
