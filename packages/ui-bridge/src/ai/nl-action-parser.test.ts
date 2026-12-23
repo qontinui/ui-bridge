@@ -443,8 +443,9 @@ describe('NLActionParser', () => {
     it.each([
       ['wait for Add to cart to be enabled', 'Add to cart', 'enabled'],
       ['wait for Tasks to be done to be hidden', 'Tasks to be done', 'hidden'],
+      ['wait for Swipe to close', 'Swipe to close', undefined],
       ['wait until What is new is hidden', 'What is new', 'hidden'],
-    ])('splits "%s" at its last condition', (instruction, target, condition) => {
+    ])('splits "%s" at its last condition, if it has one', (instruction, target, condition) => {
       const result = parseNLInstruction(instruction);
       expect(result?.targetDescription).toBe(target);
       expect(result?.waitCondition).toBe(condition);

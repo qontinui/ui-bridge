@@ -33,19 +33,17 @@ interface ActionPattern {
 /**
  * The condition each verb of a wait names, keyed by its base form: "to appear"
  * and "appears" wait for `visible`. An element that has loaded is one that is
- * shown.
+ * shown. "close" and "finish" are left out: they end labels ("Swipe to close"),
+ * and a wait must not read half a label as its condition.
  */
 const WAIT_VERBS: Readonly<Record<string, string>> = {
   appear: 'visible',
   load: 'visible',
   disappear: 'hidden',
   vanish: 'hidden',
-  close: 'hidden',
   'go away': 'hidden',
   'not be visible': 'hidden',
   'no longer be visible': 'hidden',
-  // What "finished" looks like is not known: the condition is refused by name.
-  finish: 'finished',
 };
 
 /** The base form of a `WAIT_VERBS` verb as "until" spells it. */
@@ -57,11 +55,9 @@ const WAIT_VERB_FORMS: Readonly<Record<string, string>> = {
   disappears: 'disappear',
   'has disappeared': 'disappear',
   vanishes: 'vanish',
-  closes: 'close',
-  'has closed': 'close',
+  'has vanished': 'vanish',
   'goes away': 'go away',
-  finishes: 'finish',
-  'has finished': 'finish',
+  'has gone away': 'go away',
 };
 
 /** The condition a wait's verb names, in either form; undefined for no verb. */
@@ -455,7 +451,7 @@ export function parseNLInstruction(instruction: string): ParsedAction | null {
 
       // Handle wait condition
       if (pattern.action === 'wait') {
-        const waitCondition = match[2] ?? waitVerbCondition(match[3]);
+        const waitCondition = match[2]?.replace(/\s+/g, ' ') ?? waitVerbCondition(match[3]);
         if (waitCondition) {
           parsed.waitCondition = waitCondition;
         }

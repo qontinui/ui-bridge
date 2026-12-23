@@ -158,7 +158,10 @@ describe('NLActionExecutor wait conditions', () => {
     ['wait for Go to be hidden.', { visible: false, enabled: false, state: { visible: false } }],
     ['wait for Go to go away', { visible: false, enabled: false, state: { visible: false } }],
     ['wait for Go to be hidden?', { visible: false, enabled: false, state: { visible: false } }],
-    ['wait until Go is not visible', { visible: false, enabled: false, state: { visible: false } }],
+    [
+      'wait until Go is not  visible',
+      { visible: false, enabled: false, state: { visible: false } },
+    ],
     ['wait until Go has loaded', { visible: true }],
     ['wait until Go is gone', { visible: false, enabled: false, state: { visible: false } }],
     ['wait for Go to be enabled', { visible: false, enabled: true }],
@@ -177,10 +180,7 @@ describe('NLActionExecutor wait conditions', () => {
     expect(response.errorCode).toBe('UB-ACTION-FAILED');
   });
 
-  it.each([
-    ['wait for Go to be purple', '"purple"'],
-    ['wait for Go to finish', '"finished"'],
-  ])(
+  it.each([['wait for Go to be purple', '"purple"']])(
     '"%s" is a parse error naming its condition, and waits for nothing',
     async (instruction, named) => {
       const { executor, waitFor } = setup({ wait: met });
