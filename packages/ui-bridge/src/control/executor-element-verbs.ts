@@ -24,6 +24,7 @@ import { getElementState } from '../core/element-state';
 import {
   isProgrammaticDispatch,
   measureSettledReachability,
+  refuseCoveredTrigger,
   refuseWhenBlocked,
   sleep,
 } from './action-wait';
@@ -525,7 +526,7 @@ async function performHoverClick(
   try {
     if (hooks.measureAfterHover) {
       if (!isProgrammaticDispatch(params)) {
-        const reading = await measureSettledReachability(clickArm.target, params);
+        const reading = await measureSettledReachability(clickArm.target, params, 'hoverClick');
         if (reading.verdict === 'blocked') throw new ElementBlockedError('hoverClick', reading);
       }
       // The hover's settle waited: the target can have gone or been disabled.
@@ -697,7 +698,7 @@ async function performSelect(
   // disagree about the same element — see `control/combobox-select.ts`.
   if (arm.arm === 'combobox') {
     // Opening it is a click on the trigger, so a covered trigger is refused.
-    const covered = refuseWhenBlocked(element, 'click', params, false);
+    const covered = refuseCoveredTrigger(element, params);
     if (covered) {
       const blocked = await covered;
       if (blocked) throw new ElementBlockedError('select', blocked);

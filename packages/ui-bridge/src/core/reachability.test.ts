@@ -48,6 +48,24 @@ describe('measureReachability', () => {
     expect(measureReachability(el('#target')).verdict).toBe('reachable');
   });
 
+  it("a link in the label, under the label's own control, is blocked", () => {
+    document.body.innerHTML =
+      '<label><a id="target" href="#t">Terms</a><input id="cover" type="checkbox"></label>';
+    box(el('#target'), 100, 100, 200, 40);
+    hitTest(() => el('#cover'));
+    expect(measureReachability(el('#target')).verdict).toBe('blocked');
+  });
+
+  it('a clear label stands in for a covered control only for a press it passes on', () => {
+    document.body.innerHTML =
+      '<label id="own" for="target">Name</label><input id="target"><div id="cover"></div>';
+    box(el('#target'), 100, 100, 200, 40);
+    box(el('#own'), 100, 200, 60, 20);
+    hitTest((_x, y) => (y < 150 ? el('#cover') : el('#own')));
+    expect(measureReachability(el('#target')).verdict).toBe('blocked');
+    expect(measureReachability(el('#target'), { viaLabel: true }).verdict).toBe('reachable');
+  });
+
   describe('a visually hidden radio whose pixel lies on a neighbour', () => {
     beforeEach(() => {
       document.body.innerHTML =
@@ -58,20 +76,33 @@ describe('measureReachability', () => {
 
     it('is reachable through its own label', () => {
       hitTest((_x, y) => (y < 150 ? el('#cover') : el('#own')));
-      expect(measureReachability(el('#target')).verdict).toBe('reachable');
+      expect(measureReachability(el('#target'), { viaLabel: true }).verdict).toBe('reachable');
     });
 
-    it('is blocked when its label is covered too', () => {
+    it.each([
+      ['on the neighbour', 100],
+      ['off the left edge', -1],
+    ])('is blocked when its label is covered too, its pixel %s', (_where, x) => {
+      box(el('#target'), x, 100, 1, 1);
       hitTest(() => el('#cover'));
-      expect(measureReachability(el('#target'))).toMatchObject({
+      expect(measureReachability(el('#target'), { viaLabel: true })).toMatchObject({
         verdict: 'blocked',
         occludedBy: 'label#cover',
       });
     });
 
-    it('is unknown with no label', () => {
-      el('#own').remove();
+    it('with no label, is blocked when all of its container is covered', () => {
+      document.body.innerHTML = '<div id="row"><input id="target"></div><div id="cover"></div>';
+      box(el('#target'), 100, 100, 1, 1);
+      box(el('#row'), 100, 100, 200, 40);
       hitTest(() => el('#cover'));
+      expect(measureReachability(el('#target')).verdict).toBe('blocked');
+    });
+
+    it('is unknown with no label and its container clear', () => {
+      el('#own').remove();
+      box(document.body, 0, 0, 400, 400);
+      hitTest((_x, y) => (y < 150 ? el('#cover') : document.body));
       expect(measureReachability(el('#target'))).toMatchObject({
         verdict: 'unknown',
         arm: 'visually-hidden',
@@ -183,8 +214,12 @@ describe('measureReachability', () => {
 
   it('an aim is the only sample', () => {
     hitTest((x) => (x < 150 ? el('#cover') : el('#target')));
-    expect(measureReachability(el('#target'), { x: 110, y: 110 }).verdict).toBe('blocked');
-    expect(measureReachability(el('#target'), { x: 280, y: 110 }).verdict).toBe('reachable');
+    expect(measureReachability(el('#target'), { point: { x: 110, y: 110 } }).verdict).toBe(
+      'blocked'
+    );
+    expect(measureReachability(el('#target'), { point: { x: 280, y: 110 } }).verdict).toBe(
+      'reachable'
+    );
   });
 
   it('a page embedded in another document cannot vouch for a clear point, but still sees a cover', () => {

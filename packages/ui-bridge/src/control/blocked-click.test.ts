@@ -280,12 +280,28 @@ describe.each(doors)('blocked click — %s', (name, act) => {
     }
   );
 
+  it.each(['doubleClick', 'rightClick', 'middleClick', 'hoverClick'])(
+    '%s on a covered field with a clear label is refused, and a click is not',
+    async (action) => {
+      mount('<label id="lab" for="field">Name</label><input id="field"><div id="modal"></div>', [
+        'field',
+      ]);
+      box(byId('lab'), 100, 300, 60, 20);
+      document.elementFromPoint = (_x, y) => (y < 200 ? byId('modal') : byId('lab'));
+      const refused = await act('field', { action });
+      expect(readField(refused, 'failureDetails')).toMatchObject({ errorCode: 'UB-ELEM-BLOCKED' });
+      expect(readField(await act('field', { action: 'click' }), 'success')).toBe(true);
+    }
+  );
+
   it('select on a combobox whose trigger is covered is refused', async () => {
     mount(
-      '<button id="combo" role="combobox" aria-haspopup="listbox" aria-expanded="false">Pick</button><div id="modal"></div>',
+      '<label id="lab" for="combo">Fruit</label><button id="combo" role="combobox" aria-haspopup="listbox" aria-expanded="false">Pick</button><div id="modal"></div>',
       ['combo']
     );
-    coverWith(byId('modal'));
+    // Its label is clear, but a label's click does not open a trigger.
+    box(byId('lab'), 100, 300, 60, 20);
+    document.elementFromPoint = (_x, y) => (y < 200 ? byId('modal') : byId('lab'));
     const res = await act('combo', { action: 'select', params: { value: 'a' } });
     expect(readField(res, 'failureDetails')).toMatchObject({ errorCode: 'UB-ELEM-BLOCKED' });
     expect(presses).toEqual([]);
