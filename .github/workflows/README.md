@@ -240,6 +240,19 @@ must report. Its steps:
    file and checks its sha256. It passes only when a smoke the mutant must
    fail fails: S-2 and S-3's "drew in its region" cases, S-6's flicker case or
    S-7 (`scripts/mutants.mjs`).
+6. The **smoke identity**, `smoke-identity.json`: the CPU model, the Playwright
+   version and the sha256 of the headless shell the lanes ran.
+7. The artifact **`smoke-report`**, kept 90 days: that file and
+   `.smoke-report.json`, whose `task.meta.captures` hold each readback's
+   `sha256` and `backgroundSha256`, so a capture's digest can be compared
+   across runs and hosts. Only a capture of a scene that does not depend on
+   time is expected to match: T-1 to T-4 read probes coloured from a running
+   clock (T-1 and T-3 freeze it at whatever time it has reached), and S-6's
+   flicker case recolours its entity on every render. A re-run of the job
+   uploads as `smoke-report-attempt-<n>`, so the first attempt's report stays.
+
+   Steps 6 and 7 run whenever the smokes did, even when they or a later step
+   failed; a cancelled job skips step 6.
 
 **Where it runs: the hosted `ubuntu-24.04` floor, never the pool** (plan D3).
 The choice is made for the whole workflow. Hosted runners are free on this
