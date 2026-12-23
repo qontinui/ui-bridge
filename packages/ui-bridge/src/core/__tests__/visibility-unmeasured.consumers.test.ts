@@ -202,7 +202,7 @@ describe("a geometry row's top-level `visible` is the bounding-box hint", () => 
     registry.registerElement('ship', host, { geometry: () => value, label: 'Ship' });
     const { elements } = registry.createSnapshot();
     return {
-      top: elements.find((e) => e.id === 'ship')?.visible,
+      top: elements.map((e) => e.visible)[0],
       ids: findElements(elements, { text: 'Ship', visibleOnly: true }).map((m) => m.element.id),
     };
   }
