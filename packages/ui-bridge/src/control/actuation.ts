@@ -146,7 +146,8 @@ export class ActuationRecorder {
   private constructor(
     private readonly path: ActuationPath,
     private reach: Reachability,
-    private readonly programmatic: boolean
+    private readonly programmatic: boolean,
+    private readonly read: () => Reachability = () => reach
   ) {}
 
   /** An action on a DOM element. `custom`: the element's own handler runs it. */
@@ -158,13 +159,16 @@ export class ActuationRecorder {
   ): ActuationRecorder {
     const path = custom ? 'handler-invoke' : builtInPath(element, action);
     const node = custom ? element : landingNode(element, action);
-    const reading = isGeometryPointerVerb(action)
-      ? readReachability(node, params, action)
-      : action === 'drag' && !custom
-        ? readReachability(node, { position: params?.sourceOffset }, action)
-        : // `scroll`'s `position` is a scroll offset, not a point on the element.
-          measureReachability(node, { viaLabel: LABEL_PRESS_ACTIONS.has(action) });
-    return new ActuationRecorder(path, observeReading(reading), isProgrammaticDispatch(params));
+    const read = () =>
+      observeReading(
+        isGeometryPointerVerb(action)
+          ? readReachability(node, params, action)
+          : action === 'drag' && !custom
+            ? readReachability(node, { position: params?.sourceOffset }, action)
+            : // `scroll`'s `position` is a scroll offset, not a point on the element.
+              measureReachability(node, { viaLabel: LABEL_PRESS_ACTIONS.has(action) })
+      );
+    return new ActuationRecorder(path, read(), isProgrammaticDispatch(params), read);
   }
 
   /** A geometry entity's pointer verb: its reader probed the page at the point, and `dom` is its answer. */
@@ -204,6 +208,15 @@ export class ActuationRecorder {
   /** `hoverClick`: the reading its own hover revealed replaces the one at rest. */
   readonly measured = (reading: ReachabilityReading): void => {
     this.reach = observeReading(reading);
+  };
+
+  /**
+   * Read the element again, immediately before its press: a `drag` first
+   * scrolls its drop target into view, and a combobox `select` may have waited
+   * for a cover to leave.
+   */
+  readonly remeasure = (): void => {
+    this.reach = this.read();
   };
 
   /** `sendKeys`: whether `target` holds focus after its `focus()`, before the first key. */

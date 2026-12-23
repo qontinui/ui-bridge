@@ -917,8 +917,13 @@ const ACTUATION_ROSTER: Record<string, readonly [SiteClass, number]> = {
   'control/element-arms.ts::apply::showModal()': ['by-arm', 1],
   'control/element-arms.ts::dispatchClick::click()': ['by-caller', 1],
   'control/executor-element-verbs.ts::afterMark::dispatchHoverEnterChain()': ['emulated-hover', 2],
+  'control/executor-element-verbs.ts::performAction::scrollIntoViewVerified()': [
+    'programmatic-state',
+    1,
+  ],
   'control/executor-element-verbs.ts::performBlur::blur()': ['programmatic-state', 1],
   'control/executor-element-verbs.ts::performClick::primaryClick()': ['pointer-sequence', 1],
+  'control/executor-element-verbs.ts::performDrag::performDragSequence()': ['pointer-sequence', 1],
   'control/executor-element-verbs.ts::performMiddleClick::dispatchMiddleClick()': [
     'pointer-sequence',
     1,
@@ -929,6 +934,10 @@ const ACTUATION_ROSTER: Record<string, readonly [SiteClass, number]> = {
     1,
   ],
   'control/executor-element-verbs.ts::performScroll::scrollBy()': ['programmatic-state', 5],
+  'control/executor-element-verbs.ts::performScroll::scrollIntoViewVerified()': [
+    'programmatic-state',
+    1,
+  ],
   'control/executor-element-verbs.ts::performScroll::scrollTo()': ['programmatic-state', 1],
   'control/executor-element-verbs.ts::performSendKeys::focus()': ['key-sequence', 1],
   'control/executor-support.ts::requestFormSubmit::requestSubmit()': ['programmatic-state', 2],
@@ -963,19 +972,21 @@ const ACTUATION_ROSTER: Record<string, readonly [SiteClass, number]> = {
   'react/commandHandlers.ts::executeCommand::close()': ['by-case', 1],
   'react/commandHandlers.ts::executeCommand::execCommand()': ['by-case', 2],
   'react/commandHandlers.ts::executeCommand::focus()': ['by-case', 5],
+  'react/commandHandlers.ts::executeCommand::performDragSequence()': ['by-case', 1],
   'react/commandHandlers.ts::executeCommand::reset()': ['by-case', 1],
   'react/commandHandlers.ts::executeCommand::scrollBy()': ['by-case', 2],
+  'react/commandHandlers.ts::executeCommand::scrollIntoViewVerified()': ['by-case', 2],
   'react/commandHandlers.ts::executeCommand::scrollTo()': ['by-case', 1],
   'react/commandHandlers.ts::reactAwareFill::.value=': ['no-action', 2],
   'react/commandHandlers.ts::reactAwareFill::execCommand()': ['no-action', 1],
   'react/commandHandlers.ts::reactAwareFill::focus()': ['no-action', 2],
-  'server/handlers.ts::typeInto::.value=': ['no-action', 1],
+  'server/handlers.ts::typeInto::.value=': ['no-action', 2],
   'server/handlers.ts::typeInto::execCommand()': ['no-action', 1],
   'server/handlers.ts::typeInto::focus()': ['no-action', 1],
   'server/page-primitives.ts::sendKeysToPagePrimitive::dispatchKeySequence()': ['no-action', 1],
 };
 
-/** Functions whose matching names are not page writes: sockets, streams, saved form values, patched XHR. */
+/** Functions whose matching names are not page writes: sockets, streams, saved form values, patched XHR, tallies. */
 const NOT_PAGE_STATE = new Set([
   'adapters/formik.ts::instanceToFormState',
   'adapters/react-hook-form.ts::instanceToFormState',
@@ -1013,9 +1024,18 @@ const NOT_PAGE_STATE = new Set([
   'server/stream-lease.ts::end',
   'server/websocket-handler.ts::disconnectAll',
   'server/websocket-handler.ts::handleConnection',
+  'specs/design-audit-core.ts::heuristicAuditReport',
 ]);
 
-const PAGE_PROPERTIES = new Set(['checked', 'files', 'open', 'selected', 'value']);
+const PAGE_PROPERTIES = new Set([
+  'checked',
+  'files',
+  'open',
+  'scrollLeft',
+  'scrollTop',
+  'selected',
+  'value',
+]);
 const PAGE_METHODS = new Set([
   'blur',
   'close',
@@ -1035,18 +1055,20 @@ const DISPATCH_HELPERS = new Set([
   'dispatchKeySequence',
   'dispatchMiddleClick',
   'dispatchRightClick',
+  'performDragSequence',
   'primaryClick',
+  'scrollIntoViewVerified',
 ]);
 
 /** What an activation or page-state write at `node` is called in the roster, else null. */
 function pageWriteKind(node: ts.Node): string | null {
   if (
     ts.isBinaryExpression(node) &&
-    node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-    ts.isPropertyAccessExpression(node.left)
+    node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+    node.operatorToken.kind <= ts.SyntaxKind.LastAssignment
   ) {
-    const name = node.left.name.text;
-    return PAGE_PROPERTIES.has(name) ? `.${name}=` : null;
+    const name = memberName(node.left);
+    return name !== null && PAGE_PROPERTIES.has(name) ? `.${name}=` : null;
   }
   if (!ts.isCallExpression(node)) return null;
   const callee = node.expression;
@@ -1099,6 +1121,12 @@ describe('actuation roster', () => {
       "applyValueMutation(el, { value: 'x' })",
       'el.checked = true',
       "el.value = 'x'",
+      "el.value += 'x'",
+      "el['value'] = 'x'",
+      'el.scrollTop = 40',
+      'el.scrollLeft += 4',
+      'performDragSequence(el, options, resolve)',
+      'scrollIntoViewVerified(el, options)',
       'option.selected = true',
       'details.open = true',
       "dialog.setAttribute('open', '')",

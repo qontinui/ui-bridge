@@ -155,9 +155,13 @@ export async function performGeometryAction(
   if ('pointer' in arm) {
     const { host, position, target, beforeDispatch } = arm.pointer;
     onPointer(target);
-    onActuation(
-      ActuationRecorder.forGeometryPointer(action as GeometryPointerVerb, params, target.detail)
+    const actuation = ActuationRecorder.forGeometryPointer(
+      action as GeometryPointerVerb,
+      params,
+      target.detail
     );
+    // A hover's enter events are sent even when its hook throws; a press's are not.
+    if (action === 'hover' || action === 'hoverClick') onActuation(actuation);
     // The reader's `beforeDispatch` runs immediately before each dispatched
     // event group (the hover chain, every press and release), after any
     // frame the hover's settle or a click's hold waited: a scene's
@@ -168,7 +172,12 @@ export async function performGeometryAction(
       host,
       action as GeometryPointerVerb,
       { ...params, position },
-      { beforeDispatch }
+      {
+        beforeDispatch: () => {
+          beforeDispatch?.();
+          onActuation(actuation);
+        },
+      }
     );
   }
   assertParamsPassGate(arm, action, params, entry.id);
@@ -305,7 +314,7 @@ export async function performAction(
     case 'clear':
       return performClear(element);
     case 'select':
-      return performSelect(element, params);
+      return performSelect(element, params, actuation);
     case 'focus':
       return performFocus(element);
     case 'blur':
@@ -335,7 +344,7 @@ export async function performAction(
     case 'toggle':
       return performToggle(element);
     case 'drag':
-      return performDrag(ctx, element, params as unknown as DragAction);
+      return performDrag(ctx, element, params as unknown as DragAction, actuation);
     case 'setValue':
       return performSetValue(element, params);
     case 'autocomplete':
@@ -704,7 +713,8 @@ function performClear(element: HTMLElement | SVGElement): void {
 
 async function performSelect(
   element: HTMLElement | SVGElement,
-  params?: Record<string, unknown>
+  params: Record<string, unknown> | undefined,
+  actuation: ActuationRecorder
 ): Promise<void> {
   const options = params as SelectAction | undefined;
   const arm = selectArm(element);
@@ -728,6 +738,7 @@ async function performSelect(
       const blocked = await covered;
       if (blocked) throw new ElementBlockedError('select', blocked);
       assertActionable(element, 'select', false);
+      actuation.remeasure();
     }
     const outcome = await comboboxSelect(element, options);
     if (!outcome.ok) {
@@ -918,12 +929,20 @@ function performSetFiles(
   return outcome.result;
 }
 
-function performDrag(
+async function performDrag(
   ctx: ExecutorContext,
   sourceElement: HTMLElement | SVGElement,
-  options?: DragAction
+  options: DragAction | undefined,
+  actuation: ActuationRecorder
 ): Promise<{ warning?: string }> {
-  return performDragSequence(sourceElement, options, (t) => resolveTargetElement(ctx, t));
+  const outcome = await performDragSequence(
+    sourceElement,
+    options,
+    (t) => resolveTargetElement(ctx, t),
+    actuation.remeasure
+  );
+  if (!outcome.ok) throw new ActionValidationError(outcome.message);
+  return { warning: outcome.warning };
 }
 
 /**
