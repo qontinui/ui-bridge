@@ -31,9 +31,9 @@
  * acting on the page ({@link isSdkDispatching}): an agent's relayed action
  * dispatches untrusted events, but the browser answers some of them with
  * TRUSTED consequences (`requestSubmit()` → `submit`, a click on a checkbox →
- * `input` + `change`), and those fire inside the SDK's dispatch scope. Two
- * gaps stay open (core/sdk-dispatch.ts): trusted events app code fires
- * LATER in reaction to an agent's action, and input from an EXTERNAL driver —
+ * `input` + `change`), and those fire inside the SDK's dispatch scope.
+ * Gaps stay open (core/sdk-dispatch.ts lists them), among them: trusted events
+ * app code fires LATER in reaction to an agent's action, and input from an EXTERNAL driver —
  * Playwright / CDP (ui-bridge-wrapper's login drivers) or OS-level input —
  * which arrives `isTrusted` and outside any SDK scope, so it is recorded as a
  * human's.
