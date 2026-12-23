@@ -268,6 +268,18 @@ describe.each(doors)('blocked click — %s', (name, act) => {
     expect(readField(res, 'failureDetails')).toMatchObject({ errorCode: 'UB-ELEM-BLOCKED' });
   });
 
+  it.each(['rightClick', 'middleClick'])(
+    '%s on a <details> is measured where it is pressed, not at its <summary>',
+    async (action) => {
+      mount('<details id="more"><summary id="sum">More</summary></details><div id="modal"></div>', [
+        'more',
+      ]);
+      box(byId('more'), 100, 300, 200, 40);
+      document.elementFromPoint = (_x, y) => (y < 200 ? byId('modal') : byId('more'));
+      expect(readField(await act('more', { action }), 'success')).toBe(true);
+    }
+  );
+
   it('select on a combobox whose trigger is covered is refused', async () => {
     mount(
       '<button id="combo" role="combobox" aria-haspopup="listbox" aria-expanded="false">Pick</button><div id="modal"></div>',

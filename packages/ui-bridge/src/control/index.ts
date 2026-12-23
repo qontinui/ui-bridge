@@ -100,10 +100,11 @@ export type { PrimitiveResult, ReadValueResult, ReadValueHit } from '../server/p
 // text with each boundary below it replaced by the sentinel — so neither the
 // find hit count nor the click's found/not-found answer confirms redacted text.
 // Both click primitives echo the clicked element's text through the same
-// boundary-aware CONTENT-axis scrub. Exported for the same reason as `readValuePrimitive`: a host that
-// answers find-by-text / click-by-text / click-by-selector over its own
-// transport calls these instead of keeping a copy that echoes `textContent`
-// raw from inside a `data-bridge-redact` boundary.
+// boundary-aware CONTENT-axis scrub. Exported for the same reason as
+// `readValuePrimitive`: a host that answers find-by-text / click-by-text /
+// click-by-selector over its own transport calls these instead of keeping a
+// copy that echoes `textContent` raw from inside a `data-bridge-redact`
+// boundary.
 export {
   findByTextPrimitive,
   clickByTextPrimitive,
@@ -111,8 +112,9 @@ export {
 } from '../server/page-primitives';
 export type { FindByTextHit, ClickEcho } from '../server/page-primitives';
 
-// The positioned primary click, ungated and synchronous: the full pointer + mouse sequence at `position` (the centre when
-// unset), focusing as a browser does, inside its own `sdkDispatch` scopes.
+// The positioned primary click, ungated and synchronous: the full pointer +
+// mouse sequence at `position` (the centre when unset), focusing as a browser
+// does, inside its own `sdkDispatch` scopes.
 // Exported so a host answering click-by-text / click-by-selector over its own
 // transport sends the same click instead of a bare `element.click()`.
 export { primaryClickSyncAt } from './pointer-input';

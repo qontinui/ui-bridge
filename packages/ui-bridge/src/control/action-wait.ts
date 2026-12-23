@@ -251,8 +251,26 @@ export function getClickRefusal(
   };
 }
 
+/**
+ * How long a cover that has finished animating may still be in the page: an app
+ * that unmounts it after `animationend` does so in a later task.
+ */
+const UNMOUNT_GRACE_MS = 150;
+const UNMOUNT_POLL_MS = 25;
+
 /** A target measured covered: what covers it, and how much of it. */
 export type BlockedReading = Extract<ReachabilityReading, { verdict: 'blocked' }>;
+
+/** The client point `params.position` aims at on `target`, or `undefined` when the caller aimed at none. */
+function aimedPoint(
+  target: HTMLElement | SVGElement,
+  params: Record<string, unknown> | undefined
+): { x: number; y: number } | undefined {
+  const position = (params as MouseAction | undefined)?.position;
+  if (!Number.isFinite(position?.x) && !Number.isFinite(position?.y)) return undefined;
+  const { clientX, clientY } = clientPointOf(target, { position });
+  return { x: clientX, y: clientY };
+}
 
 /**
  * Whether a user's pointer could reach `target` now, at `params.position` alone
@@ -262,17 +280,12 @@ export function readReachability(
   target: HTMLElement | SVGElement,
   params: Record<string, unknown> | undefined
 ): ReachabilityReading {
-  const position = (params as MouseAction | undefined)?.position;
-  if (!Number.isFinite(position?.x) && !Number.isFinite(position?.y)) {
-    return measureReachability(target);
-  }
-  const { clientX, clientY } = clientPointOf(target, { position });
-  return measureReachability(target, { x: clientX, y: clientY });
+  return measureReachability(target, aimedPoint(target, params));
 }
 
 /**
- * Bring a covered `target` to the middle of the scrollers a user can move and
- * read it again: a user scrolls a control out from under a sticky header or a
+ * Bring a covered `target` (the aimed point, else its centre) to the middle of
+ * the scrollers a user can move and read it again: a user scrolls a control out from under a sticky header or a
  * fixed footer. By hand rather than `scrollIntoView`, which also moves
  * `overflow: hidden` boxes no user can scroll and the pages embedding this one.
  * When it is still covered the scroll offsets are put back, so a refusal leaves
@@ -290,10 +303,14 @@ function readScrolledClear(
     const { scrollLeft, scrollTop } = scroller;
     const view = scrollerViewport(scroller);
     const box = target.getBoundingClientRect();
+    const point = aimedPoint(target, params) ?? {
+      x: box.left + box.width / 2,
+      y: box.top + box.height / 2,
+    };
     // `instant`: a page's `scroll-behavior: smooth` would leave it mid-scroll here.
     scroller.scrollBy?.({
-      left: axes.x ? box.left + box.width / 2 - (view.left + view.width / 2) : 0,
-      top: axes.y ? box.top + box.height / 2 - (view.top + view.height / 2) : 0,
+      left: axes.x ? point.x - (view.left + view.width / 2) : 0,
+      top: axes.y ? point.y - (view.top + view.height / 2) : 0,
       behavior: 'instant',
     });
     if (scroller.scrollLeft !== scrollLeft || scroller.scrollTop !== scrollTop) {
@@ -302,12 +319,9 @@ function readScrolledClear(
   }
   if (moved.length === 0) return covered;
   const reading = readReachability(target, params);
-  // Inside a frame a point the target owns reads `unknown`: what the embedding
-  // page draws over the frame cannot be seen from here.
-  const clear =
-    reading.verdict === 'reachable' ||
-    (reading.verdict === 'unknown' && reading.arm === 'embedding-frame');
-  if (clear) return reading;
+  // `unknown` dispatches here as it does unscrolled: a target in a shadow root or
+  // inside a frame reads so once nothing measured covers it.
+  if (reading.verdict === 'reachable' || reading.verdict === 'unknown') return reading;
   for (const [scroller, left, top] of moved) {
     scroller.scrollTo({ left, top, behavior: 'instant' });
   }
@@ -317,7 +331,8 @@ function readScrolledClear(
 /**
  * {@link readReachability}, with a `blocked` reading given every chance a user
  * has: a cover may be a dialog still fading out, so the running animations are
- * awaited (bounded), and a target still covered is scrolled clear
+ * awaited (bounded) and the app is given {@link UNMOUNT_GRACE_MS} to remove what
+ * faded, and a target still covered is scrolled clear
  * ({@link readScrolledClear}). Any other first reading is returned
  * synchronously, so a click nothing covers yields no turn between its gates and
  * its dispatch. A promise means time passed: the caller re-runs its other gates.
@@ -328,10 +343,21 @@ export function measureSettledReachability(
 ): ReachabilityReading | Promise<ReachabilityReading> {
   const first = readReachability(target, params);
   if (first.verdict !== 'blocked') return first;
-  return settleAfter(document, new Set(), DEFAULT_SETTLE_TIMEOUT_MS).then(() => {
-    const settled = readReachability(target, params);
-    return settled.verdict === 'blocked' ? readScrolledClear(target, params, settled) : settled;
-  });
+  return settleCovered(target, params);
+}
+
+async function settleCovered(
+  target: HTMLElement | SVGElement,
+  params: Record<string, unknown> | undefined
+): Promise<ReachabilityReading> {
+  await settleAfter(document, new Set(), DEFAULT_SETTLE_TIMEOUT_MS);
+  let reading = readReachability(target, params);
+  for (let waited = 0; reading.verdict === 'blocked' && waited < UNMOUNT_GRACE_MS; ) {
+    await sleep(UNMOUNT_POLL_MS);
+    waited += UNMOUNT_POLL_MS;
+    reading = readReachability(target, params);
+  }
+  return reading.verdict === 'blocked' ? readScrolledClear(target, params, reading) : reading;
 }
 
 /**
@@ -348,6 +374,8 @@ function pressedNode(
     const arm = action === 'toggle' ? toggleArm(element) : checkArm(element, action === 'check');
     return arm.ok || custom ? element : null;
   }
+  // The other buttons are pressed on the element itself.
+  if (action === 'rightClick' || action === 'middleClick') return element;
   const arm = clickTargetArm(element);
   if (arm.ok) return arm.target;
   return custom ? element : null;

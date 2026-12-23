@@ -55,10 +55,15 @@ async function openPage(html: string): Promise<Page> {
 }
 
 /** Drive `action` on `selector`: the outcome a caller reads, and how many clicks the page saw. */
-async function drive(page: Page | Frame, selector: string, action: string) {
+async function drive(
+  page: Page | Frame,
+  selector: string,
+  action: string,
+  params?: Record<string, unknown>
+) {
   return page.evaluate(
-    async ([s, a]) => {
-      const res = await window.act(s, { action: a });
+    async ([s, a, p]) => {
+      const res = await window.act(s, { action: a, params: p });
       return {
         success: res.success,
         code: res.failureDetails?.errorCode,
@@ -66,7 +71,7 @@ async function drive(page: Page | Frame, selector: string, action: string) {
         presses: window.presses,
       };
     },
-    [selector, action] as const
+    [selector, action, params] as const
   );
 }
 
@@ -124,6 +129,28 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('covered click, real Chromium', () => {
     expect(await drive(page, '#save', 'click')).toMatchObject({ success: true, presses: 1 });
   });
 
+  it.each(['queueMicrotask', 'setTimeout', 'MessageChannel'])(
+    'waits for an app that removes a faded overlay later, by %s',
+    async (how) => {
+      const page = await openPage(`
+        <style>@keyframes fade { to { opacity: 0; } } </style>
+        <button id="save">Save</button>${OVERLAY}`);
+      await page.evaluate((by) => {
+        const overlay = document.querySelector<HTMLElement>('#overlay')!;
+        overlay.addEventListener('animationend', () => {
+          const remove = () => overlay.remove();
+          if (by === 'queueMicrotask') return queueMicrotask(remove);
+          if (by === 'setTimeout') return void setTimeout(remove, 0);
+          const { port1, port2 } = new MessageChannel();
+          port1.onmessage = remove;
+          port2.postMessage(null);
+        });
+        overlay.style.animation = 'fade 300ms forwards';
+      }, how);
+      expect(await drive(page, '#save', 'click')).toMatchObject({ success: true, presses: 1 });
+    }
+  );
+
   const STICKY = `<style>body { margin: 0; height: 3000px; scroll-behavior: smooth }</style>
     <header id="bar" style="position:fixed;top:0;left:0;right:0;height:80px;z-index:5;background:#ddd"></header>
     <button id="save" style="position:absolute;top:320px;left:10px">Save</button>`;
@@ -142,6 +169,33 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('covered click, real Chromium', () => {
     expect(await slideUnderHeader(page)).toEqual({ hit: 'bar', scrollY: 300 });
     expect(await drive(page, '#save', 'click')).toMatchObject({ success: true, presses: 1 });
     expect(await page.evaluate(() => window.scrollY)).toBeLessThan(300);
+  });
+
+  it('a button in a shadow root under a sticky header is scrolled clear and clicked', async () => {
+    const page = await openPage(
+      STICKY.replace(
+        /<button.*<\/button>/,
+        '<div id="host" style="position:absolute;top:320px"></div>'
+      )
+    );
+    await page.evaluate(() => {
+      document.querySelector('#host')!.attachShadow({ mode: 'open' }).innerHTML =
+        '<button id="deep">Go</button>';
+      window.scrollTo({ top: 300, behavior: 'instant' });
+    });
+    expect(await page.evaluate(() => document.elementFromPoint(12, 30)?.id)).toBe('bar');
+    expect(await drive(page, '#deep', 'click')).toMatchObject({ success: true, presses: 1 });
+  });
+
+  it('an aimed point under a fixed footer is itself scrolled clear', async () => {
+    const page = await openPage(`<style>body { margin: 0; height: 3000px }</style>
+      <button id="tall" style="position:absolute;top:400px;width:200px;height:1000px">Tall</button>
+      <footer id="bar" style="position:fixed;bottom:0;left:0;right:0;height:80px;z-index:5"></footer>`);
+    expect(await page.evaluate(() => document.elementFromPoint(20, 580)?.id)).toBe('bar');
+    expect(await drive(page, '#tall', 'click', { position: { x: 20, y: 180 } })).toMatchObject({
+      success: true,
+      presses: 1,
+    });
   });
 
   it('a refusal leaves the page scrolled where it was', async () => {
@@ -230,6 +284,30 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('covered click, real Chromium', () => {
       </label>`);
     expect(await drive(page, '#agree', 'check')).toMatchObject({ success: true });
     expect(await page.isChecked('#agree')).toBe(true);
+  });
+
+  const SEGMENTED = `
+    <style>.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+      overflow: hidden; clip: rect(0,0,0,0); border-width: 0 }</style>
+    <div style="display:flex">
+      <input class="sr-only" type="radio" name="g" id="a"><label for="a">Alpha</label>
+      <input class="sr-only" type="radio" name="g" id="b"><label for="b">Beta</label></div>`;
+
+  it.each(['check', 'click'])('%s selects a segmented radio by its own label', async (action) => {
+    const page = await openPage(SEGMENTED);
+    // Its hidden pixel lies on the neighbour's label.
+    const hit = await page.evaluate(() => {
+      const box = document.querySelector('#b')!.getBoundingClientRect();
+      return document.elementFromPoint(box.x + 0.5, box.y + 0.5)?.getAttribute('for');
+    });
+    expect(hit).toBe('a');
+    expect(await drive(page, '#b', action)).toMatchObject({ success: true });
+    expect(await page.isChecked('#b')).toBe(true);
+  });
+
+  it('a segmented radio under an overlay is refused', async () => {
+    const page = await openPage(SEGMENTED + OVERLAY);
+    expect(await drive(page, '#b', 'check')).toMatchObject({ occludedBy: 'div#overlay' });
   });
 
   it('an item scrolled out of an inner scroller is not refused for the footer under it', async () => {

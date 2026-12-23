@@ -40,6 +40,45 @@ describe('measureReachability', () => {
     });
   });
 
+  it("a label's text under the label's own control is reachable", () => {
+    document.body.innerHTML =
+      '<label><input id="cover" type="checkbox"><span id="target">Subscribe</span></label>';
+    box(el('#target'), 100, 100, 200, 40);
+    hitTest(() => el('#cover'));
+    expect(measureReachability(el('#target')).verdict).toBe('reachable');
+  });
+
+  describe('a visually hidden radio whose pixel lies on a neighbour', () => {
+    beforeEach(() => {
+      document.body.innerHTML =
+        '<input id="target" type="radio"><label id="own" for="target">Beta</label><label id="cover">Alpha</label>';
+      box(el('#target'), 100, 100, 1, 1);
+      box(el('#own'), 100, 200, 60, 20);
+    });
+
+    it('is reachable through its own label', () => {
+      hitTest((_x, y) => (y < 150 ? el('#cover') : el('#own')));
+      expect(measureReachability(el('#target')).verdict).toBe('reachable');
+    });
+
+    it('is blocked when its label is covered too', () => {
+      hitTest(() => el('#cover'));
+      expect(measureReachability(el('#target'))).toMatchObject({
+        verdict: 'blocked',
+        occludedBy: 'label#cover',
+      });
+    });
+
+    it('is unknown with no label', () => {
+      el('#own').remove();
+      hitTest(() => el('#cover'));
+      expect(measureReachability(el('#target'))).toMatchObject({
+        verdict: 'unknown',
+        arm: 'visually-hidden',
+      });
+    });
+  });
+
   it('partial cover is reachable: one owned point is enough', () => {
     hitTest((x) => (x < 150 ? el('#inner') : el('#cover')));
     expect(measureReachability(el('#target')).verdict).toBe('reachable');
