@@ -41,6 +41,7 @@ import { measureReachability, type ReachabilityReading } from '../core/reachabil
 import { buildActionFailureDetails } from '../diagnostics';
 import { checkArm, clickTargetArm, toggleArm } from './element-arms';
 import { DEFAULT_SETTLE_TIMEOUT_MS, settleAfter } from './forced-hover';
+import { scrollerViewport, userScrollableAxes } from './page-scroll-container';
 import { clientPointOf } from './pointer-input';
 import { sleep } from './sleep';
 import type { ControlActionResponse, MouseAction, WaitResult } from './types';
@@ -270,26 +271,45 @@ export function readReachability(
 }
 
 /**
- * Bring a covered `target` to the middle of its scrollers and read it again: a
- * user scrolls a control out from under a sticky header or a fixed footer. When
- * it is still covered the scroll offsets are put back, so a refusal leaves the
- * page where it was.
+ * Bring a covered `target` to the middle of the scrollers a user can move and
+ * read it again: a user scrolls a control out from under a sticky header or a
+ * fixed footer. By hand rather than `scrollIntoView`, which also moves
+ * `overflow: hidden` boxes no user can scroll and the pages embedding this one.
+ * When it is still covered the scroll offsets are put back, so a refusal leaves
+ * the page where it was.
  */
 function readScrolledClear(
   target: HTMLElement | SVGElement,
   params: Record<string, unknown> | undefined,
   covered: BlockedReading
 ): ReachabilityReading {
-  if (typeof target.scrollIntoView !== 'function') return covered;
-  const offsets = composedAncestry(target).map((el) => [el, el.scrollLeft, el.scrollTop] as const);
-  // `instant`: a page's `scroll-behavior: smooth` would leave it mid-scroll here.
-  target.scrollIntoView({ behavior: 'instant', block: 'center', inline: 'nearest' });
-  const reading = readReachability(target, params);
-  if (reading.verdict === 'reachable') return reading;
-  for (const [el, left, top] of offsets) {
-    if (el.scrollLeft !== left || el.scrollTop !== top) {
-      el.scrollTo({ left, top, behavior: 'instant' });
+  const moved: Array<readonly [Element, number, number]> = [];
+  for (const scroller of composedAncestry(target).slice(1)) {
+    const axes = userScrollableAxes(scroller);
+    if (!axes.x && !axes.y) continue;
+    const { scrollLeft, scrollTop } = scroller;
+    const view = scrollerViewport(scroller);
+    const box = target.getBoundingClientRect();
+    // `instant`: a page's `scroll-behavior: smooth` would leave it mid-scroll here.
+    scroller.scrollBy?.({
+      left: axes.x ? box.left + box.width / 2 - (view.left + view.width / 2) : 0,
+      top: axes.y ? box.top + box.height / 2 - (view.top + view.height / 2) : 0,
+      behavior: 'instant',
+    });
+    if (scroller.scrollLeft !== scrollLeft || scroller.scrollTop !== scrollTop) {
+      moved.push([scroller, scrollLeft, scrollTop]);
     }
+  }
+  if (moved.length === 0) return covered;
+  const reading = readReachability(target, params);
+  // Inside a frame a point the target owns reads `unknown`: what the embedding
+  // page draws over the frame cannot be seen from here.
+  const clear =
+    reading.verdict === 'reachable' ||
+    (reading.verdict === 'unknown' && reading.arm === 'embedding-frame');
+  if (clear) return reading;
+  for (const [scroller, left, top] of moved) {
+    scroller.scrollTo({ left, top, behavior: 'instant' });
   }
   return covered;
 }

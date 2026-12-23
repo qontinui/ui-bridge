@@ -46,8 +46,7 @@ import {
   readScrubbedText,
 } from '../core/redaction';
 import { readDisabledSignals } from '../core/a11y';
-import { isRenderedForAction } from '../core/element-state';
-import { readElementVisibility } from '../core/element-state';
+import { isRenderedForAction, readElementVisibility } from '../core/element-state';
 import {
   findElementsByText,
   findElementBySelector,

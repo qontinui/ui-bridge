@@ -12,8 +12,10 @@ dispatched and the action answers `UB-ELEM-BLOCKED`, with `occludedBy` and
 `occludedPct` in `failureDetails`. `hoverClick` is measured after its hover. A
 partly covered target, or one the page cannot measure, is still clicked. A cover
 that is animating away is waited out, and a target under a sticky header is
-scrolled clear, before the refusal; a target still covered leaves the page's
-scroll position as it was.
+scrolled clear, before the refusal, moving only what a user can scroll; a target
+still covered leaves the page's scroll position as it was. With `waitOptions` a
+target that stays covered, a sticky header included, still answers
+`UB-ACTION-TIMEOUT`: the wait does not scroll.
 
 Breaking for embedders: an automation that relied on clicking through an overlay
 now fails. Close the overlay first, or pass `params.dispatchMode: 'programmatic'`

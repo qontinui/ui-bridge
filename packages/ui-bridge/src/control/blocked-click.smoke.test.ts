@@ -11,7 +11,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
-import { chromium, type Browser, type Page } from 'playwright';
+import { chromium, type Browser, type Frame, type Page } from 'playwright';
 import { chromiumAvailable } from '../../../../test-support/chromium-gate.mjs';
 import type { ActionRequest } from '../core/types';
 import type { ControlActionResponse } from './types';
@@ -55,7 +55,7 @@ async function openPage(html: string): Promise<Page> {
 }
 
 /** Drive `action` on `selector`: the outcome a caller reads, and how many clicks the page saw. */
-async function drive(page: Page, selector: string, action: string) {
+async function drive(page: Page | Frame, selector: string, action: string) {
   return page.evaluate(
     async ([s, a]) => {
       const res = await window.act(s, { action: a });
@@ -125,20 +125,69 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('covered click, real Chromium', () => {
   });
 
   const STICKY = `<style>body { margin: 0; height: 3000px; scroll-behavior: smooth }</style>
-    <header id="bar" style="position:fixed;top:0;left:0;right:0;height:80px;background:#ddd"></header>
+    <header id="bar" style="position:fixed;top:0;left:0;right:0;height:80px;z-index:5;background:#ddd"></header>
     <button id="save" style="position:absolute;top:320px;left:10px">Save</button>`;
+
+  /** Scroll the button under the header, and prove the header is what a press would hit. */
+  const slideUnderHeader = (view: Page | Frame) =>
+    view.evaluate(() => {
+      window.scrollTo({ top: 300, behavior: 'instant' });
+      const box = document.querySelector('#save')!.getBoundingClientRect();
+      const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+      return { hit: hit?.id, scrollY: window.scrollY };
+    });
 
   it('a button scrolled under a sticky header is scrolled clear and clicked', async () => {
     const page = await openPage(STICKY);
-    await page.evaluate(() => window.scrollTo({ top: 300, behavior: 'instant' }));
+    expect(await slideUnderHeader(page)).toEqual({ hit: 'bar', scrollY: 300 });
     expect(await drive(page, '#save', 'click')).toMatchObject({ success: true, presses: 1 });
+    expect(await page.evaluate(() => window.scrollY)).toBeLessThan(300);
   });
 
   it('a refusal leaves the page scrolled where it was', async () => {
-    const page = await openPage(STICKY + OVERLAY);
-    await page.evaluate(() => window.scrollTo({ top: 300, behavior: 'instant' }));
+    const page = await openPage(STICKY + OVERLAY.replace('inset:0', 'inset:0;z-index:9'));
+    expect(await slideUnderHeader(page)).toEqual({ hit: 'overlay', scrollY: 300 });
     expect(await drive(page, '#save', 'click')).toMatchObject({ code: 'UB-ELEM-BLOCKED' });
     expect(await page.evaluate(() => window.scrollY)).toBe(300);
+  });
+
+  it.each([
+    ['a box', '#box', ''],
+    ['the page', 'html', 'html { overflow: hidden }'],
+    ['the body', 'html', 'body { overflow: hidden }'],
+  ])('%s no user can scroll is not scrolled to clear a cover', async (what, scroller, lock) => {
+    const box = what === 'a box' ? 'position:relative;overflow:hidden;height:500px' : '';
+    const page = await openPage(`<style>body { margin: 0; } ${lock}</style>
+      <div id="box" style="${box}"><div style="height:2000px">
+        <button id="save" style="position:absolute;top:350px;height:30px">Save</button></div></div>
+      <div id="panel" style="position:fixed;top:320px;left:0;width:400px;height:100px"></div>`);
+    expect(await drive(page, '#save', 'click')).toMatchObject({ occludedBy: 'div#panel' });
+    expect(await page.evaluate((s) => document.querySelector(s)!.scrollTop, scroller)).toBe(0);
+  });
+
+  /** `html` in a same-origin iframe, 500px down a page that itself scrolls. */
+  async function openFramed(html: string): Promise<{ page: Page; frame: Frame }> {
+    const page = await browser.newPage({ viewport: { width: 800, height: 600 } });
+    await page.setContent(`<!doctype html><html><body style="margin:0;height:4000px">
+      <iframe id="f" style="margin-top:500px;width:600px;height:400px"></iframe></body></html>`);
+    const frame = page.frames()[1];
+    await frame.setContent(`<!doctype html><html><body>${html}</body></html>`);
+    await frame.addScriptTag({ content: bundle });
+    return { page, frame };
+  }
+
+  it('inside an iframe a button under a sticky header is scrolled clear and clicked', async () => {
+    const { frame } = await openFramed(STICKY);
+    expect(await slideUnderHeader(frame)).toEqual({ hit: 'bar', scrollY: 300 });
+    expect(await drive(frame, '#save', 'click')).toMatchObject({ success: true, presses: 1 });
+  });
+
+  it('a refusal inside an iframe leaves the embedding page where it was', async () => {
+    const { page, frame } = await openFramed(
+      `${STICKY}${OVERLAY.replace('inset:0', 'inset:0;z-index:9')}`
+    );
+    expect(await drive(frame, '#save', 'click')).toMatchObject({ code: 'UB-ELEM-BLOCKED' });
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
   });
 
   it('a pointer-events:none tooltip does not block', async () => {
