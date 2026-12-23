@@ -144,11 +144,11 @@ function enhanceSuggestions(
 ): RecoverySuggestion[] {
   const suggestions = [...baseSuggestions];
 
-  // Add blocker-specific suggestions
+  // Add blocker-specific suggestions. Advice only: nothing here knows which
+  // control closes the blocker, and a recovery runs any command it is given.
   if (possibleBlockers && possibleBlockers.length > 0) {
     suggestions.unshift({
       suggestion: `Close the blocking element: ${possibleBlockers[0]}`,
-      command: 'click close button',
       confidence: 0.85,
       retryable: true,
       priority: 0,
