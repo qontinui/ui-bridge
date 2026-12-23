@@ -47,6 +47,7 @@ interface SemanticSnapshot {
   focusedElement?: string;
   summary: string;
   elementCounts: Record<string, number>;
+  visibilityUnmeasured: string[]; // ids whose visibility is unknown, not hidden
   formsDetail?: FormsResponse; // only when includeForms is set
   networkActivity?: { inFlightCount: number /* … */ };
   contributions?: Record<string, SemanticContribution>; // see below
