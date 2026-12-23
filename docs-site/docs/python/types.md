@@ -199,6 +199,7 @@ from ui_bridge.types import ElementState
 state: ElementState = client.get_element_state('input')
 
 state.visible           # bool
+state.visibility_reason  # str | None — why visible is False; 'unmeasured' = not measured (UNKNOWN)
 state.enabled           # bool
 state.focused           # bool
 state.rect              # ElementRect

@@ -196,6 +196,7 @@ export type {
   EffectSignatureId,
   ObservedDelta,
   EffectVerification,
+  UnobservableChange,
   OcclusionAbsorption,
   MayChangeAbsorption,
   MayChangeEntry,

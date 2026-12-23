@@ -20,6 +20,11 @@
  *   - elements, but EVERY one reports
  *     `visible: false`                      → `unknown{input_missing}` —
  *     what is on screen is not a registered element; not a blank page
+ *   - no element visible and one not
+ *     measured, or the visible ones leave
+ *     the page nearly empty, unmeasured
+ *     ones could fill it, and no other
+ *     check is critical                     → `unknown{hit_test_unmeasurable}`
  *   - the analyzer threw                    → `unknown{producer_failed}`
  *
  * Visible elements without a `normalizedRect` are COUNTED into
@@ -172,17 +177,35 @@ const LOADING_CLASS_PATTERNS = ['spin', 'pulse', 'skeleton', 'loading', 'shimmer
 // ============================================================================
 
 /**
+ * Was this element's visibility looked for and not measured? Its `visible:
+ * false` is then UNKNOWN. Read here rather than through core's
+ * `isVisibilityUnmeasured`, which the oldest core this package accepts lacks.
+ */
+function visibilityUnmeasured(el: DiscoveredElement): boolean {
+  return el.state?.visibilityReason === 'unmeasured';
+}
+
+/**
  * Why a reply that HAS elements left the producer nothing to place on screen.
  * Either inputs were missing (no boolean `state.visible`, or visible elements
- * with no geometry — counted in `coverage.unmeasured`), or every element
- * reports `visible: false`: then whatever IS on screen is not a registered
+ * with no geometry — counted in `coverage.unmeasured`), or nothing is visible
+ * and some elements were not measured, or every element reports
+ * `visible: false`: then whatever IS on screen is not a registered
  * element, and a page the producer cannot see is not a blank page.
  */
 function nothingOnScreenDetail(
   elements: DiscoveredElement[],
   visibleCount: number,
-  visibilityUnstated: number
+  visibilityUnstated: number,
+  notMeasured: number
 ): string {
+  if (visibilityUnstated === 0 && visibleCount === 0 && notMeasured > 0) {
+    return (
+      `the visibility of ${notMeasured} of ${elements.length} element(s) was not measured ` +
+      "(visibilityReason: 'unmeasured') and none of the others is visible, so no element can " +
+      'be placed on screen; this says nothing about whether the page is blank'
+    );
+  }
   if (visibilityUnstated === 0 && visibleCount > 0) {
     return (
       `all ${visibleCount} visible element(s) carry no normalizedRect, so spatial ` +
@@ -267,17 +290,81 @@ function observe(
   return analyze(elements, base);
 }
 
+type NormalizedRect = NonNullable<DiscoveredElement['state']['normalizedRect']>;
+
+/** The {@link GRID_SIZE} grid `rects` fill, and the share filled, whole and by half. */
+function spatialCoverage(rects: readonly NormalizedRect[]): {
+  grid: boolean[][];
+  coveragePercent: number;
+  leftPercent: number;
+  rightPercent: number;
+} {
+  const grid: boolean[][] = Array.from({ length: GRID_SIZE }, () =>
+    Array.from({ length: GRID_SIZE }, () => false)
+  );
+  for (const nr of rects) {
+    const minCol = Math.max(0, Math.floor(nr.x * GRID_SIZE));
+    const maxCol = Math.min(GRID_SIZE - 1, Math.floor((nr.x + nr.width) * GRID_SIZE));
+    const minRow = Math.max(0, Math.floor(nr.y * GRID_SIZE));
+    const maxRow = Math.min(GRID_SIZE - 1, Math.floor((nr.y + nr.height) * GRID_SIZE));
+
+    for (let r = minRow; r <= maxRow; r++) {
+      for (let c = minCol; c <= maxCol; c++) {
+        grid[r][c] = true;
+      }
+    }
+  }
+
+  let leftFilled = 0;
+  let rightFilled = 0;
+  for (const row of grid) {
+    row.forEach((cell, c) => {
+      if (!cell) return;
+      if (c < GRID_SIZE / 2) leftFilled++;
+      else rightFilled++;
+    });
+  }
+  const totalCells = GRID_SIZE * GRID_SIZE;
+  const halfCells = totalCells / 2;
+  return {
+    grid,
+    coveragePercent: ((leftFilled + rightFilled) / totalCells) * 100,
+    leftPercent: (leftFilled / halfCells) * 100,
+    rightPercent: (rightFilled / halfCells) * 100,
+  };
+}
+
+/** How many of `rects` have their centre in each layout region. */
+function layoutRegions(rects: readonly NormalizedRect[]): {
+  sidebar: number;
+  header: number;
+  content: number;
+} {
+  const regions = { sidebar: 0, header: 0, content: 0 };
+  for (const nr of rects) {
+    if (nr.x + nr.width / 2 < 0.2) regions.sidebar++;
+    else if (nr.y + nr.height / 2 < 0.08) regions.header++;
+    else regions.content++;
+  }
+  return regions;
+}
+
 function analyze(
   elements: DiscoveredElement[],
   base: ObservationProvenanceInit
 ): PageHealthObservation {
   const findings: PageHealthFinding[] = [];
 
-  const visibleElements = elements.filter((el) => el.state?.visible === true);
+  const notMeasured = elements.filter(visibilityUnmeasured).length;
+  const visibleElements = elements.filter(
+    (el) => el.state?.visible === true && !visibilityUnmeasured(el)
+  );
   // Elements whose reply never said whether they are visible: considered (they
   // may be on screen) but unmeasured — never assumed hidden.
   const visibilityUnstated = elements.filter(
-    (el) => typeof (el.state as { visible?: unknown } | undefined)?.visible !== 'boolean'
+    (el) =>
+      typeof (el.state as { visible?: unknown } | undefined)?.visible !== 'boolean' &&
+      !visibilityUnmeasured(el)
   ).length;
   // Visible elements that carry geometry; the rest are COUNTED as unmeasured.
   const measuredElements = visibleElements.flatMap((el) => {
@@ -292,8 +379,11 @@ function analyze(
   if (visibilityUnstated > 0) {
     unmeasured.push({ dimension: 'visibility', count: visibilityUnstated, code: 'input_missing' });
   }
+  if (notMeasured > 0) {
+    unmeasured.push({ dimension: 'visibility', count: notMeasured, code: 'hit_test_unmeasurable' });
+  }
   const coverage = {
-    considered: visibleElements.length + visibilityUnstated,
+    considered: visibleElements.length + visibilityUnstated + notMeasured,
     measured: measuredElements.length,
     unmeasured,
   };
@@ -302,63 +392,49 @@ function analyze(
     // Elements exist but none can be placed on screen: the spatial checks
     // would report an `unhealthy` blank page over nothing looked at.
     return Observation.unknown(
-      'input_missing',
-      nothingOnScreenDetail(elements, visibleElements.length, visibilityUnstated),
+      visibleElements.length === 0 && visibilityUnstated === 0 && notMeasured > 0
+        ? 'hit_test_unmeasurable'
+        : 'input_missing',
+      nothingOnScreenDetail(elements, visibleElements.length, visibilityUnstated, notMeasured),
       Observation.provenance({ ...base, coverage })
     );
   }
 
+  // An element whose visibility was not measured may be on screen, so a critical
+  // "too little is here" stands only when it would hold with every such element
+  // showing. One without a normalized rect (a geometry-backed element has none)
+  // could be anywhere. A critical that does not stand is reported as a warning
+  // naming the doubt, and the page reads unknown unless another check is critical.
+  const measuredRects = measuredElements.map(({ nr }) => nr);
+  const possibleRects = elements
+    .filter(visibilityUnmeasured)
+    .flatMap((el) => (el.state.normalizedRect ? [el.state.normalizedRect] : []));
+  const unplaceable = notMeasured > possibleRects.length;
+  const doubt =
+    notMeasured > 0 ? ` (${notMeasured} more element(s) whose visibility was not measured)` : '';
+  let overturnable = false;
+  const settled = (stands: boolean): PageHealthSeverity => {
+    if (stands && !unplaceable) return 'critical';
+    overturnable = true;
+    return 'warning';
+  };
+
   // ---- Spatial Coverage (20x20 grid) ----
-  const grid: boolean[][] = Array.from({ length: GRID_SIZE }, () =>
-    Array.from({ length: GRID_SIZE }, () => false)
-  );
-
-  for (const { nr } of measuredElements) {
-    const minCol = Math.max(0, Math.floor(nr.x * GRID_SIZE));
-    const maxCol = Math.min(GRID_SIZE - 1, Math.floor((nr.x + nr.width) * GRID_SIZE));
-    const minRow = Math.max(0, Math.floor(nr.y * GRID_SIZE));
-    const maxRow = Math.min(GRID_SIZE - 1, Math.floor((nr.y + nr.height) * GRID_SIZE));
-
-    for (let r = minRow; r <= maxRow; r++) {
-      for (let c = minCol; c <= maxCol; c++) {
-        grid[r][c] = true;
-      }
-    }
-  }
-
-  let totalFilled = 0;
-  let leftFilled = 0;
-  let rightFilled = 0;
-  const halfCol = GRID_SIZE / 2;
-
-  for (let r = 0; r < GRID_SIZE; r++) {
-    for (let c = 0; c < GRID_SIZE; c++) {
-      if (grid[r][c]) {
-        totalFilled++;
-        if (c < halfCol) leftFilled++;
-        else rightFilled++;
-      }
-    }
-  }
-
-  const totalCells = GRID_SIZE * GRID_SIZE;
-  const halfCells = totalCells / 2;
-  const coveragePercent = (totalFilled / totalCells) * 100;
-  const leftPercent = (leftFilled / halfCells) * 100;
-  const rightPercent = (rightFilled / halfCells) * 100;
+  const { grid, coveragePercent, leftPercent, rightPercent } = spatialCoverage(measuredRects);
+  const upTo = spatialCoverage([...measuredRects, ...possibleRects]);
 
   if (coveragePercent < 15) {
     findings.push({
       key: 'low-spatial-coverage',
-      severity: 'critical',
-      message: `Spatial coverage critically low at ${coveragePercent.toFixed(1)}%`,
+      severity: settled(upTo.coveragePercent < 15),
+      message: `Spatial coverage critically low at ${coveragePercent.toFixed(1)}%${doubt}`,
       details: { coveragePercent, leftPercent, rightPercent },
     });
   } else if (coveragePercent < 30) {
     findings.push({
       key: 'low-spatial-coverage',
       severity: 'warning',
-      message: `Spatial coverage low at ${coveragePercent.toFixed(1)}%`,
+      message: `Spatial coverage low at ${coveragePercent.toFixed(1)}%${doubt}`,
       details: { coveragePercent, leftPercent, rightPercent },
     });
   }
@@ -366,40 +442,27 @@ function analyze(
   if (rightPercent < 5 && leftPercent > 20) {
     findings.push({
       key: 'empty-content-area',
-      severity: 'critical',
-      message: `Right half nearly empty (${rightPercent.toFixed(1)}%) while left has content (${leftPercent.toFixed(1)}%) — content area may be blank`,
+      severity: settled(upTo.rightPercent < 5),
+      message: `Right half nearly empty (${rightPercent.toFixed(1)}%) while left has content (${leftPercent.toFixed(1)}%) — content area may be blank${doubt}`,
       details: { leftPercent, rightPercent },
     });
   }
 
   // ---- Layout Regions ----
-  const regionCounts = { sidebar: 0, header: 0, content: 0 };
-
-  for (const { nr } of measuredElements) {
-    const cx = nr.x + nr.width / 2;
-    const cy = nr.y + nr.height / 2;
-
-    if (cx < 0.2) {
-      regionCounts.sidebar++;
-    } else if (cy < 0.08) {
-      regionCounts.header++;
-    } else {
-      regionCounts.content++;
-    }
-  }
+  const regionCounts = layoutRegions(measuredRects);
 
   if (regionCounts.content === 0) {
     findings.push({
       key: 'no-content-elements',
-      severity: 'critical',
-      message: 'No elements found in the content region',
+      severity: settled(layoutRegions(possibleRects).content === 0),
+      message: `No elements found in the content region${doubt}`,
       details: { regionCounts },
     });
   } else if (regionCounts.content < 3) {
     findings.push({
       key: 'sparse-content',
       severity: 'warning',
-      message: `Only ${regionCounts.content} element(s) in the content region`,
+      message: `Only ${regionCounts.content} element(s) in the content region${doubt}`,
       details: { regionCounts },
     });
   }
@@ -412,7 +475,9 @@ function analyze(
 
   if (visibleElements.length > 5) {
     const allNav = [...typeSet].every((t) => NAV_TYPES.has(t));
-    if (allNav) {
+    // An unmeasured element of another type may be showing too.
+    const otherType = elements.some((el) => visibilityUnmeasured(el) && !NAV_TYPES.has(el.type));
+    if (allNav && !otherType) {
       findings.push({
         key: 'low-element-diversity',
         severity: 'warning',
@@ -534,6 +599,16 @@ function analyze(
   const hasCritical = findings.some((f) => f.severity === 'critical');
   const hasWarning = findings.some((f) => f.severity === 'warning');
   const status = hasCritical ? 'unhealthy' : hasWarning ? 'degraded' : 'healthy';
+
+  if (overturnable && !hasCritical) {
+    return Observation.unknown(
+      'hit_test_unmeasurable',
+      `the measured elements alone leave the page nearly empty (${coveragePercent.toFixed(1)}% covered, ` +
+        `${regionCounts.content} in the content region), but the visibility of ${notMeasured} more ` +
+        'element(s) was not measured, so whether it is empty is not known',
+      Observation.provenance({ ...base, coverage })
+    );
+  }
 
   return Observation.measured(
     {

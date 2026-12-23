@@ -16,6 +16,7 @@ import type { DiscoveredElement } from '../control/types';
 import type { AIErrorContext, SearchCriteria, SearchResult, AIDiscoveredElement } from './types';
 import type { UiBridgeErrorCode, RecoverySuggestion } from '../diagnostics';
 import { DIAGNOSTICS, ERROR_SUGGESTIONS } from '../diagnostics';
+import { isVisibilityUnmeasured } from '../core/element-state';
 
 export type { UiBridgeErrorCode, RecoverySuggestion } from '../diagnostics';
 export { ERROR_SUGGESTIONS, getRecoverySuggestions, DIAGNOSTICS } from '../diagnostics';
@@ -65,7 +66,7 @@ export function createErrorContext(
   const baseSuggestions = ERROR_SUGGESTIONS[errorCode] || [];
 
   // Detect possible blockers
-  const possibleBlockers = detectPossibleBlockers(availableElements);
+  const blockers = detectPossibleBlockers(availableElements);
 
   // Count visible elements
   const visibleElements = availableElements.filter((el) => {
@@ -74,12 +75,7 @@ export function createErrorContext(
   }).length;
 
   // Build enhanced suggestions
-  const suggestions = enhanceSuggestions(
-    baseSuggestions,
-    errorCode,
-    nearestMatch,
-    possibleBlockers
-  );
+  const suggestions = enhanceSuggestions(baseSuggestions, errorCode, nearestMatch, blockers.shown);
 
   return {
     code: errorCode,
@@ -100,7 +96,7 @@ export function createErrorContext(
       url: typeof window !== 'undefined' ? window.location.href : '',
       title: typeof document !== 'undefined' ? document.title : '',
       visibleElements,
-      possibleBlockers,
+      possibleBlockers: [...blockers.shown, ...blockers.unmeasured],
     },
     suggestions,
     timestamp: Date.now(),
@@ -108,18 +104,28 @@ export function createErrorContext(
 }
 
 /**
- * Detect possible blocking elements
+ * Detect possible blocking elements: those shown, and those that may be shown
+ * but whose visibility was not measured. Only a shown one earns a "close it"
+ * suggestion.
  */
-function detectPossibleBlockers(elements: AnyElement[]): string[] {
-  const blockers: string[] = [];
+function detectPossibleBlockers(elements: AnyElement[]): {
+  shown: string[];
+  unmeasured: string[];
+} {
+  const shown: string[] = [];
+  const unmeasured: string[] = [];
 
   for (const el of elements) {
     const state = getElementState(el);
     if (!state) continue;
 
     // Check for modals
-    if (el.type === 'dialog' && state.visible) {
-      blockers.push(`Modal dialog: ${el.id}`);
+    if (el.type === 'dialog') {
+      if (isVisibilityUnmeasured(state)) {
+        unmeasured.push(`Modal dialog (visibility unmeasured): ${el.id}`);
+      } else if (state.visible) {
+        shown.push(`Modal dialog: ${el.id}`);
+      }
     }
 
     // Check for overlays (heuristic based on computed styles)
@@ -130,7 +136,7 @@ function detectPossibleBlockers(elements: AnyElement[]): string[] {
     // Check for full-screen elements (would need rect comparison)
   }
 
-  return blockers;
+  return { shown, unmeasured };
 }
 
 /**

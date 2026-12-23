@@ -31,7 +31,10 @@ import type {
   MayChangeAbsorption,
   MayChangeEntry,
   MayChangeKind,
+  UnobservableChange,
 } from './effect-types';
+import { isVisibilityUnmeasured } from '../core/element-state';
+import { unmeasuredSideOf } from '../ai/semantic-diff';
 
 // ---------------------------------------------------------------------------
 // Element-id matching (supports exact OR glob, since `reveals` uses globs)
@@ -171,23 +174,209 @@ function criterionInScope(criteria: IRElementCriteria, scope: ObservabilityScope
   );
 }
 
+/** Does the prediction name an element outside the captured scope? */
+export function predictsOutsideScope(
+  predicted: PredictedDelta,
+  scope: ObservabilityScope
+): boolean {
+  return predictedCriteria(predicted).some((c) => !criterionInScope(c, scope));
+}
+
 /**
- * Coverage = fraction of predicted element-criteria whose target id is within
- * the captured scope. Non-element predictions (nav, state, errors) and a
- * whole-page scope always count as fully covered. Empty prediction → 1.0.
+ * Coverage = observable facts / facts. The facts are the predicted ones plus
+ * `unpredictedUnobservable`, one per unobservable change the verdict would
+ * otherwise have had to judge. A predicted fact is observable when its target
+ * id is within the captured scope and it was not left with an unobservable
+ * change as its only observation. Navigation, errors and a whole-page scope
+ * are always observable. No facts at all → 1.0.
  */
-function computeCoverage(predicted: PredictedDelta, scope: ObservabilityScope): number {
-  const elementCriteria = predictedCriteria(predicted);
-  const totalFacts = predictedFactCount(predicted);
+function computeCoverage(
+  predicted: PredictedDelta,
+  scope: ObservabilityScope,
+  measured: ObservedDelta,
+  unobservable: readonly ElementModification[],
+  unpredictedUnobservable: number,
+  elementOf: (mod: ElementModification) => ElementChange | undefined
+): number {
+  const totalFacts = predictedFactCount(predicted) + unpredictedUnobservable;
   if (totalFacts === 0) return 1;
 
-  // Non-element facts (nav/state/errors) are always observable in their scope.
-  const nonElementFacts = totalFacts - elementCriteria.length;
-  let inScope = nonElementFacts;
-  for (const c of elementCriteria) {
-    if (criterionInScope(c, scope)) inScope += 1;
+  let unobserved = unpredictedUnobservable;
+  for (const c of [...(predicted.elementsAppear ?? []), ...(predicted.elementsDisappear ?? [])]) {
+    if (!criterionInScope(c, scope)) unobserved += 1;
   }
-  return inScope / totalFacts;
+  for (const m of predicted.elementsModify ?? []) {
+    const expectKeys = Object.keys(m.expect ?? {});
+    const matches = (mod: ElementModification) =>
+      criteriaMatchesModification(m.criteria, expectKeys, mod);
+    if (
+      !criterionInScope(m.criteria, scope) ||
+      (unobservable.some((mod) => mayRealiseModify(m, mod, elementOf(mod))) &&
+        !measured.modified.some(matches))
+    ) {
+      unobserved += 1;
+    }
+  }
+  const stateUnobserved = (
+    state: string,
+    active: boolean,
+    satisfied: (state: string, observed: ObservedDelta) => boolean
+  ) =>
+    unobservable.some((m) => idMatches(state, m.elementId) && couldHaveTurned(m, active)) &&
+    !satisfied(state, measured);
+  for (const state of predicted.stateActivates ?? []) {
+    if (stateUnobserved(state, true, stateActivatedInObserved)) unobserved += 1;
+  }
+  for (const state of predicted.stateDeactivates ?? []) {
+    if (stateUnobserved(state, false, stateDeactivatedInObserved)) unobserved += 1;
+  }
+  return (totalFacts - unobserved) / totalFacts;
+}
+
+// ---------------------------------------------------------------------------
+// Unobservable `visible` changes — a side nothing measured
+// ---------------------------------------------------------------------------
+
+/** An observation split into the changes that were measured and those that were not. */
+interface ObservabilityPartition {
+  /** The observation without its unobservable modifications. */
+  measured: ObservedDelta;
+  /** The `visible` modifications carrying an `unmeasured` side, in observation order. */
+  unobservable: ElementModification[];
+}
+
+function partitionByMeasurement(observed: ObservedDelta): ObservabilityPartition {
+  const unobservable = observed.modified.filter((m) => m.unmeasured !== undefined);
+  if (unobservable.length === 0) return { measured: observed, unobservable };
+  return {
+    measured: {
+      ...observed,
+      modified: observed.modified.filter((m) => m.unmeasured === undefined),
+    },
+    unobservable,
+  };
+}
+
+/**
+ * Could this `visible` change have ended at `to`? A measured side is what it
+ * says; an unmeasured one could be either.
+ */
+function couldHaveTurned(mod: ElementModification, to: boolean): boolean {
+  const preUnknown = mod.unmeasured === 'pre' || mod.unmeasured === 'both';
+  const postUnknown = mod.unmeasured === 'post' || mod.unmeasured === 'both';
+  return (preUnknown || mod.from === String(!to)) && (postUnknown || mod.to === String(to));
+}
+
+/** Does `prediction` name the element behind this unobservable change? */
+function modifyNames(
+  prediction: NonNullable<PredictedDelta['elementsModify']>[number],
+  mod: ElementModification,
+  element: ElementChange | undefined
+): boolean {
+  const keys = Object.keys(prediction.expect ?? {});
+  if (!criteriaMatchesModification(prediction.criteria, keys, mod)) return false;
+  // `criteriaMatchesModification` reads `id` and `textContains` only.
+  return element === undefined || criteriaMatchesChange(prediction.criteria, element);
+}
+
+/**
+ * Could this unobservable change be the one `prediction` names? The measured
+ * side must allow the predicted direction: an element measured hidden at the
+ * end was not shown, whatever its start.
+ */
+function mayRealiseModify(
+  prediction: NonNullable<PredictedDelta['elementsModify']>[number],
+  mod: ElementModification,
+  element: ElementChange | undefined
+): boolean {
+  if (!modifyNames(prediction, mod, element)) return false;
+  const visible = prediction.expect?.visible;
+  return typeof visible !== 'boolean' || couldHaveTurned(mod, visible);
+}
+
+/** Does any prediction name the element behind this unobservable change? */
+function namedByPrediction(
+  predicted: PredictedDelta,
+  mod: ElementModification,
+  element: ElementChange | undefined
+): boolean {
+  return (
+    (predicted.elementsModify ?? []).some((m) => modifyNames(m, mod, element)) ||
+    [...(predicted.stateActivates ?? []), ...(predicted.stateDeactivates ?? [])].some((state) =>
+      idMatches(state, mod.elementId)
+    )
+  );
+}
+
+/**
+ * The `visible` changes the diff could not show. An unmeasured row carries
+ * `visible: false`, so an element that reads not visible on both sides with a
+ * side unmeasured yields no modification, although it may have been shown or
+ * hidden. Each is returned as the modification it would have been. An element
+ * measured on NEITHER side is returned only when a prediction names it: it was
+ * as unknown before the action as after, so it is no sign of a change.
+ */
+function unseenChanges(
+  predicted: PredictedDelta,
+  omegaPre: SemanticSnapshot,
+  omegaPost: SemanticSnapshot
+): ElementModification[] {
+  const before = elementIndex(omegaPre);
+  return omegaPost.elements.flatMap((after) => {
+    const pre = before.get(after.id);
+    if (pre === undefined || pre.state.visible !== after.state.visible) return [];
+    const marker = unmeasuredSideOf(pre, after);
+    if (marker.unmeasured === undefined) return [];
+    const mod: ElementModification = {
+      elementId: after.id,
+      description: after.description,
+      property: 'visible',
+      from: String(pre.state.visible),
+      to: String(after.state.visible),
+      significant: true,
+      ...marker,
+    };
+    if (marker.unmeasured !== 'both') return [mod];
+    const element = projectModification(mod, omegaPre, omegaPost);
+    return namedByPrediction(predicted, mod, element) ? [mod] : [];
+  });
+}
+
+/** The `unobservable` report: one entry per unobservable modification. */
+function reportUnobservable(mods: readonly ElementModification[]): UnobservableChange[] {
+  return mods.flatMap((m) =>
+    m.unmeasured === undefined
+      ? []
+      : [{ elementId: m.elementId, property: 'visible' as const, side: m.unmeasured }]
+  );
+}
+
+/**
+ * How many unobservable changes the verdict would have had to judge: those no
+ * prediction covers, `mayChange` does not permit, and the scope does not
+ * exclude. An error that may have surfaced is never permitted and never scoped
+ * away, as in O ⊆ P.
+ */
+function countUnpredictedUnobservable(
+  predicted: PredictedDelta,
+  mods: readonly ElementModification[],
+  scopeIds: readonly string[],
+  omegaPre: SemanticSnapshot,
+  omegaPost: SemanticSnapshot
+): number {
+  return mods.filter((mod) => {
+    const projected = projectModification(mod, omegaPre, omegaPost);
+    // The prediction that names it judges it.
+    if (namedByPrediction(predicted, mod, projected)) return false;
+    if (surfacesError(mod, projected)) return true;
+    if (
+      projected !== undefined &&
+      mayChangeEntryFor(predicted.mayChange ?? [], projected, 'modify', mod.property) >= 0
+    ) {
+      return false;
+    }
+    return scopeIds.length === 0 || idInScope(mod.elementId, scopeIds);
+  }).length;
 }
 
 // ---------------------------------------------------------------------------
@@ -372,12 +561,12 @@ function isErrorLike(change: ElementChange): boolean {
 
 /**
  * Does a modification of an error-like element SURFACE an error — the element
- * becomes visible, or its text changes to something non-empty? Clearing an
+ * becomes visible (or may have, when a side was not measured), or its text changes to something non-empty? Clearing an
  * error (hidden, text emptied) and any other property change do not.
  */
 function surfacesError(mod: ElementModification, element: ElementChange | undefined): boolean {
   if (element === undefined || !isErrorLike(element)) return false;
-  if (mod.property === 'visible') return mod.from === 'false' && mod.to === 'true';
+  if (mod.property === 'visible') return couldHaveTurned(mod, true);
   if (mod.property === 'textContent') {
     // The diff formats an absent value as the string 'undefined' / 'null'
     // (`formatValue`), and empty text is read as absent, so those are empty.
@@ -777,7 +966,15 @@ export interface ComputeVerificationOptions {
  * well-formed {@link PredictedDelta.mayChange} entry counts as predicted for
  * O ⊆ P and is listed in `mayChangeAbsorbed`. It never satisfies P ⊆ O, never
  * absorbs a navigation or an error-like appear, and is not read by active
- * negation or coverage.
+ * negation. Coverage reads it for unobservable changes only.
+ *
+ * Unobservable changes: a `visible` modification with an unmeasured side may
+ * not have happened. It satisfies no prediction, is no surprise, and is listed
+ * in `unobservable`, as is one the diff could not show because the element reads
+ * not visible on both sides ({@link unseenChanges}). When it leaves a predicted fact unread, or
+ * is one O ⊆ P would have had to judge, it lowers coverage and the cycle reads
+ * `Partial`, whatever the measured changes say: `containment` still holds what
+ * they said. One that `mayChange` permits or that lies out of scope does not.
  *
  * Scope (plan D5): when `scope.elementIds` is non-empty, O ⊆ P reads only the
  * observed element changes whose id falls inside the scope or that some
@@ -804,21 +1001,36 @@ export function computeVerification(
   durationMs: number,
   options: ComputeVerificationOptions = {}
 ): EffectVerification {
-  const absorbed = absorbedOcclusions(predicted, observed, omegaPre, omegaPost);
-  const mayChange = absorbedMayChanges(predicted, observed, omegaPre, omegaPost, absorbed);
+  const { measured, unobservable: seen } = partitionByMeasurement(observed);
+  const unobservable = [...seen, ...unseenChanges(predicted, omegaPre, omegaPost)];
+  const absorbed = absorbedOcclusions(predicted, measured, omegaPre, omegaPost);
+  const mayChange = absorbedMayChanges(predicted, measured, omegaPre, omegaPost, absorbed);
   const partition =
     options.narrowToScope === false
       ? undefined
-      : partitionByScope(predicted, observed, scope, absorbed, mayChange, omegaPre, omegaPost);
-  const predictedSubsetObserved = predictedSubsetOfObserved(predicted, observed);
+      : partitionByScope(predicted, measured, scope, absorbed, mayChange, omegaPre, omegaPost);
+  const predictedSubsetObserved = predictedSubsetOfObserved(predicted, measured);
   const observedSubsetPredicted = observedSubsetOfPredicted(
     predicted,
-    partition?.inScope ?? observed,
+    partition?.inScope ?? measured,
     absorbed,
     mayChange
   );
-  const activeNegation = detectActiveNegation(predicted, observed, omegaPre);
-  const coverage = computeCoverage(predicted, scope);
+  const activeNegation = detectActiveNegation(predicted, measured, omegaPre);
+  const coverage = computeCoverage(
+    predicted,
+    scope,
+    measured,
+    unobservable,
+    countUnpredictedUnobservable(
+      predicted,
+      unobservable,
+      options.narrowToScope === false ? [] : (scope.elementIds ?? []),
+      omegaPre,
+      omegaPost
+    ),
+    (mod) => projectModification(mod, omegaPre, omegaPost)
+  );
 
   let outcome: EffectOutcome;
   if (coverage < 1) {
@@ -850,6 +1062,7 @@ export function computeVerification(
       activeNegation,
       coverage,
     },
+    unobservable: reportUnobservable(unobservable),
     cause,
     durationMs,
   };
@@ -924,6 +1137,8 @@ function preReflects(change: ConcurrentChange, pre: SemanticSnapshot): boolean {
  *      action started. Only `appeared` / `disappeared` can be checked against
  *      `pre`; a pre-window `modified` / `content` change first seen by a tick
  *      inside the window reads foreign (fails toward `mixed`, never `causal`);
+ *      A `visible` change whose not-visible side reads `unmeasured` is
+ *      dropped too: it may not have happened, so it is no evidence;
  *   5. a change is owned when its id matches an owned id, or it satisfies a
  *      predicted criterion or an `incidental` criterion;
  *   6. a `'modified'` `visible` change is owned when a declared overlay
@@ -968,6 +1183,13 @@ export function attributeConcurrentChanges(
     }
     if (change.elementId === undefined) return true;
     if (preReflects(change, pre)) continue;
+    if (
+      change.kind === 'modified' &&
+      change.property === 'visible' &&
+      isVisibilityUnmeasured(change)
+    ) {
+      continue;
+    }
     const id = change.elementId;
     if (owned.elementIds.some((pattern) => idMatches(pattern, id))) continue;
     if (

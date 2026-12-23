@@ -74,7 +74,7 @@ import {
   runnerRunVerdict,
   startedRunVerdict,
 } from '../control/runner-run-verdict';
-import { buildVisibilityReport } from './visibility-report';
+import { buildVisibilityReport, countLaidOutUnmeasured } from './visibility-report';
 import {
   scanDOMForInteractiveElements,
   scanDOMForInteractiveElementsWithRefs,
@@ -6104,9 +6104,10 @@ export function createHandlers(
           const state = el.state as Partial<typeof el.state> | undefined;
           const rect = state?.rect;
           const hasLayout = !!rect && (rect.width > 0 || rect.height > 0);
-          const isVisible = state?.visible !== false;
+          const isVisible = state?.visible !== false && !isVisibilityUnmeasured(state);
           return acc + (hasLayout && isVisible ? 1 : 0);
         }, 0);
+        const visibilityUnmeasuredCount = countLaidOutUnmeasured(snapshot.elements);
 
         const modalOpen = (snapshot.modalStack?.count ?? 0) > 0;
 
@@ -6140,6 +6141,7 @@ export function createHandlers(
 
         return success({
           visibleElementCount,
+          visibilityUnmeasuredCount,
           modalOpen,
           hasErrors,
           hasErrorsUnmeasuredReason,
@@ -6205,6 +6207,7 @@ export function createHandlers(
             clippedPct?: number;
             clipScrollable?: boolean;
             textContent?: string;
+            visibilityReason?: string;
           };
         }>;
 
@@ -6226,6 +6229,7 @@ export function createHandlers(
                 clippedPct: state?.clippedPct,
                 clipScrollable: state?.clipScrollable,
                 textContent: state?.textContent,
+                visibilityReason: state?.visibilityReason,
               };
             }),
             modalContext: registry.getModalContext?.(),

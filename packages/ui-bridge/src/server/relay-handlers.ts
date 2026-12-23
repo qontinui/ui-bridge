@@ -61,7 +61,7 @@ import type {
 } from '../control';
 import { matchesElementSelector, type MatchableElement } from './selector-match';
 import { diagnosePageHealth, pageHealthInputFromSnapshot, pageHealthUnknown } from './page-health';
-import { buildVisibilityReport } from './visibility-report';
+import { buildVisibilityReport, countLaidOutUnmeasured } from './visibility-report';
 import type { SemanticSnapshot } from '../ai';
 import { invalidStatesMessage } from '../ai/interaction-states';
 import {
@@ -73,6 +73,7 @@ import { assertSemanticSearchCriteria, isSemanticSearchRequestError } from '../a
 import type { Recency as RecencyType } from '../core/recency';
 import { Recency, isSatisfiedBy, parseRecency } from '../core/recency';
 import { findElements } from '../core/find';
+import { isVisibilityUnmeasured } from '../core/element-state';
 import { computeSnapshotSignature } from '../core/snapshot-signature';
 import {
   isProjectionRequestError,
@@ -3289,13 +3290,18 @@ export function createRelayHandlers(
       const snapshotAnsweredBy = scope.cache.controlSnapshotAnsweredBy;
       const visibleElementCount = snapshot.elements.reduce((acc, el) => {
         const state = el.state as
-          | { rect?: { width: number; height: number }; visible?: boolean }
+          | {
+              rect?: { width: number; height: number };
+              visible?: boolean;
+              visibilityReason?: string;
+            }
           | undefined;
         const rect = state?.rect;
         const hasLayout = !!rect && (rect.width > 0 || rect.height > 0);
-        const isVisible = state?.visible !== false;
+        const isVisible = state?.visible !== false && !isVisibilityUnmeasured(state);
         return acc + (hasLayout && isVisible ? 1 : 0);
       }, 0);
+      const visibilityUnmeasuredCount = countLaidOutUnmeasured(snapshot.elements);
       const modalOpen = (snapshot.modalStack?.count ?? 0) > 0;
 
       // hasErrors: from the console-errors read this scope holds (the pinned
@@ -3343,6 +3349,7 @@ export function createRelayHandlers(
       return success(
         {
           visibleElementCount,
+          visibilityUnmeasuredCount,
           modalOpen,
           hasErrors,
           hasErrorsUnmeasuredReason,
@@ -3438,6 +3445,7 @@ export function createRelayHandlers(
             clippedPct?: number;
             clipScrollable?: boolean;
             textContent?: string;
+            visibilityReason?: string;
           };
         }>;
 
@@ -3459,6 +3467,7 @@ export function createRelayHandlers(
               clippedPct: el.state?.clippedPct,
               clipScrollable: el.state?.clipScrollable,
               textContent: el.state?.textContent,
+              visibilityReason: el.state?.visibilityReason,
             })),
             modalContext: snapshot?.modalStack,
             minRatio: params?.minRatio,

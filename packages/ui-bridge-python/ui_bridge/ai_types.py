@@ -562,6 +562,8 @@ class ElementModification(BaseModel):
     from_value: str = Field(alias="from")
     to_value: str = Field(alias="to")
     significant: bool
+    unmeasured: Literal["pre", "post", "both"] | None = None
+    """On a ``visible`` change: the side nothing measured, so it may not have happened."""
 
     model_config = {"populate_by_name": True}
 

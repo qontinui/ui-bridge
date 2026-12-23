@@ -7,6 +7,7 @@
 
 import type {
   AIDiscoveredElement,
+  ElementModification,
   FormAnalysis,
   FormState,
   PageContext,
@@ -320,7 +321,9 @@ function generateFormStateSummary(form: FormState): string {
 export function generateDiffSummary(
   appeared: string[],
   disappeared: string[],
-  modified: Array<{ description: string; property: string; from: string; to: string }>,
+  modified: Array<
+    Pick<ElementModification, 'description' | 'property' | 'from' | 'to' | 'unmeasured'>
+  >,
   maxListed: number = Infinity,
   totals: { appeared?: number; disappeared?: number; modified?: number } = {}
 ): string {
@@ -342,7 +345,8 @@ export function generateDiffSummary(
     const listed = modified.slice(0, 5);
     for (const mod of listed) {
       lines.push(
-        `  - ${mod.description}: ${mod.property} changed from "${mod.from}" to "${mod.to}"`
+        `  - ${mod.description}: ${mod.property} changed from "${mod.from}" to "${mod.to}"` +
+          (mod.unmeasured === undefined ? '' : ' (visibility unmeasured)')
       );
     }
     if (modifiedTotal > listed.length) {

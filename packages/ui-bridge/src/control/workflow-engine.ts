@@ -21,7 +21,7 @@ import { buildActionFailureDetails } from '../diagnostics';
 import { SemanticSnapshotManager, createSnapshotManager } from '../ai/semantic-snapshot';
 import { computeDiff } from '../ai/semantic-diff';
 import type { SemanticSnapshot, ElementChange } from '../ai/types';
-import { computeVerification } from './effect-containment';
+import { computeVerification, predictsOutsideScope } from './effect-containment';
 import { composeSignatures } from './effect-composition';
 import type { CompositionStep } from './effect-composition';
 import type { SignatureLookup } from './effect-signatures';
@@ -559,6 +559,7 @@ export class DefaultWorkflowEngine implements WorkflowEngine {
     // union of the signature-bearing steps' scopes, and a signature-less or
     // `custom` step contributes none of it while it can change anything, so
     // narrowing to it would hide exactly the drift this check exists to catch.
+    state.compositionScopeMiss = predictsOutsideScope(composed.predicted, composed.scope);
     state.compositionVerification = computeVerification(
       composed.predicted,
       observed,
@@ -866,13 +867,19 @@ export class DefaultWorkflowEngine implements WorkflowEngine {
     // evidence about the WHOLE run, so it caps the verdict too: a composed
     // prediction that did not hold (`Failure`, `Contradiction`) or that does
     // not explain what the run did (`Surprise`: unpredicted changes, or a
-    // match the run cannot be credited with) makes the run `failed`; one whose
-    // predicted scope was partly unobservable (`Partial`) caps it at
-    // `unknown(input_missing)`. `Confirmed` leaves the steps' fold alone.
+    // match the run cannot be credited with) makes the run `failed`; one that
+    // could not read everything it had to (`Partial`) caps it at `unknown`:
+    // `hit_test_unmeasurable` when a visibility was not measured,
+    // `input_missing` when part of the predicted scope was not captured.
+    // `Confirmed` leaves the steps' fold alone.
     const composition = state.compositionVerification?.outcome;
     const compositionFailed =
       composition === 'Failure' || composition === 'Contradiction' || composition === 'Surprise';
-    if (composition === 'Partial') runLevel.push('input_missing');
+    if (composition === 'Partial') {
+      const unread = (state.compositionVerification?.unobservable.length ?? 0) > 0;
+      if (unread) runLevel.push('hit_test_unmeasurable');
+      if (!unread || state.compositionScopeMiss) runLevel.push('input_missing');
+    }
     if (runLevel.length > 0) {
       if (outcome !== 'failed') outcome = 'unknown';
       // A run with no step verdicts keeps `no_results` beside the caps.
@@ -928,6 +935,8 @@ interface WorkflowRunState {
   rangeSteps?: WorkflowStep[];
   /** D3 Phase 3b workflow-level composition verification, when enabled. */
   compositionVerification?: EffectVerification;
+  /** Did the composed prediction name an element outside the composed scope? */
+  compositionScopeMiss?: boolean;
 }
 
 /**

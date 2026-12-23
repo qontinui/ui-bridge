@@ -26,6 +26,7 @@ export function makeEffectVerification(
       activeNegation: false,
       coverage: 1,
     },
+    unobservable: [],
     cause: 'causal',
     durationMs: 0,
     ...overrides,

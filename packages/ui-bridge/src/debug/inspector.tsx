@@ -12,7 +12,7 @@ import { getGlobalAnnotationStore } from '../annotations';
 // `2026-11-08-ui-bridge-element-state-has-two-readers-and-no-aria-busy`, D1):
 // the inspector shows the state the registry snapshot reports, not a private
 // reading whose `visible` had no viewport, visibility or occlusion arm.
-import { getElementState } from '../core/element-state';
+import { getElementState, isVisibilityUnmeasured } from '../core/element-state';
 import { INSPECTOR_PANEL_ATTR } from '../core/inspector-panel';
 
 /**
@@ -486,9 +486,13 @@ function StateSections({ reading }: { reading: InspectorStateReading }) {
         <div style={{ marginBottom: '8px', fontWeight: 'bold', color: '#f3f4f6' }}>State</div>
         <div>
           <span style={labelKeyStyles}>Visible:</span>
-          <span style={{ color: state.visible ? '#10b981' : '#ef4444' }}>
-            {state.visible ? 'Yes' : 'No'}
-          </span>
+          {isVisibilityUnmeasured(state) ? (
+            <span style={{ color: '#fbbf24' }}>Unknown (unmeasured)</span>
+          ) : (
+            <span style={{ color: state.visible ? '#10b981' : '#ef4444' }}>
+              {state.visible ? 'Yes' : 'No'}
+            </span>
+          )}
           {coveredByPanel && (
             <span style={{ color: '#fbbf24', marginLeft: '8px' }}>
               (covered by inspector panel)

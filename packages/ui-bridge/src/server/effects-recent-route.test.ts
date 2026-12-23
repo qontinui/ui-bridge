@@ -30,6 +30,7 @@ function fakeVerification(): EffectVerification {
       activeNegation: false,
       coverage: 1,
     },
+    unobservable: [],
     cause: 'causal',
     durationMs: 1,
   };

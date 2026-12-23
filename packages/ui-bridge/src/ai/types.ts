@@ -967,6 +967,13 @@ export interface ElementModification {
   to: string;
   /** Whether this is a significant change */
   significant: boolean;
+  /**
+   * Set on a `visible` change only: the side (or sides) whose visibility was
+   * not measured (`visibilityReason: 'unmeasured'`). Its `from` / `to` then
+   * reads `false`, which is UNKNOWN, so the change may not have happened. Such
+   * a change is never evidence that something became visible or hidden.
+   */
+  unmeasured?: 'pre' | 'post' | 'both';
 }
 
 // ============================================================================
@@ -1601,6 +1608,11 @@ export interface CompactElement {
   type: string;
   label?: string;
   visible: boolean;
+  /**
+   * Why `visible` is false, when the element's state says. `'unmeasured'`
+   * means it was not measured: UNKNOWN, not hidden.
+   */
+  visibilityReason?: ElementState['visibilityReason'];
   enabled: boolean;
   text?: string;
   value?: string;

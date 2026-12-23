@@ -25,7 +25,7 @@ The containments are P ⊆ O (everything predicted was observed) and O ⊆ P
 | `Surprise` | The prediction held, but something unpredicted also changed. It is also used when the cause is `mixed` or `unknown`. |
 | `Failure` | A predicted change did not happen. |
 | `Contradiction` | A predicted change was met by its opposite. |
-| `Partial` | Part of the predicted scope could not be observed. |
+| `Partial` | Part of what the check had to read could not be observed: a predicted element outside the captured scope, or an [unmeasured visibility](#unmeasured-visibility). |
 
 The result comes back as `effectVerification` on the action's response.
 
@@ -144,7 +144,8 @@ The rules `coveredBy` follows:
 - `clipped`, `hidden`, `off-screen`, `no-layout` and `unmeasured` are never
   absorbed. Nor is an element that a different occluder covers. (`unmeasured`
   means no measurement reached the element, so whether it is visible is
-  UNKNOWN; it never means "not rendered".)
+  UNKNOWN; it never means "not rendered".) See
+  [Unmeasured visibility](#unmeasured-visibility).
 - It asserts nothing. A `coveredBy` overlay that covers nothing still reads
   `Confirmed`, as long as everything else in the prediction holds.
 - Background observation follows the same rule. A covered element that a
@@ -158,6 +159,29 @@ Every absorbed change is listed on the verification as
 overlay covered. Use the narrowest id glob that names the overlay: a glob broad
 enough to match an unrelated registered occluder, such as a toast, absorbs that
 occluder's coverage as well.
+
+## Unmeasured visibility
+
+A `visible` change with a side whose `visibilityReason` is `'unmeasured'` may or
+may not have happened. The verifier neither credits it to a prediction nor calls
+it a surprise. It lists the change in `unobservable: { elementId, property, side }[]`,
+where `side` is `'pre'`, `'post'` or `'both'`. An element that reads not visible
+on both sides, with a side unmeasured, may have been shown or hidden although the
+diff shows nothing, so it is listed too. One measured on neither side is listed
+only when a prediction names it.
+
+The measured side still counts. An element measured hidden after the action was
+not shown, so a prediction that it would be reads `Failure`.
+
+The change lowers `coverage`, so the cycle reads `Partial`, when it is the only
+evidence for a predicted fact, or when nothing predicts it and the check would
+have had to judge it. A change that `mayChange` permits or that lies out of
+scope is listed and changes nothing else.
+
+`Partial` wins over the other outcomes, as it does for any missing coverage. A
+cycle that also has a measured surprise or a measured failure reads `Partial`;
+`containment.observedSubsetPredicted` and
+`containment.predictedSubsetObserved` are `false` there and say so.
 
 ## Permitting changes: `mayChange`
 
@@ -196,7 +220,8 @@ text change but still reads `Surprise` if a `page.*` element vanishes.
 The rules `mayChange` follows:
 
 - It is a permission only. It never satisfies P ⊆ O, and a permitted region
-  that does not change is fine. Active negation and coverage do not read it.
+  that does not change is fine. Active negation does not read it. Coverage reads
+  it only to leave out a permitted change that was not measured.
 - It never absorbs a navigation. `navigationTo` governs that.
 - It never absorbs an error. An appeared error element (an `alert`, or a
   semantic type containing `error`) is governed by `errorsAppear` alone, even

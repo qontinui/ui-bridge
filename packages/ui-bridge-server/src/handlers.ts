@@ -310,6 +310,7 @@ function toCompactElement(el: AIDiscoveredElement): CompactElement {
     enabled: el.state.enabled,
     actions: el.actions,
   };
+  if (el.state.visibilityReason) compact.visibilityReason = el.state.visibilityReason;
   if (el.label) compact.label = el.label;
   if (el.state.textContent) {
     compact.text =

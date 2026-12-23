@@ -679,7 +679,7 @@ export class ChangeTracker {
   private matchesPredicate(diff: SemanticDiff, predicate: ChangePredicate): boolean {
     // anySignificantChange
     if (predicate.anySignificantChange) {
-      if (hasSignificantChanges(diff, ELEMENTS_ONLY)) return true;
+      if (hasSignificantChanges(withoutUnobservable(diff), ELEMENTS_ONLY)) return true;
     }
 
     // elementAppeared
@@ -723,6 +723,8 @@ export class ChangeTracker {
       const found = diff.changes.modified.some((m) => {
         if (m.elementId !== elementId) return false;
         if (m.property !== property) return false;
+        // A `visible` change with an unmeasured side is not proven to have happened.
+        if (m.unmeasured !== undefined) return false;
         if (expectedValue !== undefined && m.to !== expectedValue) return false;
         return true;
       });
@@ -919,7 +921,9 @@ export class ChangeTracker {
           });
         }
 
-        const significantMods = modified.filter((m) => m.significant);
+        // An unmeasured `visible` change restarts the settle timer above, since
+        // it may have happened, but it is not recorded as one that did.
+        const significantMods = modified.filter((m) => m.significant && m.unmeasured === undefined);
         if (significantMods.length > 0) {
           recorder.record({
             offsetMs,
@@ -990,6 +994,11 @@ export class ChangeTracker {
 
   /**
    * Classify a diff into a semantic category.
+   *
+   * A `visible` change with an unmeasured side ({@link ElementModification}
+   * `unmeasured`) scores nothing: whether it happened is unknown. A diff that
+   * holds nothing else reads `no-op` with confidence 0, and the summary names
+   * the change.
    */
   categorizeChanges(diff: SemanticDiff): CategorizedDiff {
     const scores: Record<ChangeCategory, number> = {
@@ -1064,7 +1073,10 @@ export class ChangeTracker {
 
     // UI-state signals (visibility, enabled, expanded toggling)
     const visibilityMods = diff.changes.modified.filter(
-      (m) => m.property === 'visible' || m.property === 'enabled' || m.property === 'checked'
+      (m) =>
+        (m.property === 'visible' && m.unmeasured === undefined) ||
+        m.property === 'enabled' ||
+        m.property === 'checked'
     );
     if (visibilityMods.length > 0) {
       scores['ui-state'] += 0.3 + Math.min(visibilityMods.length * 0.15, 0.5);
@@ -1109,6 +1121,10 @@ export class ChangeTracker {
       .sort(([, a], [, b]) => b - a);
 
     if (sortedCategories.length === 0) {
+      if (!hasSignificantChanges(withoutUnobservable(diff), ELEMENTS_ONLY)) {
+        // Every significant change is a `visible` one nothing measured.
+        return { category: 'no-op', confidence: 0, secondaryCategories: [], diff };
+      }
       // Something changed but doesn't match known patterns
       return {
         category: 'ui-state',
@@ -1244,7 +1260,11 @@ export class ChangeTracker {
       const maxItems = Math.min(significantMods.length, 3);
       const details = significantMods
         .slice(0, maxItems)
-        .map((m) => `  ~ ${m.description}: ${m.property} "${m.from}" -> "${m.to}"`)
+        .map(
+          (m) =>
+            `  ~ ${m.description}: ${m.property} "${m.from}" -> "${m.to}"` +
+            (m.unmeasured === undefined ? '' : ' (visibility unmeasured)')
+        )
         .join('\n');
       const suffix =
         significantMods.length > maxItems
@@ -2231,4 +2251,10 @@ function sleep(ms: number): Promise<void> {
  */
 async function loadTauriEventModule(specifier: string): Promise<unknown> {
   return import(/* @vite-ignore */ /* turbopackIgnore: true */ /* webpackIgnore: true */ specifier);
+}
+
+/** `diff` without the `visible` changes that have an unmeasured side. */
+function withoutUnobservable(diff: SemanticDiff): SemanticDiff {
+  const modified = diff.changes.modified.filter((m) => m.unmeasured === undefined);
+  return { ...diff, changes: { ...diff.changes, modified } };
 }

@@ -31,7 +31,7 @@ import type { SemanticSnapshot, ElementChange, ElementModification } from '../ai
  *                   `containment.observedSubsetPredicted` tells the two apart.
  * - `Failure`       — a predicted change simply did not happen (no active negation).
  * - `Contradiction` — a predicted change was met by its opposite (active negation).
- * - `Partial`       — part of the predicted scope was unobservable (coverage < 1).
+ * - `Partial`       — part of what the verdict must read was unobservable (coverage < 1).
  */
 export type EffectOutcome = 'Confirmed' | 'Surprise' | 'Failure' | 'Contradiction' | 'Partial';
 
@@ -308,9 +308,23 @@ export interface EffectVerification {
     observedSubsetPredicted: boolean;
     /** A predicted change was met by its opposite (see plan §6.3). */
     activeNegation: boolean;
-    /** Fraction of the predicted scope that was observable, 0..1. */
+    /**
+     * Fraction of the facts the verdict reads that were observable, 0..1. The
+     * facts are the predicted ones, plus one for each {@link
+     * EffectVerification.unobservable} change that no prediction covers, that
+     * `mayChange` does not permit and that lies in scope.
+     */
     coverage: number;
   };
+  /**
+   * Every observed `visible` change with a side nothing measured
+   * (`visibilityReason: 'unmeasured'`), in observation order, then those the
+   * diff could not show because the element reads not visible on both sides (an
+   * element measured on neither side only when a prediction names it). Whether it happened is UNKNOWN, so it satisfies no
+   * prediction and is no surprise: it lowers `coverage` instead, unless
+   * `mayChange` permits it or it is out of scope. Always present.
+   */
+  unobservable: UnobservableChange[];
   /**
    * Every observed `visible` change that {@link PredictedDelta.coveredBy}
    * absorbed, in observation order: `elementId` was covered (`true → false`)
@@ -342,6 +356,16 @@ export interface EffectVerification {
   cause: EffectCause;
   /** Wall-clock duration of the verify cycle, ms. */
   durationMs: number;
+}
+
+/** One observed change whose measurement is missing on one side or both. */
+export interface UnobservableChange {
+  /** The element whose visibility could not be read. */
+  elementId: string;
+  /** Only `visible` can be unmeasured. */
+  property: 'visible';
+  /** The side that was not measured. */
+  side: 'pre' | 'post' | 'both';
 }
 
 /** One `visible` change absorbed by {@link PredictedDelta.coveredBy}. */

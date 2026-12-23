@@ -29,6 +29,7 @@ import { UI_BRIDGE_ROUTES, type UIBridgeServerHandlers, type VisibilityReport } 
 const EMPTY_REPORT: VisibilityReport = {
   occlusions: [],
   clipped: [],
+  unmeasured: [],
   elementCount: 0,
   minRatio: 0.02,
   includeExpected: false,

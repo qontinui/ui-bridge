@@ -30,9 +30,16 @@
  *   - visible elements, none with geometry  → `unknown{input_missing}`
  *   - elements, but EVERY one reports
  *     `visible: false` (occluded / hidden /
- *     off-screen / no-layout / unmeasured)  → `unknown{input_missing}` —
+ *     off-screen / no-layout)               → `unknown{input_missing}` —
  *     what is on screen is not a registered element, so the producer could
  *     not see the page; it is not a blank page
+ *   - elements, none visible, and at least
+ *     one's visibility was not measured
+ *     (`visibilityReason: 'unmeasured'`)    → `unknown{hit_test_unmeasurable}` —
+ *     that one may be on screen
+ *   - the visible elements leave the page
+ *     nearly empty, unmeasured ones could
+ *     fill it, no other check is CRITICAL   → `unknown{hit_test_unmeasurable}`
  *   - the analyzer threw                    → `unknown{producer_failed}`
  *
  * Visible elements without a `normalizedRect` are no longer skipped silently:
@@ -40,7 +47,9 @@
  * `{ dimension: "geometry", code: "input_missing" }`, so a page whose
  * elements carry no geometry reads as UNMEASURED, not as spatially empty.
  * Elements whose snapshot carries no boolean `state.visible` are counted the
- * same way under `dimension: "visibility"` — never assumed hidden.
+ * same way under `dimension: "visibility"` — never assumed hidden. An element
+ * whose visibility was not measured (`visibilityReason: 'unmeasured'`) is
+ * counted under `dimension: "visibility"` too, with `hit_test_unmeasurable`.
  *
  * Fold semantics (see Step 7: Visual anomalies):
  *
@@ -56,6 +65,7 @@
  */
 
 import type { DiscoveredElement } from '../control';
+import { isVisibilityUnmeasured } from '../core/element-state';
 import { truncateCodePoints } from '../core/text';
 import {
   Observation,
@@ -163,9 +173,14 @@ function visibilityStated(el: DiscoveredElement): boolean {
   return typeof (el.state as { visible?: unknown } | undefined)?.visible === 'boolean';
 }
 
+/** Was this element's visibility looked for and not measured? */
+function visibilityUnmeasured(el: DiscoveredElement): boolean {
+  return isVisibilityUnmeasured(el.state);
+}
+
 /**
  * Why a snapshot that HAS elements left the producer nothing to place on
- * screen. Two causes, one answer (`unknown{input_missing}`):
+ * screen. Three causes; the first two answer `unknown{input_missing}`:
  *
  *  - (a) some elements never said whether they are visible, or the visible
  *    ones carry no geometry — the inputs were missing (and are counted in
@@ -175,12 +190,23 @@ function visibilityStated(el: DiscoveredElement): boolean {
  *    overlay occluding them, another route, content scrolled away) — and
  *    page-health measures only registered elements. A page the producer
  *    cannot see is not a blank page, so this is never a CRITICAL report.
+ *  - (c) none is visible and some were not measured (`visibilityReason:
+ *    'unmeasured'`): those may be on screen, so the answer is
+ *    `unknown{hit_test_unmeasurable}`.
  */
 function nothingOnScreenDetail(
   elements: DiscoveredElement[],
   visibleCount: number,
-  visibilityUnstated: number
+  visibilityUnstated: number,
+  notMeasured: number
 ): string {
+  if (visibilityUnstated === 0 && visibleCount === 0 && notMeasured > 0) {
+    return (
+      `the visibility of ${notMeasured} of ${elements.length} element(s) was not measured ` +
+      "(visibilityReason: 'unmeasured') and none of the others is visible, so no element can " +
+      'be placed on screen; this says nothing about whether the page is blank'
+    );
+  }
   if (visibilityUnstated === 0 && visibleCount > 0) {
     return (
       `all ${visibleCount} visible element(s) carry no normalizedRect, so spatial ` +
@@ -420,52 +446,17 @@ function observe(
   return analyze(elements, base);
 }
 
-function analyze(
-  elements: DiscoveredElement[],
-  base: ObservationProvenanceInit
-): PageHealthObservation {
-  const findings: PageHealthFinding[] = [];
-
-  // Considered = every element that is, or may be, on screen: the visible
-  // ones plus those whose snapshot never said whether they are visible.
-  // Measured = the visible ones carrying a normalized rect. Each considered
-  // element that is not measured is COUNTED under the one dimension that
-  // stopped it, never silently dropped.
-  const visibilityUnstated = elements.filter((el) => !visibilityStated(el)).length;
-  const onScreen = elements.filter(isVisible);
-  const visible = onScreen.filter((el) => rectOf(el) !== null);
-  const withoutGeometry = onScreen.length - visible.length;
-  const unmeasured: UnmeasuredDimension[] = [];
-  if (withoutGeometry > 0) {
-    unmeasured.push({ dimension: 'geometry', count: withoutGeometry, code: 'input_missing' });
-  }
-  if (visibilityUnstated > 0) {
-    unmeasured.push({ dimension: 'visibility', count: visibilityUnstated, code: 'input_missing' });
-  }
-  const coverage = {
-    considered: onScreen.length + visibilityUnstated,
-    measured: visible.length,
-    unmeasured,
-  };
-
-  if (elements.length > 0 && visible.length === 0) {
-    // Elements exist but none can be placed on screen. The spatial checks
-    // would run over nothing and report a CRITICAL blank page that no
-    // evidence supports — the producer did not look at the page, so it says
-    // why it could not.
-    return Observation.unknown(
-      'input_missing',
-      nothingOnScreenDetail(elements, onScreen.length, visibilityUnstated),
-      Observation.provenance({ ...base, coverage })
-    );
-  }
-
-  // --- Step 2: Spatial coverage ----------------------------------------------
+/** The {@link GRID_SIZE} grid the placed elements fill, whole and by half. */
+function spatialCoverage(placed: DiscoveredElement[]): {
+  grid: boolean[][];
+  coveragePct: number;
+  leftHalfPct: number;
+  rightHalfPct: number;
+} {
   const grid: boolean[][] = Array.from({ length: GRID_SIZE }, () =>
     Array.from({ length: GRID_SIZE }, () => false)
   );
-
-  for (const el of visible) {
+  for (const el of placed) {
     const rect = rectOf(el) as NormalizedRect;
     const colStart = Math.max(0, Math.floor(rect.x * GRID_SIZE));
     const colEnd = Math.min(GRID_SIZE, Math.ceil((rect.x + rect.width) * GRID_SIZE));
@@ -480,32 +471,128 @@ function analyze(
 
   const totalCells = GRID_SIZE * GRID_SIZE;
   const halfCells = totalCells / 2;
-  let filled = 0;
   let leftFilled = 0;
   let rightFilled = 0;
-  const half = GRID_SIZE / 2;
-  for (let r = 0; r < GRID_SIZE; r++) {
-    for (let c = 0; c < GRID_SIZE; c++) {
-      if (grid[r][c]) {
-        filled++;
-        if (c < half) leftFilled++;
-        else rightFilled++;
-      }
-    }
+  for (const row of grid) {
+    row.forEach((cell, c) => {
+      if (!cell) return;
+      if (c < GRID_SIZE / 2) leftFilled++;
+      else rightFilled++;
+    });
   }
-  const coveragePct = Math.round((filled / totalCells) * 100);
-  const leftHalfPct = Math.round((leftFilled / halfCells) * 100);
-  const rightHalfPct = Math.round((rightFilled / halfCells) * 100);
+  return {
+    grid,
+    coveragePct: Math.round(((leftFilled + rightFilled) / totalCells) * 100),
+    leftHalfPct: Math.round((leftFilled / halfCells) * 100),
+    rightHalfPct: Math.round((rightFilled / halfCells) * 100),
+  };
+}
 
-  let spatialSeverity: PageHealthSeverity = 'OK';
-  if (coveragePct < 15) spatialSeverity = 'CRITICAL';
-  else if (coveragePct < 30) spatialSeverity = 'WARNING';
-  if (rightHalfPct < 5 && leftHalfPct > 20) spatialSeverity = 'CRITICAL';
+/** What a filled area says about the page. */
+function spatialClaim(area: ReturnType<typeof spatialCoverage>): PageHealthSeverity {
+  if (area.coveragePct < 15) return 'CRITICAL';
+  if (area.rightHalfPct < 5 && area.leftHalfPct > 20) return 'CRITICAL';
+  return area.coveragePct < 30 ? 'WARNING' : 'OK';
+}
+
+/** What the number of elements in the content region says about the page. */
+function contentClaim(content: number): PageHealthSeverity {
+  if (content === 0) return 'CRITICAL';
+  return content < 3 ? 'WARNING' : 'OK';
+}
+
+/** How many of the placed elements have their centre in each layout region. */
+function layoutRegions(placed: DiscoveredElement[]): {
+  sidebar: number;
+  header: number;
+  content: number;
+} {
+  const regions = { sidebar: 0, header: 0, content: 0 };
+  for (const el of placed) {
+    const rect = rectOf(el) as NormalizedRect;
+    if (rect.x + rect.width / 2 < 0.2) regions.sidebar++;
+    else if (rect.y + rect.height / 2 < 0.08) regions.header++;
+    else regions.content++;
+  }
+  return regions;
+}
+
+function analyze(
+  elements: DiscoveredElement[],
+  base: ObservationProvenanceInit
+): PageHealthObservation {
+  const findings: PageHealthFinding[] = [];
+
+  // Considered = every element that is, or may be, on screen: the visible
+  // ones, those whose snapshot never said whether they are visible, and those
+  // whose visibility was not measured.
+  // Measured = the visible ones carrying a normalized rect. Each considered
+  // element that is not measured is COUNTED under the one dimension that
+  // stopped it, never silently dropped.
+  const notMeasured = elements.filter(visibilityUnmeasured).length;
+  const visibilityUnstated = elements.filter(
+    (el) => !visibilityStated(el) && !visibilityUnmeasured(el)
+  ).length;
+  const onScreen = elements.filter((el) => isVisible(el) && !visibilityUnmeasured(el));
+  const visible = onScreen.filter((el) => rectOf(el) !== null);
+  const withoutGeometry = onScreen.length - visible.length;
+  const unmeasured: UnmeasuredDimension[] = [];
+  if (withoutGeometry > 0) {
+    unmeasured.push({ dimension: 'geometry', count: withoutGeometry, code: 'input_missing' });
+  }
+  if (visibilityUnstated > 0) {
+    unmeasured.push({ dimension: 'visibility', count: visibilityUnstated, code: 'input_missing' });
+  }
+  if (notMeasured > 0) {
+    unmeasured.push({ dimension: 'visibility', count: notMeasured, code: 'hit_test_unmeasurable' });
+  }
+  const coverage = {
+    considered: onScreen.length + visibilityUnstated + notMeasured,
+    measured: visible.length,
+    unmeasured,
+  };
+
+  if (elements.length > 0 && visible.length === 0) {
+    // Elements exist but none can be placed on screen. The spatial checks
+    // would run over nothing and report a CRITICAL blank page that no
+    // evidence supports — the producer did not look at the page, so it says
+    // why it could not.
+    return Observation.unknown(
+      onScreen.length === 0 && visibilityUnstated === 0 && notMeasured > 0
+        ? 'hit_test_unmeasurable'
+        : 'input_missing',
+      nothingOnScreenDetail(elements, onScreen.length, visibilityUnstated, notMeasured),
+      Observation.provenance({ ...base, coverage })
+    );
+  }
+
+  // An element whose visibility was not measured may be on screen, so a CRITICAL
+  // "too little is here" stands only when it would hold with every such element
+  // showing. One without a normalized rect (a geometry-backed element has none)
+  // could be anywhere. A CRITICAL that does not stand is reported as a WARNING
+  // naming the doubt, and the page reads unknown unless another check is CRITICAL.
+  const possible = elements.filter((el) => visibilityUnmeasured(el) && rectOf(el) !== null);
+  const unplaceable = notMeasured > possible.length;
+  const doubt =
+    notMeasured > 0 ? ` (${notMeasured} more element(s) whose visibility was not measured)` : '';
+  let overturnable = false;
+  const settled = (claim: PageHealthSeverity, upToClaim: PageHealthSeverity) => {
+    if (claim !== 'CRITICAL' || (!unplaceable && upToClaim === 'CRITICAL')) return claim;
+    overturnable = true;
+    return 'WARNING';
+  };
+
+  // --- Step 2: Spatial coverage ----------------------------------------------
+  const measuredArea = spatialCoverage(visible);
+  const { coveragePct, leftHalfPct, rightHalfPct, grid } = measuredArea;
+  const upTo = spatialCoverage([...visible, ...possible]);
+
+  const spatialSeverity = settled(spatialClaim(measuredArea), spatialClaim(upTo));
 
   findings.push({
     check: 'spatial_coverage',
     severity: spatialSeverity,
-    detail: `Elements cover ${coveragePct}% of viewport. Left=${leftHalfPct}%, Right=${rightHalfPct}%`,
+    detail: `Elements cover ${coveragePct}% of viewport. Left=${leftHalfPct}%, Right=${rightHalfPct}%${doubt}`,
     data: {
       coverage_pct: coveragePct,
       left_half_pct: leftHalfPct,
@@ -514,26 +601,16 @@ function analyze(
   });
 
   // --- Step 3: Layout regions ------------------------------------------------
-  let sidebar = 0;
-  let header = 0;
-  let content = 0;
-  for (const el of visible) {
-    const rect = rectOf(el) as NormalizedRect;
-    const cx = rect.x + rect.width / 2;
-    const cy = rect.y + rect.height / 2;
-    if (cx < 0.2) sidebar++;
-    else if (cy < 0.08) header++;
-    else content++;
-  }
-
-  let layoutSeverity: PageHealthSeverity = 'OK';
-  if (content === 0) layoutSeverity = 'CRITICAL';
-  else if (content < 3) layoutSeverity = 'WARNING';
+  const { sidebar, header, content } = layoutRegions(visible);
+  const layoutSeverity = settled(
+    contentClaim(content),
+    contentClaim(content + layoutRegions(possible).content)
+  );
 
   findings.push({
     check: 'layout_regions',
     severity: layoutSeverity,
-    detail: `sidebar=${sidebar}, header=${header}, content=${content}`,
+    detail: `sidebar=${sidebar}, header=${header}, content=${content}${doubt}`,
     data: { sidebar, header, content },
   });
 
@@ -663,6 +740,16 @@ function analyze(
 
   // --- Step 9: Worst severity rollup ----------------------------------------
   const summary = worstSeverity(findings);
+
+  if (overturnable && summary !== 'CRITICAL') {
+    return Observation.unknown(
+      'hit_test_unmeasurable',
+      `the measured elements alone leave the page nearly empty (${coveragePct}% covered, ` +
+        `${content} in the content region), but the visibility of ${notMeasured} more ` +
+        'element(s) was not measured, so whether it is empty is not known',
+      Observation.provenance({ ...base, coverage })
+    );
+  }
 
   return Observation.measured(
     {

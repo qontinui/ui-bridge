@@ -402,6 +402,16 @@ class ElementState(BaseModel):
             "read `disabled` / `aria_disabled`, not this."
         )
     )
+    visibility_reason: str | None = Field(
+        None,
+        alias="visibilityReason",
+        description=(
+            "Why `visible` is False, when the server says (for example 'occluded' "
+            "or 'off-screen'). 'unmeasured' means the element's visibility was NOT "
+            "measured, so `visible: False` is UNKNOWN, not hidden. None when the "
+            "server sent no reason."
+        ),
+    )
     disabled: bool = Field(
         False,
         description=(

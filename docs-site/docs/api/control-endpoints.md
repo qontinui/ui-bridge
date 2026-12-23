@@ -1230,6 +1230,7 @@ not tell you which one the user can actually read.
         "scrollReachable": true
       }
     ],
+    "unmeasured": [],
     "elementCount": 184,
     "minRatio": 0.02,
     "includeExpected": false,
@@ -1286,12 +1287,20 @@ The same measurement is on each element's state: `visibilityReason: "clipped"`
 `clippedPct` (0-100) and `clipScrollable`, with `visible` following the
 occlusion verdict over the in-clip sample points.
 
+#### Unmeasured is not clear
+
+An element whose visibility was not measured (`visibilityReason: "unmeasured"`)
+names no occluder, but nothing shows that it is uncovered. It is listed in
+`unmeasured` as `{ element, label? }`, always present. When no occlusion was
+found and `unmeasured` is not empty, `verdict` is `unknown_unmeasured`.
+
 #### Verdicts
 
 | `verdict`                | Meaning                                                   |
 | ------------------------ | --------------------------------------------------------- |
 | `clear`                  | Elements were swept and nothing (unexpected) is covered.  |
 | `occlusions_found`       | At least one entry in `occlusions`.                       |
+| `unknown_unmeasured`     | No occlusion was found, but some elements were not measured. UNKNOWN. |
 | `unknown_empty_registry` | The registry held no elements, so nothing could be swept. |
 
 `unknown_empty_registry` exists so an empty `occlusions` list is never mistaken

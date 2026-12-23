@@ -209,6 +209,7 @@ export function sceneContribution(entry: SceneEntry): SemanticContribution {
     byKind.set(e.kind, k);
   }
   const visible = byVisibility.get('visible') ?? 0;
+  const unmeasured = byVisibility.get('unmeasured') ?? 0;
   const kinds = [...byKind.entries()]
     .sort(([a], [b]) => byText(a, b))
     .map(([kind, n]) => `${kind} ${n.visible}/${n.total}`)
@@ -227,7 +228,7 @@ export function sceneContribution(entry: SceneEntry): SemanticContribution {
     `; ${p.camera.type} at [${cam}]` +
     `; tick ${p.worldTick === null ? 'none' : p.worldTick}` +
     (p.frozen ? '; frozen' : '') +
-    '.';
+    (unmeasured > 0 ? `; ${unmeasured} unmeasured` : '.');
 
   const facts: SemanticContribution['facts'] = {
     sceneId: entry.sceneId,

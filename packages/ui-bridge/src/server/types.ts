@@ -396,6 +396,12 @@ export interface ElementExpectResponse {
 export interface StateSummary {
   /** Count of snapshot elements that are both layout-positioned and visible. */
   visibleElementCount: number;
+  /**
+   * Count of layout-positioned snapshot elements whose visibility was not
+   * measured (`visibilityReason: 'unmeasured'`). They are not in
+   * `visibleElementCount`, and they are not known to be hidden.
+   */
+  visibilityUnmeasuredCount: number;
   /** True when the snapshot's `modalStack` has at least one entry. */
   modalOpen: boolean;
   /**
@@ -2964,6 +2970,13 @@ export interface VisibilityClippedEntry {
   scrollReachable: boolean;
 }
 
+/** An element the sweep could not judge: its visibility was not measured. */
+export interface VisibilityUnmeasuredEntry {
+  /** Registry id of the element. */
+  element: string;
+  label?: string;
+}
+
 export interface VisibilityReport {
   /** Elements another element paints over. Covering only — never clipping. */
   occlusions: VisibilityOcclusionEntry[];
@@ -2973,6 +2986,11 @@ export interface VisibilityReport {
    * page whose only findings are here still reads `clear`.
    */
   clipped: VisibilityClippedEntry[];
+  /**
+   * Elements whose visibility was not measured, in registry order. Whether
+   * anything covers them is UNKNOWN. Always present.
+   */
+  unmeasured: VisibilityUnmeasuredEntry[];
   elementCount: number;
   minRatio: number;
   /** Echo of the request's `includeExpected` (default `false`). */
@@ -3000,6 +3018,8 @@ export interface VisibilityReport {
   /**
    * `unknown_empty_registry` exists so an empty `occlusions` list from a
    * registry with no elements cannot be read as "nothing is covered".
+   * `unknown_unmeasured` does the same when no occlusion was found but
+   * `unmeasured` is not empty.
    */
-  verdict: 'clear' | 'occlusions_found' | 'unknown_empty_registry';
+  verdict: 'clear' | 'occlusions_found' | 'unknown_unmeasured' | 'unknown_empty_registry';
 }

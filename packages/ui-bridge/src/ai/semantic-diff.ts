@@ -20,6 +20,7 @@ import type {
 } from './types';
 import { generateDiffSummary } from './summary-generator';
 import { truncateCodePoints } from '../core/text';
+import { isVisibilityUnmeasured } from '../core/element-state';
 
 /**
  * Configuration for semantic diff
@@ -357,12 +358,25 @@ function compareElements(
           from: formatValue(fromValue),
           to: formatValue(toValue),
           significant: isSignificant,
+          ...(property === 'visible' && unmeasuredSideOf(fromElement, toElement)),
         });
       }
     }
   }
 
   return modifications;
+}
+
+/** The `unmeasured` marker of a `visible` change: which side was not measured, if any. */
+export function unmeasuredSideOf(
+  fromElement: AIDiscoveredElement,
+  toElement: AIDiscoveredElement
+): Pick<ElementModification, 'unmeasured'> {
+  const pre = isVisibilityUnmeasured(fromElement.state);
+  const post = isVisibilityUnmeasured(toElement.state);
+  if (pre && post) return { unmeasured: 'both' };
+  if (pre) return { unmeasured: 'pre' };
+  return post ? { unmeasured: 'post' } : {};
 }
 
 /**
@@ -495,8 +509,11 @@ function detectTrigger(
     return 'User input';
   }
 
-  // Check for visibility changes (dropdown, accordion)
-  const visibilityChanges = modified.filter((m) => m.property === 'visible');
+  // Check for visibility changes (dropdown, accordion). One with an unmeasured
+  // side may not have happened, so it is no evidence of a trigger.
+  const visibilityChanges = modified.filter(
+    (m) => m.property === 'visible' && m.unmeasured === undefined
+  );
   if (visibilityChanges.length > 0 && visibilityChanges.length <= 5) {
     return 'UI expansion/collapse';
   }
@@ -696,7 +713,9 @@ export function describeDiff(diff: SemanticDiff): string {
 
   const significantMods = diff.changes.modified.filter((m) => m.significant);
   if (significantMods.length > 0) {
-    parts.push(`${significantMods.length} elements modified`);
+    const doubtful = significantMods.filter((m) => m.unmeasured !== undefined).length;
+    const note = doubtful > 0 ? ` (${doubtful} with visibility unmeasured)` : '';
+    parts.push(`${significantMods.length} elements modified${note}`);
   }
 
   if (diff.pageChanges?.urlChanged) {

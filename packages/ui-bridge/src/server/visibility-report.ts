@@ -47,6 +47,13 @@
  * `truncate`d label is the layout working, and listing it as "X occludes Y"
  * made the sweep unable to say `clear` on any page with a scrolled nav.
  *
+ * ## Unmeasured is not clear
+ *
+ * An element whose visibility was not measured (`visibilityReason:
+ * 'unmeasured'`) names no occluder, but nothing shows it is uncovered. It goes
+ * to `unmeasured[]`, and a sweep with no occlusions and at least one such
+ * element reads `unknown_unmeasured`, never `clear`.
+ *
  * ## §4.6 redaction disposition
  *
  * The response echoes `text`, which is the covered element's
@@ -57,7 +64,13 @@
  * actionable, "the string `Zone 8: qontinui-web` is covered" is.
  */
 
-import type { VisibilityClippedEntry, VisibilityOcclusionEntry, VisibilityReport } from './types';
+import { isVisibilityUnmeasured } from '../core/element-state';
+import type {
+  VisibilityClippedEntry,
+  VisibilityOcclusionEntry,
+  VisibilityReport,
+  VisibilityUnmeasuredEntry,
+} from './types';
 import type { SnapshotModalContext } from '../modal/types';
 
 /** Default `minRatio` — filters hairline overlaps. */
@@ -77,6 +90,8 @@ export interface VisibilityElementInput {
   /** `state.clipScrollable` — the clipped part can be scrolled into view. */
   clipScrollable?: boolean;
   textContent?: string;
+  /** `state.visibilityReason` — `'unmeasured'` when nothing measured the element. */
+  visibilityReason?: string;
 }
 
 export interface BuildVisibilityReportInput {
@@ -153,10 +168,12 @@ export function buildVisibilityReport(input: BuildVisibilityReportInput): Visibi
 
   const occlusions: VisibilityOcclusionEntry[] = [];
   const clipped: VisibilityClippedEntry[] = [];
+  const unmeasured: VisibilityUnmeasuredEntry[] = [];
   let expectedOverlaysFiltered = 0;
 
   for (const el of input.elements) {
     if (!el) continue;
+    if (isVisibilityUnmeasured(el)) unmeasured.push({ element: el.id, label: el.label });
     const text = typeof el.textContent === 'string' ? el.textContent.trim() : '';
 
     // Clipping is recorded independently of covering: an element can be both
@@ -211,18 +228,39 @@ export function buildVisibilityReport(input: BuildVisibilityReportInput): Visibi
   return {
     occlusions,
     clipped,
+    unmeasured,
     elementCount,
     minRatio,
     includeExpected,
     expectedOverlayDetection: detectionAvailable ? 'modal-stack' : 'unavailable',
     expectedOverlaysFiltered,
-    // An empty list from a registry with no elements is UNKNOWN, not
-    // "nothing is covered" — say which one this is. `clipped` never moves it.
-    verdict:
-      elementCount === 0
-        ? 'unknown_empty_registry'
-        : occlusions.length === 0
-          ? 'clear'
-          : 'occlusions_found',
+    verdict: verdictOf(elementCount, occlusions.length, unmeasured.length),
   };
+}
+
+/**
+ * An empty `occlusions` list is "nothing is covered" only when every element
+ * was measured: say which kind of empty it is. A measured finding stands
+ * whatever else was not measured. `clipped` never moves the verdict.
+ */
+function verdictOf(
+  elementCount: number,
+  occlusions: number,
+  unmeasured: number
+): VisibilityReport['verdict'] {
+  if (elementCount === 0) return 'unknown_empty_registry';
+  if (occlusions > 0) return 'occlusions_found';
+  return unmeasured > 0 ? 'unknown_unmeasured' : 'clear';
+}
+
+/** How many laid-out snapshot elements carry a visibility nothing measured (state summary). */
+export function countLaidOutUnmeasured(
+  elements: ReadonlyArray<{
+    state?: { rect?: { width: number; height: number }; visibilityReason?: string };
+  }>
+): number {
+  return elements.filter(({ state }) => {
+    const rect = state?.rect;
+    return isVisibilityUnmeasured(state) && !!rect && (rect.width > 0 || rect.height > 0);
+  }).length;
 }
