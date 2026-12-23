@@ -380,16 +380,6 @@ describe('the reachability observation', () => {
 });
 
 describe('actuation — the other doors', () => {
-  it('a click sent through the relay says it was a pointer sequence a user could make', async () => {
-    mount('<button id="target">Save</button>');
-    const res = await executeCommand(
-      'executeElementAction',
-      { id: 'target', request: { action: 'click' } },
-      emptyBridge
-    );
-    expect(actuationOf(res)).toMatchObject({ path: 'pointer-sequence', userEquivalent: true });
-  });
-
   it('a relayed aiExecute forwards what its element action reported, on success and on a throw', async () => {
     mount('<button id="target">Save</button>');
     const bridge = (): BridgeAccess => ({

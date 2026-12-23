@@ -158,9 +158,10 @@ describe('performDragSequence', () => {
     expect(lastMoveOn).toEqual([target]);
   });
 
-  it('rejects a drag with neither target nor targetPosition', async () => {
-    await expect(performDragSequence(source, {}, () => null)).rejects.toThrow(
-      'Drag requires either target or targetPosition'
-    );
+  it('refuses a drag with neither target nor targetPosition', async () => {
+    expect(await performDragSequence(source, {}, () => null)).toEqual({
+      ok: false,
+      message: 'Drag requires either target or targetPosition',
+    });
   });
 });

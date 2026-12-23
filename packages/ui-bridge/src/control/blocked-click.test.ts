@@ -379,6 +379,15 @@ describe('blocked click — aiExecute', () => {
     expect(presses).toEqual([]);
   });
 
+  it('an instruction to click an uncovered target says a user could have made it', async () => {
+    document.elementFromPoint = () => byId('save');
+    const res = await executeCommand('aiExecute', { instruction: 'click Save' }, emptyBridge);
+    expect(res).toMatchObject({
+      success: true,
+      actuation: { path: 'pointer-sequence', userEquivalent: true },
+    });
+  });
+
   it('an instruction to type replaces what the field holds', async () => {
     mount('<input id="name" aria-label="Name" value="old">', ['name']);
     const res = await executeCommand(
