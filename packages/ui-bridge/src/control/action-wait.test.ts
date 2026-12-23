@@ -289,6 +289,14 @@ describe('waitForActionTarget — a target that remounts', () => {
     expect(result.error).toContain('left the page');
   });
 
+  it('exempts unhover, which needs no node on the page', async () => {
+    const first = mount(true);
+    first.remove();
+    const result = await waitForActionTarget(first, { timeout: 0 }, gate('unhover'), () => null);
+    expect(result.met).toBe(true);
+    expect(result.target).toBe(first);
+  });
+
   it('stays on the last node while it is in the document and the door finds none', async () => {
     const first = mount(true);
     const result = await waitForActionTarget(first, { timeout: 0 }, gate(), () => null);

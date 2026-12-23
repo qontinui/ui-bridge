@@ -181,6 +181,29 @@ describe('relay executeElementAction — waitOptions', () => {
     expect(clicks()).toBe(0);
   });
 
+  it('keeps to its DOM node when a geometry entity takes the id over', async () => {
+    const before = button('entity');
+    before.el.disabled = true;
+    const canvas = document.createElement('canvas');
+    container.appendChild(canvas);
+    stubRect(canvas, { x: 0, y: 0, width: 400, height: 300 });
+    let canvasClicks = 0;
+    canvas.addEventListener('click', () => canvasClicks++);
+    const run = track(relay('entity', { action: 'click', waitOptions: { timeout: 1000 } }));
+    getGlobalRegistry().unregisterElement('entity');
+    getGlobalRegistry().registerElement('entity', canvas, {
+      geometry: () => ({ rect: new DOMRect(0, 0, 10, 10), inViewport: true, visible: true }),
+    });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(run.state, run.why).toBe('pending');
+    before.el.disabled = false;
+    await vi.advanceTimersByTimeAsync(100);
+    expect(run.state, run.why).toBe('fulfilled');
+    expect((await run.result).success).toBe(true);
+    expect(before.clicks()).toBe(1);
+    expect(canvasClicks).toBe(0);
+  });
+
   it('fails with UB-ACTION-TIMEOUT naming `enabled` when the wait runs out, and does not click', async () => {
     const { el, clicks } = button('save');
     el.disabled = true;

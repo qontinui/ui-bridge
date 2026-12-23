@@ -961,6 +961,145 @@ describe('DefaultActionExecutor - waitOptions precondition', () => {
     expect(result.waitDurationMs).toBeUndefined();
   });
 
+  it('waits for the remounted node to be registered, whatever its data-testid', async () => {
+    // A hook registers after the node is in the page, so for a while the new
+    // node answers an identifier lookup with nobody's handlers behind it.
+    for (const unregisters of [false, true]) {
+      const picked: string[] = [];
+      const id = `late-${unregisters}`;
+      const before = mountButton(id, { disabled: true, onPick: () => picked.push('old') });
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+      const run = track(
+        executor.executeAction(id, { action: 'pick', waitOptions: { timeout: 1000 } })
+      );
+      before.el.remove();
+      if (unregisters) registry.unregisterElement(id);
+      const el = document.createElement('button');
+      el.setAttribute('data-testid', id);
+      container.appendChild(el);
+      stubRect(el, { x: 50, y: 50, width: 120, height: 32 });
+      await vi.advanceTimersByTimeAsync(200);
+      expect(run.state, run.why).toBe('pending');
+      expect(picked).toEqual([]);
+
+      registry.registerElement(id, el, {
+        type: 'button',
+        customActions: { pick: { id: 'pick', label: 'Pick', handler: () => picked.push('new') } },
+      });
+      await vi.advanceTimersByTimeAsync(100);
+      expect(run.state, run.why).toBe('fulfilled');
+      expect((await run.result).success).toBe(true);
+      expect(picked).toEqual(['new']);
+      vi.runOnlyPendingTimers();
+      vi.useRealTimers();
+    }
+  });
+
+  it('never moves to another element that shares the data-testid', async () => {
+    const before = mountButton('shared', { disabled: true });
+    before.el.setAttribute('data-testid', 'shared');
+    const sibling = mountButton('shared-2');
+    sibling.el.setAttribute('data-testid', 'shared');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    const gone = track(
+      executor.waitFor('shared', {
+        visible: false,
+        enabled: false,
+        state: { visible: false },
+        timeout: 300,
+      })
+    );
+    const click = track(
+      executor.executeAction('shared', { action: 'click', waitOptions: { timeout: 300 } })
+    );
+    before.unmount();
+    before.el.getBoundingClientRect = () => new DOMRect(0, 0, 0, 0);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(gone.state, gone.why).toBe('fulfilled');
+    expect((await gone.result).met).toBe(true);
+    expect(click.state, click.why).toBe('fulfilled');
+    expect((await click.result).failureDetails?.errorCode).toBe('UB-ACTION-TIMEOUT');
+    expect(sibling.clicks()).toBe(0);
+  });
+
+  it('reports the resolution of the node it acted on, and re-finds an unregistered one', async () => {
+    const mount = (disabled: boolean) => {
+      const el = document.createElement('button');
+      el.setAttribute('data-testid', 'unregistered');
+      el.disabled = disabled;
+      container.appendChild(el);
+      stubRect(el, { x: 50, y: 50, width: 120, height: 32 });
+      return el;
+    };
+    const before = mount(true);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    const wait = track(executor.waitFor('unregistered', { enabled: true, timeout: 1000 }));
+    const run = track(
+      executor.executeAction('unregistered', { action: 'focus', waitOptions: { timeout: 1000 } })
+    );
+    before.remove();
+    const after = mount(false);
+    // Registered by the time the wait reads it: now the registry answers.
+    registry.registerElement('unregistered', after, { type: 'button' });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(wait.state, wait.why).toBe('fulfilled');
+    expect(run.state, run.why).toBe('fulfilled');
+    expect((await wait.result).met).toBe(true);
+    const moved = await run.result;
+    expect(moved.error, `unexpected error: ${moved.error}`).toBeUndefined();
+    const direct = await executor.executeAction('unregistered', { action: 'focus' });
+    expect(moved.elementResolution).toEqual(direct.elementResolution);
+    expect(document.activeElement).toBe(after);
+  });
+
+  it('waitFor looks an unregistered element up again on every poll', async () => {
+    const mount = (disabled: boolean) => {
+      const el = document.createElement('button');
+      el.setAttribute('data-testid', 'by-testid');
+      el.disabled = disabled;
+      container.appendChild(el);
+      stubRect(el, { x: 50, y: 50, width: 120, height: 32 });
+      return el;
+    };
+    const before = mount(true);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    const run = track(executor.waitFor('by-testid', { enabled: true, timeout: 1000 }));
+    before.remove();
+    mount(false);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(run.state, run.why).toBe('fulfilled');
+    expect((await run.result).met).toBe(true);
+  });
+
+  it('keeps to its DOM node when a geometry entity takes the id over', async () => {
+    const before = mountButton('entity', { disabled: true });
+    const canvas = document.createElement('canvas');
+    container.appendChild(canvas);
+    stubRect(canvas, { x: 0, y: 0, width: 400, height: 300 });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    const wait = track(executor.waitFor('entity', { enabled: true, timeout: 1000 }));
+    const run = track(
+      executor.executeAction('entity', { action: 'focus', waitOptions: { timeout: 1000 } })
+    );
+    registry.unregisterElement('entity');
+    registry.registerElement('entity', canvas, {
+      geometry: () => ({ rect: new DOMRect(0, 0, 10, 10), inViewport: true, visible: true }),
+    });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(wait.state, wait.why).toBe('pending');
+    expect(run.state, run.why).toBe('pending');
+
+    before.el.disabled = false;
+    await vi.advanceTimersByTimeAsync(100);
+    expect(wait.state, wait.why).toBe('fulfilled');
+    expect(run.state, run.why).toBe('fulfilled');
+    expect((await wait.result).met).toBe(true);
+    expect((await run.result).success).toBe(true);
+    expect(document.activeElement).toBe(before.el);
+    // Nor is the DOM node's focus written onto the entity.
+    expect(registry.getElement('entity')?.getState().focused).not.toBe(true);
+  });
+
   it('waitFor follows an element that remounts under its id', async () => {
     const before = mountButton('wait-remount', { disabled: true });
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
