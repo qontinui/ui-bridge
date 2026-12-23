@@ -10,7 +10,12 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { EndSessionCliArgError, parseArgs, runEndSession } from '../src/end-session-cli.js';
+import {
+  EndSessionCliArgError,
+  parseArgs,
+  runEndSession,
+  type EndSessionResult,
+} from '../src/end-session-cli.js';
 import { SESSION_STORAGE_KEY } from '../src/session-storage-capture.js';
 
 const BIN = resolve(dirname(fileURLToPath(import.meta.url)), '../dist/end-session-cli.cjs');
@@ -165,9 +170,8 @@ interface Ran {
   code: number;
   out: string;
   err: string;
-  // The parsed line, read field by field below.
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  line: any;
+  /** The parsed line. Reading it fails the test when the run printed none. */
+  readonly line: EndSessionResult;
 }
 
 /** Run in-process, and assert on EVERY run that no secret was printed. */
@@ -179,7 +183,15 @@ async function run(args: string[]): Promise<Ran> {
     stderr: (t) => void (err += t),
   });
   expect(out + err).not.toContain(MARK);
-  return { code, out, err, line: out.startsWith('{') ? JSON.parse(out) : null };
+  return {
+    code,
+    out,
+    err,
+    get line(): EndSessionResult {
+      expect(out).toMatch(/^[{]/);
+      return JSON.parse(out);
+    },
+  };
 }
 
 const end = (path: string, ...rest: string[]): Promise<Ran> =>
@@ -268,7 +280,7 @@ describe('ending a session', () => {
     issuer.answers['/oauth2/revoke'] = json(400, { error: 'invalid_request' });
     const { code, line } = await end(artifact());
     expect(line.revoke).toEqual({ status: 400, reason: 'unexpected_status' });
-    expect(line.hosted_logout.status).toBe(302);
+    expect(line.hosted_logout?.status).toBe(302);
     expect(line.refresh_token).toBe('valid');
     expect(code).toBe(3);
   });
@@ -383,7 +395,7 @@ describe('a rotating issuer', () => {
         ? json(200, { access_token: 'a', refresh_token: `${MARK}-successor` })(res, seen)
         : json(400, { error: 'invalid_grant' })(res, seen);
     const { code, line } = await end(artifact());
-    expect(line.after.refresh_token).toBe('refused');
+    expect(line.after?.refresh_token).toBe('refused');
     expect(line).toMatchObject({ refresh_token: 'unknown', reason: 'rotated' });
     expect(code).toBe(4);
   });
@@ -436,7 +448,7 @@ describe('where secrets go', () => {
     ];
     const { line } = await end(artifact({ cookies }));
     const ours = ['ours', 'ours-dotted', 'ours-logout-path', 'ours-in-date'];
-    expect(line.hosted_logout.cookies_sent).toEqual(ours);
+    expect(line.hosted_logout?.cookies_sent).toEqual(ours);
     const sent = issuer.seen.find((s) => s.path === '/logout')?.cookie;
     expect(sent?.split('; ').map((c) => c.split('=')[0])).toEqual(ours);
     for (const other of issuer.seen.filter((s) => s.path !== '/logout')) {
@@ -523,7 +535,7 @@ describe('reading the artifact', () => {
     });
     const { code, line } = await end(path);
     expect(paths(issuer)).toEqual(['/logout']);
-    expect(line.hosted_logout.status).toBe(302);
+    expect(line.hosted_logout?.status).toBe(302);
     expect(line.reason).toBe('no_refresh_token_in_artifact');
     expect(code).toBe(4);
   });
