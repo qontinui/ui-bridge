@@ -184,10 +184,13 @@ function resolveActionTarget(
   // emits resolution events), which is right when the caller is about to act
   // on the result and wrong for a diagnostic probe.
   if (!element) {
+    // The page shares this registry, and one from an SDK older than 0.25.0 has
+    // no `probeInDOM`: a probe then finds nothing through it, here and below,
+    // even where an action would resolve the target with `resolveInDOM`.
     const ctr = getGlobalCtr();
     if (ctr.has(elementId)) {
       if (probe) {
-        const probed = ctr.probeInDOM(elementId);
+        const probed = ctr.probeInDOM?.(elementId);
         if (probed) {
           element = probed;
           recordHit('ctr-selector');
@@ -202,7 +205,7 @@ function resolveActionTarget(
     }
   } else if (wantAlternates) {
     const ctr = getGlobalCtr();
-    if (ctr.has(elementId) && ctr.probeInDOM(elementId)) {
+    if (ctr.has(elementId) && ctr.probeInDOM?.(elementId)) {
       recordHit('ctr-selector');
     }
   }
