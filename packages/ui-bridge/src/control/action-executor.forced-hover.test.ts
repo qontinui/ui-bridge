@@ -95,6 +95,13 @@ function coverWith(target: HTMLElement, cover: HTMLElement): void {
   document.elementFromPoint = (() => cover) as typeof document.elementFromPoint;
 }
 
+/** The browser's hit-test for a `pointer-events: none` control over `beneath`: skipped until it is hit-testable. */
+function skippedUntilHovered(target: HTMLElement, beneath: HTMLElement): void {
+  coverWith(target, beneath);
+  document.elementFromPoint = (() =>
+    pointerEvents(target) === 'none' ? beneath : target) as typeof document.elementFromPoint;
+}
+
 async function restoreAndUnmount(): Promise<void> {
   document.elementFromPoint = realElementFromPoint;
   document.body.style.pointerEvents = '';
@@ -310,8 +317,9 @@ describe('DefaultActionExecutor — forced hover', () => {
 
   it('hoverClick under the default wait acts at once on a pointer-events:none target a sibling overlaps', async () => {
     // The hit-test skips the pointer-events:none tool and answers the sibling
-    // beneath it, so the tool reads `occluded`; hoverClick's gate waives that.
-    coverWith(f.tool, f.header);
+    // beneath it, so the tool reads `occluded`; hoverClick's gate waives that,
+    // and measures it once its hover has made it hit-testable.
+    skippedUntilHovered(f.tool, f.header);
     expect(pointerEvents(f.tool)).toBe('none');
     const res = await executor.executeAction('tool', {
       action: 'hoverClick',
@@ -561,8 +569,9 @@ describe('relay executeElementAction — forced hover and auto-release', () => {
 
   it('hoverClick under the default wait acts at once on a pointer-events:none target a sibling overlaps', async () => {
     // The hit-test skips the pointer-events:none tool and answers the sibling
-    // beneath it, so the tool reads `occluded`; hoverClick's gate waives that.
-    coverWith(f.tool, f.header);
+    // beneath it, so the tool reads `occluded`; hoverClick's gate waives that,
+    // and measures it once its hover has made it hit-testable.
+    skippedUntilHovered(f.tool, f.header);
     expect(pointerEvents(f.tool)).toBe('none');
     const res = await relay('tool', {
       action: 'hoverClick',

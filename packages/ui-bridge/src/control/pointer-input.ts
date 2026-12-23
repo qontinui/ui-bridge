@@ -236,7 +236,7 @@ function held(modifiers: KeyModifiers | undefined, key: keyof KeyModifiers): boo
  * Each axis falls back to the centre on its own when its coordinate is not a
  * finite number.
  */
-function clientPointOf(element: Element, aim: PointerAim | undefined): ClientPoint {
+export function clientPointOf(element: Element, aim: PointerAim | undefined): ClientPoint {
   const rect = element.getBoundingClientRect();
   const modifiers = aim?.modifiers;
   return {

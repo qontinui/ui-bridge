@@ -125,7 +125,7 @@ const PRODUCTION_ESCAPE_BUDGET: Record<string, Counts> = {
   'packages/ui-bridge/src/control/component-capture.ts': { doubleCast: 1 },
   'packages/ui-bridge/src/control/effect-signatures.ts': { partialCast: 2 },
   'packages/ui-bridge/src/control/executor-element-action.ts': { doubleCast: 1 },
-  'packages/ui-bridge/src/control/executor-element-verbs.ts': { doubleCast: 5 },
+  'packages/ui-bridge/src/control/executor-element-verbs.ts': { doubleCast: 4 },
   'packages/ui-bridge/src/control/extract-react-state.ts': { doubleCast: 1 },
   'packages/ui-bridge/src/control/forced-hover.ts': { doubleCast: 3 },
   'packages/ui-bridge/src/control/media-override.ts': { doubleCast: 1 },

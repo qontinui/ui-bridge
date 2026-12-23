@@ -20,7 +20,7 @@ There are **65** diagnostic codes.
 - [`UB-ELEM-DISABLED`](#ub-elem-disabled) — The element is disabled and cannot be interacted with.
 - [`UB-ELEM-NOT-ENABLED`](#ub-elem-not-enabled) — The element is present and visible but disabled, so it cannot be interacted with.
 - [`UB-ELEM-NOT-FOUND`](#ub-elem-not-found) — No element matching the target description or selector could be found.
-- [`UB-ELEM-NOT-INTERACTABLE`](#ub-elem-not-interactable) — The element is visible and enabled but cannot receive the interaction (e.g. covered, animating, or pointer-events:none).
+- [`UB-ELEM-NOT-INTERACTABLE`](#ub-elem-not-interactable) — The element is visible and enabled but cannot receive the interaction (e.g. animating or pointer-events:none). A target measured covered by another element is UB-ELEM-BLOCKED.
 - [`UB-ELEM-NOT-VISIBLE`](#ub-elem-not-visible) — The element exists in the DOM but is not currently visible.
 - [`UB-LOW-CONFIDENCE`](#ub-low-confidence) — The best matching element has confidence below the acceptance threshold.
 - [`UB-MULTIPLE-ELEMENTS`](#ub-multiple-elements) — Multiple elements match the description; the target is ambiguous.
@@ -336,7 +336,7 @@ The element is blocked by another element such as a modal, overlay, or popup.
 
 ### Default recovery template
 
-- **Close the modal or popup** — command: `click close button`, confidence: 0.9, retryable: yes, priority: 1
+- **Close the modal or popup** — confidence: 0.9, retryable: yes, priority: 1
 - **Dismiss the overlay** — confidence: 0.8, retryable: yes, priority: 2
 - **Wait for the blocking element to disappear** — confidence: 0.6, retryable: yes, priority: 3
 
@@ -415,20 +415,18 @@ No element matching the target description or selector could be found.
 
 **Category:** `element`
 
-The element is visible and enabled but cannot receive the interaction (e.g. covered, animating, or pointer-events:none).
+The element is visible and enabled but cannot receive the interaction (e.g. animating or pointer-events:none). A target measured covered by another element is UB-ELEM-BLOCKED.
 
 ### Common causes
 
-- A modal or popup is overlaying the element
 - A CSS animation or transition is in progress
 - The element is partially outside the viewport
 - pointer-events:none is set on the element or an ancestor
 
 ### Default recovery template
 
-- **Close any modal or popup blocking the element** — command: `click close button`, confidence: 0.9, retryable: yes, priority: 1
-- **Scroll the element into the viewport** — command: `scroll to element`, confidence: 0.8, retryable: yes, priority: 2
-- **Wait for animations to complete** — confidence: 0.7, retryable: yes, priority: 3
+- **Scroll the element into the viewport** — command: `scroll to element`, confidence: 0.8, retryable: yes, priority: 1
+- **Wait for animations to complete** — confidence: 0.7, retryable: yes, priority: 2
 
 ### See also
 

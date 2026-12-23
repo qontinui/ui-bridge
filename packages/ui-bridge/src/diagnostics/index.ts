@@ -137,6 +137,8 @@ export interface BuiltActionFailureDetails {
   /** Typed-reason discriminators (Phase 3) — mirror `ActionFailureDetails`. */
   disabledReason?: 'native' | 'aria' | 'pointer-none';
   visibilityReason?: 'hidden' | 'off-screen' | 'occluded' | 'no-layout' | 'unmeasured';
+  occludedBy?: string;
+  occludedPct?: number;
   /**
    * `'snapshot-superseded'` is the opt-in stale-*snapshot* arm — the element
    * resolves fine, the snapshot the caller reasoned from does not. See
@@ -328,6 +330,9 @@ export function buildActionFailureDetails(
     /** Typed-reason discriminators (Phase 3). */
     disabledReason?: 'native' | 'aria' | 'pointer-none';
     visibilityReason?: 'hidden' | 'off-screen' | 'occluded' | 'no-layout' | 'unmeasured';
+    /** What covers the target, and how much of it. Paired with `UB-ELEM-BLOCKED`. */
+    occludedBy?: string;
+    occludedPct?: number;
     staleReason?: 'unmounted' | 'rerendered' | 'detached' | 'snapshot-superseded';
     waitCondition?: string;
     waitTimedOutAfterMs?: number;
@@ -364,6 +369,8 @@ export function buildActionFailureDetails(
     timeoutMs: options.timeoutMs,
     disabledReason: options.disabledReason,
     visibilityReason: options.visibilityReason,
+    occludedBy: options.occludedBy,
+    occludedPct: options.occludedPct,
     staleReason: options.staleReason,
     waitCondition: options.waitCondition,
     waitTimedOutAfterMs: options.waitTimedOutAfterMs,

@@ -21,7 +21,12 @@ import { getElementState } from '../core/element-state';
 // The ONE element-action wait, shared with the React relay's
 // `executeElementAction` (plan
 // `2026-12-08-the-ui-bridge-relay-drops-the-wait-an-element-action-asks-for`).
-import { sleep } from './action-wait';
+import {
+  isProgrammaticDispatch,
+  measureSettledReachability,
+  refuseWhenBlocked,
+  sleep,
+} from './action-wait';
 import { isGeometryElement, type GeometryRegisteredElement } from '../core/geometry-element';
 import { focusAndReadBack } from '../core/composed-tree';
 import type {
@@ -101,6 +106,7 @@ import {
   requestFormSubmit,
   ElementDisabledError,
   ElementNotVisibleError,
+  ElementBlockedError,
   assertActionable,
   ActionValidationError,
   ElementKindRefusalError,
@@ -155,7 +161,7 @@ export async function performGeometryAction(
       host,
       action as GeometryPointerVerb,
       { ...params, position },
-      beforeDispatch
+      { beforeDispatch }
     );
   }
   assertParamsPassGate(arm, action, params, entry.id);
@@ -207,6 +213,9 @@ export async function performAction(
   const customAction = owner?.customActions?.[action];
   if (action !== 'unhover' && !(action === 'scroll' && target.pageSentinel)) {
     assertActionable(element, action, customAction !== undefined);
+    const covered = refuseWhenBlocked(element, action, params, customAction !== undefined);
+    const blocked = covered && (await covered);
+    if (blocked) throw new ElementBlockedError(action, blocked);
   }
 
   // Custom-action precedence — a registered handler wins over a same-named
@@ -265,7 +274,9 @@ export async function performAction(
     case 'middleClick':
     case 'hover':
     case 'hoverClick':
-      return performPointerVerb(ctx, element, action as GeometryPointerVerb, params);
+      return performPointerVerb(ctx, element, action as GeometryPointerVerb, params, {
+        measureAfterHover: true,
+      });
     case 'type':
       return performType(element, params as unknown as TypeAction);
     case 'sendKeys':
@@ -273,7 +284,7 @@ export async function performAction(
     case 'clear':
       return performClear(element);
     case 'select':
-      return performSelect(element, params as unknown as SelectAction);
+      return performSelect(element, params);
     case 'focus':
       return performFocus(element);
     case 'blur':
@@ -352,19 +363,22 @@ export async function performAction(
  * `beforeDispatch` (a geometry reader's) runs immediately before each
  * dispatched event group: the hover's enter chain, each press and each
  * release of a click (after the click arm accepts the target and after any
- * hold), the right and middle clicks' single group.
+ * hold), the right and middle clicks' single group. `measureAfterHover` (a DOM
+ * element's dispatch) refuses a `hoverClick` whose target is covered once the
+ * hover has revealed it; a geometry reader hit-tests and refuses for itself.
  */
 async function performPointerVerb(
   ctx: ExecutorContext,
   element: HTMLElement | SVGElement,
   action: GeometryPointerVerb,
   params?: Record<string, unknown>,
-  beforeDispatch?: () => void
+  hooks: { beforeDispatch?: () => void; measureAfterHover?: boolean } = {}
 ): Promise<unknown> {
+  const { beforeDispatch } = hooks;
   switch (action) {
     // `hoverClick` is a SDK-native composite action (hover-reveal → click).
     case 'hoverClick':
-      return performHoverClick(ctx, element, params, beforeDispatch);
+      return performHoverClick(ctx, element, params, hooks);
     case 'hover':
       return performForcedHover(ctx, element, params, beforeDispatch);
     case 'click':
@@ -485,8 +499,9 @@ async function performHoverClick(
   ctx: ExecutorContext,
   element: HTMLElement | SVGElement,
   params?: Record<string, unknown>,
-  beforeDispatch?: () => void
+  hooks: { beforeDispatch?: () => void; measureAfterHover?: boolean } = {}
 ): Promise<ForcedHoverResult> {
+  const { beforeDispatch } = hooks;
   const options = params as MouseAction | undefined;
   // The click arm before the hover: a `<details>` with no `<summary>` is
   // refused before anything on the page changes (`performClick` re-takes the
@@ -505,6 +520,10 @@ async function performHoverClick(
     },
   });
   try {
+    if (hooks.measureAfterHover && !isProgrammaticDispatch(params)) {
+      const reading = await measureSettledReachability(clickArm.target, params);
+      if (reading.verdict === 'blocked') throw new ElementBlockedError('hoverClick', reading, true);
+    }
     // After the hover's settle, which may have waited frames, the click
     // runs the hook before each of its own groups.
     await performClick(element, options, beforeDispatch);
@@ -652,8 +671,9 @@ function performClear(element: HTMLElement | SVGElement): void {
 
 async function performSelect(
   element: HTMLElement | SVGElement,
-  options?: SelectAction
+  params?: Record<string, unknown>
 ): Promise<void> {
+  const options = params as SelectAction | undefined;
   const arm = selectArm(element);
   if (!arm.ok) throw new ElementKindRefusalError(arm);
 
@@ -669,6 +689,9 @@ async function performSelect(
   // role="combobox"). Shared with the React relay path so the two cannot
   // disagree about the same element — see `control/combobox-select.ts`.
   if (arm.arm === 'combobox') {
+    // Opening it is a click on the trigger, so a covered trigger is refused.
+    const blocked = await refuseWhenBlocked(element, 'click', params, false);
+    if (blocked) throw new ElementBlockedError('select', blocked);
     const outcome = await comboboxSelect(element, options);
     if (!outcome.ok) {
       // A dead end is a typed failure, never a resolved promise the caller

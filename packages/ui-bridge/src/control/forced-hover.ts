@@ -936,7 +936,7 @@ function runningAnimationSet(doc: Document): Set<Animation> {
  * Wait for every finite animation started since `preexisting` was read.
  * Infinite animations (spinners) never finish and are not waited on.
  */
-async function settleAfter(
+export async function settleAfter(
   doc: Document,
   preexisting: Set<Animation>,
   timeoutMs: number

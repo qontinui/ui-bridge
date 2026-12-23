@@ -77,6 +77,7 @@ import {
   isForcedHoverResult,
   ElementDisabledError,
   ElementNotVisibleError,
+  ElementBlockedError,
   ActionValidationError,
   ElementKindRefusalError,
   GeometryPointerRefusalError,
@@ -655,6 +656,7 @@ export async function executeAction(
         notDispatched: (err) =>
           err instanceof ElementDisabledError ||
           err instanceof ElementNotVisibleError ||
+          (err instanceof ElementBlockedError && !err.afterHover) ||
           // Also covers `GeometryPointerRefusalError` (a geometry reader
           // refused the verb; nothing was dispatched, as on the relay),
           // which subclasses it.
@@ -834,6 +836,18 @@ export async function executeAction(
       failureDetails = buildActionFailureDetails('UB-ELEM-NOT-VISIBLE', message, {
         elementId,
         visibilityReason: error.visibilityReason,
+        durationMs: performance.now() - startTime,
+      });
+    } else if (error instanceof ElementBlockedError) {
+      try {
+        elementState = failureStateOf(ctx, elementId);
+      } catch {
+        // Best-effort snapshot — never mask the original error.
+      }
+      failureDetails = buildActionFailureDetails('UB-ELEM-BLOCKED', message, {
+        elementId,
+        occludedBy: error.occludedBy,
+        occludedPct: error.occludedPct,
         durationMs: performance.now() - startTime,
       });
     } else if (error instanceof NoScrollEffectError) {

@@ -522,6 +522,28 @@ describe('DefaultActionExecutor — geometry pointer verbs', () => {
     });
   }
 
+  it.each(['click', 'hoverClick'])(
+    '%s is judged by the reader alone, not refused for a cover over the canvas',
+    async (verb) => {
+      const cover = document.createElement('div');
+      document.body.append(cover);
+      const real = document.elementFromPoint;
+      document.elementFromPoint = () => cover;
+      try {
+        registry.registerElement('plot-c', host, {
+          geometry: () => reading(),
+          pointerTarget: () => ({ ok: true, ...POINTER_TARGET }),
+        });
+        const res = await executor.executeAction('plot-c', { action: verb });
+        expect(res.success, res.error).toBe(true);
+        expect(events.map((e) => e.type)).toContain('click');
+      } finally {
+        document.elementFromPoint = real;
+        cover.remove();
+      }
+    }
+  );
+
   it("a reader refusal answers success: false with the reader's code, and dispatches nothing", async () => {
     registry.registerElement('plot-r', host, {
       geometry: () => reading(),
