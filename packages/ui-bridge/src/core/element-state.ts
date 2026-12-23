@@ -673,6 +673,23 @@ type RegistryVisibilityReason =
   | 'no-layout'
   | 'unmeasured';
 
+/**
+ * Whether a state's visibility was NOT measured (`visibilityReason:
+ * 'unmeasured'`). Such a state carries `visible: false`, but that is UNKNOWN,
+ * not "hidden". Every reader of `visible` asks this one question:
+ *
+ * - an exclusion filter (drop hidden rows) keeps the row;
+ * - a selection (visible rows, or hidden rows) does not claim it;
+ * - a gate or verdict answers unknown (`hit_test_unmeasurable`), never a pass
+ *   and never a failure;
+ * - a count or label names the doubt.
+ */
+export function isVisibilityUnmeasured(
+  state: { visible?: unknown; visibilityReason?: string } | null | undefined
+): boolean {
+  return state?.visibilityReason === 'unmeasured';
+}
+
 // Moved to the shared hit-test module; re-exported for its existing importers.
 export { describeOccluder };
 

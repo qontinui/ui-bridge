@@ -43,7 +43,9 @@
  *   So an occluded, off-screen (below the fold) or fully ancestor-clipped row
  *   is dropped — on every arm, the rows whose reported `state.visible` is
  *   `false` (the relay's cached rows: their cached `state.visible`, else the
- *   top-level `visible`) — and a partially covered one is kept. (Before plan
+ *   top-level `visible`) — and a partially covered one is kept. A row whose
+ *   `state.visibilityReason` is `unmeasured` is kept too: its visibility was
+ *   not measured, and the row carries that reason. (Before plan
  *   `2026-11-24-ui-bridge-find-visibility-and-fallback-label-read-the-canonical-verdicts`
  *   a live node was judged by `offsetParent !== null || position === 'fixed'`,
  *   a fifth algorithm that kept occluded and off-screen rows and a
@@ -88,7 +90,7 @@ import { hasNestedQuantifiers } from './param-schema';
 import { requestedRole, roleAttrForMatching } from './aria-role';
 import { registeredRowRole } from './a11y';
 import { answersToNamedType, semanticRole } from './element-kind';
-import { readElementVisibility, withVisibilityPass } from './element-state';
+import { isVisibilityUnmeasured, readElementVisibility, withVisibilityPass } from './element-state';
 import {
   REDACTED_VALUE,
   scrubContentByVerdict,
@@ -152,6 +154,7 @@ export interface FindFilterableElement {
   state?: {
     textContent?: string;
     visible?: boolean;
+    visibilityReason?: string;
     redaction?: { content?: true; value?: true };
   };
   identifiers?: { testId?: string };
@@ -173,7 +176,7 @@ export interface FindFilterableElement {
    * When present, its `visible` is what the arm reports and what
    * `include_hidden: false` reads.
    */
-  getState?: () => { visible?: boolean } | undefined;
+  getState?: () => { visible?: boolean; visibilityReason?: string } | undefined;
   /** Content metadata — `contentRole` is what the `contentRole` option reads. */
   contentMetadata?: { contentRole?: string };
   /**
@@ -467,7 +470,8 @@ function elementText(el: FindFilterableElement): string {
  *  5. no signal at all — kept (unknown ≠ hidden).
  * An occluded, off-screen or fully ancestor-clipped row is therefore dropped,
  * and a partially covered one kept, exactly as its reported `state.visible`
- * says.
+ * says. The exception is a state that reads `unmeasured`: its `visible: false`
+ * is UNKNOWN, so whichever read carries it (1, 2 or 3) keeps the row.
  */
 function isConsideredVisible(
   el: FindFilterableElement,
@@ -479,16 +483,20 @@ function isConsideredVisible(
       const state = el.getState();
       // Kept for the call site, so the returned row reports this very read.
       if (state !== undefined) stateReads.set(el, state);
-      reported = state?.visible;
+      reported = isVisibilityUnmeasured(state) ? true : state?.visible;
     } catch {
       reported = undefined;
     }
     if (typeof reported === 'boolean') return reported;
   }
+  if (isVisibilityUnmeasured(el.state)) return true;
   const own = el.state?.visible;
   if (typeof own === 'boolean') return own;
   const dom = domNode(el);
-  if (dom) return readElementVisibility(dom).visible;
+  if (dom) {
+    const read = readElementVisibility(dom);
+    return read.visible || isVisibilityUnmeasured(read);
+  }
   return el.visible !== false;
 }
 

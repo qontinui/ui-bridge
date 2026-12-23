@@ -71,6 +71,7 @@ function makeSnapshot(elements: (string | { id: string; type: string })[]): Sema
       category: 'interactive' as const,
     })),
     forms: [],
+    visibilityUnmeasured: [],
     activeModals: [],
     summary: 's',
     elementCounts: {},

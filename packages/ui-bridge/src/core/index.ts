@@ -300,3 +300,7 @@ export type { GeometryRegisteredElement } from './geometry-element';
 // a hit-test outside core (a 3D scene's DOM-occlusion pass) names a DOM
 // occluder exactly the way core does.
 export { describeOccluder, describeOccluderAt } from './element-state';
+
+// "This state's visibility was not measured": the one test every reader of
+// `state.visible` uses to tell UNKNOWN from hidden.
+export { isVisibilityUnmeasured } from './element-state';

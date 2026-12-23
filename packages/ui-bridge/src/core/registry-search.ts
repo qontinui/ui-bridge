@@ -25,6 +25,7 @@ import {
 import { generateAliases, generateDescription } from '../ai/alias-generator';
 import { registeredRowRole, requestedRole } from './a11y';
 import { GEOMETRY_TAG_NAME, isGeometryElement } from './geometry-element';
+import { isVisibilityUnmeasured } from './element-state';
 
 /**
  * Search for elements using AI search criteria
@@ -41,8 +42,9 @@ export function searchElements(
 
     const state = element.getState();
 
-    // Skip hidden elements if not explicitly requested
-    if (!criteria.fuzzy && !state.visible) continue;
+    // Skip hidden elements if not explicitly requested. One whose visibility
+    // was not measured is not known to be hidden, so it stays.
+    if (!criteria.fuzzy && !state.visible && !isVisibilityUnmeasured(state)) continue;
 
     // §4.6 — this PUBLIC projection matches AND emits DOM-derived content, so
     // gate both. CONTENT axis. `state.textContent` is already scrubbed by

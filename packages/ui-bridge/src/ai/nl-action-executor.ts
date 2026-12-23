@@ -10,6 +10,7 @@ import type {
   RegisteredElement,
   ElementState,
   StandardAction,
+  WaitOptions,
 } from '../core/types';
 import type { ActionExecutor, ControlActionResponse, DiscoveredElement } from '../control/types';
 import type {
@@ -31,7 +32,13 @@ import {
 import { SearchEngine, type SearchEngineConfig } from './search-engine';
 import { createErrorContext } from './error-context';
 import { trustDeveloperContent } from '../core/redaction';
-import type { UiBridgeErrorCode } from '../diagnostics';
+import { isVisibilityUnmeasured } from '../core/element-state';
+import {
+  buildActionFailureDetails,
+  DIAGNOSTICS,
+  getRecoverySuggestions,
+  type UiBridgeErrorCode,
+} from '../diagnostics';
 
 /**
  * Configuration for the NL action executor
@@ -59,22 +66,68 @@ export const DEFAULT_EXECUTOR_CONFIG: NLActionExecutorConfig = {
   verbose: false,
 };
 
-/** An element action that answered `success: false`, with how it ran if it did. */
-class ActionFailedError extends Error {
-  readonly actuation?: ActionActuation;
-
-  constructor(response: ControlActionResponse) {
-    super(response.error || 'Action failed');
-    this.name = 'ActionFailedError';
-    this.actuation = response.actuation;
-  }
-}
-
 /** `failure`, carrying the actuation of the action that failed when it was dispatched. */
 function withActuation(error: unknown, failure: NLActionResponse): NLActionResponse {
   return error instanceof ActionFailedError && error.actuation
     ? { ...failure, actuation: error.actuation }
     : failure;
+}
+
+/**
+ * An action or wait that answered it did not succeed, with the code the action
+ * executor named for it, if any, and how it ran if it was dispatched.
+ */
+class ActionFailedError extends Error {
+  readonly errorCode?: string;
+  readonly actuation?: ActionActuation;
+
+  constructor(response: Pick<ControlActionResponse, 'error' | 'failureDetails' | 'actuation'>) {
+    super(response.error || 'Action failed');
+    this.name = 'ActionFailedError';
+    this.errorCode = response.failureDetails?.errorCode;
+    this.actuation = response.actuation;
+  }
+}
+
+/** The action executor's own code when it is a catalog code, else `UB-ACTION-FAILED`. */
+function failureCodeOf(error: unknown): UiBridgeErrorCode {
+  const code = error instanceof ActionFailedError ? error.errorCode : undefined;
+  return isCatalogCode(code) ? code : 'UB-ACTION-FAILED';
+}
+
+function isCatalogCode(code: string | undefined): code is UiBridgeErrorCode {
+  return code !== undefined && Object.prototype.hasOwnProperty.call(DIAGNOSTICS, code);
+}
+
+/**
+ * What each condition of "wait for X to be <condition>" waits on. The explicit
+ * `false`s turn off the `visible` and `enabled` conditions a wait has by
+ * default; with them on, a wait for hidden or disabled could never be met.
+ */
+const WAIT_CONDITIONS: Readonly<Record<string, WaitOptions>> = (() => {
+  const visible: WaitOptions = { visible: true };
+  const hidden: WaitOptions = { visible: false, enabled: false, state: { visible: false } };
+  return {
+    visible,
+    shown: visible,
+    displayed: visible,
+    appear: visible,
+    hidden,
+    gone: hidden,
+    invisible: hidden,
+    disappear: hidden,
+    enabled: { visible: false, enabled: true },
+    disabled: { visible: false, enabled: false, state: { enabled: false } },
+    focused: { visible: false, enabled: false, focused: true },
+  };
+})();
+
+/** The wait options for a parsed wait condition; undefined when it names none we know. */
+function waitOptionsFor(condition: string | undefined): WaitOptions | undefined {
+  const key = condition === undefined ? 'visible' : condition.trim().toLowerCase();
+  return Object.prototype.hasOwnProperty.call(WAIT_CONDITIONS, key)
+    ? WAIT_CONDITIONS[key]
+    : undefined;
 }
 
 /**
@@ -206,7 +259,7 @@ export class NLActionExecutor {
         error,
         this.createFailureResponse(
           startTime,
-          'UB-ACTION-FAILED',
+          failureCodeOf(error),
           errorMessage,
           request.instruction,
           alternatives,
@@ -282,7 +335,7 @@ export class NLActionExecutor {
         error,
         this.createFailureResponse(
           startTime,
-          'UB-ACTION-FAILED',
+          failureCodeOf(error),
           error instanceof Error ? error.message : String(error),
           parsed.rawInstruction,
           searchResponse.results
@@ -391,12 +444,36 @@ export class NLActionExecutor {
     if (!standardAction) {
       // Handle special actions
       if (parsed.action === 'wait') {
+        const conditions = waitOptionsFor(parsed.waitCondition);
+        if (!conditions) {
+          const message = `Unsupported wait condition: "${parsed.waitCondition}". Use one of: ${Object.keys(WAIT_CONDITIONS).join(', ')}`;
+          throw new ActionFailedError({
+            error: message,
+            failureDetails: buildActionFailureDetails('UB-PARSE-ERROR', message, {
+              elementId: element.id,
+            }),
+          });
+        }
         const waitResult = await this.actionExecutor.waitFor(element.id, {
-          visible: true,
+          ...conditions,
           timeout,
         });
         if (!waitResult.met) {
-          throw new Error(waitResult.error || 'Wait condition not met');
+          const message = waitResult.error || 'Wait condition not met';
+          // Waited on visibility, and it was not measured: unknown, which is
+          // neither "still hidden" nor "still visible".
+          const awaitsVisibility =
+            conditions.visible === true || conditions.state?.visible !== undefined;
+          if (awaitsVisibility && isVisibilityUnmeasured(waitResult.state)) {
+            throw new ActionFailedError({
+              error: message,
+              failureDetails: buildActionFailureDetails('UB-OBS-HIT-TEST-UNMEASURABLE', message, {
+                elementId: element.id,
+                visibilityReason: 'unmeasured',
+              }),
+            });
+          }
+          throw new Error(message);
         }
         return { elementState: waitResult.state! };
       }
@@ -492,7 +569,7 @@ export class NLActionExecutor {
         error,
         this.createFailureResponse(
           startTime,
-          'UB-ACTION-FAILED',
+          failureCodeOf(error),
           errorMessage,
           instruction,
           [],
@@ -586,7 +663,8 @@ export class NLActionExecutor {
         break;
 
       default:
-        suggestions.push('Try a different approach or check the page state');
+        // A code with no advice of its own here gets the catalog's.
+        suggestions.push(...getRecoverySuggestions(errorCode).map((r) => r.suggestion));
     }
 
     return suggestions;

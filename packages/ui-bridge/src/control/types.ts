@@ -702,9 +702,10 @@ export interface FindRequest {
    * registry row's `getState().visible` (post-action overlay included), else
    * the row's own `state.visible`, else `readElementVisibility` on its live
    * node (`core/element-state.ts`), else the top-level `visible`; a row with no
-   * signal is kept. A registered row's top-level `visible` is a separate
-   * bounding-box hint and is not what this filter reads for it. See
-   * `src/core/find-filter.ts`.
+   * signal is kept, and so is a row whose `state.visibilityReason` is
+   * `unmeasured`: its visibility was not measured. A registered row's
+   * top-level `visible` is a separate bounding-box hint and is not what this
+   * filter reads for it. See `src/core/find-filter.ts`.
    */
   includeHidden?: boolean;
   /** snake_case wire alias for {@link includeHidden}. Same TRUE default. */
@@ -1529,6 +1530,12 @@ export interface WaitResult {
   state?: ElementState;
   /** Error if timed out */
   error?: string;
+  /**
+   * `true` when the wait ran out on a `state: { visible: true }` condition
+   * alone, over a state whose visibility was not measured: every other
+   * condition held, and whether that one does is not known.
+   */
+  visibilityUnmeasured?: true;
 }
 
 /**

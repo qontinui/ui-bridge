@@ -260,7 +260,8 @@ describe('geometry-backed elements — registry', () => {
       geometry: () => reading({ visibilityReason: 'unmeasured' }),
     });
     const row = rowOf(registry, 'plot-11');
-    expect(row.visible).toBe(false);
+    // The top-level field is the bounding-box hint, as on a DOM row.
+    expect(row.visible).toBe(true);
     expect(row.state.visible).toBe(false);
     expect(row.state.visibilityReason).toBe('unmeasured');
   });

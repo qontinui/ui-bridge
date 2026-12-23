@@ -54,6 +54,7 @@ function makeSnapshot(ids: string[]): SemanticSnapshot {
       category: 'interactive' as const,
     })),
     forms: [],
+    visibilityUnmeasured: [],
     activeModals: [],
     summary: 's',
     elementCounts: {},

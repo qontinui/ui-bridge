@@ -124,6 +124,7 @@ function domSnapshot(): SemanticSnapshot {
       category: 'interactive' as const,
     })),
     forms: [],
+    visibilityUnmeasured: [],
     activeModals: [],
     summary: 'fixture',
     elementCounts: {},

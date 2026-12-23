@@ -57,3 +57,14 @@ export function reading(overrides: Partial<GeometryReading> = {}): GeometryReadi
     ...overrides,
   };
 }
+
+/**
+ * A geometry reader that answers `value`, or, given `null`, throws as a scene
+ * that has not rendered the entity would: the element then reads `unmeasured`.
+ */
+export function readerOf(value: GeometryReading | null): () => GeometryReading {
+  return () => {
+    if (value === null) throw new Error('the scene has no reading for this entity');
+    return value;
+  };
+}

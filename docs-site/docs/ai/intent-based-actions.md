@@ -129,7 +129,6 @@ interface NLActionResponse {
   errorCode?: string;
   suggestions?: string[];
   alternatives?: SearchResult[];
-  failureInfo?: StructuredFailureInfo;
 }
 ```
 
@@ -179,7 +178,9 @@ the record for callers to read; the executor does not interpolate it.
 
 Failures are typed. The executor emits a `UiBridgeErrorCode` — for this path
 most often `UB-PARSE-ERROR`, `UB-VALIDATION-ERROR`, `UB-ELEM-NOT-FOUND` or
-`UB-LOW-CONFIDENCE`:
+`UB-LOW-CONFIDENCE`. An action that fails inside the action executor answers the
+executor's own code (for example `UB-ACTION-TIMEOUT` or
+`UB-OBS-HIT-TEST-UNMEASURABLE`), or `UB-ACTION-FAILED` when it named none:
 
 ```typescript
 const result = await executor.execute({ instruction: 'click the checkout button' });
@@ -187,7 +188,7 @@ const result = await executor.execute({ instruction: 'click the checkout button'
 if (!result.success) {
   console.log(result.errorCode); // 'UB-ELEM-NOT-FOUND'
   console.log(result.error); // 'Could not find element matching: "checkout button"'
-  console.log(result.failureInfo?.suggestedActions); // ranked RecoverySuggestion[]
+  console.log(result.suggestions); // recovery advice, as strings
   console.log(result.alternatives); // candidates that scored below threshold
 }
 ```

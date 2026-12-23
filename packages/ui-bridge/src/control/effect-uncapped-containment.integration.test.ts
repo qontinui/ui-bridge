@@ -296,6 +296,7 @@ describe('the background observer records every change past the display cap', ()
       elementsTotal: elements.length,
       elementsTruncated: false,
       forms: [],
+      visibilityUnmeasured: [],
       activeModals: [],
       summary: 's',
       elementCounts: {},

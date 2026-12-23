@@ -36,6 +36,7 @@ import {
   trustDeveloperContent,
 } from '../core/redaction';
 import { classifyRegionType } from './region-segmentation';
+import { isVisibilityUnmeasured } from '../core/element-state';
 
 /**
  * Configuration for semantic snapshots
@@ -158,6 +159,9 @@ export class SemanticSnapshotManager {
       elementsTruncated: budgetedElements.length < aiElements.length,
       forms,
       activeModals: modals,
+      visibilityUnmeasured: aiElements
+        .filter((el) => isVisibilityUnmeasured(el.state))
+        .map((el) => el.id),
       focusedElement,
       summary,
       elementCounts,

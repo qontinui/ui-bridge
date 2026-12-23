@@ -35,6 +35,7 @@ import { trustDeveloperContent, verdictFromState, verdictOf } from '../core/reda
 import { SearchEngine } from './search-engine';
 import { find } from './find';
 import { SELECTING_CRITERIA } from './nl-assertion-parser';
+import { isVisibilityUnmeasured } from '../core/element-state';
 
 /**
  * Stable `UB-ASSERT-*` diagnostic code for a FAILED assertion — one that
@@ -1029,6 +1030,23 @@ export class AssertionExecutor {
     message?: string,
     startTime: number = performance.now()
   ): AssertionResult {
+    // Neither visible nor hidden is known: an unknown, not a pass or a failure.
+    if (isVisibilityUnmeasured(element.state)) {
+      return this.unknownResult(
+        element,
+        description,
+        expectedVisible,
+        expectedVisible ? 'visible' : 'hidden',
+        {
+          code: 'hit_test_unmeasurable',
+          detail: 'the occlusion hit-test obtained no sample for this element',
+          failureCode: 'UB-OBS-HIT-TEST-UNMEASURABLE',
+        },
+        startTime,
+        'Re-read once the element can be hit-tested; do not read this as visible or hidden'
+      );
+    }
+
     const isVisible = element.state.visible;
     const passed = isVisible === expectedVisible;
 

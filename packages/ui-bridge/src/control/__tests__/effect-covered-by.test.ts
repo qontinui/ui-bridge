@@ -79,6 +79,7 @@ function snapshot(specs: Spec[]): SemanticSnapshot {
     elementsTotal: specs.length,
     elementsTruncated: false,
     forms: [],
+    visibilityUnmeasured: [],
     activeModals: [],
     summary: 's',
     elementCounts: {},

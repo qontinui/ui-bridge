@@ -147,7 +147,12 @@ import {
 } from '../control/component-capture';
 import { computeVisibleText, isInteractionBlocked, readInteractionBlockers } from '../core/a11y';
 import { queryByNonRoleOrRole } from '../core/interactive';
-import { readElementVisibility } from '../core/element-state';
+import { isVisibilityUnmeasured, readElementVisibility } from '../core/element-state';
+import {
+  VISIBILITY_UNMEASURED_TIMEOUT,
+  visibleWaitTimeoutReason,
+  type WaitForElementTimeoutResponse,
+} from '../core/visible-wait-timeout';
 import {
   MAX_ACTION_WAIT_TIMEOUT_MS,
   getClickVisibilityReason,
@@ -5006,7 +5011,8 @@ export function createHandlers(
           } catch {
             // A strategy whose execute() THREW did not act. NLActionExecutor.execute
             // catches its own performAction (and scrollPage catches its own
-            // scroll) and answers `success: false` UB-ACTION-FAILED, so a throw
+            // scroll) and answers `success: false` with the action executor's own
+            // code (UB-ACTION-FAILED when it named none), so a throw
             // that reaches here came from before any action ran (parsing,
             // validation, search). Continue to the next strategy.
             //
@@ -7106,6 +7112,10 @@ export function createHandlers(
         });
       }
 
+      // Whether the last row the current poll judged for `visible` reads
+      // unmeasured: a timeout then answers UNKNOWN, not "never visible".
+      let visibleReadUnmeasured = false;
+
       /**
        * Evaluate the condition against a matched element.
        * Returns true when the condition is satisfied.
@@ -7127,9 +7137,11 @@ export function createHandlers(
             // field change (`control/action-executor.ts`'s note on
             // `getElementState`). The row's own `state.visible` only when
             // there is no live node.
-            if (domEl) return readElementVisibility(domEl).visible;
-            const state = el.state as { visible?: unknown } | undefined;
-            return state?.visible === true;
+            const read = domEl
+              ? readElementVisibility(domEl)
+              : (el.state as { visible?: unknown; visibilityReason?: string } | undefined);
+            visibleReadUnmeasured = isVisibilityUnmeasured(read);
+            return read?.visible === true;
           }
 
           case 'clickable': {
@@ -7196,6 +7208,7 @@ export function createHandlers(
         const poll = () => {
           if (done) return;
           const waited_ms = Date.now() - start;
+          visibleReadUnmeasured = false;
 
           try {
             const raw = registry.getAllElements() as Record<string, unknown>[];
@@ -7241,6 +7254,7 @@ export function createHandlers(
               success<WaitForElementByConditionResponse>({
                 matched: false,
                 waited_ms,
+                ...(visibleReadUnmeasured ? VISIBILITY_UNMEASURED_TIMEOUT : {}),
               })
             );
             return;
@@ -7374,12 +7388,7 @@ export function createHandlers(
 
     waitForElementRegistered: async (
       request: WaitForElementRequest
-    ): Promise<
-      APIResponse<
-        | WaitForElementSuccessResponse
-        | { reason: 'timeout'; elapsedMs: number; closestMatch?: Record<string, unknown> }
-      >
-    > => {
+    ): Promise<APIResponse<WaitForElementSuccessResponse | WaitForElementTimeoutResponse>> => {
       const predicate = request?.predicate ?? {};
       if (!predicateNamesAField(predicate)) {
         // An EMPTY predicate constrains nothing, so every registered element
@@ -7562,10 +7571,7 @@ export function createHandlers(
       }
 
       return new Promise<
-        APIResponse<
-          | WaitForElementSuccessResponse
-          | { reason: 'timeout'; elapsedMs: number; closestMatch?: Record<string, unknown> }
-        >
+        APIResponse<WaitForElementSuccessResponse | WaitForElementTimeoutResponse>
       >((resolve) => {
         let done = false;
         let lastPartial: Record<string, unknown> | undefined;
@@ -7615,12 +7621,8 @@ export function createHandlers(
           if (elapsed >= timeoutMs) {
             done = true;
             resolve(
-              success<{
-                reason: 'timeout';
-                elapsedMs: number;
-                closestMatch?: Record<string, unknown>;
-              }>({
-                reason: 'timeout',
+              success<WaitForElementTimeoutResponse>({
+                ...visibleWaitTimeoutReason(requirement, lastPartial),
                 elapsedMs: elapsed,
                 closestMatch: lastPartial,
               })

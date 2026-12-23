@@ -100,6 +100,7 @@ function createMockSnapshot(
       category: 'interactive' as const,
     })),
     forms: [],
+    visibilityUnmeasured: [],
     activeModals: [],
     summary: 'Test snapshot',
     elementCounts: {},

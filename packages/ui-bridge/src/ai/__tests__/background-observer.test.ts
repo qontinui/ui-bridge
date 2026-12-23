@@ -66,6 +66,7 @@ function snapshot(elements: ElementSpec[], url = 'http://localhost/a'): Semantic
     page: { url, title: 't', activeModals: [] },
     elements: elements.map(element),
     forms: [],
+    visibilityUnmeasured: [],
     activeModals: [],
     summary: 's',
     elementCounts: {},

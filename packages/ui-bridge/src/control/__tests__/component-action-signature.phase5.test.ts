@@ -50,6 +50,7 @@ const EMPTY_SNAPSHOT: SemanticSnapshot = {
   elementsTotal: 0,
   elementsTruncated: false,
   forms: [],
+  visibilityUnmeasured: [],
   activeModals: [],
   summary: '',
   elementCounts: {},

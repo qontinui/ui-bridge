@@ -23,7 +23,8 @@ import type { SnapshotUndoContext } from '../undo/types';
 import type { SnapshotShortcutContext } from '../shortcuts/types';
 import type { Scrubbed } from './redaction';
 import type { KeyModifiers } from './key-events';
-import type { Observation } from '../observation/observation';
+import type { Observation, UnknownCode } from '../observation/observation';
+import type { AssertionOutcome } from '../observation/outcome';
 import type { DensityLandmark } from '../density/schema';
 // Snapshot identity (plan `2026-08-20-ui-bridge-snapshot-identity-and-selector-candidates`
 // Phase 1). `snapshot-signature` imports nothing, so this creates no cycle.
@@ -2292,22 +2293,45 @@ export interface ElementAssertionFailure {
 }
 
 /**
+ * A predicate of an element assertion whose input could not be measured.
+ */
+export interface ElementAssertionUnknown {
+  /** The spec field that could not be evaluated (e.g. "visible") */
+  field: string;
+  /** Why it could not be measured */
+  code: UnknownCode;
+}
+
+/**
  * Structured result of a declarative element assertion.
  * Returned by `POST /ui-bridge/control/element/{id}/assert`.
  */
 export interface ElementAssertionResult {
-  /** True when every checked predicate passed */
+  /** True only when {@link outcome} is `'passed'` */
   passed: boolean;
-  /** Total number of predicates evaluated */
+  /**
+   * The verdict: `'failed'` when any predicate failed; else `'unknown'` when any
+   * predicate could not be evaluated ({@link unknown}), or when nothing was
+   * evaluated because the element was not found or is stale; else `'passed'`.
+   */
+  outcome: AssertionOutcome;
+  /** Number of predicates evaluated. One listed in {@link unknown} is not counted. */
   checked: number;
   /** Number of predicates that passed */
   passedCount: number;
   /** Details for each failing predicate (empty when `passed` is true) */
   failures: ElementAssertionFailure[];
+  /**
+   * Predicates whose input was not measured, so they neither passed nor failed.
+   * Always present; empty when every predicate was evaluated.
+   */
+  unknown: ElementAssertionUnknown[];
   /** Snapshot of the element's state at assertion time */
   elementSnapshot?: {
     id: string;
     visible: boolean;
+    /** Why `visible` is false; `'unmeasured'` means it is not known. */
+    visibilityReason?: ElementState['visibilityReason'];
     enabled: boolean;
     focused: boolean;
     textContent?: string;
