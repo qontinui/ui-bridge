@@ -66,6 +66,35 @@ describe('measureReachability', () => {
     expect(measureReachability(el('#target'), { viaLabel: true }).verdict).toBe('reachable');
   });
 
+  it.each([
+    ['pointer-events: none', () => (el('#own').style.pointerEvents = 'none')],
+    ['no box', () => box(el('#own'), 0, 0, 0, 0)],
+  ])('a label with %s does not stand in for a covered control', (_what, arrange) => {
+    document.body.innerHTML =
+      '<label id="own" for="target">Name</label><input id="target"><div id="cover"></div>';
+    box(el('#target'), 100, 100, 200, 40);
+    box(el('#own'), 110, 110, 60, 20);
+    arrange();
+    hitTest(() => el('#cover'));
+    expect(measureReachability(el('#target'), { viaLabel: true }).verdict).toBe('blocked');
+  });
+
+  it("a button that is its label's control is blocked by the checkbox over it", () => {
+    document.body.innerHTML =
+      '<label><button id="target">Terms</button><input id="cover" type="checkbox"></label>';
+    box(el('#target'), 100, 100, 200, 40);
+    hitTest(() => el('#cover'));
+    expect(measureReachability(el('#target')).verdict).toBe('blocked');
+  });
+
+  it('text in a focusable label is reachable under its control', () => {
+    document.body.innerHTML =
+      '<label tabindex="0"><span id="target">Upload</span><input id="cover" type="file"></label>';
+    box(el('#target'), 100, 100, 200, 40);
+    hitTest(() => el('#cover'));
+    expect(measureReachability(el('#target')).verdict).toBe('reachable');
+  });
+
   describe('a visually hidden radio whose pixel lies on a neighbour', () => {
     beforeEach(() => {
       document.body.innerHTML =
