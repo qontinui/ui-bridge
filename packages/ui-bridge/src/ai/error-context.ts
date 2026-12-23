@@ -157,9 +157,10 @@ function enhanceSuggestions(
 
   // Add nearest match suggestion
   if (nearestMatch && errorCode === 'UB-LOW-CONFIDENCE') {
+    // No command: a recovery would run it, and could click a match below the
+    // confidence threshold that the caller did not name.
     suggestions.unshift({
       suggestion: `Did you mean: "${nearestMatch.element.description}"?`,
-      command: `click "${nearestMatch.element.description}"`,
       confidence: nearestMatch.confidence,
       retryable: true,
       priority: 0,
