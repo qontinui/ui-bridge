@@ -1,5 +1,6 @@
 ---
 '@qontinui/ui-bridge': minor
+'@qontinui/ui-bridge-native': patch
 'ui-bridge-python': patch
 ---
 
