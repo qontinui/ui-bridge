@@ -87,4 +87,13 @@ describe('executeElementAction failure arm (ui-bridge-server)', () => {
     expect(res.code).toBe('UB-ELEM-NOT-ENABLED');
     expect(res.data?.failureDetails?.errorCode).toBe('UB-ELEM-NOT-ENABLED');
   });
+
+  it("names a covered target's refusal when the executor sent no details", async () => {
+    const handlers = createHandlers(
+      registryWith('submit'),
+      executorReturning({ success: false, error: 'element is blocked by "div#modal"' })
+    );
+    const res = await handlers.executeElementAction!('submit', { action: 'click' });
+    expect(res.data?.failureDetails?.errorCode).toBe('UB-ELEM-BLOCKED');
+  });
 });

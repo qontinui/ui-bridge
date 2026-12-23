@@ -719,7 +719,9 @@ export function createHandlers(
             errorCode = 'UB-ELEM-NOT-ENABLED';
           } else if (errorMsg.includes('timeout')) {
             errorCode = 'UB-ACTION-TIMEOUT';
-          } else if (errorMsg.includes('blocked') || errorMsg.includes('interactable')) {
+          } else if (errorMsg.includes('blocked')) {
+            errorCode = 'UB-ELEM-BLOCKED';
+          } else if (errorMsg.includes('interactable')) {
             errorCode = 'UB-ELEM-NOT-INTERACTABLE';
           }
 

@@ -124,6 +124,23 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('covered click, real Chromium', () => {
     expect(await drive(page, '#save', 'click')).toMatchObject({ success: true, presses: 1 });
   });
 
+  const STICKY = `<style>body { margin: 0; height: 3000px; scroll-behavior: smooth }</style>
+    <header id="bar" style="position:fixed;top:0;left:0;right:0;height:80px;background:#ddd"></header>
+    <button id="save" style="position:absolute;top:320px;left:10px">Save</button>`;
+
+  it('a button scrolled under a sticky header is scrolled clear and clicked', async () => {
+    const page = await openPage(STICKY);
+    await page.evaluate(() => window.scrollTo({ top: 300, behavior: 'instant' }));
+    expect(await drive(page, '#save', 'click')).toMatchObject({ success: true, presses: 1 });
+  });
+
+  it('a refusal leaves the page scrolled where it was', async () => {
+    const page = await openPage(STICKY + OVERLAY);
+    await page.evaluate(() => window.scrollTo({ top: 300, behavior: 'instant' }));
+    expect(await drive(page, '#save', 'click')).toMatchObject({ code: 'UB-ELEM-BLOCKED' });
+    expect(await page.evaluate(() => window.scrollY)).toBe(300);
+  });
+
   it('a pointer-events:none tooltip does not block', async () => {
     const page = await openPage(
       `<button id="save">Save</button>

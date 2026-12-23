@@ -78,6 +78,7 @@ import {
   ElementDisabledError,
   ElementNotVisibleError,
   ElementBlockedError,
+  appliedBeforeFailure,
   ActionValidationError,
   ElementKindRefusalError,
   GeometryPointerRefusalError,
@@ -544,6 +545,8 @@ export async function executeAction(
       const custom = owner?.customActions?.[action] !== undefined;
       const waitResult = await waitForActionTarget(target, waitOptions, {
         action,
+        params: actionParams,
+        custom,
         rendered: (node) =>
           action === 'unhover' ||
           takesFilesUnrendered(node, action, custom) ||
@@ -653,20 +656,22 @@ export async function executeAction(
           heldRelease = report;
         },
         dispatched: () => reachedDispatch,
+        // A `hoverClick` refused after its hover did change the page.
         notDispatched: (err) =>
-          err instanceof ElementDisabledError ||
-          err instanceof ElementNotVisibleError ||
-          (err instanceof ElementBlockedError && !err.afterHover) ||
-          // Also covers `GeometryPointerRefusalError` (a geometry reader
-          // refused the verb; nothing was dispatched, as on the relay),
-          // which subclasses it.
-          err instanceof ActionValidationError ||
-          // A param-gate refusal: the handler never ran.
-          err instanceof ParamGateRefusalError ||
-          // An unknown verb is refused, not dispatched. Defensive today:
-          // only a write-class verb releases, and every write-class verb
-          // has a `performAction` arm, so none reaches this throw.
-          err instanceof UnknownActionError,
+          !(err instanceof Error && appliedBeforeFailure.has(err)) &&
+          (err instanceof ElementDisabledError ||
+            err instanceof ElementNotVisibleError ||
+            err instanceof ElementBlockedError ||
+            // Also covers `GeometryPointerRefusalError` (a geometry reader
+            // refused the verb; nothing was dispatched, as on the relay),
+            // which subclasses it.
+            err instanceof ActionValidationError ||
+            // A param-gate refusal: the handler never ran.
+            err instanceof ParamGateRefusalError ||
+            // An unknown verb is refused, not dispatched. Defensive today:
+            // only a write-class verb releases, and every write-class verb
+            // has a `performAction` arm, so none reaches this throw.
+            err instanceof UnknownActionError),
       }
     );
     // `hover` / `hoverClick` / `unhover` return their forced-hover report as

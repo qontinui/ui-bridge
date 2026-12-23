@@ -1781,7 +1781,8 @@ export interface ActionRequest {
   params?: {
     /**
      * `'programmatic'` dispatches a click-like action even when its target is
-     * covered by another element. The default refuses it as `UB-ELEM-BLOCKED`,
+     * covered by another element, and its `waitOptions` do not wait for the
+     * cover to go. The default refuses it as `UB-ELEM-BLOCKED`,
      * because no user could have made that press; a programmatic dispatch is
      * scripted state, not evidence of what a user can do.
      */

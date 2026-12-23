@@ -889,10 +889,10 @@ function ownNodeOf(el: RegisteredElement): HTMLElement | SVGElement | null {
  *
  * `onHoverApplied` receives the forced hover's report as soon as it is
  * applied, so a click that then throws still reports it. A `refusal` touched
- * nothing on the page. `measureAfterHover` (a DOM element's dispatch) answers
- * `blocked` for a `hoverClick` whose target is covered once the hover has
- * revealed it: the hover WAS applied, the click was not. A geometry element's
- * reader hit-tests and refuses for itself.
+ * nothing on the page. `refuseAfterHover` (a DOM element's dispatch) may answer
+ * the failure of a `hoverClick` whose target is covered, or gone, once the
+ * hover has revealed it: the hover WAS applied, the click was not. A geometry
+ * element's reader hit-tests and refuses for itself.
  */
 async function dispatchRelayPointerVerb(
   dom: HTMLElement | SVGElement,
@@ -900,11 +900,14 @@ async function dispatchRelayPointerVerb(
   params: Record<string, unknown> | undefined,
   revealSource: ForcedPseudoElementSource,
   onHoverApplied: (applied: ForcedPseudoReport) => void,
-  hooks: { beforeDispatch?: () => void; measureAfterHover?: boolean } = {}
+  hooks: {
+    beforeDispatch?: () => void;
+    refuseAfterHover?: (target: HTMLElement | SVGElement) => Promise<object | null>;
+  } = {}
 ): Promise<
   | { ok: true }
-  | { ok: false; refusal: ElementKindRefusal; blocked: null }
-  | { ok: false; refusal: null; blocked: BlockedReading }
+  | { ok: false; refusal: ElementKindRefusal; failure: null }
+  | { ok: false; refusal: null; failure: object }
 > {
   const { beforeDispatch } = hooks;
   const mouse = params as MouseAction | undefined;
@@ -912,7 +915,7 @@ async function dispatchRelayPointerVerb(
     case 'click':
     case 'doubleClick': {
       const clickArm = clickTargetArm(dom);
-      if (!clickArm.ok) return { ok: false, refusal: clickArm, blocked: null };
+      if (!clickArm.ok) return { ok: false, refusal: clickArm, failure: null };
       await primaryClick(
         clickArm.target,
         action === 'doubleClick' ? { ...mouse, clickCount: 2 } : mouse,
@@ -922,7 +925,7 @@ async function dispatchRelayPointerVerb(
     }
     case 'hoverClick': {
       const clickArm = clickTargetArm(dom);
-      if (!clickArm.ok) return { ok: false, refusal: clickArm, blocked: null };
+      if (!clickArm.ok) return { ok: false, refusal: clickArm, failure: null };
       const applied = await forcePseudoState(dom, 'hover', {
         ...forcedHoverTiming(params),
         registry: revealSource,
@@ -937,10 +940,8 @@ async function dispatchRelayPointerVerb(
         },
       });
       onHoverApplied(applied);
-      if (hooks.measureAfterHover && !isProgrammaticDispatch(params)) {
-        const reading = await measureSettledReachability(clickArm.target, params);
-        if (reading.verdict === 'blocked') return { ok: false, refusal: null, blocked: reading };
-      }
+      const failure = await hooks.refuseAfterHover?.(clickArm.target);
+      if (failure) return { ok: false, refusal: null, failure };
       // After the hover's settle, which may have waited frames, the click
       // runs the hook before each of its own groups.
       await primaryClick(clickArm.target, mouse, { beforeGroup: beforeDispatch });
@@ -3162,6 +3163,8 @@ export async function executeCommand(
         const custom = getElement(id)?.customActions?.[action] !== undefined;
         const waitResult = await waitForActionTarget(target, waitOptions, {
           action,
+          params: request.params,
+          custom,
           rendered: (node) =>
             action === 'unhover' ||
             takesFilesUnrendered(node, action, custom) ||
@@ -3180,6 +3183,61 @@ export async function executeCommand(
               snapshotFreshness,
               undefined
             );
+      };
+
+      // The refusals the element's own state decides, before and after any wait
+      // for a cover: `null` lets the action through. `custom`: the element's
+      // registration handles it.
+      const stateFailure = (node: HTMLElement | SVGElement, custom: boolean) => {
+        // `unhover` releases the page's single forced hover whichever element
+        // it names, and that element is often the one the release just hid
+        // again: it is never refused for visibility or `disabled`.
+        if (request.action === 'unhover') return null;
+        // NOT the canonical visibility verdict, deliberately: the dispatch
+        // gate asks "is the node rendered at all" (`isRenderedForAction`,
+        // `core/element-state`). Both arms share that check and its scope:
+        // it runs before every action on a registered element except
+        // `unhover` and a page-sentinel `scroll` (above), here and in
+        // the HTTP executor's pre-dispatch gate (`performAction`), which adds
+        // explicit inline zero-size and -9999px off-screen reads on top for
+        // click-like actions only. The canonical
+        // verdict would wrongly refuse here: an `off-screen` target is
+        // scrolled into view by the action, an `occluded` one is the click
+        // gate's (and the caller's) concern, and an `opacity: 0` control (its
+        // `hidden` reason, e.g. a styled file input) still takes input. A
+        // covered click-like target is refused by `refuseWhenBlocked`, below.
+        if (!isRenderedForAction(node) && !takesFilesUnrendered(node, request.action, custom))
+          return createActionFailure(
+            id,
+            'ELEMENT_NOT_VISIBLE',
+            `Element ${id} exists but is not visible`,
+            startTime
+          );
+        // Click-like actions refuse `aria-disabled`, native `disabled` and
+        // effective `pointer-events: none` (waived for `hoverClick`) — the
+        // SAME verdict the HTTP executor reaches and `ElementState.enabled`
+        // publishes, so a relay click cannot report success on a control the
+        // executor refuses. It runs before custom-action precedence, as in the
+        // executor.
+        const clickRefusal = getClickRefusal(node, request.action);
+        if (clickRefusal)
+          return createClickRefusalFailure(id, request.action, clickRefusal, startTime);
+        // Every other action: native `disabled` only, and only for a verb
+        // `refusedWhenNativelyDisabled` names — a mutating one or a custom
+        // action; `hover`, `unhover`, `scroll`, `scrollIntoView` and `blur`
+        // pass, as in the executor. A hover-revealed `pointer-events:none`
+        // target must still be focusable, typeable, etc.
+        if (
+          refusedWhenNativelyDisabled(request.action, custom) &&
+          readDisabledSignals(node).disabled
+        )
+          return createActionFailure(
+            id,
+            'ELEMENT_NOT_ENABLED',
+            `Element ${id} is disabled`,
+            startTime
+          );
+        return null;
       };
 
       let dom: HTMLElement;
@@ -3244,79 +3302,21 @@ export async function executeCommand(
         }
         const waitFailure = await waitForTarget(domEl);
         if (waitFailure) return waitFailure;
-        // NOT the canonical visibility verdict, deliberately: the dispatch
-        // gate asks "is the node rendered at all" (`isRenderedForAction`,
-        // `core/element-state`). Both arms share that check and its scope:
-        // it runs before every action on a registered element except
-        // `unhover` (below) and a page-sentinel `scroll` (above), here and in
-        // the HTTP executor's pre-dispatch gate (`performAction`), which adds
-        // explicit inline zero-size and -9999px off-screen reads on top for
-        // click-like actions only. The canonical
-        // verdict would wrongly refuse here: an `off-screen` target is
-        // scrolled into view by the action, an `occluded` one is the click
-        // gate's (and the caller's) concern, and an `opacity: 0` control (its
-        // `hidden` reason, e.g. a styled file input) still takes input. A
-        // covered click-like target is refused by `refuseWhenBlocked`, below.
-        const isVis = isRenderedForAction(domEl);
-        // `unhover` releases the page's single forced hover whichever element
-        // it names, and that element is often the one the release just hid
-        // again: it is never refused for visibility or `disabled`.
-        const isUnhover = request.action === 'unhover';
-        if (
-          !isVis &&
-          !isUnhover &&
-          !takesFilesUnrendered(
-            domEl,
-            request.action,
-            el.customActions?.[request.action] !== undefined
-          )
-        )
-          return createActionFailure(
-            id,
-            'ELEMENT_NOT_VISIBLE',
-            `Element ${id} exists but is not visible`,
-            startTime
-          );
-        // Click-like actions refuse `aria-disabled`, native `disabled` and
-        // effective `pointer-events: none` (waived for `hoverClick`) — the
-        // SAME verdict the HTTP executor reaches and `ElementState.enabled`
-        // publishes, so a relay click cannot report success on a control the
-        // executor refuses. It runs before custom-action precedence, as in the
-        // executor.
-        const clickRefusal = getClickRefusal(domEl, request.action);
-        if (clickRefusal)
-          return createClickRefusalFailure(id, request.action, clickRefusal, startTime);
         // A target another element covers: no user could make this press. The
         // executor's gate, awaited where the executor awaits it, before
         // custom-action precedence. It dispatched nothing, so a held forced
         // hover is kept. `hoverClick` is measured after its own hover, below.
-        const covered = refuseWhenBlocked(
-          domEl,
-          request.action,
-          request.params,
-          el.customActions?.[request.action] !== undefined
-        );
-        const blocked = covered && (await covered);
-        if (blocked) return createBlockedFailure(id, request.action, blocked, startTime);
-        // Every other action: native `disabled` only, and only for a verb
-        // `refusedWhenNativelyDisabled` names — a mutating one or a custom
-        // action; `hover`, `unhover`, `scroll`, `scrollIntoView` and `blur`
-        // pass, as in the executor. A hover-revealed `pointer-events:none`
-        // target must still be focusable, typeable, etc.
-        if (
-          !isUnhover &&
-          refusedWhenNativelyDisabled(
-            request.action,
-            el.customActions?.[request.action] !== undefined
-          ) &&
-          readDisabledSignals(domEl).disabled
-        )
-          return createActionFailure(
-            id,
-            'ELEMENT_NOT_ENABLED',
-            `Element ${id} is disabled`,
-            startTime
-          );
+        const custom = el.customActions?.[request.action] !== undefined;
+        const refused = stateFailure(domEl, custom);
+        if (refused) return refused;
+        const covered = refuseWhenBlocked(domEl, request.action, request.params, custom);
+        if (covered) {
+          const blocked = await covered;
+          if (blocked) return createBlockedFailure(id, request.action, blocked, startTime);
+          // Time passed while the cover was waited out.
+          const changed = stateFailure(domEl, custom);
+          if (changed) return changed;
+        }
         dom = domEl;
         registered = el;
       }
@@ -3434,15 +3434,20 @@ export async function executeCommand(
               (applied) => {
                 forcedHover = { applied };
               },
-              { measureAfterHover: true }
+              {
+                refuseAfterHover: async (target) => {
+                  if (!isProgrammaticDispatch(request.params)) {
+                    const reading = await measureSettledReachability(target, request.params);
+                    if (reading.verdict === 'blocked')
+                      return createBlockedFailure(id, request.action, reading, startTime);
+                  }
+                  return stateFailure(dom, false);
+                },
+              }
             );
             // The hover changed the page, so its hold is released with the
             // refusal, which reports it applied, as the executor's does.
-            if (!out.ok && out.blocked)
-              return settleDispatched({
-                ...createBlockedFailure(id, request.action, out.blocked, startTime),
-                forcedHover,
-              });
+            if (!out.ok && out.failure) return settleDispatched({ ...out.failure, forcedHover });
             if (!out.ok)
               return refuse(createKindRefusalFailure(id, request.action, out.refusal, startTime));
             break;
@@ -3743,8 +3748,13 @@ export async function executeCommand(
               // honoured. Both now call one implementation.
               // Opening it is a click on the trigger, so a covered trigger is
               // refused, as on the executor.
-              const covered = await refuseWhenBlocked(dom, 'click', request.params, false);
-              if (covered) return refuse(createBlockedFailure(id, 'select', covered, startTime));
+              const covered = refuseWhenBlocked(dom, 'click', request.params, false);
+              if (covered) {
+                const blocked = await covered;
+                if (blocked) return refuse(createBlockedFailure(id, 'select', blocked, startTime));
+                const changed = stateFailure(dom, false);
+                if (changed) return refuse(changed);
+              }
               const outcome = await comboboxSelect(dom, {
                 value: request.params?.value as string,
                 byLabel: request.params?.byLabel as boolean | undefined,
@@ -4087,8 +4097,8 @@ export async function executeCommand(
     // their bodies with the standalone server dispatcher (`server/handlers.ts`)
     // via `server/page-primitives` (browser-safe, zero-dependency), so the
     // §4.6 redaction gates exist exactly once. This relay path supplies only
-    // its side-effect adapter (`primaryClickSyncAt` — the shared primary-click
-    // sequence at `position`, the centre when unset, the
+    // its side-effect adapter (`gatedPrimaryClick` — an element action's click
+    // refusals, then the shared primary-click sequence at `position`, the
     // same adapter the standalone server passes — and `reactAwareFill`) and returns the bare data object (or
     // `{ success: false, error }`) that `relayCommand` re-wraps.
     case 'clickByText': {
