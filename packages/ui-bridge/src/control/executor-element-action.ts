@@ -468,7 +468,7 @@ export async function executeAction(
     const hits: ElementResolutionCandidate[] = [];
     // The registration (connected or not) still feeds the action itself and
     // the effect signature below. A wait that follows the element to a new
-    // node replaces it with the registration that owns that node.
+    // node replaces it with what the id is registered as by then.
     let registered = ctx.registry.getElement(elementId);
     // Set when the id resolved as a page sentinel ("document" / "body" /
     // "window" → `<html>`): a `scroll` on it is exempt from the dispatch
