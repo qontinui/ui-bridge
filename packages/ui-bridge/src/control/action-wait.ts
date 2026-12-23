@@ -261,6 +261,9 @@ const UNMOUNT_POLL_MS = 25;
 /** A target measured covered: what covers it, and how much of it. */
 export type BlockedReading = Extract<ReachabilityReading, { verdict: 'blocked' }>;
 
+/** The actions a press on the control's label performs as well: it passes on one plain `click`. */
+const LABEL_PRESS_ACTIONS = new Set(['click', 'check', 'uncheck', 'toggle']);
+
 /** The client point `params.position` aims at on `target`, or `undefined` when the caller aimed at none. */
 function aimedPoint(
   target: HTMLElement | SVGElement,
@@ -274,26 +277,32 @@ function aimedPoint(
 
 /**
  * Whether a user's pointer could reach `target` now, at `params.position` alone
- * when the caller aimed (the point the click is dispatched at), else over its box.
+ * when the caller aimed (the point the click is dispatched at), else over its
+ * box, or its labels for an `action` a press on a label performs as well.
  */
 export function readReachability(
   target: HTMLElement | SVGElement,
-  params: Record<string, unknown> | undefined
+  params: Record<string, unknown> | undefined,
+  action: string
 ): ReachabilityReading {
-  return measureReachability(target, aimedPoint(target, params));
+  return measureReachability(target, {
+    point: aimedPoint(target, params),
+    viaLabel: LABEL_PRESS_ACTIONS.has(action),
+  });
 }
 
 /**
  * Bring a covered `target` (the aimed point, else its centre) to the middle of
- * the scrollers a user can move and read it again: a user scrolls a control out from under a sticky header or a
- * fixed footer. By hand rather than `scrollIntoView`, which also moves
- * `overflow: hidden` boxes no user can scroll and the pages embedding this one.
- * When it is still covered the scroll offsets are put back, so a refusal leaves
- * the page where it was.
+ * the scrollers a user can move and read it again: a user scrolls a control out
+ * from under a sticky header or a fixed footer. By hand rather than
+ * `scrollIntoView`, which also moves `overflow: hidden` boxes no user can scroll
+ * and the pages embedding this one. When it is still covered the scroll offsets
+ * are put back, so a refusal leaves the page where it was.
  */
 function readScrolledClear(
   target: HTMLElement | SVGElement,
   params: Record<string, unknown> | undefined,
+  action: string,
   covered: BlockedReading
 ): ReachabilityReading {
   const moved: Array<readonly [Element, number, number]> = [];
@@ -318,7 +327,7 @@ function readScrolledClear(
     }
   }
   if (moved.length === 0) return covered;
-  const reading = readReachability(target, params);
+  const reading = readReachability(target, params, action);
   // `unknown` dispatches here as it does unscrolled: a target in a shadow root or
   // inside a frame reads so once nothing measured covers it.
   if (reading.verdict === 'reachable' || reading.verdict === 'unknown') return reading;
@@ -339,25 +348,29 @@ function readScrolledClear(
  */
 export function measureSettledReachability(
   target: HTMLElement | SVGElement,
-  params: Record<string, unknown> | undefined
+  params: Record<string, unknown> | undefined,
+  action: string
 ): ReachabilityReading | Promise<ReachabilityReading> {
-  const first = readReachability(target, params);
+  const first = readReachability(target, params, action);
   if (first.verdict !== 'blocked') return first;
-  return settleCovered(target, params);
+  return settleCovered(target, params, action);
 }
 
 async function settleCovered(
   target: HTMLElement | SVGElement,
-  params: Record<string, unknown> | undefined
+  params: Record<string, unknown> | undefined,
+  action: string
 ): Promise<ReachabilityReading> {
   await settleAfter(document, new Set(), DEFAULT_SETTLE_TIMEOUT_MS);
-  let reading = readReachability(target, params);
+  let reading = readReachability(target, params, action);
   for (let waited = 0; reading.verdict === 'blocked' && waited < UNMOUNT_GRACE_MS; ) {
     await sleep(UNMOUNT_POLL_MS);
     waited += UNMOUNT_POLL_MS;
-    reading = readReachability(target, params);
+    reading = readReachability(target, params, action);
   }
-  return reading.verdict === 'blocked' ? readScrolledClear(target, params, reading) : reading;
+  return reading.verdict === 'blocked'
+    ? readScrolledClear(target, params, action, reading)
+    : reading;
 }
 
 /**
@@ -411,8 +424,25 @@ export function refuseWhenBlocked(
   if (!CLICK_LIKE_ACTIONS.has(action) || action === 'hoverClick') return null;
   if (isProgrammaticDispatch(params)) return null;
   const target = pressedNode(element, action, custom);
-  if (!target) return null;
-  const reading = measureSettledReachability(target, params);
+  return target && refusalOf(measureSettledReachability(target, params, action));
+}
+
+/**
+ * {@link refuseWhenBlocked} for `select` on a combobox `trigger`, which opens by
+ * a press. Its label is no stand-in: a trigger that opens on `pointerdown`
+ * ignores the bare `click` a label passes on.
+ */
+export function refuseCoveredTrigger(
+  trigger: HTMLElement | SVGElement,
+  params: Record<string, unknown> | undefined
+): Promise<BlockedReading | null> | null {
+  if (isProgrammaticDispatch(params)) return null;
+  return refusalOf(measureSettledReachability(trigger, params, 'select'));
+}
+
+function refusalOf(
+  reading: ReachabilityReading | Promise<ReachabilityReading>
+): Promise<BlockedReading | null> | null {
   // Only a first reading of `blocked` is a promise.
   if (!(reading instanceof Promise)) return null;
   return reading.then((settled) => (settled.verdict === 'blocked' ? settled : null));
@@ -651,7 +681,7 @@ function waitsOnCover(
   if (isProgrammaticDispatch(params)) return false;
   if (CLICK_LIKE_ACTIONS.has(action) && action !== 'hoverClick') {
     const node = pressedNode(element, action, custom);
-    return node !== null && readReachability(node, params).verdict === 'blocked';
+    return node !== null && readReachability(node, params, action).verdict === 'blocked';
   }
   return state.visibilityReason === 'occluded' && !occlusionWaived(element, action);
 }

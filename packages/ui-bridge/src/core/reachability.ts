@@ -225,9 +225,10 @@ export interface UnmeasuredPoint {
  *
  * - `reachable`: at least one sample point is owned by the target, so a
  *   partial cover is still reachable;
- * - `blocked`: at least one in-clip point was sampled, EVERY in-clip point is
- *   covered by another element, and so is every label whose press would activate
- *   the target. `occludedBy` names the element covering most;
+ * - `blocked`: at least one in-clip point was sampled and EVERY in-clip point
+ *   is covered by another element. `occludedBy` names the one covering most. A
+ *   control a label can stand in for is judged by its labels too
+ *   ({@link measureReachability});
  * - `clipped`: every sampled point is cut off by an ancestor's overflow;
  * - `off-screen`: the box (or the aimed point) is outside the viewport;
  * - `unknown`: no owned point and at least one that could not be judged. `arm`
@@ -239,8 +240,10 @@ export type ReachabilityReading = { readonly unmeasured: readonly UnmeasuredPoin
   | { readonly verdict: 'unknown'; readonly arm: UnmeasuredArm }
 );
 
+const INTERACTIVE_CONTENT = 'a[href], button, input, select, textarea, summary, [tabindex]';
+
 /** The labels whose press activates `element` (`HTMLInputElement.labels` and its siblings). */
-function labelsOf(element: Element): Element[] {
+function labelsOf(element: Element): HTMLLabelElement[] {
   const labels = (element as Partial<HTMLInputElement>).labels;
   return labels ? Array.from(labels) : [];
 }
@@ -268,8 +271,12 @@ function foreignHitOwner(
   if (composedAncestry(hit).includes(element)) return 'owned';
   if (labelsOf(element).some((label) => label.contains(hit))) return 'owned';
   // The other way round: a label's transparent control drawn over its text. A
-  // press there activates the control the label stands for.
-  if (element.closest('label')?.control === hit) return 'owned';
+  // press there activates the control the label stands for. A link or a button in
+  // the label is no such text: the press never reaches it.
+  const label = element.closest('label');
+  if (label?.control === hit && !label.contains(element.closest(INTERACTIVE_CONTENT))) {
+    return 'owned';
+  }
   if (
     element instanceof HTMLCanvasElement &&
     hit instanceof HTMLCanvasElement &&
@@ -289,14 +296,57 @@ function isEmbedded(): boolean {
   return window.parent !== window;
 }
 
+/** How a caller would press the element {@link measureReachability} judges. */
+export interface PressAim {
+  /** The one client point pressed; unset, anywhere on the box. */
+  readonly point?: { readonly x: number; readonly y: number };
+  /**
+   * The press activates the element, which a press on its label does as well. A
+   * right-click or a double-click does not: a label passes on one `click`.
+   */
+  readonly viaLabel?: boolean;
+}
+
 /**
- * Measure whether a user's pointer could reach `element`: at `aim` alone when
- * given (a client point), else at its box sample points. Reads only; see
+ * Measure whether a user's pointer could reach `element`: at `aim.point` alone
+ * when given, else at its box sample points. Reads only; see
  * {@link ReachabilityReading} for the verdicts.
  */
 export function measureReachability(
   element: HTMLElement | SVGElement,
-  aim?: { readonly x: number; readonly y: number }
+  aim: PressAim = {}
+): ReachabilityReading {
+  const reading = measureBox(element, aim.point);
+  // An aimed press lands on the point, not on a label.
+  if (aim.point || reading.verdict === 'reachable' || reading.verdict === 'unknown') {
+    return reading;
+  }
+  const { width, height } = element.getBoundingClientRect();
+  const visuallyHidden = width <= 1 && height <= 1;
+  if (reading.verdict !== 'blocked' && !visuallyHidden) return reading;
+
+  const labels = aim.viaLabel ? labelsOf(element).map((label) => measureReachability(label)) : [];
+  const clear = labels.find((r) => r.verdict === 'reachable' || r.verdict === 'unknown');
+  if (clear) return clear;
+  if (!visuallyHidden) return reading;
+  // A visually hidden control is clipped to nothing, so a neighbour's text at its
+  // pixel covers nothing a user would press. What covers its label does, or with
+  // no label what covers all of the box it sits in.
+  const parent = element.parentElement;
+  const standIns = labels.length > 0 ? labels : parent ? [measureReachability(parent)] : [];
+  return (
+    standIns.find((r) => r.verdict === 'blocked') ?? {
+      verdict: 'unknown',
+      arm: 'visually-hidden',
+      unmeasured: [],
+    }
+  );
+}
+
+/** {@link measureReachability} by the element's own box. */
+function measureBox(
+  element: HTMLElement | SVGElement,
+  aim: PressAim['point']
 ): ReachabilityReading {
   const rect = element.getBoundingClientRect();
   const unknown = (arm: UnmeasuredArm, unmeasured: UnmeasuredPoint[] = []) =>
@@ -368,19 +418,6 @@ export function measureReachability(
     return unknown('pointer-events-none', unmeasured);
   }
   if (unmeasured.length > 0) return unknown(unmeasured[0].arm, unmeasured);
-
-  // A box of at most a pixel is a visually hidden control, clipped to nothing: a
-  // neighbour's text at that pixel covers nothing a user would press.
-  const visuallyHidden = rect.width <= 1 && rect.height <= 1;
-  // An aimed press lands on the point, not on a label.
-  const labels = aim ? [] : labelsOf(element);
-  const readings = labels.map((label) => measureReachability(label as HTMLElement));
-  const byLabel =
-    readings.find((r) => r.verdict === 'reachable') ??
-    readings.find((r) => r.verdict === 'unknown' && r.arm === 'embedding-frame') ??
-    (visuallyHidden ? readings.find((r) => r.verdict === 'blocked') : undefined);
-  if (byLabel) return byLabel;
-  if (visuallyHidden) return unknown('visually-hidden');
 
   const [occludedBy] = [...blame].reduce((worst, next) => (next[1] > worst[1] ? next : worst));
   return {

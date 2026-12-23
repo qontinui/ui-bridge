@@ -87,6 +87,7 @@ import {
   getClickRefusal,
   isProgrammaticDispatch,
   measureSettledReachability,
+  refuseCoveredTrigger,
   refuseWhenBlocked,
   refusedWhenNativelyDisabled,
   readWaitOptions,
@@ -3437,7 +3438,11 @@ export async function executeCommand(
               {
                 refuseAfterHover: async (target) => {
                   if (!isProgrammaticDispatch(request.params)) {
-                    const reading = await measureSettledReachability(target, request.params);
+                    const reading = await measureSettledReachability(
+                      target,
+                      request.params,
+                      'hoverClick'
+                    );
                     if (reading.verdict === 'blocked')
                       return createBlockedFailure(id, request.action, reading, startTime);
                   }
@@ -3748,7 +3753,7 @@ export async function executeCommand(
               // honoured. Both now call one implementation.
               // Opening it is a click on the trigger, so a covered trigger is
               // refused, as on the executor.
-              const covered = refuseWhenBlocked(dom, 'click', request.params, false);
+              const covered = refuseCoveredTrigger(dom, request.params);
               if (covered) {
                 const blocked = await covered;
                 if (blocked) return refuse(createBlockedFailure(id, 'select', blocked, startTime));
