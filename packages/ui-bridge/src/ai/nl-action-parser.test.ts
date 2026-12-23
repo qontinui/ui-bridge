@@ -440,10 +440,14 @@ describe('NLActionParser', () => {
       }
     );
 
-    it('reads the condition after a target that has a " to " of its own', () => {
-      const result = parseNLInstruction('wait for Add to cart to be enabled');
-      expect(result?.targetDescription).toBe('Add to cart');
-      expect(result?.waitCondition).toBe('enabled');
+    it.each([
+      ['wait for Add to cart to be enabled', 'Add to cart', 'enabled'],
+      ['wait for Tasks to be done to be hidden', 'Tasks to be done', 'hidden'],
+      ['wait until What is new is hidden', 'What is new', 'hidden'],
+    ])('splits "%s" at its last condition', (instruction, target, condition) => {
+      const result = parseNLInstruction(instruction);
+      expect(result?.targetDescription).toBe(target);
+      expect(result?.waitCondition).toBe(condition);
     });
   });
 

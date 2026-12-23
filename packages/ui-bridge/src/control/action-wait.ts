@@ -545,6 +545,18 @@ export function isGeometryTarget(target: ActionTarget): target is GeometryRegist
 }
 
 /**
+ * A geometry element's state while a wait polls it. One unregistered during the
+ * wait is no longer drawn, so it reads not visible, whatever its reader still
+ * answers: a reader that has lost its entity answers nothing at all.
+ */
+export function geometryStateNow(entry: GeometryRegisteredElement): ElementState {
+  const state = entry.getState();
+  return entry.mounted === false
+    ? { ...state, visible: false, visibilityReason: 'no-layout' }
+    : state;
+}
+
+/**
  * An action target's state: a geometry element's reading, else the node's
  * live state. Never a geometry element's host node read in its place.
  */
@@ -681,7 +693,11 @@ export function waitForActionTarget(
   gate: ActionGate
 ): Promise<WaitResult> {
   if (isGeometryTarget(target)) {
-    return waitForState(() => target.getState(), options, geometryWaitReaders(target, gate.action));
+    return waitForState(
+      () => geometryStateNow(target),
+      options,
+      geometryWaitReaders(target, gate.action)
+    );
   }
   return waitForState(() => getElementState(target), options, {
     visible: (state) => !waitsOnCover(target, state, gate) && gate.rendered(target),

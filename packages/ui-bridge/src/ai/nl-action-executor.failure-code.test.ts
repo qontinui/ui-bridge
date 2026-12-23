@@ -156,6 +156,10 @@ describe('NLActionExecutor wait conditions', () => {
     ['wait until Go disappears', { visible: false, enabled: false, state: { visible: false } }],
     ['wait  until Go is gone', { visible: false, enabled: false, state: { visible: false } }],
     ['wait for Go to be hidden.', { visible: false, enabled: false, state: { visible: false } }],
+    ['wait for Go to go away', { visible: false, enabled: false, state: { visible: false } }],
+    ['wait for Go to be hidden?', { visible: false, enabled: false, state: { visible: false } }],
+    ['wait until Go is not visible', { visible: false, enabled: false, state: { visible: false } }],
+    ['wait until Go has loaded', { visible: true }],
     ['wait until Go is gone', { visible: false, enabled: false, state: { visible: false } }],
     ['wait for Go to be enabled', { visible: false, enabled: true }],
     ['wait for Go to be disabled', { visible: false, enabled: false, state: { enabled: false } }],
@@ -173,12 +177,18 @@ describe('NLActionExecutor wait conditions', () => {
     expect(response.errorCode).toBe('UB-ACTION-FAILED');
   });
 
-  it('a condition it does not know is a parse error naming it, and waits for nothing', async () => {
-    const { executor, waitFor } = setup({ wait: met });
-    const response = await executor.execute({ instruction: 'wait for Go to be purple' });
-    expect(response.success).toBe(false);
-    expect(response.errorCode).toBe('UB-PARSE-ERROR');
-    expect(response.error).toContain('"purple"');
-    expect(waitFor).not.toHaveBeenCalled();
-  });
+  it.each([
+    ['wait for Go to be purple', '"purple"'],
+    ['wait for Go to finish', '"finished"'],
+  ])(
+    '"%s" is a parse error naming its condition, and waits for nothing',
+    async (instruction, named) => {
+      const { executor, waitFor } = setup({ wait: met });
+      const response = await executor.execute({ instruction });
+      expect(response.success).toBe(false);
+      expect(response.errorCode).toBe('UB-PARSE-ERROR');
+      expect(response.error).toContain(named);
+      expect(waitFor).not.toHaveBeenCalled();
+    }
+  );
 });
