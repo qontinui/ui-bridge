@@ -394,7 +394,7 @@ export const DIAGNOSTICS: Record<UiBridgeErrorCode, DiagnosticEntry> = {
     ],
     recoveryTemplate: [
       { suggestion: "Scroll to make '${elementId}' visible", command: "scroll to element", confidence: 0.9, retryable: true, priority: 1 },
-      { suggestion: "Close any blocking modals or popups", command: "click close button", confidence: 0.8, retryable: true, priority: 2 },
+      { suggestion: "Close any blocking modals or popups", confidence: 0.8, retryable: true, priority: 2 },
       { suggestion: "Wait for any loading overlays to disappear", command: "wait for loading", confidence: 0.7, retryable: true, priority: 3 },
     ],
     category: "element",
