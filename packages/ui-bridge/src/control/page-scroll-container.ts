@@ -61,6 +61,43 @@ export function findScrollContainer(element: HTMLElement | SVGElement): HTMLElem
   return pageScrollContainer();
 }
 
+/** Whether `el` is the element the viewport scrolls through. */
+function isViewportScroller(el: Element): boolean {
+  return el === (document.scrollingElement ?? document.documentElement);
+}
+
+/**
+ * The axes on which a USER can scroll `el`: an `auto` / `scroll` overflow. An
+ * `overflow: hidden` box moves for a script but for no user. The viewport
+ * scrolls unless the overflow it takes from `<html>`, or from `<body>` when
+ * `<html>` is `visible`, is `hidden` or `clip`: a page locked behind a modal.
+ */
+export function userScrollableAxes(el: Element): { x: boolean; y: boolean } {
+  const style = getComputedStyle(el);
+  if (!isViewportScroller(el)) {
+    const scrolls = (v: string) => v === 'auto' || v === 'scroll';
+    return { x: scrolls(style.overflowX), y: scrolls(style.overflowY) };
+  }
+  const root = getComputedStyle(document.documentElement);
+  const propagates = root.overflowX === 'visible' && root.overflowY === 'visible';
+  const source = propagates && document.body ? getComputedStyle(document.body) : root;
+  const locked = (v: string) => v === 'hidden' || v === 'clip';
+  return { x: !locked(source.overflowX), y: !locked(source.overflowY) };
+}
+
+/** The client box `el` shows its content through: the window for the viewport's scroller. */
+export function scrollerViewport(el: Element): {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+} {
+  if (isViewportScroller(el)) {
+    return { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight };
+  }
+  return el.getBoundingClientRect();
+}
+
 /**
  * The page's viewport and scroll context, read from the container that
  * actually scrolls the page (see {@link pageScrollContainer}).
