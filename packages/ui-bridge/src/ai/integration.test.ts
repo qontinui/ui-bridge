@@ -793,6 +793,24 @@ describe('AI Module Integration: Error Recovery', () => {
       );
       expect(hasCloseSuggestion).toBe(true);
     });
+
+    // A recovery runs a suggestion's command as an instruction. "click close
+    // button" names no particular control, so it could press an unrelated one.
+    it('advises closing a visible blocker without guessing a command for it', () => {
+      const elementsWithModal = [
+        ...elements,
+        createMockElement('blocking-modal', 'dialog', 'Blocking Modal'),
+      ];
+
+      const context = createErrorContext('UB-ELEM-BLOCKED', 'click Submit', elementsWithModal);
+
+      const blocker = context.suggestions.find((s) =>
+        s.suggestion.startsWith('Close the blocking element:')
+      );
+      expect(blocker?.suggestion).toContain('blocking-modal');
+      expect(blocker?.command).toBeUndefined();
+      expect(context.suggestions.map((s) => s.command)).not.toContain('click close button');
+    });
   });
 });
 
