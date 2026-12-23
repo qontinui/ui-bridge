@@ -221,7 +221,7 @@ describe.each(doors)('actuation — %s', (_name, act) => {
     });
   });
 
-  it.each([{}, { target: { elementId: 'nope' } }])(
+  it.each([{}, { target: { elementId: 'nope' } }, { target: { selector: '[[' } }])(
     'a drag with nowhere to drop (%j) sends nothing and carries none',
     async (params) => {
       mount('<div id="target" draggable="true"></div>');
@@ -249,13 +249,18 @@ describe.each(doors)('actuation — %s', (_name, act) => {
   });
 
   it('a combobox select reports its trigger as it was once its cover had left', async () => {
+    let leaving: ReturnType<typeof setTimeout> | undefined;
     mount(
       '<button id="target" role="combobox" aria-expanded="true" aria-controls="list">Pick</button>' +
         '<div id="list" role="listbox"><div role="option" data-value="a">a</div></div>' +
         '<div id="cover"></div>',
-      () => document.getElementById('cover') ?? byId('target')
+      () => {
+        const cover = document.getElementById('cover');
+        // It leaves 60 ms after the first hit-test that sees it, however long the door took.
+        if (cover) leaving ??= setTimeout(() => cover.remove(), 60);
+        return cover ?? byId('target');
+      }
     );
-    setTimeout(() => byId('cover').remove(), 60);
     const res = await act('target', { action: 'select', params: { value: 'a' } });
     expect(actuationOf(res)).toMatchObject({
       path: 'programmatic-state',
@@ -380,6 +385,28 @@ describe('the reachability observation', () => {
 });
 
 describe('actuation — the other doors', () => {
+  const server = () => createHandlers(getGlobalRegistry(), executor());
+
+  it.each([false, true])(
+    'an instruction that failed after it ran says how (withDiff %s)',
+    async (withDiff) => {
+      mount('<button id="target">Save</button>');
+      getGlobalRegistry().registerElement('target', byId('target'), {
+        type: 'button',
+        customActions: {
+          click: {
+            id: 'click',
+            handler: () => {
+              throw new Error('boom');
+            },
+          },
+        },
+      });
+      const res = await server().aiExecute({ instruction: 'click Save', withDiff } as never);
+      expect(JSON.stringify(res)).toContain('"actuation":{"path":"handler-invoke"');
+    }
+  );
+
   it('a relayed aiExecute forwards what its element action reported, on success and on a throw', async () => {
     mount('<button id="target">Save</button>');
     const bridge = (): BridgeAccess => ({
@@ -432,7 +459,6 @@ describe('actuation — the other doors', () => {
     expect(missing.actuation).toBeUndefined();
   });
 
-  const server = () => createHandlers(getGlobalRegistry(), executor());
   it.each<[string, () => Promise<unknown>]>([
     ['server clickByText', () => server().clickByText({ text: 'Save' })],
     ['server clickBySelector', () => server().clickBySelector({ selector: '#target' })],

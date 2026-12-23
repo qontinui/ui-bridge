@@ -393,7 +393,7 @@ export interface NLActionResponse {
   confidence: number;
   /** Element state after the action */
   elementState: ElementState;
-  /** How the executed action was actuated. Absent for a `wait`, and on failure. */
+  /** How the executed action was actuated. Absent for a `wait`, and when nothing was dispatched. */
   actuation?: ActionActuation;
   /** Action duration */
   durationMs: number;
