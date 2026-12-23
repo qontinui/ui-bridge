@@ -1045,7 +1045,9 @@ describe('a wait says how it ended, and a wire door fits it in the command budge
     // Loaded before the clock is faked, so no door waits on a module load.
     await import('../idle');
     await import('../debug/click-highlight');
-  });
+    // The package's test ceiling: a cold load like this one has passed the
+    // 30 s hook limit on a loaded CI runner.
+  }, 120_000);
 
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance', 'Date'] });

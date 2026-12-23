@@ -652,8 +652,12 @@ jobs:
           PYTHON_VERSION: ${{ matrix.python-version }}
         run: |
           set -euo pipefail
+          # Start clean. A runner that could not empty its temp folder still
+          # holds an earlier job's folders, some without their files. uv takes
+          # such an interpreter as installed, and refuses to replace a venv.
+          rm -rf "$RUNNER_TEMP"/{uv,uv-python,uv-cache,venv}
           uv_dir="$RUNNER_TEMP/uv"
-          mkdir -p "$uv_dir"
+          mkdir "$uv_dir"
           tarball="$uv_dir/uv.tar.gz"
           curl -fsSL --retry 3 -o "$tarball" \
             "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-x86_64-unknown-linux-gnu.tar.gz"
@@ -680,7 +684,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python -m venv "$RUNNER_TEMP/venv"
+          # --clear: an earlier job's venv can still be here, as above.
+          python -m venv --clear "$RUNNER_TEMP/venv"
           echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
           echo "VIRTUAL_ENV=$RUNNER_TEMP/venv" >> "$GITHUB_ENV"
           "$RUNNER_TEMP/venv/bin/python" --version

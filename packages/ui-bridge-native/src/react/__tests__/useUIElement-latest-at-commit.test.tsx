@@ -47,8 +47,8 @@ vi.mock('react-native', () => ({
 
 // The REAL provider, plus one seam. `useUIBridgeNativeOptional` still runs
 // the real hook, so the hook order never changes, but a test can make the
-// hook see a different bridge for one render. Only the abandoned-bridge test
-// uses it.
+// hook see a different bridge. The bridge-change test and the abandoned-bridge
+// test use it.
 const harness = vi.hoisted(() => ({ bridgeOverride: null as unknown }));
 vi.mock('../UIBridgeNativeProvider', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../UIBridgeNativeProvider')>();
@@ -816,7 +816,13 @@ describe('ui-bridge-native useUIElement ref interceptor uses the committed bridg
       return shown ? <b ref={nodeRef as RefObject<HTMLElement>}>node</b> : <i>gone</i>;
     }
     function Owner({ suspend }: { suspend: boolean }) {
+      // Only the transition's own render sees the decoy. Were it set for a
+      // stretch of time instead, the ordinary re-render that registration
+      // causes could land in that stretch on a loaded box, commit, and move
+      // the element to the decoy's registry.
+      harness.bridgeOverride = suspend ? decoy : null;
       const { ref } = useUIElement({ id: 'committed-bridge', type: 'view' });
+      harness.bridgeOverride = null;
       rendered.push(suspend ? 'suspending' : 'plain');
       return (
         <>
@@ -838,7 +844,6 @@ describe('ui-bridge-native useUIElement ref interceptor uses the committed bridg
 
     // A transition render sees the decoy bridge, then suspends and commits
     // nothing.
-    harness.bridgeOverride = decoy;
     startTransition(() => {
       root.render(
         <Harness>
@@ -847,7 +852,6 @@ describe('ui-bridge-native useUIElement ref interceptor uses the committed bridg
       );
     });
     await until(() => rendered.includes('suspending'), 'the transition render to run');
-    harness.bridgeOverride = null;
     expect(container.textContent).toBe('node');
 
     // An urgent update in Holder alone detaches the node. Owner does not

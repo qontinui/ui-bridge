@@ -891,13 +891,14 @@ describe('design-inspection routes · the root-width lock', () => {
   });
 
   it('a capture stops between viewports once its deadline is spent, and restores the page', async () => {
+    // The clock moves only when a layout read moves it. On the real clock a
+    // loaded CI runner spent the whole budget before the first viewport.
+    let now = Date.now();
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
     const save = getGlobalRegistry().getElement('save')!.element as HTMLElement;
     const real = save.getBoundingClientRect.bind(save);
     save.getBoundingClientRect = () => {
-      const until = Date.now() + 80;
-      while (Date.now() < until) {
-        // A slow layout read: longer than the whole budget.
-      }
+      now += 80; // A slow layout read: longer than the whole budget.
       return real();
     };
     const out = await browser<ResponsiveSnapshotsResponse>('getResponsiveSnapshots', {

@@ -149,6 +149,7 @@ const DENSE_PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>dens
 </body></html>`;
 
 let server: Server;
+let picRequests = 0;
 let url: string;
 let dir: string;
 
@@ -158,6 +159,7 @@ beforeAll(async () => {
       res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'no-store' });
       res.end(RED);
     } else if (req.url?.startsWith('/cand.png')) {
+      if (req.url === '/cand.png?pic') picRequests += 1;
       res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'no-store' });
       res.end(GREEN);
     } else {
@@ -224,7 +226,9 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('in-situ asset override (real Chromium)',
           payload: {
             dir: join(dir, 'tl'),
             frames: 8,
-            intervalMs: 150,
+            // The last frame is 3.5 s in. At 150 ms it was 1.05 s in, and on
+            // a CI runner it once still showed the original.
+            intervalMs: 500,
             during: {
               action: 'mediaOverride',
               payload: { slotId: 'pic', src: `${url}cand.png?pic` },
@@ -287,8 +291,14 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('in-situ asset override (real Chromium)',
     expect(tl.frames.map((f) => f.offsetMs)).toEqual(
       [...tl.frames.map((f) => f.offsetMs)].sort((a, b) => a - b)
     );
-    expect(pixel(readFileSync(tl.frames[0]!.path), 250, 70)).toEqual([255, 0, 0]);
-    expect(pixel(readFileSync(tl.frames.at(-1)!.path), 250, 70)).toEqual([0, 200, 0]);
+    const timing =
+      `the override answered at ${tl.during.answeredAtMs} ms, ` +
+      `frames at ${tl.frames.map((f) => f.offsetMs).join(', ')} ms`;
+    expect(pixel(readFileSync(tl.frames[0]!.path), 250, 70), timing).toEqual([255, 0, 0]);
+    expect(pixel(readFileSync(tl.frames.at(-1)!.path), 250, 70), timing).toEqual([0, 200, 0]);
+    // One fetch brought it. A second would delay the image by another 600 ms,
+    // which the first and last frames would not show.
+    expect(picRequests).toBe(1);
     // 3. The settled frame shows the candidate (green) where both originals were red.
     const frame = readFileSync(snap!.frame!.path);
     expect(pixel(frame, 70, 70)).toEqual([0, 200, 0]);
