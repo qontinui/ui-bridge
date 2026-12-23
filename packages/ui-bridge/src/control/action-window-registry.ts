@@ -333,10 +333,32 @@ function contains(w: ActionWindow, atMs: number): boolean {
 // / getGlobalCtr / getGlobalRegistry in this codebase).
 // ---------------------------------------------------------------------------
 
-const GLOBAL_KEY = '__uiBridgeActionWindowRegistry';
+/**
+ * One instance per page and per shape of {@link ActionWindowRegistry}: bump the
+ * version when a public method is added, renamed or removed, or when its
+ * parameters or result change.
+ *
+ * An injected runtime and the page's own SDK can be different releases. Up to
+ * 0.90.0 both used one key whatever the shape, which changed in 0.49.0 and in
+ * 0.53.0, so the side that came second called methods the other side's class
+ * does not have.
+ */
+const GLOBAL_KEY = '__uiBridgeActionWindowRegistry@v1';
+
+/**
+ * The key of the releases up to 0.90.0. Those from 0.53.0 on keep the shape of
+ * `@v1` there. Remove it when the version is bumped.
+ */
+const UNVERSIONED_KEY = '__uiBridgeActionWindowRegistry';
 
 export function getGlobalActionWindowRegistry(): ActionWindowRegistry {
   const g = globalThis as Record<string, unknown>;
+  // Share an older page's instance when it has this shape: the page's own
+  // BackgroundObserver records into it what the verifier has to know.
+  const older = g[UNVERSIONED_KEY];
+  if (older instanceof Object && 'concurrentObservations' in older) {
+    return older as ActionWindowRegistry;
+  }
   if (!g[GLOBAL_KEY]) {
     g[GLOBAL_KEY] = new ActionWindowRegistry();
   }

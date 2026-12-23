@@ -1423,7 +1423,13 @@ function followRegistrySignals(detector: {
   idleDetectorRegistryDetach?.();
   idleDetectorRegistryDetach = null;
   idleDetectorRegistry = registry;
-  if (typeof detector.attachRegistrySignals === 'function') {
+  // The page's registry can be older than this runtime (an injected runtime
+  // serves a page that ships an earlier SDK). One without registered idle
+  // signals contributes none.
+  if (
+    typeof detector.attachRegistrySignals === 'function' &&
+    typeof registry.onIdleSignalsChanged === 'function'
+  ) {
     idleDetectorRegistryDetach = detector.attachRegistrySignals(registry);
   }
 }
@@ -1557,8 +1563,9 @@ async function getRelayDiffDoor(): Promise<SemanticDiffDoor> {
     // contentMetadata, role and custom actions included), scraped labels
     // refreshed. So the relay diffs exactly what those doors diff.
     takeControlSnapshot: () => getGlobalRegistry().createSnapshot(),
-    // The same registry contributors the in-process route reads.
-    contributionSource: () => getGlobalRegistry().getSemanticContributions(),
+    // The same registry contributors the in-process route reads; a page
+    // registry from an SDK without them contributes nothing.
+    contributionSource: () => getGlobalRegistry().getSemanticContributions?.(),
   });
   relayDiffDoorRegistry = registry;
   return relayDiffDoor;
@@ -3108,9 +3115,11 @@ export async function executeCommand(
       let snapshotFreshness: SnapshotFreshness | undefined;
       if (typeof request.fromSnapshotId === 'string') {
         const freshnessRegistry = getGlobalRegistry();
+        // A page registry from an SDK without snapshot identities answers
+        // neither, so its verdict is 'indeterminate', as in the executor.
         snapshotFreshness = evaluateSnapshotFreshness(request.fromSnapshotId, {
-          liveMountFold: freshnessRegistry.computeLiveMountFold(),
-          lastSnapshotIdentity: freshnessRegistry.getLastSnapshotIdentity(),
+          liveMountFold: freshnessRegistry.computeLiveMountFold?.(),
+          lastSnapshotIdentity: freshnessRegistry.getLastSnapshotIdentity?.(),
         });
         if (snapshotFreshness.verdict === 'superseded') {
           const message = supersededSnapshotMessage(snapshotFreshness, id);
