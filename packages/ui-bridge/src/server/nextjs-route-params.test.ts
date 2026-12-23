@@ -20,17 +20,17 @@
  * `params` too.
  */
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, onTestFinished, vi } from 'vitest';
 import {
   createControlHandlers,
   createNextRouteHandlers,
   createUIBridgeHandler,
-  type NextJSAdapterConfig,
   type NextRouteHandler,
 } from './nextjs';
+import { CommandRelay } from './command-relay';
 import { createHandlers, type ActionExecutorLike, type RegistryLike } from './handlers';
 import type { ControlSnapshot } from '../control';
-import type { UIBridgeServerHandlers } from './types';
+import { makeServerHandlers } from './__fixtures__/server-handlers';
 
 type NextRequest = Parameters<NextRouteHandler>[0];
 
@@ -83,12 +83,14 @@ describe('Next.js route params', () => {
     'keeps a decoded id as one segment and hands it over verbatim: %j',
     async (id) => {
       const seen: string[] = [];
-      const routes = createNextRouteHandlers({
-        getElement: async (requested: string) => {
-          seen.push(requested);
-          return { success: true, data: { id: requested }, timestamp: 0 };
-        },
-      } as unknown as UIBridgeServerHandlers);
+      const routes = createNextRouteHandlers(
+        makeServerHandlers({
+          getElement: async (requested) => {
+            seen.push(requested);
+            return { success: true, timestamp: 0 };
+          },
+        })
+      );
 
       const res = await routes.GET(request(`/control/element/${encodeURIComponent(id)}`), {
         params: Promise.resolve({ path: ['control', 'element', id] }),
@@ -101,29 +103,17 @@ describe('Next.js route params', () => {
 
   // The relay's tab routes read their id out of the same path.
   it.each(['100%', '50%25', 'tab/1'])('targets the tab a decoded id names: %j', async (tabId) => {
-    const targets: unknown[] = [];
-    const routes = createNextRouteHandlers(
-      {},
-      {
-        relay: {
-          queueCommand: async (
-            _action: string,
-            _payload: unknown,
-            options?: { targetTabId?: string }
-          ) => {
-            targets.push(options?.targetTabId);
-            return { ok: true };
-          },
-        } as unknown as NonNullable<NextJSAdapterConfig['relay']>,
-      }
-    );
+    const relay = new CommandRelay({ globalPrefix: `route-params-${encodeURIComponent(tabId)}` });
+    onTestFinished(() => relay.destroy());
+    const queued = vi.spyOn(relay, 'queueCommand').mockResolvedValue({ ok: true });
+    const routes = createNextRouteHandlers({}, { relay });
 
     const res = await routes.POST(request(`/tabs/${encodeURIComponent(tabId)}/activate`, 'POST'), {
       params: Promise.resolve({ path: ['tabs', tabId, 'activate'] }),
     });
 
     expect(res.status).toBe(200);
-    expect(targets).toEqual([tabId]);
+    expect(queued.mock.calls.map(([, , options]) => options?.targetTabId)).toEqual([tabId]);
   });
 
   it('404s an unknown path rather than mistaking it for the catch-all root', async () => {

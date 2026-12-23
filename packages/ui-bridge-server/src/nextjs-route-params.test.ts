@@ -23,7 +23,7 @@
 import { describe, it, expect } from 'vitest';
 import { createNextRouteHandlers, createUIBridgeHandler } from './nextjs';
 import { makeNextRequest, type AdapterNextRequest } from './__fixtures__/next-request';
-import type { UIBridgeServerHandlers } from './types';
+import { makeServerHandlers } from './__fixtures__/server-handlers';
 
 /**
  * A catch-all route request, as Next constructs it for `/api/ui-bridge/*`.
@@ -82,12 +82,14 @@ describe('Next.js route params', () => {
     'keeps a decoded id as one segment and hands it over verbatim: %j',
     async (id) => {
       const seen: string[] = [];
-      const routes = createNextRouteHandlers({
-        getElement: async (requested: string) => {
-          seen.push(requested);
-          return { success: true, data: { id: requested }, timestamp: 0 };
-        },
-      } as unknown as UIBridgeServerHandlers);
+      const routes = createNextRouteHandlers(
+        makeServerHandlers({
+          getElement: async (requested) => {
+            seen.push(requested);
+            return { success: true, timestamp: 0 };
+          },
+        })
+      );
 
       const res = await routes.GET(request(`/control/element/${encodeURIComponent(id)}`), {
         params: Promise.resolve({ path: ['control', 'element', id] }),
