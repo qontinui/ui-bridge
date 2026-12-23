@@ -355,7 +355,7 @@ import { evaluateVisionAssertions } from '../vision/dom-assertions';
 import { VisionAssertRequestError } from '../vision/assertion-request';
 import { pageViewportContext } from '../control/page-scroll-container';
 import { sdkDispatch } from '../core/sdk-dispatch';
-import { primaryClickSyncAt } from '../control/pointer-input';
+import { gatedPrimaryClick } from '../control/gated-click';
 
 /**
  * Minimal structural type for the optional `@qontinui/ui-bridge-headless`
@@ -1033,6 +1033,20 @@ function isPresent(value: unknown): boolean {
  * diagnostics mapper (plan Phase 1). Prose `message` is retained as the
  * dual-audience human field (goal #3).
  */
+/**
+ * A failed click-by primitive as an envelope. A covered target's occluder rides
+ * in `data`, since the envelope itself has no field for it.
+ */
+function clickRefused<T>(r: {
+  error: string;
+  code: string;
+  occludedBy?: string;
+  occludedPct?: number;
+}): APIResponse<T> {
+  if (r.occludedBy === undefined) return error(r.error, r.code);
+  return error(r.error, r.code, { occludedBy: r.occludedBy, occludedPct: r.occludedPct });
+}
+
 function error<T = unknown>(message: string, code?: string, data?: unknown): APIResponse<T> {
   return {
     success: false,
@@ -2483,7 +2497,9 @@ export function createHandlers(
             errorCode = 'UB-ELEM-NOT-ENABLED';
           } else if (errorMsg.includes('timeout')) {
             errorCode = 'UB-ACTION-TIMEOUT';
-          } else if (errorMsg.includes('blocked') || errorMsg.includes('interactable')) {
+          } else if (errorMsg.includes('blocked')) {
+            errorCode = 'UB-ELEM-BLOCKED';
+          } else if (errorMsg.includes('interactable')) {
             errorCode = 'UB-ELEM-NOT-INTERACTABLE';
           }
 
@@ -3865,8 +3881,8 @@ export function createHandlers(
     // other line — exist exactly once. This dispatcher supplies only its
     // side-effect adapters and wraps the neutral primitive result in
     // `success(...)` / `error(...)`. Its click adapter is the relay's:
-    // `primaryClickSyncAt` (`control/pointer-input.ts`), the shared positioned
-    // primary-click sequence at `position` (the
+    // `gatedPrimaryClick` (`control/gated-click.ts`), an element action's click
+    // refusals and then the shared primary-click sequence at `position` (the
     // centre when unset), which owns its own `sdkDispatch` scopes.
     clickByText: async (request: {
       text: string;
@@ -3875,12 +3891,12 @@ export function createHandlers(
       position?: { x: number; y: number };
     }): Promise<APIResponse<{ clicked: boolean; element?: unknown }>> => {
       try {
-        const r = clickByTextPrimitive(
+        const r = await clickByTextPrimitive(
           request.text,
           { tag: request.tag, exact: request.exact },
-          (el) => primaryClickSyncAt(el, request.position)
+          (el) => gatedPrimaryClick(el, request.position)
         );
-        return r.ok ? success(r.data) : error(r.error, r.code);
+        return r.ok ? success(r.data) : clickRefused(r);
       } catch (err) {
         return error((err as Error).message, 'CLICK_BY_TEXT_ERROR');
       }
@@ -3892,10 +3908,10 @@ export function createHandlers(
       position?: { x: number; y: number };
     }): Promise<APIResponse<{ clicked: boolean; element?: unknown }>> => {
       try {
-        const r = clickBySelectorPrimitive(request.selector, request.index, (el) =>
-          primaryClickSyncAt(el, request.position)
+        const r = await clickBySelectorPrimitive(request.selector, request.index, (el) =>
+          gatedPrimaryClick(el, request.position)
         );
-        return r.ok ? success(r.data) : error(r.error, r.code);
+        return r.ok ? success(r.data) : clickRefused(r);
       } catch (err) {
         return error((err as Error).message, 'CLICK_BY_SELECTOR_ERROR');
       }

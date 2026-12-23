@@ -6,22 +6,12 @@
 
 import { hasExplicitAriaRole } from '../core/aria-role';
 import type { KeyModifiers } from '../core/key-events';
+import { safeElementFromPoint } from '../core/reachability';
 import { MOUSE_POINTER_ID } from './pointer-input';
 import type { DragAction } from './types';
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-/**
- * Safe wrapper around document.elementFromPoint that returns null if unavailable.
- * (elementFromPoint is not implemented in some test environments like jsdom.)
- */
-function elementFromPointSafe(x: number, y: number): HTMLElement | SVGElement | null {
-  if (typeof document.elementFromPoint === 'function') {
-    return document.elementFromPoint(x, y) as HTMLElement | null;
-  }
-  return null;
 }
 
 /** The four modifier flags of a MouseEvent init, all false unless the request held them. */
@@ -214,7 +204,7 @@ export async function performDragSequence(
     // the last move belongs to the named target (it is where the pointer
     // arrives); earlier ones stay on the source.
     const dispatchTarget =
-      elementFromPointSafe(currentX, currentY) ||
+      safeElementFromPoint(currentX, currentY) ||
       (i === steps ? targetElement : null) ||
       sourceElement;
 
@@ -243,7 +233,7 @@ export async function performDragSequence(
   // 5. Dispatch pointerup + mouseup on the element under the final position.
   // When the hit-test answers nothing (jsdom, or a point outside the
   // viewport) a named target element is the honest fallback, not the source.
-  const dropTarget = elementFromPointSafe(targetX, targetY) || targetElement || sourceElement;
+  const dropTarget = safeElementFromPoint(targetX, targetY) || targetElement || sourceElement;
 
   dispatchDragPair(dropTarget, 'pointerup', 'mouseup', targetX, targetY, 0, modifiers);
 

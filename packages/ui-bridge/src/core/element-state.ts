@@ -27,7 +27,8 @@
 
 import type { ElementState } from './types';
 import { projectComputedStyles } from './computed-styles';
-import { clipBoxOf, clipScrollableAt, insideClip, type ClipBox } from './clip-box';
+import { clipScrollableAt, type ClipBox } from './clip-box';
+import { describeOccluder, safeElementFromPoint, sampleHitPoints } from './reachability';
 import {
   readAriaLabelAttr,
   readTitleAttr,
@@ -36,7 +37,6 @@ import {
   resolveAccessibleName,
 } from './a11y';
 import { hasExplicitAriaRole } from './aria-role';
-import { classList } from './class-name';
 import { composedAncestry, effectiveOpacity, paintedAwayByAncestor } from './composed-tree';
 import {
   verdictOf,
@@ -657,48 +657,6 @@ export function getElementState(element: HTMLElement | SVGElement): ElementState
 }
 
 /**
- * Sample points used by the occlusion hit-test, as fractions of the
- * element's own box. The centre is FIRST and is always probed; the eight
- * perimeter points are added only for elements large enough that partial
- * occlusion is a distinct outcome (see `OCCLUSION_PERIMETER_MIN_PX`).
- *
- * A single centre probe — which is all this used to do — cannot see PARTIAL
- * occlusion, and partial is the common shape: a floating widget parked in a
- * corner clips the end of a wide label while its centre stays clear, so the
- * element reported `visible: true` while a human could not read its name.
- *
- * Inset from the true edges so a 1px border or a neighbour's touching box
- * doesn't register as covering this one.
- */
-const OCCLUSION_SAMPLE_POINTS: ReadonlyArray<readonly [number, number]> = [
-  [0.5, 0.5],
-  [0.06, 0.06],
-  [0.94, 0.06],
-  [0.06, 0.94],
-  [0.94, 0.94],
-  [0.5, 0.06],
-  [0.5, 0.94],
-  [0.06, 0.5],
-  [0.94, 0.5],
-];
-
-/**
- * Below this size on BOTH axes, only the centre point is probed.
- *
- * `getElementState` is a hot path — it recomputes live on every `getState()`,
- * and callers iterate the whole registry — so going from one probe to nine
- * unconditionally would be a 9x multiplier on every snapshot. It buys nothing
- * for a 24x24 icon: an overlay covering part of it covers essentially all of
- * it, so the centre already answers correctly. The perimeter samples exist for
- * WIDE or TALL elements, where a corner widget can hide the end of a label
- * while the middle stays clear — which is the defect class this is for.
- *
- * 48px is two minimum WCAG touch targets: below it there is no room for a
- * meaningful partial overlap.
- */
-const OCCLUSION_PERIMETER_MIN_PX = 48;
-
-/**
  * Why an element is not visible: the `ElementState['visibilityReason']`
  * vocabulary. A superset of `VisibilityReason` in control/: the action
  * pre-check never produces `clipped`, which only the sampled verdict below
@@ -715,19 +673,8 @@ type RegistryVisibilityReason =
   | 'no-layout'
   | 'unmeasured';
 
-/**
- * `document.elementFromPoint` guarded for environments that don't implement
- * it. jsdom does not, and an unguarded call would throw during any test that
- * snapshots the registry — which would make the hit-test's absence a crash
- * rather than a missing measurement.
- */
-function safeElementFromPoint(x: number, y: number): Element | null {
-  try {
-    return typeof document.elementFromPoint === 'function' ? document.elementFromPoint(x, y) : null;
-  } catch {
-    return null;
-  }
-}
+// Moved to the shared hit-test module; re-exported for its existing importers.
+export { describeOccluder };
 
 interface VisibilityVerdict {
   visible: boolean;
@@ -740,62 +687,6 @@ interface VisibilityVerdict {
   clippedPct?: number;
   /** Every clipper that excluded a sample can scroll it back into view. Set with `clippedPct`. */
   clipScrollable?: boolean;
-}
-
-/**
- * The two attributes that make an element registered, and what its registry
- * id is: `data-ui-bridge-id` is the id verbatim; `data-ui-bridge-content` (a
- * semantic content element, `react/useAutoRegister`
- * `registerSemanticContentElement`) is the id trimmed — the same string the
- * registry and every snapshot key it by.
- */
-const REGISTERED_ANCESTOR_SELECTOR = '[data-ui-bridge-id],[data-ui-bridge-content]';
-
-function registryIdOf(el: Element): string | undefined {
-  const id = el.getAttribute('data-ui-bridge-id');
-  if (id) return id;
-  const content = el.getAttribute('data-ui-bridge-content')?.trim();
-  return content ? content : undefined;
-}
-
-/**
- * Best-effort identifier for whatever is covering an element. Prefers the
- * UI Bridge registry id of the NEAREST registered ancestor (the hit itself
- * included) — registered by `data-ui-bridge-id` or as content by
- * `data-ui-bridge-content`, whichever is closer — because that is the name
- * every downstream report and assertion speaks, and the name an effect
- * prediction's `coveredBy` matches. A hit on an overlay's padding or an
- * unregistered child therefore still names the overlay. Falls back to a
- * DOM-shaped descriptor so an unregistered overlay is still NAMED rather than
- * reported as an anonymous "something".
- *
- * Exported so a hit-test outside core (a 3D scene's DOM-occlusion pass) names
- * a DOM occluder exactly the way the registry's own visibility verdict does.
- *
- * @example
- * ```ts
- * import { describeOccluder } from '@qontinui/ui-bridge';
- *
- * const hit = document.elementFromPoint(120, 80);
- * if (hit) console.log(describeOccluder(hit)); // e.g. 'toolbar' or 'div.panel'
- * ```
- */
-export function describeOccluder(hit: Element): string {
-  const el = hit as HTMLElement;
-  let registered = el.closest(REGISTERED_ANCESTOR_SELECTOR);
-  while (registered) {
-    const id = registryIdOf(registered);
-    if (id) return id;
-    // An empty attribute registers nothing; keep walking outward.
-    registered = registered.parentElement?.closest(REGISTERED_ANCESTOR_SELECTOR) ?? null;
-  }
-  const tag = el.tagName.toLowerCase();
-  if (el.id) return `${tag}#${el.id}`;
-  // `classList(el)`, never raw `.className`: an SVG element's className is an
-  // SVGAnimatedString, and the occluder here is very often exactly that — the
-  // widget that motivated this work is an <svg>.
-  const cls = classList(el)[0] ?? '';
-  return cls ? `${tag}.${cls}` : tag;
 }
 
 /**
@@ -854,57 +745,45 @@ function computeVisibilityVerdict(
   // `truncate`d label), or another painted element COVERS it (`covered`).
   // Only the second is occlusion; blaming whatever `elementFromPoint` returns
   // under a clipped point manufactured "footer occludes nav item" findings.
+  //
+  // The probing itself — which points, the hit at each, the ownership facts —
+  // is the shared sampler's (`core/reachability.ts`), which the action
+  // layer's refusal folds too. The FOLD below is the registry's own: a null
+  // hit is no sample at all, and nothing sampled reads visible.
   let sampled = 0;
   let covered = 0;
   let clipped = 0;
   const clippedPoints: Array<readonly [number, number]> = [];
-  // Computed lazily, on the first sample whose hit is not the element or a
-  // descendant: a hit on our own subtree proves the point is painted, so an
-  // element with no foreign hit — the common case on a hot path — never pays
-  // for the ancestor walk.
   let clip: ClipBox | undefined;
   // Count occluders so the finding names the one doing most of the
   // covering, not whichever point happened to be probed last.
   const blame = new Map<string, number>();
 
-  // Adaptive: the centre alone for small elements, the full perimeter for
-  // elements big enough to be partially covered in a way a reader would
-  // notice.
-  const wide = rect.width >= OCCLUSION_PERIMETER_MIN_PX;
-  const tall = rect.height >= OCCLUSION_PERIMETER_MIN_PX;
-  const points = wide || tall ? OCCLUSION_SAMPLE_POINTS : OCCLUSION_SAMPLE_POINTS.slice(0, 1);
-
-  for (const [fx, fy] of points) {
-    const px = rect.left + rect.width * fx;
-    const py = rect.top + rect.height * fy;
-    // A point outside the viewport tells us nothing — `elementFromPoint`
-    // returns null there, which is not evidence of covering.
-    if (px < 0 || px >= window.innerWidth || py < 0 || py >= window.innerHeight) continue;
-    const hit = safeElementFromPoint(px, py);
+  for (const point of sampleHitPoints(element, rect)) {
     // No hit is no measurement (jsdom, an unsupported environment): it is
     // neither covering nor evidence that an ancestor clipped the point, so it
     // is not a sample either. Counted, one null kept a fully clipped element
     // short of `clipped === sampled` and diluted `occludedPct`.
-    if (hit === null) continue;
+    if (point.hit === null) continue;
     sampled++;
-    if (hit === element || element.contains(hit)) continue;
+    if (point.own) continue;
     // Outside the clip box the element is not painted at all, so whatever
     // the hit-test returns there — an unrelated footer, or our own app-shell
     // ancestor — is not covering it. Checked BEFORE the ancestor rule below:
     // a fully clipped element whose clipped points return its own ancestor
     // used to read `visible: true`.
-    clip ??= clipBoxOf(element);
-    if (clip.box && !insideClip(clip.box, px, py)) {
+    if (point.isClipped()) {
+      clip = point.clipBox();
       clipped++;
-      clippedPoints.push([px, py]);
+      clippedPoints.push([point.x, point.y]);
       continue;
     }
     // An ANCESTOR at the sample point means our own box is transparent
     // there (padding, a gap between children) — not that something is
     // covering us.
-    if (hit.contains(element)) continue;
+    if (point.hit.contains(element)) continue;
     covered++;
-    const who = describeOccluder(hit);
+    const who = describeOccluder(point.hit);
     blame.set(who, (blame.get(who) ?? 0) + 1);
   }
 

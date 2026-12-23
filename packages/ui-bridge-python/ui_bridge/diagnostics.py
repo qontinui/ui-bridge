@@ -299,7 +299,7 @@ DIAGNOSTICS: dict[str, dict[str, Any]] = {
             "A full-screen loading layer is present",
         ],
         "recoveryTemplate": [
-            {"suggestion": "Close the modal or popup", "command": "click close button", "confidence": 0.9, "retryable": True, "priority": 1},
+            {"suggestion": "Close the modal or popup", "confidence": 0.9, "retryable": True, "priority": 1},
             {"suggestion": "Dismiss the overlay", "confidence": 0.8, "retryable": True, "priority": 2},
             {"suggestion": "Wait for the blocking element to disappear", "confidence": 0.6, "retryable": True, "priority": 3},
         ],
@@ -349,17 +349,15 @@ DIAGNOSTICS: dict[str, dict[str, Any]] = {
         "category": "element",
     },
     "UB-ELEM-NOT-INTERACTABLE": {
-        "description": "The element is visible and enabled but cannot receive the interaction (e.g. covered, animating, or pointer-events:none).",
+        "description": "The element is visible and enabled but cannot receive the interaction (e.g. animating or pointer-events:none). A target measured covered by another element is UB-ELEM-BLOCKED.",
         "commonCauses": [
-            "A modal or popup is overlaying the element",
             "A CSS animation or transition is in progress",
             "The element is partially outside the viewport",
             "pointer-events:none is set on the element or an ancestor",
         ],
         "recoveryTemplate": [
-            {"suggestion": "Close any modal or popup blocking the element", "command": "click close button", "confidence": 0.9, "retryable": True, "priority": 1},
-            {"suggestion": "Scroll the element into the viewport", "command": "scroll to element", "confidence": 0.8, "retryable": True, "priority": 2},
-            {"suggestion": "Wait for animations to complete", "confidence": 0.7, "retryable": True, "priority": 3},
+            {"suggestion": "Scroll the element into the viewport", "command": "scroll to element", "confidence": 0.8, "retryable": True, "priority": 1},
+            {"suggestion": "Wait for animations to complete", "confidence": 0.7, "retryable": True, "priority": 2},
         ],
         "category": "element",
     },

@@ -19,8 +19,10 @@ import { NO_SCROLL_EFFECT } from './scroll-visibility';
 import {
   CLICK_LIKE_ACTIONS,
   actionVisibilityReason,
+  blockedMessage,
   getClickRefusal,
   refusedWhenNativelyDisabled,
+  type BlockedReading,
   type ClickDisabledSignals,
   type VisibilityReason,
 } from './action-wait';
@@ -236,6 +238,25 @@ export class ElementNotVisibleError extends Error {
     super(message);
     this.name = 'ElementNotVisibleError';
     this.visibilityReason = visibilityReason;
+  }
+}
+
+/**
+ * A click-like action refused because another element was measured covering its
+ * target ({@link refuseWhenBlocked}). `afterHover` is a `hoverClick` refused
+ * once its hover was already applied: the page changed, so the hold is
+ * released with the response instead of kept for a retry.
+ */
+export class ElementBlockedError extends Error {
+  readonly occludedBy: string;
+  readonly occludedPct: number;
+  readonly afterHover: boolean;
+  constructor(action: string, reading: BlockedReading, afterHover = false) {
+    super(blockedMessage(action, reading));
+    this.name = 'ElementBlockedError';
+    this.occludedBy = reading.occludedBy;
+    this.occludedPct = reading.occludedPct;
+    this.afterHover = afterHover;
   }
 }
 

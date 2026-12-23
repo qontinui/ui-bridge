@@ -44,7 +44,7 @@ import { isGeometryPointerVerb, type GeometryRegisteredElement } from '../core/g
 import type { CustomAction } from '../core/types';
 import { isComboboxLike } from './combobox-select';
 import { applyValueMutation } from './value-mutation';
-import { sleep } from './action-wait';
+import { sleep } from './sleep';
 
 /** The marker an element-kind refusal carries as `failureDetails.context.refusal`. */
 export const ELEMENT_KIND_REFUSAL = 'element-kind';

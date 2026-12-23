@@ -1779,6 +1779,13 @@ export interface ActionRequest {
    * receives the whole object.
    */
   params?: {
+    /**
+     * `'programmatic'` dispatches a click-like action even when its target is
+     * covered by another element. The default refuses it as `UB-ELEM-BLOCKED`,
+     * because no user could have made that press; a programmatic dispatch is
+     * scripted state, not evidence of what a user can do.
+     */
+    dispatchMode?: 'programmatic';
     /** Text to type */
     text?: string;
     /** Value to select */
@@ -2109,6 +2116,13 @@ export interface ActionFailureDetails {
    * "not rendered".
    */
   visibilityReason?: 'hidden' | 'off-screen' | 'occluded' | 'no-layout' | 'unmeasured';
+  /**
+   * What covers the target (set with `UB-ELEM-BLOCKED`): the registry id of the
+   * covering element or its nearest registered ancestor, else a DOM-shaped name.
+   */
+  occludedBy?: string;
+  /** Share of the target's measurable sample points that are covered, 0-100. Set with `occludedBy`. */
+  occludedPct?: number;
   /**
    * Why the element reference was stale (set on stale-element paths).
    * `unmounted` = the owning component unmounted;

@@ -95,9 +95,9 @@ describe('ancestor selection does not read through a redaction boundary', () => 
     expect(read('#c').value).toBe(`a${REDACTED_VALUE}b`);
   });
 
-  it('the click echo of a containing element is scrubbed too', () => {
+  it('the click echo of a containing element is scrubbed too', async () => {
     document.body.innerHTML = page;
-    const r = clickBySelectorPrimitive('#card', undefined, () => {});
+    const r = await clickBySelectorPrimitive('#card', undefined, async () => null);
     expect(r.ok && r.data.element.text).toBe(`Token: ${REDACTED_VALUE} (expires soon)`);
   });
 
@@ -150,11 +150,12 @@ describe('text search is no confirmation oracle for redacted text', () => {
     expect(r.ok && r.data.map((h) => h.text)).toContain(`Token: ${REDACTED_VALUE} (expires)`);
   });
 
-  it('clickByText for the secret answers not-found and clicks nothing', () => {
+  it('clickByText for the secret answers not-found and clicks nothing', async () => {
     document.body.innerHTML = page;
     let clicked = 0;
-    const r = clickByTextPrimitive('tok-SECRET-123', {}, () => {
+    const r = await clickByTextPrimitive('tok-SECRET-123', {}, async () => {
       clicked += 1;
+      return null;
     });
     expect(r.ok).toBe(false);
     expect(!r.ok && r.code).toBe('ELEMENT_NOT_FOUND');

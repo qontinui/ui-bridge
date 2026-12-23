@@ -36,8 +36,13 @@ import { isInteractionBlocked, readInteractionBlockers } from '../core/a11y';
 import { isGeometryPointerVerb, type GeometryRegisteredElement } from '../core/geometry-element';
 import type { SnapshotFreshness } from '../core/snapshot-signature';
 import type { ElementState, WaitOptions } from '../core/types';
+import { measureReachability, type ReachabilityReading } from '../core/reachability';
 import { buildActionFailureDetails } from '../diagnostics';
-import type { ControlActionResponse, WaitResult } from './types';
+import { checkArm, clickTargetArm, toggleArm } from './element-arms';
+import { DEFAULT_SETTLE_TIMEOUT_MS, settleAfter } from './forced-hover';
+import { clientPointOf } from './pointer-input';
+import { sleep } from './sleep';
+import type { ControlActionResponse, MouseAction, WaitResult } from './types';
 
 /**
  * Click-like actions that should be blocked when the target is disabled.
@@ -84,9 +89,10 @@ export type VisibilityReason = 'hidden' | 'off-screen' | 'occluded' | 'no-layout
  * element regardless of CSS, so any rect/viewport heuristic would
  * false-positive on every element. Real browsers honour the CSS facts used
  * here, so the check is meaningful in production without being a no-op or a
- * jsdom landmine. Occlusion (`occluded`) needs an `elementFromPoint`
- * hit-test that is unreliable mid-animation and is intentionally not probed
- * here; it remains a valid discriminator populated by other paths.
+ * jsdom landmine. Occlusion is not one of its reasons: it needs a hit-test,
+ * which can read a cover that is still animating away, so it is measured by
+ * the separate, settling gate {@link refuseWhenBlocked}, which both doors
+ * await after this one and which refuses as `UB-ELEM-BLOCKED`.
  * Precedence: hidden > no-layout > off-screen.
  */
 export function getClickVisibilityReason(
@@ -243,6 +249,96 @@ export function getClickRefusal(
   };
 }
 
+/** A target measured covered: what covers it, and how much of it. */
+export type BlockedReading = Extract<ReachabilityReading, { verdict: 'blocked' }>;
+
+/**
+ * Measure whether a user's pointer could reach `target`, at `params.position`
+ * alone when the caller aimed (the point the click is dispatched at), else over
+ * its box. A `blocked` reading is taken twice: a cover may be a dialog still
+ * fading out, so the running animations are awaited (bounded) and only the
+ * second reading stands. Any other reading is returned synchronously, so a
+ * click nothing covers yields no turn between its gates and its dispatch.
+ */
+export function measureSettledReachability(
+  target: HTMLElement | SVGElement,
+  params: Record<string, unknown> | undefined
+): ReachabilityReading | Promise<ReachabilityReading> {
+  const measure = (): ReachabilityReading => {
+    const position = (params as MouseAction | undefined)?.position;
+    if (!Number.isFinite(position?.x) && !Number.isFinite(position?.y)) {
+      return measureReachability(target);
+    }
+    const { clientX, clientY } = clientPointOf(target, { position });
+    return measureReachability(target, { x: clientX, y: clientY });
+  };
+  const first = measure();
+  if (first.verdict !== 'blocked') return first;
+  return settleAfter(document, new Set(), DEFAULT_SETTLE_TIMEOUT_MS).then(measure);
+}
+
+/**
+ * The node a click-like `action` acts on: a `<details>` is clicked through its
+ * `<summary>`. `null` when the verb has no arm for the element, whose typed
+ * element-kind refusal takes precedence over any cover.
+ */
+function pressedNode(
+  element: HTMLElement | SVGElement,
+  action: string,
+  custom: boolean
+): HTMLElement | SVGElement | null {
+  if (action === 'check' || action === 'uncheck' || action === 'toggle') {
+    const arm = action === 'toggle' ? toggleArm(element) : checkArm(element, action === 'check');
+    return arm.ok || custom ? element : null;
+  }
+  const arm = clickTargetArm(element);
+  if (arm.ok) return arm.target;
+  return custom ? element : null;
+}
+
+/** `params.dispatchMode: 'programmatic'`: the caller asks for a scripted dispatch, not a user's press. */
+export function isProgrammaticDispatch(params: Record<string, unknown> | undefined): boolean {
+  return params?.dispatchMode === 'programmatic';
+}
+
+/**
+ * The covered-target refusal, shared by BOTH dispatch paths and applied after
+ * {@link getClickRefusal}: the reading that refuses a click-like `action`, or
+ * `null` to dispatch. It answers `null` synchronously unless the first reading
+ * is `blocked`; a caller awaits only a promise, so an action that is not
+ * refused still runs in the turn its gates ran in. Only a target MEASURED covered is refused; a point the
+ * hit-test cannot judge, a clipped target and an off-screen one all dispatch
+ * (`core/reachability.ts`).
+ *
+ * `custom` is whether the element's own registration handles `action`: the
+ * refusal runs before custom-action precedence, as {@link getClickRefusal}
+ * does. `hoverClick` is not measured here: at rest a hover-revealed control is
+ * `pointer-events: none`, so each door measures it after its forced hover.
+ */
+export function refuseWhenBlocked(
+  element: HTMLElement | SVGElement,
+  action: string,
+  params: Record<string, unknown> | undefined,
+  custom: boolean
+): Promise<BlockedReading | null> | null {
+  if (!CLICK_LIKE_ACTIONS.has(action) || action === 'hoverClick') return null;
+  if (isProgrammaticDispatch(params)) return null;
+  const target = pressedNode(element, action, custom);
+  if (!target) return null;
+  const reading = measureSettledReachability(target, params);
+  // Only a first reading of `blocked` is a promise.
+  if (!(reading instanceof Promise)) return null;
+  return reading.then((settled) => (settled.verdict === 'blocked' ? settled : null));
+}
+
+/** The refusal's message, one wording for every door. */
+export function blockedMessage(action: string, reading: BlockedReading): string {
+  return (
+    `element is blocked by "${reading.occludedBy}", which covers it where the pointer would ` +
+    `land; ${action} was not dispatched`
+  );
+}
+
 /**
  * Whether both doors' disabled refusals let `action` through on `element`:
  * {@link getClickRefusal} for a click-like action (with `hoverClick`'s
@@ -314,12 +410,7 @@ export function resolveWaitOptions(options: WaitOptions): Required<WaitOptions> 
   };
 }
 
-/**
- * Sleep for a duration
- */
-export function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
+export { sleep };
 
 /**
  * Whether an action target is a geometry element (a 3D entity drawn in a

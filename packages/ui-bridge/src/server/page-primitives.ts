@@ -21,8 +21,9 @@
  * `server/handlers.ts` (see the comment near `server/handlers.ts` re
  * `./component-not-found`).
  *
- * Both dispatch paths click the same way: `primaryClickSyncAt`
- * (`control/pointer-input.ts`), the shared positioned primary-click sequence
+ * Both dispatch paths click the same way: `gatedPrimaryClick`
+ * (`control/gated-click.ts`), an element action's click refusals and then the
+ * shared positioned primary-click sequence
  * (its press focuses the target as a browser's does) at the request's `position` (the element's centre
  * when unset). They differ ONLY in their fill adapter: inline value mutation +
  * input/change events (standalone server) vs `reactAwareFill` (React relay).
@@ -36,6 +37,7 @@
  * (Phase 1 — de-duplicate handlers.ts ↔ commandHandlers.ts).
  */
 
+import type { ClickRefusal } from '../control/gated-click';
 import {
   REDACTED_VALUE,
   isValueRedacted,
@@ -69,7 +71,22 @@ import {
  * before extraction (`INVALID_PARAMS`, `ELEMENT_NOT_FOUND`), preserved so the
  * server path's diagnostics are unchanged.
  */
-export type PrimitiveResult<T> = { ok: true; data: T } | { ok: false; error: string; code: string };
+export type PrimitiveResult<T> =
+  | { ok: true; data: T }
+  | {
+      ok: false;
+      error: string;
+      code: string;
+      /** With `UB-ELEM-BLOCKED`: what covers the target, and how much of it. */
+      occludedBy?: string;
+      occludedPct?: number;
+    };
+
+/**
+ * A click mechanism that may refuse before dispatching anything, answering why
+ * (`gatedPrimaryClick`, `control/gated-click.ts`), or `null` once it clicked.
+ */
+export type GatedClicker = (el: HTMLElement) => Promise<ClickRefusal | null>;
 
 /** One hit from `findByText`. */
 export interface FindByTextHit {
@@ -345,14 +362,15 @@ export function findByTextPrimitive(
 /**
  * `clickByText` — click the first element whose visible text matches, then
  * echo a redaction-safe descriptor of it. The caller supplies the click
- * mechanism; both dispatchers pass `primaryClickSyncAt`
- * (`control/pointer-input.ts`) at the request's `position`.
+ * mechanism; both dispatchers pass `gatedPrimaryClick`
+ * (`control/gated-click.ts`) at the request's `position`, whose refusal is
+ * this primitive's failure.
  */
-export function clickByTextPrimitive(
+export async function clickByTextPrimitive(
   text: string | undefined,
   options: { tag?: string; exact?: boolean },
-  doClick: (el: HTMLElement) => void
-): PrimitiveResult<{ clicked: true; element: ClickEcho }> {
+  doClick: GatedClicker
+): Promise<PrimitiveResult<{ clicked: true; element: ClickEcho }>> {
   if (!text?.trim()) {
     return { ok: false, error: 'text is required and must not be empty', code: 'INVALID_PARAMS' };
   }
@@ -361,7 +379,8 @@ export function clickByTextPrimitive(
     return { ok: false, error: `No element found with text "${text}"`, code: 'ELEMENT_NOT_FOUND' };
   }
   const el = matches[0];
-  doClick(el);
+  const refusal = await doClick(el);
+  if (refusal) return { ok: false, ...refusal };
   return { ok: true, data: { clicked: true, element: buildClickEcho(el) } };
 }
 
@@ -369,11 +388,11 @@ export function clickByTextPrimitive(
  * `clickBySelector` — click a caller-supplied selector, then echo a
  * redaction-safe descriptor. The caller supplies the click mechanism.
  */
-export function clickBySelectorPrimitive(
+export async function clickBySelectorPrimitive(
   selector: string | undefined,
   index: number | undefined,
-  doClick: (el: HTMLElement) => void
-): PrimitiveResult<{ clicked: true; element: ClickEcho }> {
+  doClick: GatedClicker
+): Promise<PrimitiveResult<{ clicked: true; element: ClickEcho }>> {
   if (!selector?.trim()) {
     return {
       ok: false,
@@ -389,7 +408,8 @@ export function clickBySelectorPrimitive(
       code: 'ELEMENT_NOT_FOUND',
     };
   }
-  doClick(el);
+  const refusal = await doClick(el);
+  if (refusal) return { ok: false, ...refusal };
   return { ok: true, data: { clicked: true, element: buildClickEcho(el) } };
 }
 
