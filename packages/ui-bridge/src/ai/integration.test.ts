@@ -730,7 +730,13 @@ describe('AI Module Integration: Error Recovery', () => {
       const searchEngine = createSearchEngine();
       searchEngine.updateElements(elements);
       const found = searchEngine.search({ text: 'Submitt' }).bestMatch!;
-      const match = { ...found, element: { ...found.element, description: 'Submit the form' } };
+      const match = {
+        ...found,
+        element: {
+          ...found.element,
+          description: scrubContentRequired('Submit the form', NOT_REDACTED),
+        },
+      };
       const didYouMean = createErrorContext(
         'UB-LOW-CONFIDENCE',
         'click the Submitt button',
