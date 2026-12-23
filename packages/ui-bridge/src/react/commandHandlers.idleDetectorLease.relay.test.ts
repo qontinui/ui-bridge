@@ -110,7 +110,9 @@ beforeAll(async () => {
   await import('../idle');
   await import('../debug/click-highlight');
   await import('../ai');
-});
+  // The package's test ceiling: this cold load has passed the 30 s hook limit
+  // on a loaded CI runner.
+}, 120_000);
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance', 'Date'] });

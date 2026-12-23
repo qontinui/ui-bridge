@@ -109,8 +109,9 @@ describe('aiSemanticSearch scrubs the registry label', () => {
 
   // Pins the scan width: the semantic snapshot path caps at 500 elements
   // (`SemanticSnapshotManager` `maxElements`), so a scrub that routed search
-  // through it would silently drop matches past the cap.
-  it('scans every registered element, not a capped snapshot', { timeout: 30_000 }, async () => {
+  // through it would silently drop matches past the cap. CPU-bound, so it keeps
+  // the package's test ceiling: 30 s was too little on a loaded CI runner.
+  it('scans every registered element, not a capped snapshot', async () => {
     for (let i = 0; i < 501; i++) registerButton(`b${i}`, `Item ${i}`, false);
     const res = (await makeHandlers().aiSemanticSearch!({ query: 'item 500' })) as {
       data?: { scannedCount: number; results: SearchResult[] };
