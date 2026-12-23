@@ -688,8 +688,9 @@ function waitsOnlyOnUnmeasuredVisibility(
  * `focused` and `state` read the polled `ElementState` as they are.
  *
  * The wait is on `target` as the door resolved it, which is what the action is
- * then dispatched to: an element unregistered during the wait does not hand it
- * to another one registered under its id, and the wait times out.
+ * then dispatched to, never on another element registered under its id
+ * meanwhile. A geometry entity unregistered during the wait never meets the
+ * `visible` condition again.
  */
 export function waitForActionTarget(
   target: ActionTarget,
@@ -783,23 +784,27 @@ function ownsPointerEventsNone(element: HTMLElement | SVGElement): boolean {
  *   reader's `beforeDispatch` stays the door's to call); with no reader it is
  *   the element-kind refusal, which no wait changes;
  * - any other verb: the element-kind refusal — nothing to wait for.
+ *
+ * An entry unregistered during the wait never reads `visible`, on any arm.
  */
 function geometryWaitReaders(entry: GeometryRegisteredElement, action: string): ConditionReaders {
   if (entry.customActions?.[action]) {
     return {
       visible: (state) =>
-        state.visibilityReason !== 'hidden' && state.visibilityReason !== 'occluded',
+        entry.mounted !== false &&
+        state.visibilityReason !== 'hidden' &&
+        state.visibilityReason !== 'occluded',
       enabled: (state) => state.enabled !== false,
     };
   }
   if (isGeometryPointerVerb(action)) {
     const reader = entry.pointerTarget;
     return {
-      visible: () => (reader ? reader(action).ok : true),
+      visible: () => entry.mounted !== false && (reader ? reader(action).ok : true),
       enabled: (state) => state.enabled !== false,
     };
   }
-  return { visible: () => true, enabled: () => true };
+  return { visible: () => entry.mounted !== false, enabled: () => true };
 }
 
 /**

@@ -97,4 +97,14 @@ describe('waits on an unmeasured visibility', () => {
     const response = await clickWhenVisible();
     expect(response.failureDetails?.errorCode).toBe('UB-ACTION-TIMEOUT');
   });
+
+  it('so does one that waited, by default, on a hidden entity', async () => {
+    register(HIDDEN);
+    setTimeout(() => registry.unregisterElement('ship'), 30);
+    const response = await executor.executeAction('ship', {
+      action: 'click',
+      waitOptions: { timeout: 150 },
+    });
+    expect(response.failureDetails?.errorCode).toBe('UB-ACTION-TIMEOUT');
+  });
 });
