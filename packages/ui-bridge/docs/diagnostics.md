@@ -448,7 +448,7 @@ The element exists in the DOM but is not currently visible.
 ### Default recovery template
 
 - **Scroll to make '${elementId}' visible** — command: `scroll to element`, confidence: 0.9, retryable: yes, priority: 1
-- **Close any blocking modals or popups** — command: `click close button`, confidence: 0.8, retryable: yes, priority: 2
+- **Close any blocking modals or popups** — confidence: 0.8, retryable: yes, priority: 2
 - **Wait for any loading overlays to disappear** — command: `wait for loading`, confidence: 0.7, retryable: yes, priority: 3
 
 ### See also

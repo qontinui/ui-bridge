@@ -561,7 +561,6 @@ function getRecoverySuggestions(errorCode: string) {
         },
         {
           suggestion: 'Close any blocking modals or popups',
-          command: 'click close button',
           confidence: 0.8,
           retryable: true,
         },

@@ -371,7 +371,7 @@ DIAGNOSTICS: dict[str, dict[str, Any]] = {
         ],
         "recoveryTemplate": [
             {"suggestion": "Scroll to make '${elementId}' visible", "command": "scroll to element", "confidence": 0.9, "retryable": True, "priority": 1},
-            {"suggestion": "Close any blocking modals or popups", "command": "click close button", "confidence": 0.8, "retryable": True, "priority": 2},
+            {"suggestion": "Close any blocking modals or popups", "confidence": 0.8, "retryable": True, "priority": 2},
             {"suggestion": "Wait for any loading overlays to disappear", "command": "wait for loading", "confidence": 0.7, "retryable": True, "priority": 3},
         ],
         "category": "element",
