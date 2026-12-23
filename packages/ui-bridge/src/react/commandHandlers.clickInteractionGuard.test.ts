@@ -35,7 +35,7 @@ type ActionResult = {
   failureDetails?: {
     errorCode?: string;
     elementState?: Record<string, unknown>;
-    suggestedActions?: Array<{ command?: string }>;
+    suggestedActions?: Array<{ suggestion?: string; command?: string }>;
     context?: { action?: string; refusal?: string };
   };
 };
@@ -214,7 +214,10 @@ describe('relay click-like pre-check agrees with ElementState.enabled', () => {
     const result = await relay('el-hover-gated', 'click');
 
     expect(result.success).toBe(false);
-    expect(result.failureDetails?.suggestedActions?.[0]?.command).toBe('hoverClick');
+    const first = result.failureDetails?.suggestedActions?.[0];
+    expect(first?.suggestion).toContain('use the hoverClick action');
+    // As an instruction, `hoverClick` would be read as a click on "hover".
+    expect(first?.command).toBeUndefined();
   });
 
   it('an aria-disabled refusal does not suggest hoverClick', async () => {
@@ -226,7 +229,7 @@ describe('relay click-like pre-check agrees with ElementState.enabled', () => {
     const result = await relay('el-aria-only', 'click');
 
     expect(result.success).toBe(false);
-    expect(result.failureDetails?.suggestedActions?.map((a) => a.command)).not.toContain(
+    expect(result.failureDetails?.suggestedActions?.map((a) => a.suggestion).join()).not.toContain(
       'hoverClick'
     );
   });

@@ -665,7 +665,6 @@ function createClickRefusalFailure(
     failure.failureDetails.suggestedActions.unshift({
       suggestion:
         'The control is pointer-events:none — if it is revealed on hover, use the hoverClick action',
-      command: 'hoverClick',
       confidence: 0.9,
       retryable: true,
     });
