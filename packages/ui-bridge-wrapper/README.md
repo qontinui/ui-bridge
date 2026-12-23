@@ -104,7 +104,7 @@ or a global/dev install:
 | `ui-bridge-inject`        | Drive the injected transport against a UI-Bridge-free page (exec one-shot actions, register as a relay tab, or capture frame-and-snapshot pairs — one, or a viewport × DPR × colour-scheme matrix).                                                                                                                          |
 | `ui-bridge-login-web`     | Automated web login via the injected transport — drives the full Cognito OAuth redirect chain in one headless tab. Optionally asserts on-page text (`--expect-text`) and screenshots the authed landing (`--screenshot`/`--scroll-to`). Prints one JSON result line; exit 0 = login confirmed AND all expected text present. |
 | `ui-bridge-capture-specs` | Log in (same flow) then `goto` + snapshot a set of authed pages, writing one `<slug>.snapshot.json` per page.                                                                                                                                                                                                                |
-| `ui-bridge-end-session`   | End a captured session at its issuer: revoke the artifact's refresh token, end the hosted cookie session, and read back that the token stopped working. No browser. Prints one JSON result line; exit 0 = seen working before and refused after.                                                                             |
+| `ui-bridge-end-session`   | End a captured session at its issuer: revoke the artifact's refresh token, send the hosted UI's logout, and read back that the token stopped working. No browser. Prints one JSON result line; exit 0 = seen working before and refused after.                                                                               |
 
 Each bin supports `--help`.
 
@@ -193,10 +193,13 @@ ui-bridge-end-session --storage-state auth.json
 | `unknown`       | 4    | Nothing settled it, or the artifact holds no refresh token. `reason` says which.                                                      |
 | `refused`       | 5    | The issuer refuses the token, but this run never saw it work. A wrong token reads the same way, so this is not reported as `revoked`. |
 
-A usage error exits 2. The exit code is about the refresh token only: the hosted
-cookie session ended if `hosted_logout.redirects_to_logout_uri` is true, so keep
-`auth.json` until it is, then delete it. The access and ID tokens already issued
-stay usable until they expire; `residue.bearer_exp` names when.
+A usage error exits 2. The exit code is about the refresh token only. The hosted
+UI accepted the logout if `hosted_logout.redirects_to_logout_uri` is true and
+`cookies_sent` is not empty; whether its server ended that session is not
+measured. Delete `auth.json` only after exit 0 and an accepted logout. If only the
+logout failed, run it again: it then exits 5, which is expected once an earlier
+run said `revoked`. The access and ID tokens already issued stay usable until they
+expire; `residue.bearer_exp` names when.
 
 `--check` only reads, and answers `refused` once a session has ended. If the
 issuer rotates refresh tokens, even that read uses the stored token up and ends

@@ -5,7 +5,7 @@
  * `ui-bridge-login-web --storage-state-out auth.json` writes a refresh token
  * into the artifact. Deleting the file does not end the session: the token
  * stays usable until it expires (30 days for qontinui.io). This bin revokes it
- * at the hosted UI (RFC 7009), ends the hosted cookie session, and then proves
+ * at the hosted UI (RFC 7009), sends the hosted UI's logout, and then proves
  * the result with a refresh grant.
  *
  *   ui-bridge-end-session --storage-state auth.json
@@ -73,8 +73,11 @@ Prints ONE JSON line. "refresh_token" and the exit code say how it ended:
                (what --check answers after a sign-out)
   2  usage error
 
-The exit code is about the refresh token only. The hosted cookie session ended if
-"hosted_logout.redirects_to_logout_uri" is true; keep the artifact until it is.
+The exit code is about the refresh token only. The hosted UI accepted the logout if
+"hosted_logout.redirects_to_logout_uri" is true and "cookies_sent" is not empty;
+whether its server ended that session is not measured. Delete the artifact only
+after exit 0 and an accepted logout. If only the logout failed, run this again: it
+then exits 5, which is expected once an earlier run said revoked.
 Access and ID tokens already issued stay usable until they expire;
 "residue.bearer_exp" is when the stored one does.
 
