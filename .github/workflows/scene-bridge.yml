@@ -163,6 +163,7 @@ jobs:
         run: npx playwright install --with-deps chromium
 
       - name: Real-Chromium smokes
+        id: smokes
         # Under UI_BRIDGE_REQUIRE_CHROMIUM=1 a missing Chromium is a failure:
         # test-support/chromium-gate.mjs throws instead of skipping. The
         # package's test:smoke writes .smoke-report.json (gitignored) and ends
@@ -199,3 +200,54 @@ jobs:
         # listed and does not count.
         working-directory: packages/ui-bridge-scene
         run: node scripts/mutation-check.mjs readback-ablation
+
+      - name: Smoke identity (CPU model, Playwright version, headless shell sha256)
+        # What the report's capture digests were rendered under, so that a
+        # digest that differs between two runs can be traced to a different CPU
+        # model (SwiftShader renders on the CPU), Playwright version or browser
+        # binary, or, when all three agree, to none of them. The lanes are
+        # launched headless, which runs Playwright's headless shell, not
+        # chromium.executablePath() (the full browser). Exactly one shell may be
+        # found, so the hash names the binary that ran. A smoke that failed is
+        # when this is wanted most, so it runs whenever the smokes did, unless
+        # the job was cancelled.
+        if: ${{ !cancelled() && steps.smokes.outcome != 'skipped' }}
+        working-directory: packages/ui-bridge-scene
+        run: |
+          set -euo pipefail
+          cpu_model="$(lscpu | sed -n 's/^Model name:[[:space:]]*//p' | sed -n 1p)"
+          playwright_version="$(npx --no-install playwright --version)"
+          playwright_version="${playwright_version#Version }"
+          mapfile -t shells < <(find ~/.cache/ms-playwright/chromium_headless_shell-* -type f -name chrome-headless-shell)
+          if [ "${#shells[@]}" -ne 1 ]; then
+            echo "::error::expected one Playwright headless shell, found ${#shells[@]}: ${shells[*]-}"
+            exit 1
+          fi
+          headless_shell_sha256="$(sha256sum "${shells[0]}" | cut -d' ' -f1)"
+          if [ -z "$cpu_model" ] || [ -z "$playwright_version" ]; then
+            echo "::error::an identity field is empty (cpu '$cpu_model', playwright '$playwright_version')"
+            exit 1
+          fi
+          echo "cpuModel: $cpu_model"
+          echo "playwrightVersion: $playwright_version"
+          echo "headlessShellSha256: $headless_shell_sha256"
+          jq -n --arg cpu "$cpu_model" --arg playwright "$playwright_version" --arg shell "$headless_shell_sha256" \
+            '{cpuModel: $cpu, playwrightVersion: $playwright, headlessShellSha256: $shell}' > smoke-identity.json
+
+      - name: Upload the smoke report and identity
+        # Keeps every capture's sha256 and backgroundSha256 (task.meta.captures
+        # in the vitest report) for 90 days, so digest stability can be read
+        # across runs and hosts. The report is a dotfile, which upload-artifact
+        # drops without include-hidden-files. A re-run gets its own name, so
+        # a failed attempt's report and a second host's digests at the same
+        # commit are both kept.
+        if: ${{ always() && steps.smokes.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ github.run_attempt == 1 && 'smoke-report' || format('smoke-report-attempt-{0}', github.run_attempt) }}
+          path: |
+            packages/ui-bridge-scene/.smoke-report.json
+            packages/ui-bridge-scene/smoke-identity.json
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 90
