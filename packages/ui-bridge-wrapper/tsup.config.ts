@@ -43,14 +43,15 @@ export default defineConfig([
   },
   {
     // CLI binaries. CJS-only with a shebang banner so they run as executables;
-    // DTS not needed for a bin. Neither config sets `clean` (see above). All
-    // three bins resolve the engine bundle from the wrapper package's own
+    // DTS not needed for a bin. Neither config sets `clean` (see above). The
+    // browser-driving bins resolve the engine bundle from the wrapper package's own
     // module tree (injected transport's createRequire(import.meta.url)), so
     // they run from any CWD once installed.
     entry: {
       'inject-cli': 'src/inject-cli.ts',
       'login-web-cli': 'src/login-web-cli.ts',
       'capture-specs-cli': 'src/capture-specs-cli.ts',
+      'end-session-cli': 'src/end-session-cli.ts',
     },
     format: ['cjs'],
     dts: false,
