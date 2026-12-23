@@ -1,5 +1,36 @@
 <!-- Written by scripts/release.mjs from .changeset fragments; do not edit by hand. -->
 
+## 0.92.0
+
+- Every action that was dispatched says how, and whether a user's own input could (57e0aad8ba39)
+  have done the same. Element actions, component actions, `clickByText`,
+  `clickBySelector` and `aiExecute` answer `actuation`:
+
+  - `path`: `pointer-sequence`, `key-sequence`, `programmatic-state`,
+    `handler-invoke` or `emulated-hover`;
+  - `userEquivalent`: true only for a pointer sequence on a target measured
+    reachable, or a key sequence whose target held focus. A `type`, a custom
+    action, a `hoverClick` and anything sent with `dispatchMode: 'programmatic'`
+    are `false`;
+  - `reachability`: a measured `reachable`, `blocked`, `off-screen` or `clipped`,
+    or an `unknown` naming what could not be judged. `occludedBy` names a cover.
+
+  An action refused before it dispatched carries none. `ui-bridge-python` keeps the
+  object as `actuation` on `ActionResponse`, `ComponentActionResponse` and
+  `NLActionResponse`.
+
+  A `drag` whose drop target is missing or not found is now a refusal, so it leaves
+  a held hover in place.
+
+  Breaking for a host that passes its own clicker to `clickByTextPrimitive` or
+  `clickBySelectorPrimitive`: it answers `{ ok: true, actuation }` once it clicked,
+  not `null`, or `{ ok: false, code, error }` for a refusal. `gatedPrimaryClick`
+  answers the same.
+- `no_clipping` reads one measured clip. `evalInputFromVisionCoreSnapshot` reads vision-core's `Element.clip`, so content that scrolling reaches no longer fails in a snapshot that carries it; a snapshot without `clip` keeps its `parent_id` / `clips_children` walk. The new `./vision/clip.global.js` is the tab's own clip measurement as an injectable script: it installs `window.__uiBridgeMeasureClips(idAttribute)`, which returns each element's `clip` keyed by id, ready to put in a snapshot. (10980634e25f)
+
+  `no_clipping` no longer treats `overflow` on a table row or row group as a clip, and now reads the clip `content-visibility: auto` / `hidden` and a contained `<body>` apply.
+- An element action executor no longer fails beside a Central Target Registry that an SDK older than 0.25.0 created on the same page. That registry has no `probeInDOM`, so an element action with `includeResolutionAlternates` failed for a target that was also registered there, and a pass of the server's `clickable` wait stopped at an element whose node it had to look for there. A probe now finds nothing through that registry, so the wait does not report a target that only it can resolve as clickable. (07933c6428ec)
+
 ## 0.91.0
 
 - The Next.js adapter serves ids that contain a `/`. Next decodes each catch-all segment before the handler sees it, so an element id such as `nav-/admin/coord/ci` was split into several path segments and `/control/element/:id` (and every other `:id` route) answered 404 or matched a different route. Each segment now stays one path segment, and the id reaches the handler exactly as registered. The `/tabs/:tabId/*` routes no longer decode an id twice, so a tab id holding a `%` is served too. (ff0b8d8e22b3)
