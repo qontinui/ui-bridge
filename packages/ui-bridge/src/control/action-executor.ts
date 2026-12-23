@@ -388,8 +388,10 @@ export class DefaultActionExecutor implements ActionExecutor {
    * `timeout` here.
    *
    * The element is resolved again on every poll, so one that remounts under
-   * its id is followed to its new node. One that left the page reads as its
-   * last node does, detached: not visible.
+   * its id is followed to its new node. A registered element is followed
+   * through its registration alone, because its id may also be the
+   * `data-testid` of another element; an unregistered one is looked up again.
+   * One that left the page reads as its last node does, detached: not visible.
    */
   async waitFor(elementId: string, options: WaitOptions): Promise<WaitResult> {
     const reading = readWaitOptions(options);
@@ -420,9 +422,9 @@ export class DefaultActionExecutor implements ActionExecutor {
       const current = this.registry.getElement(elementId);
       // An id a geometry entity took over: its `element` is the host canvas.
       if (!isGeometryElement(current)) {
-        const now = current?.element?.isConnected
-          ? current.element
-          : findElementByIdentifier(elementId);
+        let now: HTMLElement | SVGElement | null = null;
+        if (current?.element?.isConnected) now = current.element;
+        else if (!registered) now = findElementByIdentifier(elementId);
         if (now) last = now;
       }
       return getElementState(last);

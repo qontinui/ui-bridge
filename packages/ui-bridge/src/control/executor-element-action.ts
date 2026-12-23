@@ -554,6 +554,12 @@ export async function executeAction(
       const action = request.action;
       const custom = (node: HTMLElement | SVGElement) =>
         (registered ?? ctx.registry.findByDOMElement(node))?.customActions?.[action] !== undefined;
+      // A target found through its registration is followed through the
+      // registration alone, as on the relay. A remounted node carries its
+      // `data-testid` before its hook registers it, and that id may also match
+      // another element: the identifier lookup would hand the action a node
+      // whose handlers are not known yet, or one that is not this element.
+      const byRegistration = registered !== undefined && registered.element === element;
       const waitResult = await waitForActionTarget(
         resolved,
         waitOptions,
@@ -569,9 +575,14 @@ export async function executeAction(
         },
         () => {
           const now = ctx.registry.getElement(elementId);
-          const node = probeActionTarget(ctx, elementId);
-          // With no node (a geometry entity took the id, or nothing holds it),
-          // the wait keeps the node it has, and that node's registration.
+          let node: HTMLElement | SVGElement | null;
+          if (byRegistration) {
+            // A geometry entity's `element` is the canvas it shares.
+            node = now && !isGeometryElement(now) && now.element?.isConnected ? now.element : null;
+          } else {
+            node = probeActionTarget(ctx, elementId);
+          }
+          // With no node, the wait keeps the one it has and its registration.
           if (node) registered = now;
           return node;
         }
@@ -796,7 +807,11 @@ export async function executeAction(
     try {
       // Never for a geometry element: its state is read live from its
       // reader, and an overlay pinned from this read would mask the next.
-      const refreshUpdates = geometry ? null : pickRefreshFields(request.action, elementState);
+      // One may have taken the id over while the action waited on its DOM node.
+      const refreshUpdates =
+        geometry || isGeometryElement(ctx.registry.getElement(elementId))
+          ? null
+          : pickRefreshFields(request.action, elementState);
       if (refreshUpdates && ctx.registry.refreshElement) {
         ctx.registry.refreshElement(elementId, refreshUpdates);
       }
