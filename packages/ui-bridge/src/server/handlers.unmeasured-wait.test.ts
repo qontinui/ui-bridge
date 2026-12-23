@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createActionExecutor } from '../control/action-executor';
 import { getGlobalRegistry, resetGlobalRegistry } from '../core/registry';
 import type { GeometryReading } from '../core/types';
-import { makeSceneHost, readerOf, reading } from '../core/__fixtures__/geometry-scene';
+import { makeSceneHost, reading } from '../core/__fixtures__/geometry-scene';
 import { aiExecuteRequest } from './__fixtures__/handlers-ai-execute';
 import { makeRegistryLike } from './__fixtures__/registry-like';
 import { createHandlers } from './handlers';
@@ -21,7 +21,11 @@ const makeHandlers = () =>
 
 function register(value: GeometryReading | null) {
   getGlobalRegistry().registerElement('go', makeSceneHost(), {
-    geometry: readerOf(value),
+    geometry: () => {
+      // As a scene that has not rendered the entity: it then reads `unmeasured`.
+      if (value === null) throw new Error('no reading for this entity');
+      return value;
+    },
     label: 'Go',
     type: 'button',
     role: 'button',
@@ -37,9 +41,8 @@ describe('server waits on an unmeasured visibility', () => {
 
   it('22: an NL wait answers unmeasurable end to end', async () => {
     register(null);
-    const res = await makeHandlers().aiExecute!(
-      aiExecuteRequest({ instruction: 'wait for Go', timeout: 150 })
-    );
+    const aiExecute = makeHandlers().aiExecute!;
+    const res = await aiExecute(aiExecuteRequest({ instruction: 'wait for Go', timeout: 150 }));
     expect(res.success).toBe(false);
     expect(res.code).toBe('UB-OBS-HIT-TEST-UNMEASURABLE');
     expect(res.data).toMatchObject({ errorCode: 'UB-OBS-HIT-TEST-UNMEASURABLE' });

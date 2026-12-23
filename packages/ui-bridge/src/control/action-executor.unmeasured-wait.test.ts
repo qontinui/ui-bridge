@@ -9,7 +9,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { UIBridgeRegistry } from '../core/registry';
 import type { GeometryReading } from '../core/types';
-import { makeSceneHost, readerOf, reading } from '../core/__fixtures__/geometry-scene';
+import { makeSceneHost, reading } from '../core/__fixtures__/geometry-scene';
 import { DefaultActionExecutor } from './action-executor';
 
 const HIDDEN = reading({ visible: false, visibilityReason: 'hidden' });
@@ -29,7 +29,11 @@ describe('waits on an unmeasured visibility', () => {
 
   function register(value: GeometryReading | null) {
     registry.registerElement('ship', makeSceneHost(), {
-      geometry: readerOf(value),
+      geometry: () => {
+        // As a scene that has not rendered the entity: it then reads `unmeasured`.
+        if (value === null) throw new Error('no reading for this entity');
+        return value;
+      },
       customActions: { click: { id: 'click', handler: () => 'clicked' } },
     });
   }
