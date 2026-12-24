@@ -677,11 +677,21 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('forcePseudoState (real Chromium)', () =>
   it('the TTL releases the hold by itself', async () => {
     const page = await openPage(`<div class="a" id="a"><i class="b" id="b">b</i></div>`);
     await page.addStyleTag({ content: `.b{opacity:0}.a:hover .b{opacity:1}` });
-    const r = await page.evaluate(() =>
-      window.FH.forcePseudoState(document.getElementById('a')!, 'hover', { holdMs: 300 })
-    );
-    expect(r.holdMs).toBe(300);
-    expect((await read(page, '#b')).opacity).toBe('1');
+    // The TTL is armed before the settle wait, so a slow host can release the
+    // hold before a second `evaluate` runs. `afterMark` runs in the same task
+    // that arms it, so it always reads the held state.
+    const { holdMs, held } = await page.evaluate(async () => {
+      let held = '';
+      const r = await window.FH.forcePseudoState(document.getElementById('a')!, 'hover', {
+        holdMs: 300,
+        afterMark: () => {
+          held = getComputedStyle(document.getElementById('b')!).opacity;
+        },
+      });
+      return { holdMs: r.holdMs, held };
+    });
+    expect(holdMs).toBe(300);
+    expect(held).toBe('1');
     await page.waitForFunction(() => window.FH.getForcedPseudoState() === null, null, {
       timeout: 5_000,
     });
