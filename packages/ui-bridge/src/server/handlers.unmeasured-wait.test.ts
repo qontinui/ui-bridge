@@ -5,7 +5,7 @@
  * "never visible".
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createActionExecutor } from '../control/action-executor';
 import { getGlobalRegistry, resetGlobalRegistry } from '../core/registry';
 import type { GeometryReading } from '../core/types';
@@ -113,10 +113,17 @@ describe('server waits on an unmeasured visibility', () => {
   });
 
   it('an element removed during the wait is a timeout, not unmeasured', async () => {
-    register(null);
-    setTimeout(() => getGlobalRegistry().unregisterElement('go'), 200);
-    const data = await waitVisible({ id: 'go' }, 500);
-    expect(data).toMatchObject({ reason: 'timeout', closestMatch: { id: 'go' } });
+    // Fake timers: on real ones a loaded machine can remove the element before the first poll.
+    vi.useFakeTimers();
+    try {
+      register(null);
+      setTimeout(() => getGlobalRegistry().unregisterElement('go'), 200);
+      const wait = waitVisible({ id: 'go' }, 500);
+      await vi.advanceTimersByTimeAsync(600);
+      expect(await wait).toMatchObject({ reason: 'timeout', closestMatch: { id: 'go' } });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   const expectState = async (state: 'visible' | 'absent' | 'disabled') =>
