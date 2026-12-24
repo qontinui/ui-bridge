@@ -1005,6 +1005,8 @@ export interface CategorizedDiff {
 export interface ActionWithDiffRequest {
   /** Natural language instruction (mutually exclusive with elementAction) */
   instruction?: string;
+  /** Action timeout for the instruction (ms); a timed wait may not exceed it. */
+  timeout?: number;
   /** Direct element action (mutually exclusive with instruction) */
   elementAction?: {
     elementId: string;
