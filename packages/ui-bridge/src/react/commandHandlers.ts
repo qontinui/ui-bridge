@@ -38,7 +38,7 @@ import {
 import { pageSentinelState, resolvePageSentinel } from '../core/page-sentinel';
 import { focusAndReadBack } from '../core/composed-tree';
 import { truncateCodePoints } from '../core/text';
-import { cssStringBody } from '../core/css-string';
+import { cssStringBody } from '../core/selector-literals';
 import { withoutInspectorPanelRecords } from '../core/inspector-panel';
 import { buildKeyboardEventInit, normalizeKeyDescriptors } from '../core/key-events';
 import {

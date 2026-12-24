@@ -50,7 +50,7 @@ import {
   REDACTED_VALUE,
 } from '../core/redaction';
 import { readAriaLabelAttr } from '../core/a11y';
-import { cssStringBody } from '../core/css-string';
+import { cssStringBody } from '../core/selector-literals';
 
 /* -------------------------------------------------------------------------- */
 /*  Global augmentation for RHF-specific window properties                    */

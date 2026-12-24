@@ -27,7 +27,7 @@ import { getGlobalRegistry } from '../core/registry';
 import { GEOMETRY_TAG_NAME, geometryName, isGeometryElement } from '../core/geometry-element';
 import { serializeElementCustomActions } from '../core/element-actions';
 import { truncateCodePoints } from '../core/text';
-import { cssStringBody } from '../core/css-string';
+import { cssStringBody } from '../core/selector-literals';
 import { answersToNamedType, impliedAriaRole, isElementKind } from '../core/element-kind';
 import {
   verdictOf,

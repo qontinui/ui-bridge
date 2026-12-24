@@ -9,3 +9,13 @@ export function cssStringBody(s: string): string {
     .replace(/[\\"]/g, '\\$&')
     .replace(/[\n\r\f]/g, (c) => `\\${c.charCodeAt(0).toString(16)} `);
 }
+
+/** `s` as an XPath 1.0 string literal (which has no escape character). */
+export function xpathLiteral(s: string): string {
+  if (!s.includes('"')) return `"${s}"`;
+  if (!s.includes("'")) return `'${s}'`;
+  return `concat(${s
+    .split('"')
+    .map((part) => `"${part}"`)
+    .join(`, '"', `)})`;
+}

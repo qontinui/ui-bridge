@@ -291,4 +291,24 @@ describe('identifiers that would break a quoted attribute selector', () => {
 
     expect(document.querySelector(generateCSSSelector(child))).toBe(child);
   });
+
+  it.each(['a"b', 'a\'b"c', 'x" or "1"="1'])('writes an xpath that resolves for %j', (value) => {
+    for (const attribute of ['id', 'data-testid']) {
+      const element = document.createElement('div');
+      element.setAttribute(attribute, value);
+      const child = element.appendChild(document.createElement('span'));
+      document.body.appendChild(element);
+
+      for (const node of [element, child]) {
+        expect(findElementByIdentifier({ xpath: generateXPath(node) })).toBe(node);
+      }
+      element.remove();
+    }
+  });
+
+  it('says an identifier that is no selector does not match, without throwing', () => {
+    const element = document.createElement('div');
+    element.id = 'z';
+    expect(elementMatchesIdentifier(element, 'a"b')).toBe(false);
+  });
 });

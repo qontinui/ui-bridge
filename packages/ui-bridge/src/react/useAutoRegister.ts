@@ -17,7 +17,7 @@ import { useEffect, useRef, useCallback } from 'react';
 import { useUIBridgeOptional } from './UIBridgeProvider';
 import { trackElementBbox } from './bbox-tracker';
 import { classString } from '../core/class-name';
-import { cssStringBody } from '../core/css-string';
+import { cssStringBody } from '../core/selector-literals';
 import { computeElementFingerprint } from '../core/element-fingerprint';
 import { isBridgeInvisible } from '../core/registry';
 import { paintedAwayByAncestor } from '../core/composed-tree';

@@ -13,7 +13,7 @@
 
 import type { ElementIdentifier } from './types';
 import { childPosition, sameTagSlot } from './sibling-index';
-import { cssStringBody } from './css-string';
+import { cssStringBody, xpathLiteral } from './selector-literals';
 
 /**
  * Data attributes used for element identification (in priority order).
@@ -37,7 +37,7 @@ export const ID_ATTRIBUTES = [
  */
 export function generateXPath(element: HTMLElement | SVGElement): string {
   if (element.id) {
-    return `//*[@id="${element.id}"]`;
+    return `//*[@id=${xpathLiteral(element.id)}]`;
   }
 
   const parts: string[] = [];
@@ -49,14 +49,14 @@ export function generateXPath(element: HTMLElement | SVGElement): string {
     // Check for identifying attributes
     const testId = current.getAttribute('data-testid');
     if (testId) {
-      selector += `[@data-testid="${testId}"]`;
+      selector += `[@data-testid=${xpathLiteral(testId)}]`;
       parts.unshift(selector);
       break;
     }
 
     const id = current.id;
     if (id) {
-      selector += `[@id="${id}"]`;
+      selector += `[@id=${xpathLiteral(id)}]`;
       parts.unshift(selector);
       break;
     }
@@ -331,12 +331,19 @@ export function elementMatchesIdentifier(
   identifier: string | ElementIdentifier
 ): boolean {
   if (typeof identifier === 'string') {
-    return (
+    if (
       element.getAttribute('data-testid') === identifier ||
       element.getAttribute('data-awas-element') === identifier ||
-      element.id === identifier ||
-      element.matches(identifier)
-    );
+      element.id === identifier
+    ) {
+      return true;
+    }
+    try {
+      return element.matches(identifier);
+    } catch {
+      // Not a selector: the identifier simply does not name this element.
+      return false;
+    }
   }
 
   return (
