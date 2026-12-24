@@ -98,17 +98,23 @@ it('a heading removed from the page leaves the registry', async () => {
 });
 
 it('an element the interactive scan holds does not register again as content', () => {
-  const registry = seed('<li role="button" tabindex="0">Pick me</li><td onclick="x()">Cell</td>');
+  const registry = seed(
+    '<li role="button" tabindex="0">Pick me</li><table><tr><td onclick="x()">Cell</td></tr></table>'
+  );
   const byElement = new Map<Element, number>();
   for (const e of registry.getAllElements()) {
     byElement.set(e.element, (byElement.get(e.element) ?? 0) + 1);
   }
+  // Both nodes hold a row: an empty registry would satisfy the loop below.
+  expect(byElement.size).toBe(2);
   for (const count of byElement.values()) expect(count).toBe(1);
 });
 
 it('text with no box, or hidden by style, does not register', () => {
-  const registry = seed('<p style="display:none">Hidden</p><p style="visibility:hidden">Gone</p>');
-  expect(contentRows(registry)).toEqual([]);
+  const registry = seed(
+    '<p style="display:none">Hidden</p><p style="visibility:hidden">Gone</p><p>Shown</p>'
+  );
+  expect(contentRows(registry).map((e) => e.content)).toEqual(['Shown']);
 });
 
 it('text inside a redaction boundary reaches no field of the row, the id included', () => {
@@ -139,14 +145,18 @@ it('three cards with one heading are three rows, so one card cannot stand for al
 
 it('a heading identical to one removed takes its id, and nothing is registered twice', async () => {
   const registry = seed('<h3 id="a">Featured</h3><h3>Featured</h3>');
-  document.getElementById('a')!.remove();
+  const first = document.getElementById('a')!;
+  const removedId = contentRows(registry).find((e) => e.element === first)!.id;
+  first.remove();
   const added = document.createElement('h3');
   added.textContent = 'Featured';
   document.body.appendChild(added);
-  await new Promise((resolve) => setTimeout(resolve, 200));
+  // The row count is 2 before the scan too, so wait for the new node's row.
+  await waitForScan(() => expect(contentRows(registry).map((e) => e.element)).toContain(added));
   const rows = contentRows(registry);
   expect(rows).toHaveLength(2);
   expect(new Set(rows.map((e) => e.element)).size).toBe(2);
+  expect(rows.find((e) => e.element === added)?.id).toBe(removedId);
 });
 
 it('a row seeded as content that becomes interactive is promoted, and can be clicked', async () => {
@@ -155,11 +165,12 @@ it('a row seeded as content that becomes interactive is promoted, and can be cli
   expect(registry.getAllElements().find((e) => e.element === th)?.category).toBe('content');
   // Only this attribute changes: nothing else would trigger the re-seed.
   th.setAttribute('role', 'button');
-  await new Promise((resolve) => setTimeout(resolve, 200));
-  const rows = registry.getAllElements().filter((e) => e.element === th);
-  expect(rows).toHaveLength(1);
-  expect(rows[0].category).not.toBe('content');
-  expect(rows[0].actions).toContain('click');
+  await waitForScan(() => {
+    const rows = registry.getAllElements().filter((e) => e.element === th);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].category).not.toBe('content');
+    expect(rows[0].actions).toContain('click');
+  });
 });
 
 it('a promoted row keeps an id its author chose', async () => {
@@ -168,9 +179,10 @@ it('a promoted row keeps an id its author chose', async () => {
   expect(registry.getElement('total')?.category).toBe('content');
   th.setAttribute('tabindex', '0');
   th.setAttribute('role', 'button');
-  await new Promise((resolve) => setTimeout(resolve, 200));
-  expect(registry.getElement('total')?.element).toBe(th);
-  expect(registry.getElement('total')?.category).not.toBe('content');
+  await waitForScan(() => {
+    expect(registry.getElement('total')?.element).toBe(th);
+    expect(registry.getElement('total')?.category).not.toBe('content');
+  });
 });
 
 it("a promotion removes only its own content row: another node's row that has since taken the id stays", () => {
