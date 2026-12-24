@@ -407,7 +407,7 @@ export const DIAGNOSTICS: Record<UiBridgeErrorCode, DiagnosticEntry> = {
       "A routing issue left the content region blank",
     ],
     recoveryTemplate: [
-      { suggestion: "Reload the view and re-run the health check", command: "refresh page", confidence: 0.6, retryable: true, priority: 1 },
+      { suggestion: "Reload the view and re-run the health check", confidence: 0.6, retryable: true, priority: 1 },
     ],
     category: "system",
   },
@@ -464,7 +464,7 @@ export const DIAGNOSTICS: Record<UiBridgeErrorCode, DiagnosticEntry> = {
       "Content failed to load behind the navigation shell",
     ],
     recoveryTemplate: [
-      { suggestion: "Reload the page and re-run the health check", command: "refresh page", confidence: 0.5, retryable: true, priority: 1 },
+      { suggestion: "Reload the page and re-run the health check", confidence: 0.5, retryable: true, priority: 1 },
     ],
     category: "system",
   },
@@ -500,7 +500,7 @@ export const DIAGNOSTICS: Record<UiBridgeErrorCode, DiagnosticEntry> = {
       "The page is stuck before content load",
     ],
     recoveryTemplate: [
-      { suggestion: "Reload the page and re-run the health check", command: "refresh page", confidence: 0.6, retryable: true, priority: 1 },
+      { suggestion: "Reload the page and re-run the health check", confidence: 0.6, retryable: true, priority: 1 },
     ],
     category: "system",
   },
@@ -874,7 +874,7 @@ export const DIAGNOSTICS: Record<UiBridgeErrorCode, DiagnosticEntry> = {
       "Network connectivity was interrupted during load",
     ],
     recoveryTemplate: [
-      { suggestion: "Refresh the page", command: "refresh page", confidence: 0.8, retryable: true, priority: 1 },
+      { suggestion: "Refresh the page", confidence: 0.8, retryable: true, priority: 1 },
       { suggestion: "Check network connectivity", confidence: 0.6, retryable: false, priority: 2 },
     ],
     category: "network",
@@ -926,7 +926,7 @@ export const DIAGNOSTICS: Record<UiBridgeErrorCode, DiagnosticEntry> = {
       "Stale state was used for the decision",
     ],
     recoveryTemplate: [
-      { suggestion: "Refresh the page state", command: "refresh", confidence: 0.7, retryable: true, priority: 1 },
+      { suggestion: "Refresh the page state", confidence: 0.7, retryable: true, priority: 1 },
       { suggestion: "Wait for state to stabilize", command: "wait 2 seconds", confidence: 0.6, retryable: true, priority: 2 },
     ],
     category: "system",
