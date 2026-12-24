@@ -3165,7 +3165,6 @@ export async function executeCommand(
               suggestedActions: [
                 {
                   suggestion: 'Take a fresh snapshot and re-resolve the target from it',
-                  command: 'snapshot',
                   confidence: 0.95,
                   retryable: true,
                   priority: 0,

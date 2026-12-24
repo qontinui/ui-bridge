@@ -82,6 +82,12 @@ describe('relay executeElementAction — stale-snapshot precondition', () => {
     expect(result.success).toBe(false);
     expect(result.error).toMatch(/superseded/i);
     expect(result.failureDetails?.staleReason).toBe('snapshot-superseded');
+    // Advice only: `snapshot` is not an instruction recovery can run.
+    const advice = (
+      result.failureDetails as { suggestedActions?: { command?: string; priority: number }[] }
+    )?.suggestedActions?.[0];
+    expect(advice?.priority).toBe(0);
+    expect(advice?.command).toBeUndefined();
     expect(result.snapshotFreshness?.verdict).toBe('superseded');
     expect(result.snapshotFreshness?.supersededBy).toBe('remount');
     // The whole value of a precondition: nothing was dispatched.

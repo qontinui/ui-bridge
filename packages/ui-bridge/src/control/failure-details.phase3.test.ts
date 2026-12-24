@@ -14,7 +14,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { UIBridgeRegistry } from '../core/registry';
 import { DefaultActionExecutor } from './action-executor';
-import { UI_BRIDGE_ERROR_CODES, DIAGNOSTICS, getRecoverySuggestions } from '../diagnostics';
+import { UI_BRIDGE_ERROR_CODES, getRecoverySuggestions } from '../diagnostics';
 
 const VALID_CODES = new Set<string>(UI_BRIDGE_ERROR_CODES);
 
@@ -120,7 +120,7 @@ describe('Phase 3 — sync executeAction failure paths populate failureDetails',
     expect(res.failureDetails?.disabledReason).toBe('aria');
   });
 
-  it('hidden element (display:none): UB-ELEM-NOT-VISIBLE; top recovery is the canonical scroll/reveal command', async () => {
+  it('hidden element (display:none): UB-ELEM-NOT-VISIBLE; top recovery is the scroll/reveal advice', async () => {
     const btn = document.createElement('button');
     btn.style.display = 'none';
     container.appendChild(btn);
@@ -132,17 +132,13 @@ describe('Phase 3 — sync executeAction failure paths populate failureDetails',
     expect(res.failureDetails?.errorCode).toBe('UB-ELEM-NOT-VISIBLE');
     expect(res.failureDetails?.visibilityReason).toBe('hidden');
 
-    // The plan expects the top suggestion to be the scroll/reveal one. Assert
-    // the actual canonical command from codes.json for UB-ELEM-NOT-VISIBLE
-    // rather than hard-coding a guessed string. (priority 1 entry).
-    const catalogTop = [...DIAGNOSTICS['UB-ELEM-NOT-VISIBLE'].recoveryTemplate].sort(
-      (a, b) => (a.priority ?? 99) - (b.priority ?? 99)
-    )[0];
-    expect(catalogTop.command).toBe('scroll to element'); // canonical command
-
+    // The top suggestion is the scroll/reveal advice. It carries no command:
+    // `scroll to element` named no element, so it could only fail.
     const sug = res.failureDetails!.suggestedActions;
     const topByConfidence = [...sug].sort((a, b) => (b.confidence ?? 0) - (a.confidence ?? 0))[0];
-    expect(topByConfidence.command).toBe('scroll to element');
+    expect(topByConfidence.priority).toBe(1);
+    expect(topByConfidence.suggestion).toContain('Scroll to make');
+    expect(topByConfidence.command).toBeUndefined();
     // Rendered: contains the element id, not the raw placeholder.
     expect(topByConfidence.suggestion).toContain('hidden-1');
     expect(topByConfidence.suggestion).not.toContain('${elementId}');
