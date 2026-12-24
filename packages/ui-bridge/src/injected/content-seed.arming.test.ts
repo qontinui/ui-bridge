@@ -81,20 +81,20 @@ it('a re-seed registers nothing twice, and text added later registers', async ()
   const added = document.createElement('p');
   added.textContent = 'Second';
   document.body.appendChild(added);
-  await new Promise((resolve) => setTimeout(resolve, 200));
-  expect(
-    contentRows(registry)
-      .map((e) => e.content)
-      .sort()
-  ).toEqual(['First', 'Second']);
+  await waitForScan(() =>
+    expect(
+      contentRows(registry)
+        .map((e) => e.content)
+        .sort()
+    ).toEqual(['First', 'Second'])
+  );
 });
 
 it('a heading removed from the page leaves the registry', async () => {
   const registry = seed('<h2 id="gone">Gone soon</h2><h2>Stays</h2>');
   expect(contentRows(registry)).toHaveLength(2);
   document.getElementById('gone')!.remove();
-  await new Promise((resolve) => setTimeout(resolve, 200));
-  expect(contentRows(registry).map((e) => e.content)).toEqual(['Stays']);
+  await waitForScan(() => expect(contentRows(registry).map((e) => e.content)).toEqual(['Stays']));
 });
 
 it('an element the interactive scan holds does not register again as content', () => {
