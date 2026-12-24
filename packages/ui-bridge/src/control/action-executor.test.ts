@@ -4,6 +4,12 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { UIBridgeRegistry } from '../core/registry';
+import {
+  CentralTargetRegistry,
+  createCtrEntry,
+  resetGlobalCtr,
+  setGlobalCtr,
+} from '../ctr/registry';
 import { DefaultActionExecutor } from './action-executor';
 import { getElementState } from '../core/element-state';
 // `executeAction` lazily imports the click highlight on every action that
@@ -1034,7 +1040,49 @@ describe('DefaultActionExecutor - waitOptions precondition', () => {
       const owned = await executor.executeAction('mid', request);
       expect(owned.success).toBe(true);
       expect(owned.effectVerification?.predicted.elementsAppear).toEqual([{ id: 'new-menu' }]);
+
+      // Nor does the id need a registration of its own.
+      registry.unregisterElement('mid');
+      const byTestId = await executor.executeAction('mid', request);
+      expect(byTestId.success).toBe(true);
+      expect(byTestId.effectVerification?.predicted.elementsAppear).toEqual([{ id: 'new-menu' }]);
     });
+  });
+
+  it("does not list the unmounted registration's custom verbs for an unknown one", async () => {
+    midRemount('mid', 'pick');
+    const result = await executor.executeAction('mid', { action: 'pik' });
+    expect(result.failureDetails?.errorCode).toBe('UB-UNSUPPORTED-ACTION');
+    expect(result.error).toContain('click');
+    expect(result.error).not.toContain('pick');
+  });
+
+  it("reports the new node's state when it refuses a built-in verb on it", async () => {
+    const { el } = midRemount('mid', 'pick');
+    el.disabled = true;
+    const result = await executor.executeAction('mid', { action: 'click' });
+    expect(result.failureDetails?.errorCode).toBe('UB-ELEM-DISABLED');
+    expect(result.elementState?.enabled).toBe(false);
+  });
+
+  it('runs a verb of the registration that owns a node only the target registry finds', async () => {
+    const { el, ran } = midRemount('mid', 'other');
+    el.removeAttribute('data-testid');
+    el.id = 'by-selector';
+    registry.registerElement('mid-owner', el, {
+      type: 'button',
+      customActions: { pick: { id: 'pick', label: 'Pick', handler: () => ran.push('new') } },
+    });
+    const ctr = new CentralTargetRegistry();
+    ctr.register(createCtrEntry('mid', [{ strategy: 'css', value: '#by-selector' }]));
+    setGlobalCtr(ctr);
+    try {
+      const result = await executor.executeAction('mid', { action: 'pick' });
+      expect(result.error, `unexpected error: ${result.error}`).toBeUndefined();
+      expect(ran).toEqual(['new']);
+    } finally {
+      resetGlobalCtr();
+    }
   });
 
   it('refuses a verb as stale when the wait ends while the element remounts', async () => {
