@@ -319,10 +319,10 @@ import { VisionAssertRequestError } from '../vision/assertion-request';
 import {
   CAPTURE_STOPPED,
   createInstrumentUnavailable,
+  fromCapture,
   isRecording,
   noCapture,
   noteUnavailable,
-  type InstrumentUnavailable,
 } from '../core/instrument-unavailable';
 import { replaceMethod } from '../core/replace-method';
 import { watchHistory } from '../core/watch-history';
@@ -660,21 +660,6 @@ const noIdleDetector = () =>
   );
 /** What is missing on a page whose `fetch` cannot be replaced (`../core/replace-method.ts`). */
 const FETCH_NOT_REPLACEABLE = "This page's fetch cannot be replaced";
-/**
- * The answer of a read over the page's capture. A capture that has stopped still
- * serves what it recorded (the errors that led to a crash, say, which unmounts
- * the provider with the app), marked `recording: false`. Where it holds nothing
- * of what was asked for, the answer is UNKNOWN.
- */
-function fromCapture<T extends object>(
-  cap: BrowserCapture,
-  subject: string,
-  found: readonly unknown[],
-  answer: T
-): T | (T & { recording: false }) | InstrumentUnavailable {
-  if (isRecording(cap)) return answer;
-  return found.length > 0 ? { ...answer, recording: false } : noCapture(subject, CAPTURE_STOPPED);
-}
 /** A detector is present but lacks the method this action needs. */
 const idleDetectorLacks = (method: 'waitForSignal' | 'waitFor', subject: string) =>
   createInstrumentUnavailable(
