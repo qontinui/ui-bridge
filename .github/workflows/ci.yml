@@ -367,6 +367,26 @@ jobs:
         # build green. That is exactly how it happened.
         run: npm run docs:check-symbols
 
+      - name: Documentation member check self-test
+        # Pins the check below against fixtures, and runs FIRST for the reason the
+        # symbol ratchet's self-test does: a regression makes this gate quiet, not
+        # red. An example whose names lose their types is `any`, and `any` has
+        # every member.
+        run: npm run docs:check-members:test
+
+      - name: Documentation member check
+        # The step above judges an example's imports; this one judges what the
+        # example does with them. It puts every example of the same surfaces into
+        # one in-memory TypeScript program, against packages/*/src (no build), and
+        # reports the members that do not exist — `useUIBridge().renderLog` stood
+        # in the docs for ten months behind a green build. Wrong arguments and
+        # wrong types are not reported: an example is usually a fragment. The
+        # summary line says how many examples it could judge.
+        #
+        # It sits in this job because it needs what the root `npm ci` installs:
+        # typescript, and the types of react, react-dom and node.
+        run: npm run docs:check-members
+
       - name: CI manifest ratchet self-test
         # Pins the ratchet's no-root rule (which manifest argv would change the
         # system packages of the user's machine the local-CI lane runs on) against

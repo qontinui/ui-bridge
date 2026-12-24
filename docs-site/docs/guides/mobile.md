@@ -239,13 +239,15 @@ import { useUIElement } from '@qontinui/ui-bridge-native';
 import { Pressable, Text } from 'react-native';
 
 function SubmitButton({ onSubmit }) {
-  const { props, trigger } = useUIElement({
+  const { ref, onLayout, bridgeProps } = useUIElement({
     id: 'submit-button',
     type: 'button',
     label: 'Submit Form',
     actions: ['press'],
+    handlers: { onPress: onSubmit }, // what the bridge calls for `press`
     customActions: {
       submit: {
+        id: 'submit',
         handler: onSubmit,
         description: 'Submit the form',
       },
@@ -253,13 +255,7 @@ function SubmitButton({ onSubmit }) {
   });
 
   return (
-    <Pressable
-      {...props}
-      onPress={() => {
-        trigger('press');
-        onSubmit();
-      }}
-    >
+    <Pressable ref={ref} onLayout={onLayout} {...bridgeProps} onPress={onSubmit}>
       <Text>Submit</Text>
     </Pressable>
   );
@@ -763,14 +759,20 @@ Focus on registering elements that AI agents or tests need to interact with:
 
 ```tsx
 // Good: Key user actions
-<Pressable {...useUIElement({ id: 'checkout-btn', type: 'button' }).props}>
-  Checkout
-</Pressable>
+const { ref, onLayout, bridgeProps } = useUIElement({
+  id: 'checkout-btn',
+  type: 'button',
+  handlers: { onPress: checkout },
+});
+
+<Pressable ref={ref} onLayout={onLayout} {...bridgeProps} onPress={checkout}>
+  <Text>Checkout</Text>
+</Pressable>;
 
 // Skip: Internal/decorative elements
 <Pressable onPress={toggleHelp}>
   <HelpIcon />
-</Pressable>
+</Pressable>;
 ```
 
 ### 2. Use Meaningful IDs

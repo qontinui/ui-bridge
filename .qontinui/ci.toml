@@ -342,6 +342,26 @@ name = "docs-symbol-ratchet"
 command = ["npm", "run", "docs:check-symbols"]
 
 [[steps]]
+name = "docs-member-check-self-test"
+# parity: ci.yml lint-and-test "Documentation member check self-test"
+# ci.yml "Documentation member check self-test" → `docs:check-members:test` =
+# `node scripts/check-docs-members.test.cjs`. Pins the check below against
+# fixtures, and runs BEFORE it: a regression makes that gate quiet, not red,
+# because an example whose names lose their types is `any`.
+command = ["npm", "run", "docs:check-members:test"]
+
+[[steps]]
+name = "docs-member-check"
+# parity: ci.yml lint-and-test "Documentation member check"
+# ci.yml "Documentation member check" → `docs:check-members` =
+# `node scripts/check-docs-members.cjs`. Puts every example of the surfaces above
+# into one in-memory TypeScript program, against packages/*/src (no build), and
+# reports the members that do not exist. Wrong arguments and wrong types are not
+# reported. It needs the root `npm ci` (typescript, and the types of react,
+# react-dom and node) and, like the step above, `git` and a real work tree.
+command = ["npm", "run", "docs:check-members"]
+
+[[steps]]
 name = "ci-manifest-ratchet-self-test"
 # parity: ci.yml lint-and-test "CI manifest ratchet self-test"
 # ci.yml "CI manifest ratchet self-test" → `ci:check-manifest:test` =

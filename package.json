@@ -39,6 +39,8 @@
     "release:test": "node scripts/release.test.mjs",
     "docs:check-symbols": "node scripts/check-docs-symbols.cjs",
     "docs:check-symbols:test": "node scripts/check-docs-symbols.test.cjs",
+    "docs:check-members": "node scripts/check-docs-members.cjs",
+    "docs:check-members:test": "node scripts/check-docs-members.test.cjs",
     "docs:symbol-debt:update": "node scripts/check-docs-symbols.cjs --update",
     "ci:check-manifest": "node scripts/check-ci-manifest.cjs",
     "ci:check-manifest:test": "node scripts/check-ci-manifest.test.cjs",

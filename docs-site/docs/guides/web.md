@@ -317,7 +317,7 @@ Declare semantic relationships for richer AI context:
 import { useUIRelationship } from '@qontinui/ui-bridge/react';
 
 // Declare that a filter controls a data table
-useUIRelationship('filter-panel', [{ relatedElementId: 'data-table', type: 'controls' }]);
+useUIRelationship('filter-panel', 'data-table', 'controls');
 ```
 
 ### Component Registration
@@ -327,27 +327,39 @@ Register higher-level components with custom actions:
 ```tsx
 import { useUIComponent } from '@qontinui/ui-bridge/react';
 
-const { context, performAction } = useUIComponent({
+const { executeAction } = useUIComponent({
   id: 'user-table',
   name: 'User Table',
   actions: [
-    { id: 'sort', label: 'Sort', handler: (params) => handleSort(params.column) },
-    { id: 'filter', label: 'Filter', handler: (params) => handleFilter(params.query) },
+    {
+      id: 'sort',
+      label: 'Sort',
+      handler: (params) => handleSort((params as { column: string }).column),
+    },
+    {
+      id: 'filter',
+      label: 'Filter',
+      handler: (params) => handleFilter((params as { query: string }).query),
+    },
   ],
 });
+
+// Your own code can run the same actions
+await executeAction('sort', { column: 'name' });
 ```
 
 ### Page Context
 
-Provide route metadata for navigation-aware AI:
+Say which page this is, for navigation-aware AI. The route itself comes from
+[`useRouteAwareness`](../react/hooks-app-context.md#userouteawareness):
 
 ```tsx
 import { usePageContext } from '@qontinui/ui-bridge/react';
 
 usePageContext({
-  route: '/users/:id',
   name: 'User Detail',
   section: 'admin',
+  breadcrumb: ['Users', 'User Detail'],
 });
 ```
 
