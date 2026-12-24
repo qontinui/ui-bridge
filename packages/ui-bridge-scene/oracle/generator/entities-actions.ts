@@ -58,6 +58,10 @@ export function entitiesActions(r: Rng, seed: string): OracleCase {
     c.entities[0].state = undefined;
     usable.push(c.entities[0]);
   }
+  // Now and then an entity the camera cannot show, so visibility is not constant here.
+  if (r.chance(1, 4)) {
+    c.entities.push(entity(r, [0, 2, 0], [0.5, 0.5, 0.5], { visible: false }));
+  }
   const spent = new Set<string>();
   for (let i = r.int(1, 3); i > 0; i--) {
     const free = usable.filter((e) => !spent.has(e.id));

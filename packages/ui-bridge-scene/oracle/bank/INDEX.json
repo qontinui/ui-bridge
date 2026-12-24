@@ -1,0 +1,18 @@
+{
+  "schema": "scene-oracle/bank@1",
+  "cases": [
+    {
+      "family": "basic",
+      "id": "ten-boxes-pose-a"
+    },
+    {
+      "family": "basic",
+      "id": "ten-boxes-pose-b"
+    },
+    {
+      "family": "basic",
+      "id": "half-panel"
+    }
+  ],
+  "closures": []
+}

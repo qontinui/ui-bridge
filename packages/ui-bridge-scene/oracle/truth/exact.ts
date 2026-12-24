@@ -56,7 +56,9 @@ export function exactOccludedPct(w: World, self: Body): Expect<number> {
   for (const other of w.bodies) {
     if (other === self || !other.visible || other.gpuDriven || !other.occludes) continue;
     const cover = silhouette(w, other);
-    const overlap = own.flatMap((p) => cover.map((q) => intersect(p, q))).filter((p) => area(p) > 1e-6);
+    const overlap = own
+      .flatMap((p) => cover.map((q) => intersect(p, q)))
+      .filter((p) => area(p) > 1e-6);
     if (overlap.length === 0) continue;
     const rel = order(w, self, other, overlap);
     if (rel === 'mixed') return unknown('exact:not-depth-separable');

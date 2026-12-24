@@ -55,12 +55,7 @@ export function entity(
 }
 
 /** A camera on a sphere around `target`: azimuth and elevation in degrees. */
-export function orbit(
-  target: Vec3,
-  distance: number,
-  azimuth: number,
-  elevation: number
-): Vec3 {
+export function orbit(target: Vec3, distance: number, azimuth: number, elevation: number): Vec3 {
   const a = (azimuth * Math.PI) / 180;
   const e = (elevation * Math.PI) / 180;
   return [

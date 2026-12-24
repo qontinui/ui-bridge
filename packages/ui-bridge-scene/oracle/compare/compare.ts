@@ -55,7 +55,11 @@ class Judge {
     );
   }
 
-  add(check: CheckName, entity: string | undefined, v: Omit<Verdict, 'step' | 'check' | 'criterion'>) {
+  add(
+    check: CheckName,
+    entity: string | undefined,
+    v: Omit<Verdict, 'step' | 'check' | 'criterion'>
+  ) {
     this.verdicts.push({ step: this.step, check, criterion: criterionOf(check), entity, ...v });
   }
 
@@ -73,7 +77,8 @@ class Judge {
     failClass: string
   ) {
     if (!this.wants(check, entity)) return;
-    if (!expected.known) return this.add(check, entity, { outcome: 'UNKNOWN', reason: expected.reason });
+    if (!expected.known)
+      return this.add(check, entity, { outcome: 'UNKNOWN', reason: expected.reason });
     this.add(
       check,
       entity,
@@ -122,7 +127,14 @@ function compareSnapshot(j: Judge, model: Model, obs: Observation): void {
     const got: ObservedEntity | undefined = obs.entities.find((e) => e.id === spec.id);
     const t = entityTruth(w, body);
     const absent = got === undefined;
-    j.expect('bounds', spec.id, t.bounds, got?.bounds, (v) => !absent && rectMatches(v, got.bounds), 'bounds');
+    j.expect(
+      'bounds',
+      spec.id,
+      t.bounds,
+      got?.bounds,
+      (v) => !absent && rectMatches(v, got.bounds),
+      'bounds'
+    );
     j.expect(
       'visibility',
       spec.id,
@@ -227,7 +239,10 @@ async function compareAction(
   const extra = [...observed].filter((o) => !predicted.has(o));
   const unobservable = missing.filter((m) => {
     const key = m.slice(0, m.indexOf('='));
-    return key.includes('.values.') && !after.entities.some((e) => e.values && key.startsWith(`${e.id}.`));
+    return (
+      key.includes('.values.') &&
+      !after.entities.some((e) => e.values && key.startsWith(`${e.id}.`))
+    );
   });
   if (unobservable.length > 0 && extra.length === 0) {
     j.add('action', step.entity, { outcome: 'UNKNOWN', reason: 'blind' });

@@ -4,7 +4,17 @@
  * Surfaces are two-sided: the contract names "the first surface the ray meets".
  */
 import type { Group, OracleCase, Surface, Vec3 } from '../case/schema';
-import { apply, applyLinear, compose, cross, dot, fromTransform, IDENTITY, invert, sub } from './math';
+import {
+  apply,
+  applyLinear,
+  compose,
+  cross,
+  dot,
+  fromTransform,
+  IDENTITY,
+  invert,
+  sub,
+} from './math';
 import type { Affine } from './math';
 import { toView, viewToScreen, type Camera } from './camera';
 import { convexHull, type Pt } from './clip';

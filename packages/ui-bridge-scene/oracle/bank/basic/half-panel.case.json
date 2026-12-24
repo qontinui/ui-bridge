@@ -1,0 +1,38 @@
+{
+  "camera": {
+    "far": 100,
+    "fov": 90,
+    "near": 0.1,
+    "position": [0, 0, 6],
+    "target": [0, 0, 0],
+    "type": "perspective"
+  },
+  "canvas": { "dpr": 1, "height": 800, "left": 0, "top": 0, "width": 800 },
+  "checks": ["census", "bounds", "visibility", "occludedPct", "occludedBy"],
+  "clock": { "rule": "static", "tick": 0 },
+  "entities": [
+    {
+      "color": "#e6194b",
+      "geometry": { "size": [2, 2, 2], "type": "box" },
+      "id": "box",
+      "kind": "box",
+      "label": "Box",
+      "transform": { "position": [0, 0, 0], "rotation": [0, 0, 0], "scale": [1, 1, 1] }
+    }
+  ],
+  "family": "basic",
+  "groups": [],
+  "hazards": ["anchor"],
+  "id": "half-panel",
+  "sceneId": "city",
+  "scenery": [
+    {
+      "color": "#808080",
+      "geometry": { "size": [2, 4, 0.1], "type": "box" },
+      "name": "half-panel",
+      "transform": { "position": [-1.1, 0, 3], "rotation": [0, 0, 0], "scale": [1, 1, 1] }
+    }
+  ],
+  "schema": "scene-oracle/case@1",
+  "steps": [{ "op": "snapshot" }]
+}

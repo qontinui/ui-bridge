@@ -20,12 +20,7 @@ function quaternionOf(c: OracleCase): [number, number, number, number] {
   const x = Math.sqrt(Math.max(0, 1 + m00 - m11 - m22)) / 2;
   const y = Math.sqrt(Math.max(0, 1 - m00 + m11 - m22)) / 2;
   const z = Math.sqrt(Math.max(0, 1 - m00 - m11 + m22)) / 2;
-  return [
-    m21 - m12 < 0 ? -x : x,
-    m02 - m20 < 0 ? -y : y,
-    m10 - m01 < 0 ? -z : z,
-    w,
-  ];
+  return [m21 - m12 < 0 ? -x : x, m02 - m20 < 0 ? -y : y, m10 - m01 < 0 ? -z : z, w];
 }
 
 const observedCamera = (c: OracleCase): ObservedCamera => ({
