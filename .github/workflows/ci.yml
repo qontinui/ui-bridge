@@ -474,6 +474,16 @@ jobs:
       - name: Type check
         run: npm run typecheck
 
+      - name: Type check against React 18
+        # ui-bridge, ui-bridge-native and ui-bridge-wrapper allow React 18 in
+        # their peer range, and everything else here runs on React 19. This checks
+        # their sources against React 18's types, so that an export of `react`
+        # that only React 19 has fails here; `react-dom` is not covered. Without
+        # this step, the lint migration 7cc13c41 followed its plugin's advice and
+        # put `<Context value>` and `use()` into the providers, and every React 18
+        # app that rendered one lost its page.
+        run: npm run typecheck:react-18
+
       - name: Test
         # The real-Chromium tests are part of this suite but SKIP here: each one
         # gates on test-support/chromium-gate.mjs, which skips when no Playwright

@@ -28,7 +28,7 @@
  * See plan `2026-06-03-runner-popout-terminal-windows.md` Phase 0.
  */
 
-import { createContext, use, type ReactNode } from 'react';
+import { createContext, useContext, type ReactNode } from 'react';
 
 const WindowLabelContext = createContext<string | undefined>(undefined);
 
@@ -43,7 +43,7 @@ export interface UIBridgeWindowProviderProps {
 }
 
 export function UIBridgeWindowProvider({ windowLabel, children }: UIBridgeWindowProviderProps) {
-  return <WindowLabelContext value={windowLabel}>{children}</WindowLabelContext>;
+  return <WindowLabelContext.Provider value={windowLabel}>{children}</WindowLabelContext.Provider>;
 }
 
 /**
@@ -52,5 +52,5 @@ export function UIBridgeWindowProvider({ windowLabel, children }: UIBridgeWindow
  * this and falls back to it when no explicit `windowLabel` option is passed.
  */
 export function useUIBridgeWindowLabel(): string | undefined {
-  return use(WindowLabelContext);
+  return useContext(WindowLabelContext);
 }

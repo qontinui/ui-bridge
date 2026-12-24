@@ -80,6 +80,19 @@ export default tseslint.config(
       'no-unused-vars': 'off', // Use TypeScript's version
     },
   },
+  // The peer ranges of these packages allow React 18. Left to itself, the plugin
+  // goes by the installed React 19 and asks for `<Context value>` and `use()`,
+  // which React 18 does not have. `npm run typecheck:react-18` refuses them. The
+  // tests run in React 19 and may use both.
+  {
+    files: [
+      'packages/ui-bridge/**',
+      'packages/ui-bridge-native/**',
+      'packages/ui-bridge-wrapper/**',
+    ],
+    ignores: ['**/*.test.{ts,tsx}'],
+    settings: { 'react-x': { version: '18.0.0' } },
+  },
 
   // ==========================================================================
   // no-restricted-syntax guards for the UI Bridge SDK sources.
