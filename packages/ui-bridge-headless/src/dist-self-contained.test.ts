@@ -46,6 +46,8 @@ const OUTPUTS = [
  * (`@qontinui/ui-bridge-headless`, `-cli-args`).
  */
 const SDK_SPECIFIER = /^@qontinui\/ui-bridge(?:\/|$)/;
+/** The same name anywhere in a file's text: a file without it cannot load the SDK. */
+const SDK_NAME = /@qontinui\/ui-bridge(?![\w-])/;
 
 /**
  * Every module specifier a shipped file loads, read from TypeScript's own
@@ -123,8 +125,11 @@ describe('cli-args is bundled into dist, not a runtime dependency', () => {
     // core (scripts/sync-density.mjs, plan D-A), bundled into its own output.
     const shipped = walk(DIST_DIR, (name) => SHIPPED.test(name));
     // The reader is not vacuous: the CLI bundle's own imports are found.
-    expect(moduleSpecifiers(join(DIST_DIR, 'density-cli.js'))).toContain('fs');
-    const offenders = shipped.flatMap((f) =>
+    expect(moduleSpecifiers(join(DIST_DIR, 'cli.js'))).toContain('fs');
+    // Parsing every bundle can outlast the test's time limit on a loaded
+    // machine, so only the files that name the SDK at all are parsed.
+    const suspects = shipped.filter((f) => SDK_NAME.test(readFileSync(f, 'utf8')));
+    const offenders = suspects.flatMap((f) =>
       moduleSpecifiers(f)
         .filter((s) => SDK_SPECIFIER.test(s))
         .map((s) => `${relative(PKG_DIR, f)}: ${s}`)
