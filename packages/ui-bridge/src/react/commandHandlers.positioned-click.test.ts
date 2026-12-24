@@ -550,6 +550,10 @@ describe('relay clickByText / clickBySelector / NL click — the same sequence, 
     )) as { success?: boolean; error?: string };
 
     expect(result.success, String(result.error)).toBe(true);
+    expect(result).toMatchObject({
+      elementUsed: { id: 'publish-button' },
+      elementState: { visible: expect.any(Boolean), rect: { x: RECT.left, y: RECT.top } },
+    });
     expect(seen).toEqual(clickAt(CENTRE));
   });
 });
