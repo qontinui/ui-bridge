@@ -30,7 +30,13 @@ const relays: CommandRelay[] = [];
 
 function freshRelay(): CommandRelay {
   const prefix = `__uiBridgeTest_${Math.random().toString(36).slice(2, 10)}`;
-  const relay = new CommandRelay({ globalPrefix: prefix, sseTimeoutMs: 200 });
+  // No warm-up snapshot: it goes out 500 ms after a tab registers, so on a
+  // loaded host it would join the commands a test counts.
+  const relay = new CommandRelay({
+    globalPrefix: prefix,
+    sseTimeoutMs: 200,
+    proactiveSnapshot: false,
+  });
   relays.push(relay);
   return relay;
 }
