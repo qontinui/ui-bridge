@@ -78,7 +78,7 @@ export async function explain(
   const ids = entity ? [entity] : c.entities.map((e) => e.id);
   const lines = [`${c.family}/${c.id}: ${result.outcome}`];
   for (const v of result.verdicts) {
-    if (v.outcome === 'PASS' && v.entity !== entity) continue;
+    if (v.outcome === 'PASS' && (entity === undefined || v.entity !== entity)) continue;
     lines.push(
       `step ${v.step} ${v.check} (${v.criterion}) ${v.entity ?? ''} ${v.outcome} ${v.reason ?? v.class ?? ''} expected=${JSON.stringify(v.expected)} actual=${JSON.stringify(v.actual)}`
     );
