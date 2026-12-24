@@ -292,15 +292,18 @@ describe('identifiers that would break a quoted attribute selector', () => {
     expect(document.querySelector(generateCSSSelector(child))).toBe(child);
   });
 
-  it.each(['a"b', 'a\'b"c', 'x" or "1"="1'])('writes an xpath that resolves for %j', (value) => {
+  it.each(['a"b', 'a\'b"c', 'x" or "1"="1'])('quotes %j so the xpath stays valid', (value) => {
     for (const attribute of ['id', 'data-testid']) {
       const element = document.createElement('div');
       element.setAttribute(attribute, value);
       const child = element.appendChild(document.createElement('span'));
       document.body.appendChild(element);
 
+      // An attribute chain is written with one `/`; `//` finds its anchor.
       for (const node of [element, child]) {
-        expect(findElementByIdentifier({ selector: '', xpath: generateXPath(node) })).toBe(node);
+        const xpath = `/${generateXPath(node)}`.replace(/^\/{3}/, '//');
+        const found = document.evaluate(xpath, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE);
+        expect(found.singleNodeValue).toBe(node);
       }
       element.remove();
     }

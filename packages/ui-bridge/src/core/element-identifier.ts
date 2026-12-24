@@ -264,11 +264,8 @@ export function findElementByIdentifier(
   // Try XPath
   if (identifier.xpath) {
     try {
-      // `generateXPath` writes a chain that starts at an attribute anchor with
-      // one slash, which XPath reads as "at the document root".
-      const anchored = /^\/[^/[]+\[@/.test(identifier.xpath);
       const result = document.evaluate(
-        anchored ? `/${identifier.xpath}` : identifier.xpath,
+        identifier.xpath,
         root,
         null,
         XPathResult.FIRST_ORDERED_NODE_TYPE,

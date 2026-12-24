@@ -1319,3 +1319,22 @@ describe('density structure: Phase 3 follow-ups', () => {
     expect(b.unblocked).toEqual(['app.card1.title', 'app.card2.price']);
   });
 });
+
+describe('density structure: a quoted anchor value', () => {
+  it.each(['id', 'data-testid'])('reads the single-quoted form of an %s anchor', (attribute) => {
+    const card = `/div[@${attribute}='say "a/b]"']`;
+    const c = byId(
+      capture([
+        { id: 'app.card', tag: 'div', xpath: card, rect: [0, 0, 400, 40], text: 'One' },
+        {
+          id: 'app.card.s',
+          tag: 'span',
+          xpath: `${card}/span`,
+          rect: [0, 0, 100, 20],
+          text: 'One',
+        },
+      ])
+    );
+    expect(c['app.card.s']).toMatchObject({ parent: 'app.card', structureBy: 'xpath' });
+  });
+});
