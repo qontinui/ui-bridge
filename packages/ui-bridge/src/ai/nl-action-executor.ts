@@ -770,7 +770,7 @@ export function createNLActionExecutor(config?: Partial<NLActionExecutorConfig>)
  * A stand-in for `elementUsed` when no registered element took part: an
  * element that was never found, or the page itself for a window scroll.
  */
-function placeholderElement(
+export function placeholderElement(
   id: string,
   description: string,
   visible: boolean

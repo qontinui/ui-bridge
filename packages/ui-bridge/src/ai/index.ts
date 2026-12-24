@@ -253,6 +253,7 @@ export {
 export {
   NLActionExecutor,
   createNLActionExecutor,
+  placeholderElement,
   DEFAULT_EXECUTOR_CONFIG,
 } from './nl-action-executor';
 export type { NLActionExecutorConfig } from './nl-action-executor';

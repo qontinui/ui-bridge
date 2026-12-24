@@ -4751,6 +4751,7 @@ export async function executeCommand(
         isPageScroll,
         pageScrollDelta,
         timedWaitMs,
+        placeholderElement,
         DEFAULT_EXECUTOR_CONFIG,
       } = await import('../ai');
       const {
@@ -4762,9 +4763,19 @@ export async function executeCommand(
         confidenceThreshold?: number;
         timeout?: number;
       };
+      // `NLActionResponse` requires `confidence`, `elementUsed` and
+      // `elementState` on every answer (the Python client validates them), so
+      // one that reached no element says so with a stand-in, as
+      // NLActionExecutor does.
+      const standIn = (id: string, description: string, visible: boolean) => {
+        const element = placeholderElement(id, description, visible);
+        return { confidence: 0, elementUsed: element, elementState: element.state };
+      };
+      const unmatched = () => standIn('not-found', 'Element not found', false);
       const parsed = parseNLInstruction(instruction);
       if (!parsed)
         return {
+          ...unmatched(),
           success: false,
           executedAction: instruction,
           error: `Could not parse: "${instruction}"`,
@@ -4789,6 +4800,7 @@ export async function executeCommand(
         )) as { success?: boolean; error?: string };
         if (scrolled?.success !== true)
           return {
+            ...standIn('page', 'The page (page scroll)', true),
             success: false,
             executedAction: instruction,
             error: `Action failed: ${scrolled?.error ?? 'unknown error'}`,
@@ -4797,6 +4809,7 @@ export async function executeCommand(
             timestamp: Date.now(),
           };
         return {
+          ...standIn('page', 'The page (page scroll)', true),
           success: true,
           executedAction: `pageScroll ${parsed.scrollDirection}`,
           confidence: 1,
@@ -4815,6 +4828,7 @@ export async function executeCommand(
         const limitMs = Math.min(timeout ?? defaultTimeout, defaultTimeout);
         if (waitMs > limitMs)
           return {
+            ...unmatched(),
             success: false,
             executedAction: instruction,
             error: `A wait of ${waitMs}ms is longer than the ${limitMs}ms action timeout`,
@@ -4824,6 +4838,7 @@ export async function executeCommand(
           };
         await new Promise((resolve) => setTimeout(resolve, waitMs));
         return {
+          ...standIn('page', 'The page (timed wait)', true),
           success: true,
           executedAction: instruction,
           confidence: 1,
@@ -4836,6 +4851,7 @@ export async function executeCommand(
       const resp = engine.search({ text: parsed.targetDescription, fuzzy: true });
       if (!resp.results.length)
         return {
+          ...unmatched(),
           success: false,
           executedAction: instruction,
           error: `No element matching: "${parsed.targetDescription}"`,
@@ -4846,6 +4862,7 @@ export async function executeCommand(
       const best = resp.results[0];
       if (!best || best.confidence < confidenceThreshold)
         return {
+          ...unmatched(),
           success: false,
           executedAction: instruction,
           error: 'Best match confidence too low',
@@ -4855,11 +4872,19 @@ export async function executeCommand(
           timestamp: Date.now(),
         };
       const bestEntry = getElement(best.element.id);
+      // The element the search chose, with its state read when the answer is
+      // built: after the action, for one that ran.
+      const matched = () => ({
+        elementUsed: best.element,
+        elementState: bestEntry?.getState() ?? best.element.state,
+        confidence: best.confidence,
+      });
       // A geometry element takes no built-in verb: acting on its `element`
       // would act on the host canvas. Its custom actions go through
       // `executeElementAction`.
       if (isGeometryElement(bestEntry)) {
         return {
+          ...matched(),
           success: false,
           executedAction: instruction,
           error: `${parsed.action} is not supported on geometry element ${bestEntry.id} (a 3D entity drawn in a canvas): it has no DOM node; invoke one of its custom actions instead`,
@@ -4871,6 +4896,7 @@ export async function executeCommand(
       const dom = (bestEntry?.element ?? null) as HTMLElement | null;
       if (!dom)
         return {
+          ...matched(),
           success: false,
           executedAction: instruction,
           error: `DOM not found for ${best.element.id}`,
@@ -4892,6 +4918,7 @@ export async function executeCommand(
             // above. Refuse rather than report a success for an action that
             // never ran.
             return {
+              ...matched(),
               success: false,
               executedAction: instruction,
               error: `"${parsed.action}" is not executable through the relay`,
@@ -4947,23 +4974,21 @@ export async function executeCommand(
             };
             if (delegated?.success !== true) {
               return {
+                ...matched(),
                 success: false,
                 executedAction: instruction,
                 error: `Action failed: ${delegated?.error ?? 'unknown error'}`,
                 errorCode: 'ACTION_REJECTED',
                 ...(delegated?.failureDetails ? { failureDetails: delegated.failureDetails } : {}),
                 ...(delegated?.actuation ? { actuation: delegated.actuation } : {}),
-                elementUsed: best.element,
-                confidence: best.confidence,
                 durationMs: performance.now() - t0,
                 timestamp: Date.now(),
               };
             }
             return {
+              ...matched(),
               success: true,
               executedAction: `${elementAction} on ${best.element.id}`,
-              elementUsed: best.element,
-              confidence: best.confidence,
               ...(delegated.forcedHover ? { forcedHover: delegated.forcedHover } : {}),
               ...(delegated.actuation ? { actuation: delegated.actuation } : {}),
               durationMs: performance.now() - t0,
@@ -4973,6 +4998,7 @@ export async function executeCommand(
         }
       } catch (err) {
         return {
+          ...matched(),
           success: false,
           executedAction: instruction,
           error: `Action failed: ${(err as Error).message}`,
