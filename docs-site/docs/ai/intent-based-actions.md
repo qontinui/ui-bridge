@@ -48,8 +48,12 @@ phrasings, and each phrasing carries its own parse confidence:
 | `hover`       | "hover over the menu"                             |
 | `focus`       | "focus the email field"                           |
 | `scroll`      | "scroll to the footer"                            |
-| `wait`        | "wait for the results table"                      |
+| `wait`        | "wait for the results table", "wait 2 seconds"    |
 | `assert`      | "assert the banner is visible"                    |
+
+A wait that names a duration and no element ("wait 2 seconds", "wait 500 ms")
+just waits; one longer than the action timeout is refused. It is the only kind
+of `wait` the React relay runs.
 
 There is no `submit` or `navigate` verb. Submitting a form is `click` on its
 submit control; page navigation is `POST /control/page/navigate`, and state

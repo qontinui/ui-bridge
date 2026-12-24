@@ -249,6 +249,7 @@ export {
   isPageScroll,
   pageScrollDelta,
   NL_PAGE_SCROLL_STEP,
+  timedWaitMs,
 } from './nl-action-parser';
 
 // NL Action Executor

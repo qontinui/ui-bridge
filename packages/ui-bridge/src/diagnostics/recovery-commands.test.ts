@@ -8,6 +8,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
+import { DEFAULT_EXECUTOR_CONFIG } from '../ai/nl-action-executor';
 import { isPageScroll, parseNLInstruction, timedWaitMs } from '../ai/nl-action-parser';
 import { ERROR_SUGGESTIONS } from './index';
 
@@ -21,8 +22,13 @@ describe('diagnostics catalog recovery commands', () => {
     expect(commands.length).toBeGreaterThan(0);
     const unwanted = commands.filter((command) => {
       const action = parseNLInstruction(command);
-      // 5000 ms is the executor's default action timeout.
-      return !action || !(isPageScroll(action) || (timedWaitMs(action) ?? Infinity) <= 5000);
+      return (
+        !action ||
+        !(
+          isPageScroll(action) ||
+          (timedWaitMs(action) ?? Infinity) <= DEFAULT_EXECUTOR_CONFIG.defaultTimeout
+        )
+      );
     });
     expect(unwanted).toEqual([]);
   });
