@@ -32,11 +32,19 @@ export const ID_ATTRIBUTES = [
   'id',
 ] as const;
 
+const SVG_NAMESPACE = 'http://www.w3.org/2000/svg';
+
 /**
  * Generate a unique XPath for an element
  */
 export function generateXPath(element: HTMLElement | SVGElement): string {
-  if (element.id && isUniqueAnchor(element, 'id', element.id)) {
+  // XPath cannot enter a shadow root, so a `//` path for an element in one
+  // could only name a light-DOM element. Its path keeps one `/`, which finds
+  // nothing.
+  const inShadow = typeof ShadowRoot !== 'undefined' && element.getRootNode() instanceof ShadowRoot;
+  const anywhere = inShadow ? '/' : '//';
+
+  if (!inShadow && element.id && isUniqueAnchor(element, 'id', element.id)) {
     return `//*[@id=${xpathLiteral(element.id)}]`;
   }
 
@@ -44,7 +52,12 @@ export function generateXPath(element: HTMLElement | SVGElement): string {
   let current: HTMLElement | SVGElement | null = element;
 
   while (current && current.nodeType === Node.ELEMENT_NODE) {
-    let selector = current.nodeName.toLowerCase();
+    // An unprefixed name test never matches an SVG element in a browser.
+    // The `.` is for jsdom, which throws on `local-name()`.
+    let selector =
+      current.namespaceURI === SVG_NAMESPACE
+        ? `*[local-name(.)="${current.localName}"]`
+        : current.nodeName.toLowerCase();
 
     // An attribute only one element carries anchors the path: `//` finds it
     // at any depth. A repeated one would name whichever bearer comes first, so
@@ -52,13 +65,13 @@ export function generateXPath(element: HTMLElement | SVGElement): string {
     const testId = current.getAttribute('data-testid');
     if (testId && isUniqueAnchor(current, 'data-testid', testId)) {
       parts.unshift(`${selector}[@data-testid=${xpathLiteral(testId)}]`);
-      return '//' + parts.join('/');
+      return anywhere + parts.join('/');
     }
 
     const id = current.id;
     if (id && isUniqueAnchor(current, 'id', id)) {
       parts.unshift(`${selector}[@id=${xpathLiteral(id)}]`);
-      return '//' + parts.join('/');
+      return anywhere + parts.join('/');
     }
 
     // Calculate position among siblings with same tag

@@ -88,7 +88,8 @@ interface ParsedChain {
  * the value single-quoted when it holds a `"`. A value holding both quotes is
  * written as `concat(…)` and is not read.
  */
-const SEGMENT = /^([^[\]/]+)(?:\[(\d+)\]|\[@(id|data-testid)=(?:"(.*)"|'(.*)')\])?$/s;
+const SEGMENT =
+  /^(\*\[local-name\(\.\)="([^"]+)"\]|[^[\]/]+)(?:\[(\d+)\]|\[@(id|data-testid)=(?:"(.*)"|'(.*)')\])?$/s;
 
 /** Split on `/` outside brackets, so an id holding `/` stays one segment. */
 function splitSegments(text: string): string[] | null {
@@ -147,16 +148,16 @@ function parseXPath(xpath: string): (ParsedChain & { ownId: boolean }) | null {
   for (let i = 0; i < segments.length; i++) {
     const m = SEGMENT.exec(segments[i]);
     if (!m) return null;
-    const tag = m[1].toLowerCase();
+    const tag = (m[2] ?? m[1]).toLowerCase();
     tags.push(tag);
-    if (m[3] !== undefined) {
+    if (m[4] !== undefined) {
       // An attribute anchor is only ever the chain's first segment.
       if (keys.length > 0) return null;
-      keys.push(anchorKey(m[3] === 'id' ? 'id' : 'testid', m[4] ?? m[5]));
+      keys.push(anchorKey(m[4] === 'id' ? 'id' : 'testid', m[5] ?? m[6]));
     } else {
       // Only an attribute anchor can follow `//`.
       if (i === 0 && keys.length === 0 && xpath.startsWith('//')) return null;
-      const seg = m[2] !== undefined ? `${tag}[${m[2]}]` : tag;
+      const seg = m[3] !== undefined ? `${tag}[${m[3]}]` : tag;
       keys.push(keys.length === 0 ? `/${seg}` : `${keys[keys.length - 1]}/${seg}`);
     }
   }

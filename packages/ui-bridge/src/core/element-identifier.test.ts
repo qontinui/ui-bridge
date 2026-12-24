@@ -288,6 +288,37 @@ describe('generateXPath anchored at an attribute', () => {
   });
 });
 
+describe('generateXPath outside the light HTML tree', () => {
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  it('never gives a shadow-root element a path that finds a light-DOM one', () => {
+    const markup = '<div id="panel" data-testid="panel"><button id="go"></button><b></b></div>';
+    document.body.innerHTML = markup + '<section></section>';
+    const shadow = document.querySelector('section')!.attachShadow({ mode: 'open' });
+    shadow.innerHTML = markup;
+    for (const node of Array.from(shadow.querySelectorAll<HTMLElement>('*'))) {
+      const found = document.evaluate(
+        generateXPath(node),
+        document,
+        null,
+        XPathResult.FIRST_ORDERED_NODE_TYPE
+      );
+      expect(found.singleNodeValue).toBeNull();
+    }
+  });
+
+  it('names an SVG element by local name, which a browser can match', () => {
+    document.body.innerHTML = '<div><svg data-testid="icon"><g></g></svg></div>';
+    const g = document.querySelector('g') as SVGElement;
+    const xpath = generateXPath(g);
+    expect(xpath).toBe('//*[local-name(.)="svg"][@data-testid="icon"]/*[local-name(.)="g"]');
+    const found = document.evaluate(xpath, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE);
+    expect(found.singleNodeValue).toBe(g);
+  });
+});
+
 describe('identifiers that would break a quoted attribute selector', () => {
   afterEach(() => {
     document.body.innerHTML = '';

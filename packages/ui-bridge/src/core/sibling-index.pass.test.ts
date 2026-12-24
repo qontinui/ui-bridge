@@ -122,7 +122,8 @@ it('a pass leaves every fingerprint and identifier byte-identical', () => {
     if (el.id) return;
     const { xpathIndex, nthChild } = scannedPositions(el);
     const tag = el.nodeName.toLowerCase();
-    expect(xpath.endsWith(xpathIndex ? `/${tag}[${xpathIndex}]` : `/${tag}`)).toBe(true);
+    const step = el instanceof SVGElement ? `*[local-name(.)="${el.localName}"]` : tag;
+    expect(xpath.endsWith(xpathIndex ? `/${step}[${xpathIndex}]` : `/${step}`)).toBe(true);
     expect(selector.endsWith(nthChild ? `${tag}:nth-child(${nthChild})` : tag)).toBe(true);
   });
 });

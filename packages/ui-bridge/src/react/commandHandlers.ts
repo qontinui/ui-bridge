@@ -5340,10 +5340,12 @@ export async function executeCommand(
           const matches: ReturnType<typeof serializeRegisteredElement>[] = [];
           if (requirement !== 'registered') {
             try {
-              for (const el of registry.getAllElements()) {
-                const domEl = ownNodeOf(el);
-                if (predicateMatches(el, domEl)) matches.push(serializeRegisteredElement(el));
-              }
+              withSiblingIndexPass(() => {
+                for (const el of registry.getAllElements()) {
+                  const domEl = ownNodeOf(el);
+                  if (predicateMatches(el, domEl)) matches.push(serializeRegisteredElement(el));
+                }
+              });
             } catch {
               /* ignore */
             }
