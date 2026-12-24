@@ -34,8 +34,8 @@ describe('relay aiExecute — a timed wait', () => {
     expect(JSON.stringify(result)).toContain('longer than the 100ms action timeout');
   });
 
-  it('is not allowed past the default by a longer timeout', async () => {
-    const result = await run({ instruction: 'wait 12 seconds', timeout: 15000 });
+  it.each([15000, 'abc'])('is not allowed past the default by a timeout of %j', async (timeout) => {
+    const result = await run({ instruction: 'wait 12 seconds', timeout });
 
     expect(result).toMatchObject({ success: false, errorCode: 'UB-VALIDATION-ERROR' });
   });
