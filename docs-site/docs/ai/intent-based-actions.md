@@ -52,7 +52,8 @@ phrasings, and each phrasing carries its own parse confidence:
 | `assert`      | "assert the banner is visible"                    |
 
 A wait that names a duration and no element ("wait 2 seconds", "wait 500 ms")
-just waits; one longer than the action timeout is refused. It is the only kind
+just waits; one longer than the action timeout is refused (the React relay caps
+that limit at 5 seconds). It is the only kind
 of `wait` the React relay runs.
 
 There is no `submit` or `navigate` verb. Submitting a form is `click` on its

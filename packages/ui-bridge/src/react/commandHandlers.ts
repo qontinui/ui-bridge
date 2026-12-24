@@ -2261,10 +2261,10 @@ function createRelayChangeTracker(
     // The action runs through this dispatcher's own arms. `skipSettle`:
     // the tracker owns timing — a settle inside the action would be
     // recorded as action time and push every offset late.
-    executeNLAction: async (instruction) =>
+    executeNLAction: async (instruction, timeout) =>
       (await executeCommand(
         'aiExecute',
-        { instruction, skipSettle: true },
+        { instruction, skipSettle: true, ...(timeout !== undefined ? { timeout } : {}) },
         bridgeNow()
       )) as NLActionResponse,
     // The action goes to the `executeElementAction` arm in the documented
@@ -2504,6 +2504,7 @@ function runRelayExecuteWithDiff(
 ): Promise<ActionDiffResult> {
   return tracker.executeWithDiff({
     instruction: req.instruction,
+    timeout: req.timeout,
     elementAction:
       req.instruction === undefined && eId !== undefined && eAct !== undefined
         ? { elementId: eId, action: eAct, params: eParams }
@@ -4900,11 +4901,14 @@ export async function executeCommand(
           timestamp: Date.now(),
         };
       }
-      // A timed wait ("wait 2 seconds") names no element either: sit it out,
-      // as NLActionExecutor does, within the same default action timeout.
+      // A timed wait ("wait 2 seconds") names no element either: sit it out, as
+      // NLActionExecutor does. A caller's `timeout` can only shorten the limit:
+      // the relay gives up on a command after 8 s by default, so a longer wait
+      // would be reported as a relay failure while the page was still waiting.
       const waitMs = timedWaitMs(parsed);
       if (waitMs !== undefined) {
-        const limitMs = timeout ?? DEFAULT_EXECUTOR_CONFIG.defaultTimeout;
+        const { defaultTimeout } = DEFAULT_EXECUTOR_CONFIG;
+        const limitMs = Math.min(timeout ?? defaultTimeout, defaultTimeout);
         if (waitMs > limitMs)
           return {
             success: false,

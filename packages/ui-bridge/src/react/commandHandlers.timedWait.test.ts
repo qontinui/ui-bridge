@@ -27,8 +27,15 @@ describe('relay aiExecute — a timed wait', () => {
     }
   );
 
-  it('is refused when it outlasts the action timeout', async () => {
-    const result = await run({ instruction: 'wait 2 seconds', timeout: 100 });
+  it.each([false, true])('is refused past the caller timeout (withDiff: %s)', async (withDiff) => {
+    const result = await run({ instruction: 'wait 2 seconds', timeout: 100, withDiff });
+
+    expect(result.success).toBe(false);
+    expect(JSON.stringify(result)).toContain('longer than the 100ms action timeout');
+  });
+
+  it('is not allowed past the default by a longer timeout', async () => {
+    const result = await run({ instruction: 'wait 12 seconds', timeout: 15000 });
 
     expect(result).toMatchObject({ success: false, errorCode: 'UB-VALIDATION-ERROR' });
   });
