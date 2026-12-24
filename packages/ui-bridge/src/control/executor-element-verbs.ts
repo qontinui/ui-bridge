@@ -175,9 +175,10 @@ export async function performGeometryAction(
 /**
  * Perform an action on an element
  *
- * `registered` is the id-resolved registration from `executeAction`. It is
- * threaded down so custom-action precedence (below) is decided on the
- * resolved element's OWN registration rather than on a global name check.
+ * `registered` is the registration that owns `element`, read by
+ * `executeAction`: the id's own when it holds the element, else the one that
+ * does. Custom-action precedence (below) is decided on it rather than on a
+ * global name check.
  * `onActuation` receives the action's actuation record once the gates pass.
  */
 export async function performAction(
@@ -239,10 +240,8 @@ export async function performAction(
   //
   // Precedence is decided on THIS element's own registration, never on a
   // global name check: an element that does not register `sendKeys` still
-  // gets the built-in. Prefer the id-resolved registration threaded down from
-  // `executeAction`; fall back to a DOM lookup for elements resolved by
-  // identifier / CTR / discovery cache rather than by registry id. (`owner`
-  // and `customAction` are read above, before the gate, which refuses a
+  // gets the built-in. `executeAction` threads that registration down; the
+  // DOM lookup is the fallback when it found none. (`owner` and `customAction` are read above, before the gate, which refuses a
   // custom action on a natively disabled control whatever its name.)
   if (customAction) {
     // A handler throw propagates to `executeAction`'s outer catch, which

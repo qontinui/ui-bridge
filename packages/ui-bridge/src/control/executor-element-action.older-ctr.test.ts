@@ -83,4 +83,26 @@ describe('an executor beside the target registry of an older SDK', () => {
     expect(result.failureDetails?.errorCode).toBe('UB-ELEM-DISABLED');
     expect(result.elementState?.enabled).toBe(false);
   });
+
+  it('runs the handler its owner registered while the action waited', async () => {
+    const ran: string[] = [];
+    const register = (name: string) =>
+      registry.registerElement('owner', save, {
+        type: 'button',
+        customActions: { click: { id: 'click', label: 'Click', handler: () => ran.push(name) } },
+      });
+    save.getBoundingClientRect = () => new DOMRect(50, 50, 120, 32);
+    save.disabled = true;
+    register('replaced');
+    const run = new DefaultActionExecutor(registry).executeAction('save-target', {
+      action: 'click',
+      waitOptions: { timeout: 2000 },
+    });
+    registry.unregisterElement('owner');
+    register('current');
+    save.disabled = false;
+    const result = await run;
+    expect(result.error).toBeUndefined();
+    expect(ran).toEqual(['current']);
+  });
 });
