@@ -298,7 +298,8 @@ describe('captureTimeline', () => {
     expect([...offsets].sort((a, b) => a - b)).toEqual(offsets);
     for (const f of res.frames) {
       expect(readFileSync(f.path!).length).toBe(33);
-      expect(statSync(f.path!).mode & 0o777).toBe(0o600);
+      // Windows has no owner-only file mode.
+      if (process.platform !== 'win32') expect(statSync(f.path!).mode & 0o777).toBe(0o600);
     }
     expect(res).toMatchObject({
       devicePixelRatio: 2,
