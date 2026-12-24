@@ -35,6 +35,7 @@ import { useAutoRegister, type AutoRegisterOptions } from '../useAutoRegister';
 import type { UIBridgeContextValue } from '../UIBridgeProvider';
 import { makeSceneHost, reading } from '../../core/__fixtures__/geometry-scene';
 import { makeUIBridgeContextValue } from '../__fixtures__/bridge-context';
+import { waitForScan } from './scan-wait';
 
 let mockBridge: UIBridgeContextValue | null = null;
 vi.mock('../UIBridgeProvider', () => ({
@@ -116,7 +117,7 @@ const CONTENT_CANVAS: AutoRegisterOptions = {
  * A fixed wait. Under load, a timer the hook sets once the wait has begun, such
  * as the 0 ms debounce its observer's callback sets, can fire after the wait
  * ends. So no check right after it needs such a timer: a check that needs one
- * polls with `vi.waitFor` instead. A check after it that expects no change can
+ * polls with `waitForScan` instead. A check after it that expects no change can
  * miss a wrong change that comes after the wait ends.
  */
 const flush = () => new Promise((r) => setTimeout(r, 150));
@@ -220,7 +221,7 @@ describe('useAutoRegister: a geometry entity holding an id its canvas also uses'
     const host = makeSceneHost();
     registry.registerElement('canvas-scene', host, { geometry: () => reading() });
     render(<AutoHarness />);
-    await vi.waitFor(() => expect(registry.getElement('canvas-scene-2')?.element).toBe(host));
+    await waitForScan(() => expect(registry.getElement('canvas-scene-2')?.element).toBe(host));
 
     const unregistered = collectUnregistered(registry);
     routeChange();
@@ -234,13 +235,13 @@ describe('useAutoRegister: a geometry entity holding an id its canvas also uses'
   it("files the canvas again on a route change after an entity took its media row's id", async () => {
     const host = makeSceneHost();
     render(<AutoHarness />);
-    await vi.waitFor(() => expect(registry.getElement('canvas-scene')?.element).toBe(host));
+    await waitForScan(() => expect(registry.getElement('canvas-scene')?.element).toBe(host));
     // An entity drawn in the canvas registers under the canvas's own media id.
     registry.registerElement('canvas-scene', host, { geometry: () => reading() });
 
     routeChange();
 
-    await vi.waitFor(() => expect(registry.getElement('canvas-scene-2')?.element).toBe(host));
+    await waitForScan(() => expect(registry.getElement('canvas-scene-2')?.element).toBe(host));
     expect(isGeometryRow(registry.getElement('canvas-scene'))).toBe(true);
   });
 
@@ -250,7 +251,7 @@ describe('useAutoRegister: a geometry entity holding an id its canvas also uses'
     const base = generateContentId(host);
     registry.registerElement(base, host, { geometry: () => reading() });
     render(<AutoHarness options={CONTENT_CANVAS} />);
-    await vi.waitFor(() => expect(registry.getElement(`${base}-2`)?.element).toBe(host));
+    await waitForScan(() => expect(registry.getElement(`${base}-2`)?.element).toBe(host));
 
     const unregistered = collectUnregistered(registry);
     routeChange();
@@ -272,7 +273,7 @@ describe('useAutoRegister: a geometry entity holding an id its canvas also uses'
     registry.unregisterElement('viewport');
     mutate();
 
-    await vi.waitFor(() => expect(registry.getElement('viewport')?.element).toBe(host));
+    await waitForScan(() => expect(registry.getElement('viewport')?.element).toBe(host));
     expect(isGeometryRow(registry.getElement('viewport'))).toBe(false);
   });
 
@@ -287,7 +288,7 @@ describe('useAutoRegister: a geometry entity holding an id its canvas also uses'
     registry.unregisterElement('viewport');
     mutate();
 
-    await vi.waitFor(() => expect(registry.getElement('viewport')?.element).toBe(host));
+    await waitForScan(() => expect(registry.getElement('viewport')?.element).toBe(host));
     expect(registry.getElement('viewport')?.category).toBe('content');
   });
 
@@ -295,10 +296,10 @@ describe('useAutoRegister: a geometry entity holding an id its canvas also uses'
     const first = interactiveHost('viewport');
     registry.registerElement('viewport', first, { geometry: () => reading() });
     render(<AutoHarness options={INTERACTIVE_CANVAS} />);
-    await vi.waitFor(() => expect(registry.getElement('viewport-1')?.element).toBe(first));
+    await waitForScan(() => expect(registry.getElement('viewport-1')?.element).toBe(first));
     // An identical canvas, filed in a later flush.
     const second = interactiveHost('viewport');
-    await vi.waitFor(() => expect(registry.getElement('viewport-2')?.element).toBe(second));
+    await waitForScan(() => expect(registry.getElement('viewport-2')?.element).toBe(second));
 
     registry.unregisterElement('viewport');
     mutate();
@@ -315,9 +316,9 @@ describe('useAutoRegister: a geometry entity holding an id its canvas also uses'
     // and waits to take `viewport` when `outgoing` leaves.
     const outgoing = interactiveHost('viewport');
     render(<AutoHarness options={INTERACTIVE_CANVAS} />);
-    await vi.waitFor(() => expect(registry.getElement('viewport')?.element).toBe(outgoing));
+    await waitForScan(() => expect(registry.getElement('viewport')?.element).toBe(outgoing));
     const incoming = interactiveHost('viewport');
-    await vi.waitFor(() => expect(registry.getElement('viewport-1')?.element).toBe(incoming));
+    await waitForScan(() => expect(registry.getElement('viewport-1')?.element).toBe(incoming));
 
     // An entity drawn in `incoming` takes `viewport` before `outgoing` leaves.
     registry.registerElement('viewport', incoming, { geometry: () => reading() });
@@ -327,12 +328,12 @@ describe('useAutoRegister: a geometry entity holding an id its canvas also uses'
     incoming.remove();
     await flush();
     document.body.appendChild(incoming);
-    await vi.waitFor(() => expect(registry.getElement('viewport-1')?.element).toBe(incoming));
+    await waitForScan(() => expect(registry.getElement('viewport-1')?.element).toBe(incoming));
 
     registry.unregisterElement('viewport');
     mutate();
 
-    await vi.waitFor(() => expect(registry.getElement('viewport')?.element).toBe(incoming));
+    await waitForScan(() => expect(registry.getElement('viewport')?.element).toBe(incoming));
     expect(registry.getElement('viewport-1')).toBeUndefined();
   });
 
@@ -344,13 +345,13 @@ describe('useAutoRegister: a geometry entity holding an id its canvas also uses'
     const host = interactiveHost('viewport');
     host.classList.add('cursor-grab');
     render(<AutoHarness options={INTERACTIVE_CANVAS} />);
-    await vi.waitFor(() => expect(sources()).toEqual([['viewport', 'Scene']]));
+    await waitForScan(() => expect(sources()).toEqual([['viewport', 'Scene']]));
 
     // An entity drawn in the canvas takes its id; another canvas registers, so
     // the hook scans its rows again.
     registry.registerElement('viewport', host, { geometry: () => reading() });
     const other = interactiveHost('other');
-    await vi.waitFor(() => expect(registry.getElement('other')?.element).toBe(other));
+    await waitForScan(() => expect(registry.getElement('other')?.element).toBe(other));
 
     expect(sources()).toEqual([]);
   });
@@ -364,13 +365,13 @@ describe('useAutoRegister: a geometry entity holding an id its canvas also uses'
     const help = interactiveHost('help');
     help.id = 'scene-help';
     render(<AutoHarness options={INTERACTIVE_CANVAS} />);
-    await vi.waitFor(() => expect(relationships()).toEqual([['help', 'viewport', 'describes']]));
+    await waitForScan(() => expect(relationships()).toEqual([['help', 'viewport', 'describes']]));
 
     // An entity drawn in the canvas takes its id; another canvas registers, so
     // the hook scans its rows again.
     registry.registerElement('viewport', host, { geometry: () => reading() });
     const other = interactiveHost('other');
-    await vi.waitFor(() => expect(registry.getElement('other')?.element).toBe(other));
+    await waitForScan(() => expect(registry.getElement('other')?.element).toBe(other));
 
     expect(relationships()).toEqual([]);
   });
@@ -382,7 +383,7 @@ describe('useAutoRegister: a geometry entity holding an id its canvas also uses'
     const host = interactiveHost('viewport');
     host.classList.add('cursor-grab');
     render(<AutoHarness options={INTERACTIVE_CANVAS} />);
-    await vi.waitFor(() => expect(sources()).toEqual([['viewport', 'Scene']]));
+    await waitForScan(() => expect(sources()).toEqual([['viewport', 'Scene']]));
 
     // An entity drawn in the canvas, the hook's only row, takes its id. The
     // batch that handles a waiting canvas keeps that row and scans no pair.
@@ -400,7 +401,7 @@ describe('useAutoRegister: a geometry entity holding an id its canvas also uses'
     const host = interactiveHost('viewport');
     host.classList.add('cursor-grab');
     render(<AutoHarness options={INTERACTIVE_CANVAS} />);
-    await vi.waitFor(() => expect(sources()).toEqual([['viewport', 'Scene']]));
+    await waitForScan(() => expect(sources()).toEqual([['viewport', 'Scene']]));
 
     // An entity drawn in the canvas, the hook's only row, takes its id. The
     // route change drops that row, and the canvas, stamped with the id, waits
@@ -422,7 +423,7 @@ describe('useAutoRegister: a geometry entity holding an id its canvas also uses'
     const help = interactiveHost('help');
     help.id = 'scene-help';
     render(<AutoHarness options={INTERACTIVE_CANVAS} />);
-    await vi.waitFor(() => expect(relationships()).toEqual([['help', 'viewport', 'describes']]));
+    await waitForScan(() => expect(relationships()).toEqual([['help', 'viewport', 'describes']]));
 
     // An entity drawn in each canvas takes that canvas's id. The batch that
     // handles a waiting canvas keeps both rows and scans no pair.
@@ -443,7 +444,7 @@ describe('useAutoRegister: a geometry entity holding an id its canvas also uses'
     const help = interactiveHost('help');
     help.id = 'scene-help';
     render(<AutoHarness options={INTERACTIVE_CANVAS} />);
-    await vi.waitFor(() => expect(relationships()).toEqual([['help', 'viewport', 'describes']]));
+    await waitForScan(() => expect(relationships()).toEqual([['help', 'viewport', 'describes']]));
 
     // An entity drawn in each canvas takes that canvas's id. The route change
     // drops both rows, and each canvas, stamped with its id, waits for it.
@@ -463,14 +464,14 @@ describe('useAutoRegister: a geometry entity holding an id its canvas also uses'
     const host = interactiveHost('viewport');
     host.classList.add('cursor-grab');
     render(<AutoHarness options={INTERACTIVE_CANVAS} />);
-    await vi.waitFor(() => expect(sources()).toEqual([['viewport', 'Scene']]));
+    await waitForScan(() => expect(sources()).toEqual([['viewport', 'Scene']]));
 
     // A section takes the canvas's id; another canvas registers, so the hook
     // scans its rows again.
     const section = document.body.appendChild(document.createElement('section'));
     registry.registerElement('viewport', section);
     const other = interactiveHost('other');
-    await vi.waitFor(() => expect(registry.getElement('other')?.element).toBe(other));
+    await waitForScan(() => expect(registry.getElement('other')?.element).toBe(other));
 
     expect(sources()).toEqual([]);
   });
@@ -484,14 +485,14 @@ describe('useAutoRegister: a geometry entity holding an id its canvas also uses'
     const help = interactiveHost('help');
     help.id = 'help';
     render(<AutoHarness options={INTERACTIVE_CANVAS} />);
-    await vi.waitFor(() => expect(relationships()).toEqual([['help', 'viewport', 'describes']]));
+    await waitForScan(() => expect(relationships()).toEqual([['help', 'viewport', 'describes']]));
 
     // A section takes the canvas's id; another canvas registers, so the hook
     // scans its rows again.
     const section = document.body.appendChild(document.createElement('section'));
     registry.registerElement('viewport', section);
     const other = interactiveHost('other');
-    await vi.waitFor(() => expect(registry.getElement('other')?.element).toBe(other));
+    await waitForScan(() => expect(registry.getElement('other')?.element).toBe(other));
 
     expect(relationships()).toEqual([]);
   });
@@ -503,7 +504,7 @@ describe('useAutoRegister: a geometry entity holding an id its canvas also uses'
     const [rootA, rootB] = twoRoots();
     interactiveHost('viewport', rootA).classList.add('cursor-grab');
     render(<TwoHooks rootA={rootA} rootB={rootB} />);
-    await vi.waitFor(() => expect(sources()).toEqual([['viewport', 'Scene']]));
+    await waitForScan(() => expect(sources()).toEqual([['viewport', 'Scene']]));
 
     // An entity holds `held`, drawn in a canvas neither hook observes. A canvas
     // stamped with `held` lands in B's root: B's batch registers nothing and
@@ -523,7 +524,7 @@ describe('useAutoRegister: a geometry entity holding an id its canvas also uses'
     interactiveHost('viewport', rootA).setAttribute('aria-describedby', 'scene-help');
     interactiveHost('help', rootA).id = 'scene-help';
     render(<TwoHooks rootA={rootA} rootB={rootB} />);
-    await vi.waitFor(() => expect(relationships()).toEqual([['help', 'viewport', 'describes']]));
+    await waitForScan(() => expect(relationships()).toEqual([['help', 'viewport', 'describes']]));
 
     // An entity holds `held`, drawn in a canvas neither hook observes. A canvas
     // stamped with `held` lands in B's root: B's batch registers nothing and
@@ -565,7 +566,7 @@ describe("useAutoRegister: each hook's relationship and drag-drop entries", () =
     const a = grabHost('a-view', rootA);
     grabHost('b-view', rootB);
     render(<TwoHooks rootA={rootA} rootB={rootB} />);
-    await vi.waitFor(() => expect(dragSources()).toEqual(['a-view', 'b-view']));
+    await waitForScan(() => expect(dragSources()).toEqual(['a-view', 'b-view']));
 
     // An entity drawn in A's canvas takes its only id, and A batches again: a
     // canvas stamped with that id lands in A's root and waits for it.
@@ -582,7 +583,7 @@ describe("useAutoRegister: each hook's relationship and drag-drop entries", () =
     grabHost('b-view', rootB);
     render(<TwoHooks rootA={rootA} rootB={rootB} />);
     // B, mounted second, files last.
-    await vi.waitFor(() => expect(registry.getElement('b-view')).toBeDefined());
+    await waitForScan(() => expect(registry.getElement('b-view')).toBeDefined());
     await flush();
 
     registry.registerElement('a-view', a, { geometry: () => reading() });
@@ -600,7 +601,7 @@ describe("useAutoRegister: each hook's relationship and drag-drop entries", () =
     grabHost('a-view', rootA);
     const b = grabHost('b-view', rootB);
     render(<TwoHooks rootA={rootA} rootB={rootB} />);
-    await vi.waitFor(() => expect(registry.getElement('b-view')).toBeDefined());
+    await waitForScan(() => expect(registry.getElement('b-view')).toBeDefined());
     await flush();
 
     // An entity takes B's only id, and B batches with no pair: B still holds its
@@ -610,7 +611,7 @@ describe("useAutoRegister: each hook's relationship and drag-drop entries", () =
     await flush();
     // A files again.
     grabHost('a-two', rootA);
-    await vi.waitFor(() => expect(dragSources()).toEqual(['a-two', 'a-view']));
+    await waitForScan(() => expect(dragSources()).toEqual(['a-two', 'a-view']));
 
     // B batches again, still with no pair.
     waitingHost('b-view', rootB);
@@ -622,11 +623,11 @@ describe("useAutoRegister: each hook's relationship and drag-drop entries", () =
   it('drops the canvas when an entity takes its id and no batch follows', async () => {
     const host = grabHost('viewport');
     render(<AutoHarness options={INTERACTIVE_CANVAS} />);
-    await vi.waitFor(() => expect(dragSources()).toEqual(['viewport']));
+    await waitForScan(() => expect(dragSources()).toEqual(['viewport']));
 
     registry.registerElement('viewport', host, { geometry: () => reading() });
 
-    await vi.waitFor(() => expect(dragSources()).toEqual([]));
+    await waitForScan(() => expect(dragSources()).toEqual([]));
   });
 
   it('drops the canvas when another registrar gives its id to a DOM node and no batch follows', async () => {
@@ -634,14 +635,14 @@ describe("useAutoRegister: each hook's relationship and drag-drop entries", () =
     const section = document.body.appendChild(document.createElement('section'));
     grabHost('viewport');
     render(<AutoHarness options={INTERACTIVE_CANVAS} />);
-    await vi.waitFor(() => expect(dragSources()).toEqual(['viewport']));
+    await waitForScan(() => expect(dragSources()).toEqual(['viewport']));
 
     // The row it replaces gets no `element:unregistered`, and the section is no
     // node the hook pairs with the id: only the event naming an id the hook
     // filed tells it the pair is gone.
     registry.registerElement('viewport', section);
 
-    await vi.waitFor(() => expect(dragSources()).toEqual([]));
+    await waitForScan(() => expect(dragSources()).toEqual([]));
     expect(registry.getElement('viewport')?.element).toBe(section);
   });
 
@@ -658,7 +659,7 @@ describe("useAutoRegister: each hook's relationship and drag-drop entries", () =
     // queue the refresh that files the canvas.
     registry.unregisterElement('viewport');
     mutate();
-    await vi.waitFor(() => expect(registry.getElement('viewport')?.element).toBe(host));
+    await waitForScan(() => expect(registry.getElement('viewport')?.element).toBe(host));
     await flush();
 
     expect(dragSources()).toEqual(['viewport']);
@@ -676,7 +677,7 @@ describe("useAutoRegister: each hook's relationship and drag-drop entries", () =
 
     registry.unregisterElement('viewport');
     mutate();
-    await vi.waitFor(() => expect(registry.getElement('viewport')?.element).toBe(host));
+    await waitForScan(() => expect(registry.getElement('viewport')?.element).toBe(host));
     await flush();
 
     expect(dragSources()).toEqual(['viewport']);
@@ -709,7 +710,7 @@ describe("useAutoRegister: each hook's relationship and drag-drop entries", () =
   it('drops a canvas whose row another registrar unregisters while the canvas stays', async () => {
     const host = foreignGrabHost(registry, 'viewport');
     render(<AutoHarness options={INTERACTIVE_CANVAS} />);
-    await vi.waitFor(() => expect(dragSources()).toEqual(['viewport']));
+    await waitForScan(() => expect(dragSources()).toEqual(['viewport']));
 
     // The registrar that owns the row (a `useUIElement` unmounting) removes it
     // while the canvas stays in the DOM: the hook forgets nothing and no batch
@@ -725,7 +726,7 @@ describe("useAutoRegister: each hook's relationship and drag-drop entries", () =
   it('files a canvas again when the registrar that owns its row registers it again, with no batch after', async () => {
     const host = foreignGrabHost(registry, 'viewport');
     render(<AutoHarness options={INTERACTIVE_CANVAS} />);
-    await vi.waitFor(() => expect(dragSources()).toEqual(['viewport']));
+    await waitForScan(() => expect(dragSources()).toEqual(['viewport']));
     registry.unregisterElement('viewport', undefined, host);
     await flush();
     expect(dragSources()).toEqual([]);
@@ -744,9 +745,9 @@ describe("useAutoRegister: each hook's relationship and drag-drop entries", () =
   it('runs no refresh when an entity holding a dropped canvas’s id registers again', async () => {
     const host = grabHost('viewport');
     render(<AutoHarness options={INTERACTIVE_CANVAS} />);
-    await vi.waitFor(() => expect(dragSources()).toEqual(['viewport']));
+    await waitForScan(() => expect(dragSources()).toEqual(['viewport']));
     registry.registerElement('viewport', host, { geometry: () => reading() });
-    await vi.waitFor(() => expect(dragSources()).toEqual([]));
+    await waitForScan(() => expect(dragSources()).toEqual([]));
     await flush();
     const refresh = vi.spyOn(detector, 'refreshAutoDetected');
 
@@ -771,12 +772,12 @@ describe("useAutoRegister: each hook's relationship and drag-drop entries", () =
     host.classList.add('cursor-grab');
     registry.registerElement('viewport', host, { windowLabel: 'popout' });
     render(<AutoHarness options={INTERACTIVE_CANVAS} />);
-    await vi.waitFor(() => expect(dragSources()).toEqual(['viewport']));
+    await waitForScan(() => expect(dragSources()).toEqual(['viewport']));
 
     // An entity drawn in the canvas takes the id in the default window, which a
     // lookup that names no window reads first: the canvas is dropped.
     registry.registerElement('viewport', host, { geometry: () => reading() });
-    await vi.waitFor(() => expect(dragSources()).toEqual([]));
+    await waitForScan(() => expect(dragSources()).toEqual([]));
 
     // The entity leaves. The id is not filed and no batch runs, and the lookup
     // falls back to the canvas's row in the second window: only the event
@@ -792,24 +793,24 @@ describe("useAutoRegister: each hook's relationship and drag-drop entries", () =
   it('drops a hidden canvas that a route change releases while queuing nothing', async () => {
     const host = grabHost('viewport');
     render(<AutoHarness options={INTERACTIVE_CANVAS} />);
-    await vi.waitFor(() => expect(dragSources()).toEqual(['viewport']));
+    await waitForScan(() => expect(dragSources()).toEqual(['viewport']));
 
     host.style.display = 'none';
     await flush();
     routeChange();
 
-    await vi.waitFor(() => expect(dragSources()).toEqual([]));
+    await waitForScan(() => expect(dragSources()).toEqual([]));
     expect(registry.getElement('viewport')).toBeUndefined();
   });
 
   it('drops a canvas that leaves the DOM', async () => {
     const host = grabHost('viewport');
     render(<AutoHarness options={INTERACTIVE_CANVAS} />);
-    await vi.waitFor(() => expect(dragSources()).toEqual(['viewport']));
+    await waitForScan(() => expect(dragSources()).toEqual(['viewport']));
 
     host.remove();
 
-    await vi.waitFor(() => expect(dragSources()).toEqual([]));
+    await waitForScan(() => expect(dragSources()).toEqual([]));
   });
 
   it('drops a canvas whose row another registrar owns once a route change forgets it', async () => {
@@ -817,7 +818,7 @@ describe("useAutoRegister: each hook's relationship and drag-drop entries", () =
     // stamp: the hook records the row without owning it, and files the canvas.
     const host = foreignGrabHost(registry, 'viewport');
     render(<AutoHarness options={INTERACTIVE_CANVAS} />);
-    await vi.waitFor(() => expect(dragSources()).toEqual(['viewport']));
+    await waitForScan(() => expect(dragSources()).toEqual(['viewport']));
 
     // Hidden, the canvas is not a row a fresh scan registers: the route change
     // forgets it, and unregisters nothing, because the row is not the hook's.
@@ -835,7 +836,7 @@ describe("useAutoRegister: each hook's relationship and drag-drop entries", () =
   it('drops a canvas whose row another registrar owns once the scan cleanup forgets it', async () => {
     const host = foreignGrabHost(registry, 'viewport');
     const view = render(<AutoHarness options={INTERACTIVE_CANVAS} />);
-    await vi.waitFor(() => expect(dragSources()).toEqual(['viewport']));
+    await waitForScan(() => expect(dragSources()).toEqual(['viewport']));
 
     // The canvas leaves the DOM, and before the observer reports it the scan
     // effect re-runs: the rerender passes interactiveCanvasAnew(). The cleanup
@@ -862,7 +863,7 @@ describe("useAutoRegister: each hook's relationship and drag-drop entries", () =
       <AutoHarness options={{ ...INTERACTIVE_CANVAS, enabled }} />
     );
     const view = render(harness(true));
-    await vi.waitFor(() => expect(dragSources()).toEqual(['viewport']));
+    await waitForScan(() => expect(dragSources()).toEqual(['viewport']));
 
     // Disabled, the hook keeps the still-connected canvas in its map and
     // observes nothing, so the canvas leaving the DOM goes unreported. Enabled
@@ -883,7 +884,7 @@ describe("useAutoRegister: each hook's relationship and drag-drop entries", () =
   it('drops a canvas whose row another registrar owns once it leaves the DOM', async () => {
     const host = foreignGrabHost(registry, 'viewport');
     render(<AutoHarness options={INTERACTIVE_CANVAS} />);
-    await vi.waitFor(() => expect(dragSources()).toEqual(['viewport']));
+    await waitForScan(() => expect(dragSources()).toEqual(['viewport']));
 
     // The removal batch forgets the canvas and unregisters nothing, because the
     // row is not the hook's: no registry event names the id, so only the
@@ -902,7 +903,7 @@ describe("useAutoRegister: each hook's relationship and drag-drop entries", () =
     grabHost('a-view', rootA);
     grabHost('b-view', rootB);
     const view = render(<TwoHooks rootA={rootA} rootB={rootB} />);
-    await vi.waitFor(() => expect(dragSources()).toEqual(['a-view', 'b-view']));
+    await waitForScan(() => expect(dragSources()).toEqual(['a-view', 'b-view']));
 
     // A unmounts. Its canvas stays in the DOM, so its row stays registered.
     view.rerender(<TwoHooks rootA={rootA} rootB={rootB} withA={false} />);
@@ -924,10 +925,10 @@ describe("useAutoRegister: each hook's relationship and drag-drop entries", () =
     grabHost('b-view', rootB);
     const HarnessA = await harnessOfNewEvaluation();
     render(<HarnessA options={{ ...INTERACTIVE_CANVAS, root: rootA }} />);
-    await vi.waitFor(() => expect(dragSources()).toEqual(['a-view']));
+    await waitForScan(() => expect(dragSources()).toEqual(['a-view']));
     const HarnessB = await harnessOfNewEvaluation();
     const b = render(<HarnessB options={{ ...INTERACTIVE_CANVAS, root: rootB }} />);
-    await vi.waitFor(() => expect(dragSources()).toEqual(['a-view', 'b-view']));
+    await waitForScan(() => expect(dragSources()).toEqual(['a-view', 'b-view']));
 
     b.unmount();
     await flush();
@@ -947,9 +948,9 @@ describe("useAutoRegister: each hook's relationship and drag-drop entries", () =
     const HarnessA = await harnessOfNewEvaluation();
     const HarnessB = await harnessOfNewEvaluation();
     render(<HarnessA options={{ ...INTERACTIVE_CANVAS, root: rootA }} />);
-    await vi.waitFor(() => expect(dragSources()).toEqual(['a-view']));
+    await waitForScan(() => expect(dragSources()).toEqual(['a-view']));
     const b = render(<HarnessB options={{ ...INTERACTIVE_CANVAS, root: rootB }} />);
-    await vi.waitFor(() => expect(dragSources()).toEqual(['a-view', 'b-view']));
+    await waitForScan(() => expect(dragSources()).toEqual(['a-view', 'b-view']));
 
     b.unmount();
     await flush();
@@ -971,11 +972,11 @@ describe("useAutoRegister: each hook's relationship and drag-drop entries", () =
     const HarnessA = await harnessOfNewEvaluation();
     const HarnessB = await harnessOfNewEvaluation();
     render(<HarnessA options={{ ...INTERACTIVE_CANVAS, root: rootA }} />);
-    await vi.waitFor(() => expect(dragSources()).toEqual(['a-view']));
+    await waitForScan(() => expect(dragSources()).toEqual(['a-view']));
     const b = render(<HarnessB options={{ ...INTERACTIVE_CANVAS, root: rootB }} />);
-    await vi.waitFor(() => expect(dragSources()).toEqual(['a-view', 'b-view']));
+    await waitForScan(() => expect(dragSources()).toEqual(['a-view', 'b-view']));
     render(<HarnessA options={{ ...INTERACTIVE_CANVAS, root: rootC }} />);
-    await vi.waitFor(() => expect(dragSources()).toEqual(['a-view', 'b-view', 'c-view']));
+    await waitForScan(() => expect(dragSources()).toEqual(['a-view', 'b-view', 'c-view']));
 
     b.unmount();
     await flush();
@@ -997,7 +998,7 @@ describe("useAutoRegister: each hook's relationship and drag-drop entries", () =
     interactiveHost('b-view', rootB).setAttribute('aria-describedby', 'b-help-node');
     interactiveHost('b-help', rootB).id = 'b-help-node';
     const view = render(<TwoHooks rootA={rootA} rootB={rootB} />);
-    await vi.waitFor(() =>
+    await waitForScan(() =>
       expect(relationships()).toEqual(['a-help describes a-view', 'b-help describes b-view'])
     );
 
@@ -1012,7 +1013,7 @@ describe("useAutoRegister: each hook's relationship and drag-drop entries", () =
     grabHost('other');
     const probe = grabHost('probe');
     const view = render(<AutoHarness options={INTERACTIVE_CANVAS} />);
-    await vi.waitFor(() => expect(dragSources()).toEqual(['other', 'probe', 'viewport']));
+    await waitForScan(() => expect(dragSources()).toEqual(['other', 'probe', 'viewport']));
 
     // An entity taking a filed id queues a refresh on a microtask: the canvas is
     // still listed in the same task, and is dropped after one microtask turn.
@@ -1040,7 +1041,7 @@ describe("useAutoRegister: each hook's relationship and drag-drop entries", () =
     const one = grabHost('one');
     const two = grabHost('two');
     render(<AutoHarness options={INTERACTIVE_CANVAS} />);
-    await vi.waitFor(() => expect(dragSources()).toEqual(['one', 'two', 'viewport']));
+    await waitForScan(() => expect(dragSources()).toEqual(['one', 'two', 'viewport']));
     await flush();
     const refresh = vi.spyOn(detector, 'refreshAutoDetected');
 
@@ -1065,7 +1066,7 @@ describe("useAutoRegister: each hook's relationship and drag-drop entries", () =
   it('withdraws from a detector it is no longer handed, and files in the one it is', async () => {
     grabHost('viewport');
     const view = render(<AutoHarness options={INTERACTIVE_CANVAS} />);
-    await vi.waitFor(() => expect(dragSources()).toEqual(['viewport']));
+    await waitForScan(() => expect(dragSources()).toEqual(['viewport']));
     const first = detector;
     detector = new DragDropDetector();
     // Only the detector changes: the relationship tracker stays the same
@@ -1088,7 +1089,7 @@ describe("useAutoRegister: each hook's relationship and drag-drop entries", () =
     interactiveHost('viewport').setAttribute('aria-describedby', 'help-node');
     interactiveHost('help').id = 'help-node';
     const view = render(<AutoHarness options={INTERACTIVE_CANVAS} />);
-    await vi.waitFor(() => expect(relationshipsOf(tracker)).toEqual(['help describes viewport']));
+    await waitForScan(() => expect(relationshipsOf(tracker)).toEqual(['help describes viewport']));
     const first = tracker;
     tracker = new RelationshipTracker();
     // Only the tracker changes: the drag-drop detector stays the same object,
@@ -1111,7 +1112,7 @@ describe("useAutoRegister: each hook's relationship and drag-drop entries", () =
       </StrictMode>
     );
 
-    await vi.waitFor(() => expect(dragSources()).toEqual(['viewport']));
+    await waitForScan(() => expect(dragSources()).toEqual(['viewport']));
     await flush();
     expect(dragSources()).toEqual(['viewport']);
   });
@@ -1122,7 +1123,7 @@ describe("useAutoRegister: each hook's relationship and drag-drop entries", () =
       <AutoHarness options={{ ...INTERACTIVE_CANVAS, enabled }} />
     );
     const view = render(harness(true));
-    await vi.waitFor(() => expect(dragSources()).toEqual(['viewport']));
+    await waitForScan(() => expect(dragSources()).toEqual(['viewport']));
 
     view.rerender(harness(false));
     await flush();
