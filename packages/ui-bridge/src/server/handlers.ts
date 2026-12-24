@@ -88,7 +88,14 @@ import {
 } from './selector-match';
 import { buildComponentNotFoundError } from './component-not-found';
 import { describeInnerFailure } from './inner-failure';
-import { noCapture } from '../core/instrument-unavailable';
+import {
+  CAPTURE_STOPPED,
+  createInstrumentUnavailable,
+  fromCapture,
+  isRecording,
+  noCapture,
+  noteUnavailable,
+} from '../core/instrument-unavailable';
 import {
   CONSOLE_ERRORS_QUERY_TYPES,
   ERROR_SNAPSHOTS_QUERY_TYPES,
@@ -345,7 +352,7 @@ import type { NetworkChain } from '../debug/network-chain';
 import { ErrorSnapshotBuffer } from '../debug/error-snapshot';
 import type { ErrorSnapshot } from '../debug/error-snapshot';
 import { BrowserEventStream } from '../debug/ws-streaming';
-import { CompositeIdleDetector, type IdleSignalSource } from '../idle';
+import { CompositeIdleDetector, DOMSettlingDetector, type IdleSignalSource } from '../idle';
 import type { CompositeIdleConfig } from '../idle';
 import { NetworkRequestTracker } from '../network';
 import type { NetworkRequestFilter, NetworkRequestStatus, NetworkTrackerConfig } from '../network';
@@ -1213,12 +1220,30 @@ function noPageRuntime(handler: string): APIResponse<unknown> {
  * The `!hasFullEventAPI` arms are ALSO taken when a legacy console-only capture
  * is installed, so they never say "no capture is installed".
  */
+const CONSOLE_UNKNOWN = 'its console errors are UNKNOWN (not zero)';
+const EVENTS_UNKNOWN = 'its browser events are UNKNOWN (not none)';
 const NO_CAPTURE = 'No browser capture is installed';
 const NO_CONSOLE_CAPTURE = 'No console capture is installed';
 const NO_FULL_EVENT_CAPTURE = 'No full browser event capture is installed';
 const NO_FEEDING_CAPTURE = 'No browser capture feeding error sessions and snapshots is installed';
 const FEED_DISPLACED =
   'The browser capture these handlers were built on now feeds a later createHandlers instead of these';
+
+/** Why these handlers cannot watch the page's requests, where they cannot. */
+const REQUESTS_NOT_WATCHABLE = "This page's fetch or XMLHttpRequest cannot be replaced";
+
+/** The envelope of {@link fromCapture}'s answer: its UNKNOWN is a failure. */
+function answerFromCapture<T extends object>(
+  capture: object,
+  subject: string,
+  found: readonly unknown[],
+  data: T
+): APIResponse<T> {
+  const answer = fromCapture(capture, subject, found, data);
+  return 'success' in answer && answer.success === false
+    ? liftInnerFailure<T>(answer)
+    : success(answer as T);
+}
 
 /**
  * Lift a failure a shared command RETURNED (the page's own answer) onto the
@@ -1508,14 +1533,24 @@ export function createHandlers(
   // server's own outbound fetches are never recorded.
   const pageRuntime = typeof document !== 'undefined';
   const noPageReason = pageRuntime ? '' : ': no page in this runtime (server-side handlers)';
-  const networkTracker =
+  let networkTracker =
     pageRuntime && config.networkMonitoring !== false
       ? new NetworkRequestTracker(
           typeof config.networkMonitoring === 'object' ? config.networkMonitoring : undefined
         )
       : null;
-  if (networkTracker) {
-    networkTracker.install();
+  // A page whose `fetch` or `XMLHttpRequest` cannot be replaced still gets the
+  // control API. What would watch its requests answers UNKNOWN there.
+  let requestsUnwatchable = false;
+  const cannotWatchRequests = (cause: unknown): void => {
+    requestsUnwatchable = true;
+    noteUnavailable("the control API cannot watch this page's requests:", cause);
+  };
+  try {
+    networkTracker?.install();
+  } catch (cause) {
+    cannotWatchRequests(cause);
+    networkTracker = null;
   }
 
   // Network chain tracker — uses the shared tracker when available to avoid
@@ -1523,7 +1558,13 @@ export function createHandlers(
   const networkChainTracker = new NetworkChainTracker(
     networkTracker ? { tracker: networkTracker } : undefined
   );
-  networkChainTracker.install();
+  if (!requestsUnwatchable) {
+    try {
+      networkChainTracker.install();
+    } catch (cause) {
+      cannotWatchRequests(cause);
+    }
+  }
 
   // Error snapshot buffer — captures app state on significant errors
   const errorSnapshotBuffer = new ErrorSnapshotBuffer({
@@ -1695,19 +1736,31 @@ export function createHandlers(
 
   // Idle detection — pass the shared network tracker so the idle detector
   // subscribes to events instead of independently patching fetch/XHR.
-  const idleDetector =
-    pageRuntime && config.idleDetection !== false
-      ? CompositeIdleDetector.create(
-          (() => {
-            const idleConfig =
-              typeof config.idleDetection === 'object' ? { ...config.idleDetection } : {};
-            if (networkTracker) {
-              idleConfig.network = { ...idleConfig.network, tracker: networkTracker };
-            }
-            return idleConfig;
-          })()
-        )
-      : null;
+  // There is none where the page's requests cannot be watched: a detector without
+  // its network signal would call a busy page idle.
+  const createIdleDetector = (): CompositeIdleDetector | null => {
+    if (!pageRuntime || config.idleDetection === false || requestsUnwatchable) return null;
+    const idleConfig = typeof config.idleDetection === 'object' ? { ...config.idleDetection } : {};
+    if (networkTracker) {
+      idleConfig.network = { ...idleConfig.network, tracker: networkTracker };
+    }
+    try {
+      return CompositeIdleDetector.create(idleConfig);
+    } catch (cause) {
+      // With `networkMonitoring: false` the detector's own network signal is the
+      // first to find the page locked.
+      cannotWatchRequests(cause);
+      return null;
+    }
+  };
+  const idleDetector = createIdleDetector();
+  // The settle before a read waits on the DOM and nothing else, so such a page
+  // settles as any other does.
+  let domSettle: DOMSettlingDetector | null = null;
+  if (requestsUnwatchable && config.idleDetection !== false) {
+    domSettle = new DOMSettlingDetector();
+    domSettle.install();
+  }
 
   // Signals a producer registered on the registry (a 3D scene's frame and
   // loading signal) join this detector, now and as they come and go, so the
@@ -1809,9 +1862,29 @@ export function createHandlers(
     return success(componentWaitAfterRefusalResponse(id, request, refusal, startTime));
   }
 
+  /** The answer of a read of the page's requests where there is no tracker. */
+  function noNetworkTracker<T>(): APIResponse<T> {
+    return requestsUnwatchable
+      ? liftInnerFailure<T>(
+          noCapture('its requests are UNKNOWN (not none)', REQUESTS_NOT_WATCHABLE)
+        )
+      : error<T>(`Network monitoring is disabled${noPageReason}`, 'NETWORK_MONITORING_DISABLED');
+  }
+
+  /** The answer of an idle route where there is no idle detector. */
+  function noIdleDetector<T>(): APIResponse<T> {
+    return requestsUnwatchable && config.idleDetection !== false
+      ? liftInnerFailure<T>(
+          createInstrumentUnavailable(
+            'IDLE_DETECTOR_UNAVAILABLE',
+            `${REQUESTS_NOT_WATCHABLE}, so whether it is idle is UNKNOWN (not idle)`
+          )
+        )
+      : error<T>(`Idle detection is disabled${noPageReason}`, 'IDLE_DISABLED');
+  }
+
   async function awaitDOMSettled(timeout = 500): Promise<void> {
-    if (!idleDetector) return;
-    const domSignal = idleDetector.getSignal('dom');
+    const domSignal = idleDetector ? idleDetector.getSignal('dom') : domSettle;
     if (!domSignal || domSignal.isIdle()) return;
     try {
       await domSignal.waitForIdle({ timeout, minStableMs: 0 });
@@ -3167,25 +3240,29 @@ export function createHandlers(
             : [];
           const hasVisibleOverlay = errorOverlays.length > 0;
 
-          snapshot.errorSummary = {
-            errorCount,
-            warningCount,
-            mostRecentError: criticalError
-              ? {
-                  message: criticalError.message,
-                  timestamp: criticalError.timestamp,
-                  sourceLocation: extractSourceLocation(criticalError.stack),
-                }
-              : undefined,
-            health: hasVisibleOverlay
-              ? 'broken'
-              : errorCount === 0
-                ? 'healthy'
-                : errorCount <= 2 && !recentErrors.some((e) => e.level === 'unhandledrejection')
-                  ? 'degraded'
-                  : 'broken',
-            errorOverlays: hasVisibleOverlay ? errorOverlays : undefined,
-          };
+          // A capture that has stopped and holds nothing has no health to report.
+          const measured = isRecording(consoleCapture) || recentErrors.length > 0;
+
+          if (measured)
+            snapshot.errorSummary = {
+              errorCount,
+              warningCount,
+              mostRecentError: criticalError
+                ? {
+                    message: criticalError.message,
+                    timestamp: criticalError.timestamp,
+                    sourceLocation: extractSourceLocation(criticalError.stack),
+                  }
+                : undefined,
+              health: hasVisibleOverlay
+                ? 'broken'
+                : errorCount === 0
+                  ? 'healthy'
+                  : errorCount <= 2 && !recentErrors.some((e) => e.level === 'unhandledrejection')
+                    ? 'degraded'
+                    : 'broken',
+              errorOverlays: hasVisibleOverlay ? errorOverlays : undefined,
+            };
         }
 
         // Snapshot enrichment for the seven canonical tracker fields
@@ -3427,9 +3504,7 @@ export function createHandlers(
         // Flat and grouped alike: no capture means the errors are UNKNOWN —
         // the same failure the relay transport answers.
         if (!consoleCapture) {
-          return liftInnerFailure(
-            noCapture('its console errors are UNKNOWN (not zero)', NO_CONSOLE_CAPTURE)
-          );
+          return liftInnerFailure(noCapture(CONSOLE_UNKNOWN, NO_CONSOLE_CAPTURE));
         }
 
         // Cursor path — `sinceId` takes precedence over the legacy `since`
@@ -3465,7 +3540,7 @@ export function createHandlers(
             });
             if (response && !Array.isArray(response) && 'errors' in response) {
               if (!params?.group) {
-                return success({
+                return answerFromCapture(consoleCapture, CONSOLE_UNKNOWN, response.errors, {
                   errors: response.errors,
                   count: response.errors.length,
                   nextSinceId: response.nextSinceId,
@@ -3516,7 +3591,7 @@ export function createHandlers(
             /* ignore — legacy capture shape */
           }
 
-          return success({
+          return answerFromCapture(consoleCapture, CONSOLE_UNKNOWN, errors, {
             errors,
             count: errors.length,
             ...(nextSinceId !== undefined ? { nextSinceId } : {}),
@@ -3554,7 +3629,11 @@ export function createHandlers(
             source: undefined as string | undefined,
             sample: e,
           }));
-          return success({ groups, totalErrors: errors.length, totalGroups: groups.length });
+          return answerFromCapture(consoleCapture, CONSOLE_UNKNOWN, errors, {
+            groups,
+            totalErrors: errors.length,
+            totalGroups: groups.length,
+          });
         }
 
         const groupMap = new Map<
@@ -3615,7 +3694,11 @@ export function createHandlers(
         }
 
         const groups = order.map((k) => groupMap.get(k)!);
-        return success({ groups, totalErrors: rawEvents.length, totalGroups: groups.length });
+        return answerFromCapture(consoleCapture, CONSOLE_UNKNOWN, rawEvents, {
+          groups,
+          totalErrors: rawEvents.length,
+          totalGroups: groups.length,
+        });
       } catch (err) {
         return error((err as Error).message, 'CONSOLE_ERRORS_ERROR');
       }
@@ -4111,7 +4194,7 @@ export function createHandlers(
         return success(
           buildSdkDiagnostics({
             registeredElements: registry.getAllElements().length,
-            hasConsoleCapture: !!config.consoleCapture,
+            hasConsoleCapture: isRecording(config.consoleCapture),
             hasNavigationTracker: !!config.navigationTracker,
             hasNavigationAdapter: !!config.navigationAdapter,
           })
@@ -5335,11 +5418,12 @@ export function createHandlers(
             const errors = params?.since
               ? consoleCapture.getConsoleSince(params.since)
               : consoleCapture.getConsoleRecent(params?.limit ?? 50);
-            return success({ events: errors, count: errors.length });
+            return answerFromCapture(consoleCapture, EVENTS_UNKNOWN, errors, {
+              events: errors,
+              count: errors.length,
+            });
           }
-          return liftInnerFailure(
-            noCapture('its browser events are UNKNOWN (not none)', NO_CAPTURE)
-          );
+          return liftInnerFailure(noCapture(EVENTS_UNKNOWN, NO_CAPTURE));
         }
 
         // Full browser event API available
@@ -5363,7 +5447,7 @@ export function createHandlers(
         // Apply deduplication
         if (params?.deduplicate) {
           const grouped = deduplicateEvents(events);
-          return success({
+          return answerFromCapture(consoleCapture, EVENTS_UNKNOWN, events, {
             events,
             count: events.length,
             deduplicated: grouped,
@@ -5376,7 +5460,10 @@ export function createHandlers(
           events = events.slice(-params.limit);
         }
 
-        return success({ events, count: events.length });
+        return answerFromCapture(consoleCapture, EVENTS_UNKNOWN, events, {
+          events,
+          count: events.length,
+        });
       } catch (err) {
         return error((err as Error).message, 'BROWSER_EVENTS_ERROR');
       }
@@ -5400,7 +5487,12 @@ export function createHandlers(
           minSeverity: params?.minSeverity as ErrorSeverity | undefined,
         });
 
-        return success({ entries, count: entries.length });
+        return answerFromCapture(
+          consoleCapture,
+          'its event timeline is UNKNOWN (not empty)',
+          entries,
+          { entries, count: entries.length }
+        );
       } catch (err) {
         return error((err as Error).message, 'TIMELINE_ERROR');
       }
@@ -5435,7 +5527,14 @@ export function createHandlers(
           }
         }
 
-        return success(report);
+        // A stopped capture's health rests on the errors it holds: with none,
+        // `healthy` would be a verdict on a page that nobody watches.
+        return answerFromCapture(
+          consoleCapture,
+          'its health is UNKNOWN (not healthy)',
+          consoleCapture.getConsoleRecent(1),
+          report
+        );
       } catch (err) {
         return error((err as Error).message, 'HEALTH_REPORT_ERROR');
       }
@@ -5452,6 +5551,11 @@ export function createHandlers(
       url?: string;
     }): Promise<APIResponse<{ chains: NetworkChain[]; count: number }>> => {
       try {
+        if (requestsUnwatchable) {
+          return liftInnerFailure(
+            noCapture('its network chains are UNKNOWN (not none)', REQUESTS_NOT_WATCHABLE)
+          );
+        }
         let chains: NetworkChain[];
         if (params?.failuresOnly) {
           chains = networkChainTracker.getFailures();
@@ -5502,6 +5606,14 @@ export function createHandlers(
             )
           );
         }
+        if (consoleCapture && !isRecording(consoleCapture)) {
+          return liftInnerFailure(
+            noCapture(
+              'its errors are UNKNOWN, and an error session cannot be started',
+              CAPTURE_STOPPED
+            )
+          );
+        }
         const session = errorSessionManager.startSession(request?.label);
         return success({ sessionId: session.id });
       } catch (err) {
@@ -5517,8 +5629,15 @@ export function createHandlers(
             noCapture("the error session's errors are UNKNOWN (not none)", feedMissing())
           );
         }
+        const active = errorSessionManager.getActive()?.getSummary();
+        // Refused before the session is touched, as the relay transport does.
+        const subject = "the error session's errors are UNKNOWN (not none)";
+        if (active && !isRecording(consoleCapture) && active.totalEventCount === 0) {
+          return liftInnerFailure(noCapture(subject, CAPTURE_STOPPED));
+        }
         const summary = errorSessionManager.endSession();
-        return success(summary);
+        if (!summary || !consoleCapture) return success(summary);
+        return answerFromCapture(consoleCapture, subject, [summary], summary);
       } catch (err) {
         return error((err as Error).message, 'SESSION_ERROR');
       }
@@ -5551,6 +5670,12 @@ export function createHandlers(
         if (!hasFullEventAPI(consoleCapture)) {
           return error('Browser event capture not available', 'NO_CAPTURE');
         }
+        // No baseline is stored: an unmeasured one would make every later error new.
+        if (!isRecording(consoleCapture)) {
+          return liftInnerFailure(
+            noCapture('its baseline errors are UNKNOWN (not zero)', CAPTURE_STOPPED)
+          );
+        }
         const baseline = errorSessionManager.captureBaseline(label, consoleCapture);
         return success({
           label: baseline.label,
@@ -5569,6 +5694,11 @@ export function createHandlers(
         const label = request?.label;
         if (!label) {
           return error('Missing required "label" field in request body', 'VALIDATION_ERROR');
+        }
+        if (consoleCapture && !isRecording(consoleCapture)) {
+          return liftInnerFailure(
+            noCapture('its current errors are UNKNOWN (not zero)', CAPTURE_STOPPED)
+          );
         }
         const comparison = errorSessionManager.compareToBaseline(
           label,
@@ -5600,7 +5730,14 @@ export function createHandlers(
           );
         }
         const snapshots = errorSnapshotBuffer.getRecent(params?.limit ?? 10);
-        return success({ snapshots, count: snapshots.length });
+        const data = { snapshots, count: snapshots.length };
+        if (!consoleCapture) return success(data);
+        return answerFromCapture(
+          consoleCapture,
+          'its error snapshots are UNKNOWN (not none)',
+          snapshots,
+          data
+        );
       } catch (err) {
         return error((err as Error).message, 'ERROR_SNAPSHOTS_ERROR');
       }
@@ -5654,7 +5791,12 @@ export function createHandlers(
         // Recent error snapshots
         const snapshots = errorSnapshotBuffer.getRecent(5);
 
-        return success({ health, recentErrors, activeSession, snapshots });
+        return answerFromCapture(
+          consoleCapture,
+          'its error report is UNKNOWN (not healthy)',
+          consoleCapture.getConsoleRecent(1),
+          { health, recentErrors, activeSession, snapshots }
+        );
       } catch (err) {
         return error((err as Error).message, 'ERROR_REPORT_ERROR');
       }
@@ -5984,12 +6126,7 @@ export function createHandlers(
     // =========================================================================
 
     getNetworkRequests: async (params) => {
-      if (!networkTracker) {
-        return error(
-          `Network monitoring is disabled${noPageReason}`,
-          'NETWORK_MONITORING_DISABLED'
-        );
-      }
+      if (!networkTracker) return noNetworkTracker();
       const filter: NetworkRequestFilter = {};
       if (params?.status) filter.status = params.status as NetworkRequestStatus;
       if (params?.method) filter.method = params.method;
@@ -6008,12 +6145,7 @@ export function createHandlers(
     },
 
     getNetworkRequestsInFlight: async () => {
-      if (!networkTracker) {
-        return error(
-          `Network monitoring is disabled${noPageReason}`,
-          'NETWORK_MONITORING_DISABLED'
-        );
-      }
+      if (!networkTracker) return noNetworkTracker();
       const requests = networkTracker.getInFlight();
       return {
         success: true,
@@ -6023,12 +6155,7 @@ export function createHandlers(
     },
 
     waitForNetworkRequest: async (request) => {
-      if (!networkTracker) {
-        return error(
-          `Network monitoring is disabled${noPageReason}`,
-          'NETWORK_MONITORING_DISABLED'
-        );
-      }
+      if (!networkTracker) return noNetworkTracker();
       try {
         const result = await networkTracker.waitForRequest(request);
         return {
@@ -6042,12 +6169,7 @@ export function createHandlers(
     },
 
     getNetworkRequest: async (id) => {
-      if (!networkTracker) {
-        return error(
-          `Network monitoring is disabled${noPageReason}`,
-          'NETWORK_MONITORING_DISABLED'
-        );
-      }
+      if (!networkTracker) return noNetworkTracker();
       const entry = networkTracker.getById(id);
       if (!entry) {
         return {
@@ -6070,14 +6192,14 @@ export function createHandlers(
 
     getIdleStatus: async () => {
       if (!idleDetector) {
-        return error(`Idle detection is disabled${noPageReason}`, 'IDLE_DISABLED');
+        return noIdleDetector();
       }
       return success(idleDetector.getStatus());
     },
 
     getIdleSignalStatus: async (signal: string) => {
       if (!idleDetector) {
-        return error(`Idle detection is disabled${noPageReason}`, 'IDLE_DISABLED');
+        return noIdleDetector();
       }
       const status = idleDetector.getSignalStatus(signal);
       if (!status) {
@@ -6095,7 +6217,7 @@ export function createHandlers(
       exclude?: string[];
     }) => {
       if (!idleDetector) {
-        return error(`Idle detection is disabled${noPageReason}`, 'IDLE_DISABLED');
+        return noIdleDetector();
       }
       try {
         const status = await idleDetector.waitForIdle({
@@ -6114,7 +6236,7 @@ export function createHandlers(
       request?: { timeout?: number; minStableMs?: number }
     ) => {
       if (!idleDetector) {
-        return error(`Idle detection is disabled${noPageReason}`, 'IDLE_DISABLED');
+        return noIdleDetector();
       }
       try {
         const status = await idleDetector.waitForSignal(signal, {
@@ -6133,7 +6255,7 @@ export function createHandlers(
       minStableMs?: number;
     }) => {
       if (!idleDetector) {
-        return error(`Idle detection is disabled${noPageReason}`, 'IDLE_DISABLED');
+        return noIdleDetector();
       }
       try {
         const results = await idleDetector.waitFor(request.targets, {
@@ -6219,7 +6341,9 @@ export function createHandlers(
         } else {
           try {
             const recent: unknown = consoleCapture.getConsoleRecent(1);
-            if (Array.isArray(recent)) {
+            if (Array.isArray(recent) && recent.length === 0 && !isRecording(consoleCapture)) {
+              hasErrorsUnmeasuredReason = noCapture(CONSOLE_UNKNOWN, CAPTURE_STOPPED).error;
+            } else if (Array.isArray(recent)) {
               hasErrors = recent.length > 0;
             } else {
               hasErrorsUnmeasuredReason = `getConsoleRecent returned ${
