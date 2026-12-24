@@ -312,3 +312,20 @@ describe('injected execute("getRecentEffects")', () => {
     expect(await api.execute('getRecentEffects', {})).toEqual([newer, older]);
   }, 30_000);
 });
+
+describe('injected execute("find" / "discover") right after the page changed', () => {
+  it.each(['find', 'discover'])(
+    '%s lists an element that appeared just before it',
+    async (verb) => {
+      const api = await bootRuntime();
+      const late = document.createElement('button');
+      late.setAttribute('aria-label', 'Late row');
+      late.textContent = 'late';
+      document.body.appendChild(late);
+      await Promise.resolve(); // the observer's own microtask; the debounce has not run out
+
+      const found = (await api.execute(verb, {})) as { elements: { label?: string }[] };
+      expect(found.elements.map((e) => e.label)).toContain('Late row');
+    }
+  );
+});

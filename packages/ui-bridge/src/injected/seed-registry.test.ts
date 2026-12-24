@@ -339,4 +339,36 @@ describe('observeAndSeed', () => {
       stop();
     }).not.toThrow();
   });
+
+  it('flushPending runs a waiting re-seed at once, and nothing when none waits', async () => {
+    setBody(`<button>Now</button>`);
+    const registry = new UIBridgeRegistry();
+    let seeds = 0;
+    // A debounce this test never waits out: only the flush can re-seed.
+    const stop = observeAndSeed(registry, document.body, {
+      debounceMs: 60_000,
+      onSeed: () => {
+        seeds += 1;
+      },
+    });
+    try {
+      stop.flushPending();
+      expect(seeds).toBe(1);
+
+      const late = document.createElement('button');
+      late.textContent = 'Late';
+      document.body.appendChild(late);
+      await Promise.resolve(); // the observer's own microtask
+      const labels = () => registry.getAllElements().map((e) => e.label);
+      expect(labels()).not.toContain('Late');
+
+      stop.flushPending();
+      expect(labels()).toContain('Late');
+      expect(seeds).toBe(2);
+      stop.flushPending();
+      expect(seeds).toBe(2);
+    } finally {
+      stop();
+    }
+  });
 });
