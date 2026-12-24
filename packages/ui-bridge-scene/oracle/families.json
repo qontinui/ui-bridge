@@ -1,0 +1,33 @@
+{
+  "schema": "scene-oracle/families@1",
+  "checks": {
+    "census": { "criterion": "SB-C1", "version": 1 },
+    "state": { "criterion": "SB-C12", "version": 1 },
+    "bounds": { "criterion": "SB-C2", "version": 1 },
+    "visibility": { "criterion": "SB-C3", "version": 1 },
+    "occludedPct": { "criterion": "SB-C4", "version": 1 },
+    "occludedBy": { "criterion": "SB-C5", "version": 1 },
+    "pick": { "criterion": "SB-C6", "version": 1 },
+    "camera.set": { "criterion": "SB-C7", "version": 1 },
+    "camera.frame": { "criterion": "SB-C7", "version": 1 },
+    "action": { "criterion": "SB-C12", "version": 1 }
+  },
+  "families": {
+    "basic": {
+      "lane": "L0",
+      "checks": ["census", "state", "bounds", "visibility", "occludedPct", "occludedBy", "pick", "camera.set", "camera.frame"]
+    },
+    "district": {
+      "lane": "L0",
+      "checks": ["census", "state", "bounds", "visibility", "occludedPct", "occludedBy", "pick", "camera.set", "camera.frame"]
+    },
+    "adversarial-geometry": {
+      "lane": "L0",
+      "checks": ["census", "state", "bounds", "visibility", "occludedPct", "occludedBy", "pick", "camera.set"]
+    },
+    "entities-actions": {
+      "lane": "L0",
+      "checks": ["census", "state", "bounds", "visibility", "occludedPct", "occludedBy", "pick", "action"]
+    }
+  }
+}

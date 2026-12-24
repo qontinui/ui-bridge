@@ -195,11 +195,15 @@ const plain = (v: Visibility): Omit<EntityTruth, 'bounds'> => ({
   occludedBy: known(null),
 });
 
-/** Rays through triangle centroids, for an entity no grid ray met. */
+/**
+ * Rays through triangle centroids, for an entity no grid ray met. The contract
+ * names neither the box's face diagonal nor whether a centroid off the canvas
+ * is sampled, so every reading is computed and they must agree.
+ */
 function centroidTally(w: World, self: Body, edges: [Pt, Pt][]): Omit<EntityTruth, 'bounds'> {
   const results: Tally[] = [];
-  const canvas = canvasRect(w);
-  const [xs, ys] = [canvas.map((p) => p[0]), canvas.map((p) => p[1])];
+  const { left, top, width, height } = w.c.canvas;
+  const onCanvas = ([x, y]: Pt) => x >= left && x <= left + width && y >= top && y <= top + height;
   for (const tris of triangleSets(self)) {
     if (tris.length > CENTROID_CAP) return every(undefinedItem('centroid sample beyond the cap'));
     const points: Pt[] = [];
@@ -208,23 +212,15 @@ function centroidTally(w: World, self: Body, edges: [Pt, Pt][]): Omit<EntityTrut
       if (toView(w.cam, centre)[2] < w.cam.spec.near) {
         return every(undefinedItem('near-plane straddle'));
       }
-      const p = project(w.cam, centre);
-      if (
-        p[0] < Math.min(...xs) ||
-        p[0] > Math.max(...xs) ||
-        p[1] < Math.min(...ys) ||
-        p[1] > Math.max(...ys)
-      ) {
-        return every(undefinedItem('centroid off canvas'));
-      }
-      points.push(p);
+      points.push(project(w.cam, centre));
     }
     results.push(tally(w, self, points, edges));
+    results.push(tally(w, self, points.filter(onCanvas), edges));
   }
   const tie = results.find((r) => r.tie)?.tie;
   if (tie) return every(unknown(tie));
   const answers = results.map((r) => JSON.stringify(fromTally(r)));
-  if (new Set(answers).size > 1) return every(undefinedItem('triangulation'));
+  if (new Set(answers).size > 1) return every(undefinedItem('centroid sample set'));
   return fromTally(results[0]);
 }
 
