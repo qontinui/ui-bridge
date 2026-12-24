@@ -116,8 +116,7 @@ export function diagnosticCatalog(): { codes: DiagnosticCatalogEntry[]; count: n
 /**
  * Generate recovery suggestions for an error code.
  *
- * Replaces the duplicated `getRecoverySuggestions()` switch statements in
- * `server/handlers.ts` and `ui-bridge-server/handlers.ts` (D6 — one source).
+ * The one source of recovery suggestions for every door (D6).
  * Unknown codes fall back to the generic `UB-UNKNOWN-ERROR` template.
  *
  * When `context` is supplied, every `${key}` placeholder in each suggestion's

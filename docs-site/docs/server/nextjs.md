@@ -38,7 +38,7 @@ export const handlers = createHandlers(registry, createActionExecutor(registry))
 ### Zero-config variant
 
 If you only need the route surface to exist — endpoint discovery, health, and
-well-formed empty responses — `createUIBridgeHandler` builds the whole thing
+safe stub answers — `createUIBridgeHandler` builds the whole thing
 for you and returns a single handler:
 
 ```typescript title="app/api/ui-bridge/[...path]/route.ts"
@@ -53,7 +53,8 @@ export const DELETE = handler;
 
 :::warning
 `createUIBridgeHandler` wires **server-safe stub implementations**: read
-operations return empty data and write operations return an error. Your
+operations return empty data, or a refusal where empty would claim something
+nobody measured, and write operations return an error. Your
 browser's live elements are not reachable through it. For real control, pass
 your own handlers to `createNextRouteHandlers` — relay-backed ones if the UI
 runs in the browser, as described in
