@@ -20,10 +20,10 @@
  * — the same module instance the bootstrap then uses.
  */
 
-import { it, expect, afterEach, beforeAll, beforeEach, vi } from 'vitest';
+import { describe, it, expect, afterEach, beforeAll, beforeEach, vi } from 'vitest';
 import { setGlobalRegistry, UIBridgeRegistry } from '../core/registry';
 import type { BrowserEventCapture } from '../debug/browser-capture';
-import type { AnyCapturedEvent } from '../debug/browser-capture-types';
+import type { AnyCapturedEvent, BrowserCaptureConfig } from '../debug/browser-capture-types';
 import { bridgeGlobal, setBridgeGlobal } from '../core/__fixtures__/bridge-global';
 import { bootInjected, settleInjectedCase } from './injected-case-fence';
 
@@ -175,8 +175,8 @@ type ProviderInternals = ReturnType<
 function teardownProvider(internals: ProviderInternals | undefined): void {
   if (!internals) return;
   internals.renderLog?.stop();
-  internals.browserCapture.setOnEvent(null);
-  internals.browserCapture.uninstall();
+  internals.browserCapture?.setOnEvent(null);
+  internals.browserCapture?.uninstall();
   internals.navigationTracker.uninstall();
   internals.shortcutTracker.uninstall();
   internals.toastCapture.uninstall();
@@ -220,6 +220,75 @@ it('injection first, provider later: the provider retires the injected capture, 
   expect(window.fetch).toBe(baseFetch);
 });
 
+describe('injection first, then a fetch that cannot be replaced, provider later', () => {
+  /** Runs `check` with a provider mounted after the page locked the `fetch` that the injected capture watches. */
+  async function withLockedFetch(
+    browserCaptureConfig: BrowserCaptureConfig | undefined,
+    check: (injected: BrowserEventCapture, own: BrowserEventCapture | null) => void,
+    set?: (value: unknown) => void
+  ): Promise<void> {
+    window.fetch = () => Promise.resolve(new Response('{}'));
+    await bootInjected(() => import('./bootstrap'));
+    const injected = (await realmCapture())!;
+
+    const watchedFetch = window.fetch;
+    Object.defineProperty(window, 'fetch', { configurable: true, get: () => watchedFetch, set });
+    const { initializeUIBridge, exposeProviderOnWindow } =
+      await import('../react/UIBridgeProviderInit');
+    let internals: ProviderInternals | undefined;
+    try {
+      internals = initializeUIBridge({ config: {}, features: {}, browserCaptureConfig });
+      exposeProviderOnWindow(internals);
+      console.error('after the provider mounted');
+      check(injected, internals.browserCapture);
+    } finally {
+      teardownProvider(internals);
+      Object.defineProperty(window, 'fetch', {
+        configurable: true,
+        writable: true,
+        value: watchedFetch,
+      });
+    }
+  }
+
+  const consoleErrors = (capture: BrowserEventCapture) =>
+    capture.getConsoleSince(0).map((e) => e.message);
+
+  it.each<[string, ((value: unknown) => void) | undefined]>([
+    ['a getter alone', undefined],
+    [
+      'a setter that throws',
+      () => {
+        throw new TypeError('fetch is locked');
+      },
+    ],
+    ['a setter that ignores what it is given', () => {}],
+  ])(
+    'behind %s the provider cannot install its capture, so the injected one stays, and is still read',
+    async (_how, set) => {
+      await withLockedFetch(
+        undefined,
+        (injected, own) => {
+          expect(own).toBeNull();
+          expect(realmField('browserCapture')).toBe(injected);
+          expect(realmField('consoleCapture')).toBe(injected);
+          expect(consoleErrors(injected)).toEqual(['after the provider mounted']);
+        },
+        set
+      );
+    }
+  );
+
+  it('a provider that does not capture requests can, so the injected one is retired', async () => {
+    await withLockedFetch({ network: false }, (injected, own) => {
+      expect(own).not.toBeNull();
+      expect(realmField('browserCapture')).toBe(own);
+      expect(consoleErrors(own!)).toEqual(['after the provider mounted']);
+      expect(consoleErrors(injected)).toEqual([]);
+    });
+  });
+});
+
 it('a third party that wrapped console.error and fetch after injection keeps its wrapper when the provider retires the injected capture', async () => {
   const baseCalls: string[] = [];
   const baseError = (...args: unknown[]) => void baseCalls.push(String(args[0]));
@@ -257,12 +326,12 @@ it('a third party that wrapped console.error and fetch after injection keeps its
     expect(thirdPartyCalls).toEqual({ error: 1, fetch: 1 });
     // The provider recorded the failed request once; the retired injected
     // capture under the third party recorded nothing.
-    expect(internals.browserCapture.getByType('network')).toHaveLength(1);
+    expect(internals.browserCapture?.getByType('network')).toHaveLength(1);
     expect(injected!.getByType('network')).toHaveLength(0);
     expect(baseCalls).toEqual(['seen by everyone']);
     expect(
       internals.browserCapture
-        .getConsoleSince(0)
+        ?.getConsoleSince(0)
         .some((e) => String(e.message).includes('seen by everyone'))
     ).toBe(true);
     // The retired injected capture is a pass-through: it records nothing.

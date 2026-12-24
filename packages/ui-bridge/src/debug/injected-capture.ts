@@ -41,6 +41,11 @@ export function publishInjectedCapture(capture: RetirableCapture): void {
   root[INJECTED_CAPTURE_SLOT] = capture;
 }
 
+/** Whether the injected runtime reached this page first and installed a capture. */
+export function hasInjectedCapture(): boolean {
+  return realm()?.[INJECTED_CAPTURE_SLOT] !== undefined;
+}
+
 /**
  * Uninstall the injected runtime's capture, if one is installed, and clear
  * every realm slot that still names it. Idempotent; a no-op on a page the

@@ -7,6 +7,7 @@
  */
 
 import { enableDevControls } from '../core/dev-controls';
+import { isRecording, noteUnavailable } from '../core/instrument-unavailable';
 import type { UIBridgeFeatures, UIBridgeConfig, BridgeEventListener } from '../core/types';
 import { UIBridgeRegistry, setGlobalRegistry } from '../core/registry';
 import { UIBridgeWSClient, createWSClient } from '../core/websocket-client';
@@ -15,7 +16,7 @@ import { createRenderLogManager, RenderLogManager } from '../render-log/snapshot
 import { createMetricsCollector, MetricsCollector } from '../debug/metrics';
 import { ElementEventLog } from '../debug/element-event-log';
 import { BrowserEventCapture } from '../debug/browser-capture';
-import { retireInjectedCapture } from '../debug/injected-capture';
+import { hasInjectedCapture, retireInjectedCapture } from '../debug/injected-capture';
 import type { BrowserCaptureConfig } from '../debug/browser-capture-types';
 import { NavigationTracker } from '../navigation';
 import type { NavigationEventData } from '../navigation';
@@ -46,7 +47,8 @@ export interface UIBridgeInternals {
   registry: UIBridgeRegistry;
   renderLog: RenderLogManager | null;
   metrics: MetricsCollector | null;
-  browserCapture: BrowserEventCapture;
+  /** `null` when it could not install: the page then has no instrument. */
+  browserCapture: BrowserEventCapture | null;
   navigationTracker: NavigationTracker;
   shortcutTracker: ShortcutTracker;
   modalDetector: ModalDetector;
@@ -64,6 +66,39 @@ export interface InitializeUIBridgeArgs {
   features: UIBridgeFeatures;
   onEvent?: BridgeEventListener;
   browserCaptureConfig?: BrowserCaptureConfig;
+}
+
+/**
+ * Install the provider's browser capture, or answer `null` where it cannot be
+ * installed: a page whose `window.fetch` cannot be replaced, for one. This runs
+ * in the provider's first render, so a throw would take the host app down. As in
+ * the injected runtime (`injected/bootstrap.ts`), the page then has no
+ * instrument and a read of it answers UNKNOWN. The capture has undone what it had
+ * patched by then.
+ *
+ * An injected runtime that reached the page first installed its own capture. It
+ * is retired BEFORE this one installs, so one capture wraps the page, but only
+ * after a trial has shown that this one can install: otherwise the page would
+ * lose the capture it had and get none.
+ */
+function installBrowserCapture(config?: BrowserCaptureConfig): BrowserEventCapture | null {
+  try {
+    if (hasInjectedCapture()) {
+      const trial = new BrowserEventCapture(config);
+      trial.install();
+      trial.uninstall();
+      retireInjectedCapture();
+    }
+    const capture = new BrowserEventCapture(config);
+    capture.install();
+    return capture;
+  } catch (error) {
+    noteUnavailable(
+      'the provider could not install its browser capture, so it records no browser events:',
+      error
+    );
+    return null;
+  }
 }
 
 /**
@@ -101,12 +136,8 @@ export function initializeUIBridge({
   // provider never turns them off once something in the realm turned them on.
   if (features.devControls === true) enableDevControls('provider-feature');
 
-  // Always-on capture — lightweight and needed for action responses. An
-  // injected runtime that reached the page first installed its own capture;
-  // it is retired BEFORE this one installs, so one capture wraps the page.
-  retireInjectedCapture();
-  const browserCapture = new BrowserEventCapture(browserCaptureConfig);
-  browserCapture.install();
+  // Always-on capture — lightweight and needed for action responses.
+  const browserCapture = installBrowserCapture(browserCaptureConfig);
 
   const navigationTracker = new NavigationTracker();
   navigationTracker.install((data: NavigationEventData) => {
@@ -231,9 +262,13 @@ export function exposeProviderOnWindow(internals: UIBridgeInternals): void {
   // search-engine's `UI_BRIDGE_DEBUG_FIND` path to fingerprint instance
   // identity (see `__UI_BRIDGE_LAST_FIND_DIAGNOSTIC__.registryTags`).
   root.registry = internals.registry;
-  root.browserCapture = internals.browserCapture;
-  // Backward-compat alias (same instance supports getSince / getRecent).
-  root.consoleCapture = internals.browserCapture;
+  // A provider without a capture leaves the page the one it has: the injected
+  // runtime's, or another provider's.
+  if (internals.browserCapture) {
+    root.browserCapture = internals.browserCapture;
+    // Backward-compat alias (same instance supports getSince / getRecent).
+    root.consoleCapture = internals.browserCapture;
+  }
   root.navigationTracker = internals.navigationTracker;
   root.shortcutTracker = internals.shortcutTracker;
   root.modalDetector = internals.modalDetector;
@@ -255,7 +290,9 @@ export function exposeProviderOnWindow(internals: UIBridgeInternals): void {
   };
 
   const providers: string[] = ['UIBridgeProvider'];
-  if (internals.browserCapture) providers.push('BrowserCapture');
+  if (isRecording(root.browserCapture as BrowserEventCapture | undefined)) {
+    providers.push('BrowserCapture');
+  }
   if (internals.navigationTracker) providers.push('NavigationTracker');
   if (internals.shortcutTracker) providers.push('ShortcutTracker');
   if (internals.modalDetector) providers.push('ModalDetector');

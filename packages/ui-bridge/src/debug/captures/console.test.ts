@@ -267,6 +267,41 @@ describe('installConsoleCapture', () => {
     expect(console.info).toBe(before.info);
   });
 
+  it.each([
+    ['refuses to be replaced', true],
+    ['ignores being replaced', false],
+  ])('puts the levels before it back where one %s, and records nothing', (_how, refuses) => {
+    const emit = vi.fn();
+    const install = () => attempt(() => installConsoleCapture(emit));
+    let installed: Outcome;
+    let taken: typeof console.error | undefined;
+    if (refuses) {
+      installed = withWarnRefusingWrites(new TypeError('the write was refused'), install, () => {
+        taken = console.error;
+      });
+      expect(taken, 'the level before it was not patched').not.toBe(spies.error);
+    } else {
+      Object.defineProperty(console, 'warn', {
+        configurable: true,
+        get: () => spies.warn,
+        set: () => {},
+      });
+      installed = install();
+      Object.defineProperty(console, 'warn', { value: spies.warn, writable: true });
+    }
+    expect(installed.threw, 'the install returned without throwing').toBe(true);
+    expect(snapshotConsole()).toStrictEqual(original);
+    console.error('after the failed install');
+    taken?.('through a patch that the page took meanwhile');
+    expect(emit).not.toHaveBeenCalled();
+
+    // Once the page allows it, each call is recorded once.
+    const dispose = installConsoleCapture(emit);
+    console.error('after the second install');
+    expect(emittedLevels(emit)).toEqual(['error']);
+    expectReturned('dispose', dispose);
+  });
+
   it('emits unhandledrejection events only when included in the allow-list', () => {
     const emit = vi.fn();
     const dispose = installConsoleCapture(emit, {

@@ -1976,6 +1976,13 @@ export interface ActionResponse {
   errorDiff?: ActionErrorDiff;
   /** Error impact assessment: how errors affected the UI (only present when significant errors occurred) */
   errorImpact?: ErrorImpact;
+  /**
+   * `false` on a successful action whose executor had no browser capture that
+   * records, as on a page where the provider could not install one. What the
+   * action caused in the browser is then UNKNOWN: where the four fields above
+   * are absent, that does not say it caused nothing. Absent in every other case.
+   */
+  browserEventsMeasured?: false;
   /** D3 effect-calculus verification: predicted-vs-observed outcome for this action (present only when a signature resolved). */
   effectVerification?: EffectVerification;
   /**

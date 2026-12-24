@@ -19,6 +19,7 @@ import type {
   NetworkEvent,
   NetworkEventCallback,
 } from './types';
+import { putBackMethods, replaceMethod } from '../core/replace-method';
 import { truncateCodePoints } from '../core/text';
 
 // ---------------------------------------------------------------------------
@@ -47,10 +48,8 @@ export class NetworkRequestTracker {
   private installed = false;
   private requestCounter = 0;
 
-  // Saved originals for restore
-  private originalFetch: typeof fetch | null = null;
-  private originalXHROpen: typeof XMLHttpRequest.prototype.open | null = null;
-  private originalXHRSend: typeof XMLHttpRequest.prototype.send | null = null;
+  /** What puts back each method this tracker replaced. */
+  private readonly replaced: Array<() => void> = [];
 
   constructor(config?: NetworkTrackerConfig) {
     this.config = {
@@ -68,7 +67,12 @@ export class NetworkRequestTracker {
   // Install / Destroy
   // =========================================================================
 
-  /** Patch fetch and optionally XHR to begin tracking requests. */
+  /**
+   * Patch fetch and optionally XHR to begin tracking requests. All or nothing:
+   * where the page does not let one of them be replaced, this throws with nothing
+   * patched and the tracker uninstalled. A tracker that called itself installed
+   * there would report that the page makes no requests.
+   */
   install(): void {
     if (this.installed) return;
     // This tracker observes a PAGE's requests. In a server runtime (Node, a
@@ -77,39 +81,34 @@ export class NetworkRequestTracker {
     // server's own outbound calls, credential headers included, and serve them
     // on `GET /control/network-requests`. Stay uninstalled.
     if (typeof document === 'undefined') return;
-    this.installed = true;
 
-    this.installFetchInterceptor();
-    if (this.config.trackXHR && typeof XMLHttpRequest !== 'undefined') {
-      this.installXHRInterceptor();
+    try {
+      this.installFetchInterceptor();
+      if (this.config.trackXHR && typeof XMLHttpRequest !== 'undefined') {
+        this.installXHRInterceptor();
+      }
+    } catch (error) {
+      putBackMethods(this.replaced);
+      throw error;
     }
+    this.installed = true;
   }
 
-  /** Restore original fetch/XHR and clear all state. */
+  /**
+   * Restore original fetch/XHR and clear all state. Throws where the page has
+   * locked one of them since the install, once the rest is done: the patch left
+   * in place then only forwards, until this tracker is installed again.
+   */
   destroy(): void {
     if (!this.installed) return;
     this.installed = false;
-
-    // Restore fetch
-    if (this.originalFetch) {
-      globalThis.fetch = this.originalFetch;
-      this.originalFetch = null;
-    }
-
-    // Restore XHR
-    if (this.originalXHROpen) {
-      XMLHttpRequest.prototype.open = this.originalXHROpen;
-      this.originalXHROpen = null;
-    }
-    if (this.originalXHRSend) {
-      XMLHttpRequest.prototype.send = this.originalXHRSend;
-      this.originalXHRSend = null;
-    }
 
     this.inFlight.clear();
     this.completed = [];
     this.listeners = [];
     this.requestCounter = 0;
+
+    putBackMethods(this.replaced);
   }
 
   // =========================================================================
@@ -235,17 +234,16 @@ export class NetworkRequestTracker {
 
   private installFetchInterceptor(): void {
     const origFetch = globalThis.fetch;
-    this.originalFetch = origFetch;
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const tracker = this;
 
-    globalThis.fetch = async function (
+    const trackedFetch = async function (
       input: RequestInfo | URL,
       init?: RequestInit
     ): Promise<Response> {
       const url = getUrl(input);
 
-      if (tracker.shouldIgnore(url)) {
+      if (!tracker.installed || tracker.shouldIgnore(url)) {
         return origFetch.call(globalThis, input, init);
       }
 
@@ -331,16 +329,18 @@ export class NetworkRequestTracker {
         throw err;
       }
     };
+    this.replaced.push(replaceMethod(globalThis, 'fetch', trackedFetch));
   }
 
   private installXHRInterceptor(): void {
-    this.originalXHROpen = XMLHttpRequest.prototype.open;
-    this.originalXHRSend = XMLHttpRequest.prototype.send;
+    const origOpen = XMLHttpRequest.prototype.open;
+    const origSend = XMLHttpRequest.prototype.send;
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const tracker = this;
 
     // Patch open to capture URL and method
-    XMLHttpRequest.prototype.open = function (
+    const trackedOpen = function (
+      this: XMLHttpRequest,
       method: string,
       url: string | URL,
       async?: boolean,
@@ -353,11 +353,15 @@ export class NetworkRequestTracker {
       };
       xhr.__netTrackerMethod = method;
       xhr.__netTrackerUrl = typeof url === 'string' ? url : url.href;
-      return tracker.originalXHROpen!.call(this, method, url, async ?? true, username, password);
+      return origOpen.call(this, method, url, async ?? true, username, password);
     };
+    this.replaced.push(replaceMethod(XMLHttpRequest.prototype, 'open', trackedOpen));
 
     // Patch send to track the request
-    XMLHttpRequest.prototype.send = function (body?: Document | XMLHttpRequestBodyInit | null) {
+    const trackedSend = function (
+      this: XMLHttpRequest,
+      body?: Document | XMLHttpRequestBodyInit | null
+    ) {
       const xhr = this as XMLHttpRequest & {
         __netTrackerMethod?: string;
         __netTrackerUrl?: string;
@@ -366,8 +370,8 @@ export class NetworkRequestTracker {
       const url = xhr.__netTrackerUrl || '';
       const method = (xhr.__netTrackerMethod || 'GET').toUpperCase();
 
-      if (tracker.shouldIgnore(url)) {
-        return tracker.originalXHRSend!.call(this, body);
+      if (!tracker.installed || tracker.shouldIgnore(url)) {
+        return origSend.call(this, body);
       }
 
       const id = tracker.generateId();
@@ -452,8 +456,9 @@ export class NetworkRequestTracker {
         entry.error = 'Request aborted';
       });
 
-      return tracker.originalXHRSend!.call(this, body);
+      return origSend.call(this, body);
     };
+    this.replaced.push(replaceMethod(XMLHttpRequest.prototype, 'send', trackedSend));
   }
 
   // =========================================================================

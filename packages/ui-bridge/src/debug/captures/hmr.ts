@@ -265,14 +265,20 @@ export function installHmrCapture(emit: Emit): () => void {
   if (typeof window === 'undefined') return () => {};
 
   const cleanups: (() => void)[] = [];
-
-  // Install both transports — the one matching the bundler will intercept
-  installConstructorCapture('WebSocket', emit, cleanups); // Next.js 15+
-  installConstructorCapture('EventSource', emit, cleanups); // Next.js ≤14 / other bundlers
-
-  return () => {
+  const stop = () => {
     for (const cleanup of cleanups) {
       cleanup();
     }
   };
+
+  // Install both transports — the one matching the bundler will intercept. Where
+  // the page has locked the second, the first is put back and the install throws.
+  try {
+    installConstructorCapture('WebSocket', emit, cleanups); // Next.js 15+
+    installConstructorCapture('EventSource', emit, cleanups); // Next.js ≤14 / other bundlers
+  } catch (error) {
+    stop();
+    throw error;
+  }
+  return stop;
 }

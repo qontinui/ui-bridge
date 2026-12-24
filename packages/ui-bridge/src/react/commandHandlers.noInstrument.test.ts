@@ -343,6 +343,134 @@ describe('capture reads with no capture in the realm answer CAPTURE_UNAVAILABLE'
   });
 });
 
+/**
+ * A capture that was uninstalled, as its provider's unmount does, still holds
+ * what it recorded. That is evidence; that it holds nothing is not, because
+ * since then nothing was watching.
+ */
+describe('capture reads over a capture that has stopped', () => {
+  const pageFetch = window.fetch;
+  beforeEach(() => {
+    window.fetch = async () => new Response(null, { status: 500 });
+  });
+  afterEach(() => {
+    window.fetch = pageFetch;
+  });
+
+  const logAnError = async () => console.error('before it stopped');
+
+  /** `read`, over a capture that recorded what `record` does and then stopped. */
+  const afterStop = <T>(record: () => Promise<unknown>, read: () => Promise<T>) =>
+    withCapture(async (cap) => {
+      await record();
+      cap.uninstall();
+      return read();
+    });
+
+  const READS = [
+    ['getBrowserEvents', {}, 'events'],
+    ['getTimeline', {}, 'events'],
+    ['getHealthReport', {}, 'recentErrors'],
+    ['getConsoleErrors', {}, 'errors'],
+    ['getConsoleErrors', { group: true }, 'groups'],
+    ['getNetworkChains', {}, 'chains'],
+    ['getErrorSnapshots', {}, 'snapshots'],
+    ['getErrorReport', {}, 'recentErrors'],
+  ] as const;
+
+  it.each(READS)('%s %j — it recorded none: UNKNOWN', async (action, payload, field) => {
+    const r = await afterStop(
+      async () => {},
+      () => executeCommand(action, payload, emptyBridge)
+    );
+    expectUnavailable(r, 'CAPTURE_UNAVAILABLE');
+    expect(r).not.toHaveProperty(field);
+    expect((r as Failure).error).toContain('capture has stopped recording, so');
+  });
+
+  it.each(READS)(
+    '%s %j — what it recorded is served, and marked',
+    async (action, payload, field) => {
+      const r = await afterStop(
+        async () => {
+          await logAnError();
+          await window.fetch('/api/orders');
+        },
+        () => executeCommand(action, payload, emptyBridge)
+      );
+      expect(r).toMatchObject({
+        [field]: expect.arrayContaining([expect.anything()]),
+        recording: false,
+      });
+    }
+  );
+
+  it('a read of one kind does not count what it recorded of another', async () => {
+    const r = await afterStop(logAnError, () =>
+      executeCommand('getNetworkChains', {}, emptyBridge)
+    );
+    expectUnavailable(r, 'CAPTURE_UNAVAILABLE');
+  });
+
+  it('no error session and no baseline is taken from it, and none is compared with it', async () => {
+    const label = uniqueLabel();
+    await withCapture(() => executeCommand('captureErrorBaseline', { label }, emptyBridge));
+    await afterStop(logAnError, async () => {
+      for (const [action, payload] of [
+        ['startErrorSession', {}],
+        ['captureErrorBaseline', { label: uniqueLabel() }],
+        ['compareErrorBaseline', { label }],
+      ] as const) {
+        expectUnavailable(
+          await executeCommand(action, payload, emptyBridge),
+          'CAPTURE_UNAVAILABLE'
+        );
+      }
+    });
+  });
+
+  it('an error session ends on the errors it recorded, and stays open where it recorded none', async () => {
+    const started = await afterStop(
+      () => executeCommand('startErrorSession', {}, emptyBridge),
+      () => executeCommand('endErrorSession', {}, emptyBridge)
+    );
+    expectUnavailable(started, 'CAPTURE_UNAVAILABLE');
+    expect(await executeCommand('getErrorSessions', {}, emptyBridge)).toMatchObject({
+      activeSession: { id: expect.any(String) },
+    });
+
+    const ended = await afterStop(logAnError, () =>
+      executeCommand('endErrorSession', {}, emptyBridge)
+    );
+    expect(ended).toMatchObject({
+      session: { newErrors: [{ message: 'before it stopped' }] },
+      recording: false,
+    });
+  });
+
+  it('getDiagnostics does not offer the debug reads', async () => {
+    const offered = async () =>
+      ((await executeCommand('getDiagnostics', {}, emptyBridge)) as { capabilities: string[] })
+        .capabilities;
+    await withCapture(async (cap) => {
+      setRealm({ browserCapture: cap, consoleCapture: cap });
+      expect(await offered()).toContain('debug');
+      cap.uninstall();
+      expect(await offered()).not.toContain('debug');
+    });
+  });
+
+  it("an older SDK's capture, which does not say whether it records, is read as before", async () => {
+    await withCapture(async (cap) => {
+      const older = Object.create(cap, { isInstalled: { value: undefined } });
+      setRealm({ browserCapture: older });
+      expect(await executeCommand('getHealthReport', {}, emptyBridge)).toMatchObject({
+        healthy: true,
+      });
+    });
+  });
+});
+
 describe('capture reads with a capture present (controls)', () => {
   it.each([
     ['getBrowserEvents', {}, 'events'],

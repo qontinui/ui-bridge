@@ -16,6 +16,8 @@
  *     consumed on first match; `times: "always"` entries stay until deleted.
  */
 
+import { replaceMethod } from '../core/replace-method';
+
 // ============================================================================
 // Public types
 // ============================================================================
@@ -389,7 +391,7 @@ export function installStubFetchInterceptor(): void {
   stubInterceptorRealFetch = window.fetch.bind(window);
   const realFetch = stubInterceptorRealFetch;
   const registry = getGlobalStubRegistry();
-  window.fetch = async (input, init) => {
+  replaceMethod(window, 'fetch', async (input, init) => {
     // Extract URL + method without constructing a Request (jsdom-safe).
     const url =
       typeof input === 'string'
@@ -409,6 +411,6 @@ export function installStubFetchInterceptor(): void {
       return match.buildResponse();
     }
     return realFetch(input as RequestInfo, init);
-  };
+  });
   stubInterceptorInstalled = true;
 }

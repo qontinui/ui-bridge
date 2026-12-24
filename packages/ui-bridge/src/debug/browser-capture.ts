@@ -180,6 +180,11 @@ export class BrowserEventCapture {
     }
   }
 
+  /** Whether this capture is installed, and so recording. */
+  get isInstalled(): boolean {
+    return this.installed;
+  }
+
   /**
    * Install all enabled capture sub-modules.
    * Safe to call multiple times (no-ops if already installed).

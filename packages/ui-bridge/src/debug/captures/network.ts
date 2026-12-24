@@ -7,6 +7,7 @@
  */
 
 import type { NetworkCapturedEvent, AnyCapturedEvent } from '../browser-capture-types';
+import { replaceMethod } from '../../core/replace-method';
 import { recordObservedReport, statusReportKey } from '../observed-reports';
 
 type Emit = (event: AnyCapturedEvent) => void;
@@ -151,7 +152,7 @@ export function installNetworkCapture(emit: Emit, options?: NetworkOptions): () 
   };
 
   (patchedFetch as unknown as Record<symbol, unknown>)[WRAPPED_BY_NETWORK_CAPTURE] = true;
-  window.fetch = patchedFetch;
+  replaceMethod(window, 'fetch', patchedFetch);
 
   // Restore the original only while `window.fetch` still holds OUR patch: a
   // wrapper installed on top of it since is left in place, and this patch
