@@ -1453,7 +1453,13 @@ class UIBridgeClient:
         until: int | None = None,
         limit: int | None = None,
     ) -> list[RenderLogEntry]:
-        """Get render log entries."""
+        """Get render log entries.
+
+        Raises:
+            UIBridgeError: With code ``UB-OBS-PRODUCER-NOT-RUN`` when no render
+                log is running in the page (the ``renderLog`` feature is off):
+                its entries are unknown, which is not an empty list.
+        """
         params: dict[str, Any] = {}
         if entry_type:
             params["type"] = entry_type
@@ -1468,12 +1474,22 @@ class UIBridgeClient:
         return [RenderLogEntry.model_validate(entry) for entry in data]
 
     def capture_snapshot(self) -> dict[str, Any]:
-        """Capture a DOM snapshot."""
+        """Capture a DOM snapshot.
+
+        Raises:
+            UIBridgeError: With code ``UB-OBS-PRODUCER-NOT-RUN`` when no render
+                log is running in the page (the ``renderLog`` feature is off).
+        """
         result: dict[str, Any] = self._request("POST", "/render-log/snapshot")
         return result
 
     def clear_render_log(self) -> None:
-        """Clear the render log."""
+        """Clear the render log.
+
+        Raises:
+            UIBridgeError: With code ``UB-OBS-PRODUCER-NOT-RUN`` when no render
+                log is running in the page (the ``renderLog`` feature is off).
+        """
         self._request("DELETE", "/render-log")
 
     # ==========================================================================
@@ -1790,7 +1806,13 @@ class RenderLogControl:
         until: int | None = None,
         limit: int | None = None,
     ) -> list[RenderLogEntry]:
-        """Get render log entries."""
+        """Get render log entries.
+
+        Raises:
+            UIBridgeError: With code ``UB-OBS-PRODUCER-NOT-RUN`` when no render
+                log is running in the page (the ``renderLog`` feature is off):
+                its entries are unknown, which is not an empty list.
+        """
         return self._client.get_render_log(
             entry_type=entry_type,
             since=since,
@@ -1799,11 +1821,21 @@ class RenderLogControl:
         )
 
     def snapshot(self) -> dict[str, Any]:
-        """Capture a DOM snapshot."""
+        """Capture a DOM snapshot.
+
+        Raises:
+            UIBridgeError: With code ``UB-OBS-PRODUCER-NOT-RUN`` when no render
+                log is running in the page (the ``renderLog`` feature is off).
+        """
         return self._client.capture_snapshot()
 
     def clear(self) -> None:
-        """Clear the render log."""
+        """Clear the render log.
+
+        Raises:
+            UIBridgeError: With code ``UB-OBS-PRODUCER-NOT-RUN`` when no render
+                log is running in the page (the ``renderLog`` feature is off).
+        """
         self._client.clear_render_log()
 
 

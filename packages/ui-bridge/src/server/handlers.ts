@@ -87,7 +87,8 @@ import {
 } from './selector-match';
 import { buildComponentNotFoundError } from './component-not-found';
 import { describeInnerFailure } from './inner-failure';
-import { noCapture } from '../core/instrument-unavailable';
+import { noCapture, noRenderLog } from '../core/instrument-unavailable';
+import { selectRenderLogEntries } from '../render-log/select-entries';
 import {
   CONSOLE_ERRORS_QUERY_TYPES,
   ERROR_SNAPSHOTS_QUERY_TYPES,
@@ -2065,24 +2066,8 @@ export function createHandlers(
 
     getRenderLog: async (query?: RenderLogQuery): Promise<APIResponse<RenderLogEntry[]>> => {
       try {
-        const entries = registry.getRenderLog?.() ?? [];
-
-        let filtered = entries;
-
-        if (query?.type) {
-          filtered = filtered.filter((e) => e.type === query.type);
-        }
-        if (query?.since) {
-          filtered = filtered.filter((e) => e.timestamp >= query.since!);
-        }
-        if (query?.until) {
-          filtered = filtered.filter((e) => e.timestamp <= query.until!);
-        }
-        if (query?.limit) {
-          filtered = filtered.slice(0, query.limit);
-        }
-
-        return success(filtered);
+        if (!registry.getRenderLog) return liftInnerFailure(noRenderLog());
+        return success(selectRenderLogEntries(registry.getRenderLog(), query));
       } catch (err) {
         return error((err as Error).message, 'RENDER_LOG_ERROR');
       }
@@ -2090,7 +2075,10 @@ export function createHandlers(
 
     clearRenderLog: async (): Promise<APIResponse<void>> => {
       try {
-        registry.clearRenderLog?.();
+        if (!registry.clearRenderLog) {
+          return liftInnerFailure(noRenderLog('nothing was cleared'));
+        }
+        registry.clearRenderLog();
         return success(undefined);
       } catch (err) {
         return error((err as Error).message, 'RENDER_LOG_ERROR');
@@ -2099,8 +2087,10 @@ export function createHandlers(
 
     captureSnapshot: async (): Promise<APIResponse<unknown>> => {
       try {
-        const snapshot = registry.captureSnapshot?.();
-        return success(snapshot);
+        if (!registry.captureSnapshot) {
+          return liftInnerFailure(noRenderLog('no snapshot was captured'));
+        }
+        return success(registry.captureSnapshot());
       } catch (err) {
         return error((err as Error).message, 'SNAPSHOT_ERROR');
       }

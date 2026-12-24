@@ -20,14 +20,16 @@ import { runnerRunStatus, runnerRunVerdict, startedRunVerdict } from '@qontinui/
 import { componentActionInvocation, withCheckedFields } from './component-action-request';
 import { diagnosePageHealth, pageHealthUnknown } from './page-health';
 import type { PageHealthObservation } from './page-health';
-import type { RenderLogEntry } from '@qontinui/ui-bridge/render-log';
+import { selectRenderLogEntries, type RenderLogEntry } from '@qontinui/ui-bridge/render-log';
 import type {
   ActionFailureDetails,
   ElementHistoryOptions,
   ElementLogEntry,
+  InstrumentUnavailable,
 } from '@qontinui/ui-bridge/core';
 import {
   answersToNamedType,
+  noRenderLog,
   requestedRole,
   roleAttrForMatching,
   serializeRegisteredElement,
@@ -218,6 +220,15 @@ function error<T = unknown>(message: string, code?: string, data?: unknown): API
     ...(data !== undefined ? { data: data as T } : {}),
     timestamp: Date.now(),
   };
+}
+
+/**
+ * A command whose instrument is not running, as the UNKNOWN every other
+ * transport answers: the canonical code on the envelope, the raw one under
+ * `data.failureDetails.errorCode`.
+ */
+function instrumentUnavailable<T>(inner: InstrumentUnavailable): APIResponse<T> {
+  return error<T>(inner.error, inner.failureDetails.errorCode, inner);
 }
 
 /**
@@ -562,24 +573,8 @@ export function createHandlers(
 
     getRenderLog: async (query?: RenderLogQuery): Promise<APIResponse<RenderLogEntry[]>> => {
       try {
-        const entries = registry.getRenderLog?.() ?? [];
-
-        let filtered = entries;
-
-        if (query?.type) {
-          filtered = filtered.filter((e) => e.type === query.type);
-        }
-        if (query?.since) {
-          filtered = filtered.filter((e) => e.timestamp >= query.since!);
-        }
-        if (query?.until) {
-          filtered = filtered.filter((e) => e.timestamp <= query.until!);
-        }
-        if (query?.limit) {
-          filtered = filtered.slice(0, query.limit);
-        }
-
-        return success(filtered);
+        if (!registry.getRenderLog) return instrumentUnavailable(noRenderLog());
+        return success(selectRenderLogEntries(registry.getRenderLog(), query));
       } catch (err) {
         return error((err as Error).message, 'RENDER_LOG_ERROR');
       }
@@ -587,7 +582,10 @@ export function createHandlers(
 
     clearRenderLog: async (): Promise<APIResponse<void>> => {
       try {
-        registry.clearRenderLog?.();
+        if (!registry.clearRenderLog) {
+          return instrumentUnavailable(noRenderLog('nothing was cleared'));
+        }
+        registry.clearRenderLog();
         return success(undefined);
       } catch (err) {
         return error((err as Error).message, 'RENDER_LOG_ERROR');
@@ -596,8 +594,10 @@ export function createHandlers(
 
     captureSnapshot: async (): Promise<APIResponse<unknown>> => {
       try {
-        const snapshot = registry.captureSnapshot?.();
-        return success(snapshot);
+        if (!registry.captureSnapshot) {
+          return instrumentUnavailable(noRenderLog('no snapshot was captured'));
+        }
+        return success(registry.captureSnapshot());
       } catch (err) {
         return error((err as Error).message, 'SNAPSHOT_ERROR');
       }
