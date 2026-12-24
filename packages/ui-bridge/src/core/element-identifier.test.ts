@@ -318,6 +318,16 @@ describe('generateXPath outside the light HTML tree', () => {
     expect(found.singleNodeValue).toBe(g);
   });
 
+  it('keeps the xpath fallback inside the root it was given', () => {
+    document.body.innerHTML = '<ul data-testid="o"><li></li></ul><section></section>';
+    const li = document.querySelector('li')!;
+    const xpath = generateXPath(li);
+    const elsewhere = document.querySelector('section')!;
+    expect(findElementByIdentifier(xpath, elsewhere)).toBeNull();
+    expect(findElementByIdentifier({ xpath, selector: '' }, elsewhere)).toBeNull();
+    expect(findElementByIdentifier(xpath, li.parentElement!)).toBe(li);
+  });
+
   it('resolves an SVG element through the xpath fallback', () => {
     document.body.innerHTML = '<div><svg><g></g></svg></div>';
     const g = document.querySelector('g') as SVGElement;

@@ -186,6 +186,11 @@ export function createElementIdentifier(element: HTMLElement | SVGElement): Elem
   };
 }
 
+/** Is `node` an element under `root`? A `//` xpath searches the whole document. */
+function isWithin(root: ParentNode, node: Node | null): node is HTMLElement | SVGElement {
+  return isDomElement(node) && root.contains(node);
+}
+
 /**
  * Find an element by its identifier
  *
@@ -238,7 +243,7 @@ export function findElementByIdentifier(
         XPathResult.FIRST_ORDERED_NODE_TYPE,
         null
       );
-      if (isDomElement(result.singleNodeValue)) {
+      if (isWithin(root, result.singleNodeValue)) {
         return result.singleNodeValue;
       }
     } catch {
@@ -288,7 +293,7 @@ export function findElementByIdentifier(
         XPathResult.FIRST_ORDERED_NODE_TYPE,
         null
       );
-      if (isDomElement(result.singleNodeValue)) {
+      if (isWithin(root, result.singleNodeValue)) {
         return result.singleNodeValue;
       }
     } catch {
