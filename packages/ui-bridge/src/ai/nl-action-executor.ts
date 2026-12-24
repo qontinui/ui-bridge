@@ -28,6 +28,7 @@ import {
   validateParsedAction,
   isPageScroll,
   NL_PAGE_SCROLL_STEP,
+  timedWaitMs,
 } from './nl-action-parser';
 import { SearchEngine, type SearchEngineConfig } from './search-engine';
 import { createErrorContext } from './error-context';
@@ -207,6 +208,12 @@ export class NLActionExecutor {
     if (isPageScroll(parsed))
       return this.scrollPage(parsed, request.instruction, threshold, startTime);
 
+    const waitMs = timedWaitMs(parsed);
+    if (waitMs !== undefined) {
+      const limit = request.timeout ?? this.config.defaultTimeout;
+      return this.pause(parsed, waitMs, limit, threshold, startTime);
+    }
+
     // Build search criteria from parsed action
     const searchCriteria = this.buildSearchCriteria(parsed);
 
@@ -290,6 +297,12 @@ export class NLActionExecutor {
 
     if (isPageScroll(parsed))
       return this.scrollPage(parsed, parsed.rawInstruction, confidenceThreshold, startTime);
+
+    const waitMs = timedWaitMs(parsed);
+    if (waitMs !== undefined) {
+      const limit = this.config.defaultTimeout;
+      return this.pause(parsed, waitMs, limit, confidenceThreshold, startTime);
+    }
 
     // Build search criteria
     const searchCriteria = this.buildSearchCriteria(parsed);
@@ -591,6 +604,41 @@ export class NLActionExecutor {
         )
       );
     }
+  }
+
+  /**
+   * Sit out a timed wait ("wait 2 seconds"). No element is searched for, so
+   * `elementUsed` is a `page` placeholder. A wait longer than the action
+   * timeout is refused before it starts.
+   */
+  private async pause(
+    parsed: ParsedAction,
+    waitMs: number,
+    limitMs: number,
+    threshold: number,
+    startTime: number
+  ): Promise<NLActionResponse> {
+    if (waitMs > limitMs) {
+      return this.createFailureResponse(
+        startTime,
+        'UB-VALIDATION-ERROR',
+        `A wait of ${waitMs}ms is longer than the ${limitMs}ms action timeout`,
+        parsed.rawInstruction,
+        [],
+        threshold
+      );
+    }
+    await new Promise((resolve) => setTimeout(resolve, waitMs));
+    const page = placeholderElement('page', 'The page (timed wait)', true);
+    return {
+      success: true,
+      executedAction: describeAction(parsed),
+      elementUsed: page,
+      confidence: 1,
+      elementState: page.state,
+      durationMs: performance.now() - startTime,
+      timestamp: Date.now(),
+    };
   }
 
   /**

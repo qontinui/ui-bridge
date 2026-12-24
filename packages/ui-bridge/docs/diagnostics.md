@@ -110,7 +110,7 @@ The action could not be completed.
 ### Default recovery template
 
 - **Check if the element is interactable** — confidence: 0.7, retryable: no, priority: 1
-- **Wait and retry the action** — command: `wait 1 second then retry`, confidence: 0.6, retryable: yes, priority: 2
+- **Wait and retry the action** — command: `wait 1 second`, confidence: 0.6, retryable: yes, priority: 2
 
 ### See also
 
@@ -215,7 +215,7 @@ An assertion targeted an element that does not exist.
 
 ### Default recovery template
 
-- **Verify the element id/selector and that it is rendered before asserting** — command: `wait for element`, confidence: 0.5, retryable: yes, priority: 1
+- **Verify the element id/selector and that it is rendered before asserting** — confidence: 0.5, retryable: yes, priority: 1
 
 ### See also
 
@@ -295,7 +295,7 @@ An assertion about element visibility failed.
 
 ### Default recovery template
 
-- **Wait for the element to reach the expected visibility and re-assert** — command: `wait for element`, confidence: 0.6, retryable: yes, priority: 1
+- **Wait for the element to reach the expected visibility and re-assert** — confidence: 0.6, retryable: yes, priority: 1
 
 ### See also
 
@@ -360,7 +360,7 @@ The element is disabled and cannot be interacted with.
 
 - **Fill in required fields first** — confidence: 0.8, retryable: no, priority: 1
 - **Complete prerequisite steps** — confidence: 0.7, retryable: no, priority: 2
-- **Wait for '${elementId}' to become enabled** — command: `wait for element to be enabled`, confidence: 0.6, retryable: yes, priority: 3
+- **Wait for '${elementId}' to become enabled** — confidence: 0.6, retryable: yes, priority: 3
 
 ### See also
 
@@ -382,7 +382,7 @@ The element is present and visible but disabled, so it cannot be interacted with
 
 - **Fill in required fields first** — confidence: 0.8, retryable: no, priority: 1
 - **Complete prerequisite steps in the form** — confidence: 0.7, retryable: no, priority: 2
-- **Wait for the element to become enabled** — command: `wait for element to be enabled`, confidence: 0.6, retryable: yes, priority: 3
+- **Wait for the element to become enabled** — confidence: 0.6, retryable: yes, priority: 3
 
 ### See also
 
@@ -403,7 +403,7 @@ No element matching the target description or selector could be found.
 
 ### Default recovery template
 
-- **Wait for the page to fully load, then look for '${elementId}' again** — command: `wait for page to load`, confidence: 0.7, retryable: yes, priority: 1
+- **Wait for the page to fully load, then look for '${elementId}' again** — confidence: 0.7, retryable: yes, priority: 1
 - **Use a different description for the element '${elementId}'** — confidence: 0.8, retryable: no, priority: 2
 - **Scroll the page to reveal '${elementId}'** — command: `scroll down`, confidence: 0.6, retryable: yes, priority: 3
 
@@ -425,7 +425,7 @@ The element is visible and enabled but cannot receive the interaction (e.g. anim
 
 ### Default recovery template
 
-- **Scroll the element into the viewport** — command: `scroll to element`, confidence: 0.8, retryable: yes, priority: 1
+- **Scroll the element into the viewport** — confidence: 0.8, retryable: yes, priority: 1
 - **Wait for animations to complete** — confidence: 0.7, retryable: yes, priority: 2
 
 ### See also
@@ -447,9 +447,9 @@ The element exists in the DOM but is not currently visible.
 
 ### Default recovery template
 
-- **Scroll to make '${elementId}' visible** — command: `scroll to element`, confidence: 0.9, retryable: yes, priority: 1
+- **Scroll to make '${elementId}' visible** — confidence: 0.9, retryable: yes, priority: 1
 - **Close any blocking modals or popups** — confidence: 0.8, retryable: yes, priority: 2
-- **Wait for any loading overlays to disappear** — command: `wait for loading`, confidence: 0.7, retryable: yes, priority: 3
+- **Wait for any loading overlays to disappear** — confidence: 0.7, retryable: yes, priority: 3
 
 ### See also
 
@@ -528,7 +528,7 @@ Page health: a loading/skeleton/spinner CSS class was detected on a visible elem
 
 ### Default recovery template
 
-- **Wait for the loading indicator to clear and re-run the health check** — command: `wait for loading`, confidence: 0.6, retryable: yes, priority: 1
+- **Wait for the loading indicator to clear and re-run the health check** — confidence: 0.6, retryable: yes, priority: 1
 
 ### See also
 
@@ -547,7 +547,7 @@ Page health: loading-indicating text was detected, suggesting the page is not se
 
 ### Default recovery template
 
-- **Wait for loading to complete and re-run the health check** — command: `wait for loading`, confidence: 0.6, retryable: yes, priority: 1
+- **Wait for loading to complete and re-run the health check** — confidence: 0.6, retryable: yes, priority: 1
 
 ### See also
 
@@ -586,7 +586,7 @@ Page health: rendered elements occupy a critically/abnormally small fraction of 
 
 ### Default recovery template
 
-- **Wait for the page to finish loading and re-run the health check** — command: `wait for page to load`, confidence: 0.6, retryable: yes, priority: 1
+- **Wait for the page to finish loading and re-run the health check** — confidence: 0.6, retryable: yes, priority: 1
 
 ### See also
 
@@ -665,7 +665,7 @@ Page health: the content region has very few elements.
 
 ### Default recovery template
 
-- **Wait for content to finish loading and re-run the health check** — command: `wait for loading`, confidence: 0.5, retryable: yes, priority: 1
+- **Wait for content to finish loading and re-run the health check** — confidence: 0.5, retryable: yes, priority: 1
 
 ### See also
 
@@ -896,7 +896,7 @@ Observation unknown: a required input was absent (no `elements` array, no geomet
 
 ### Default recovery template
 
-- **Re-take the snapshot once the page has settled, then observe again** — command: `wait for page to load`, confidence: 0.6, retryable: yes, priority: 1
+- **Re-take the snapshot once the page has settled, then observe again** — confidence: 0.6, retryable: yes, priority: 1
 - **Supply the missing input explicitly (e.g. a snapshot or viewport) if the route accepts it** — confidence: 0.5, retryable: no, priority: 2
 
 ### See also
@@ -1189,7 +1189,7 @@ Observation unknown: the producer did not run because there was nothing to look 
 
 ### Default recovery template
 
-- **Wait for the page to finish loading and observe again** — command: `wait for page to load`, confidence: 0.7, retryable: yes, priority: 1
+- **Wait for the page to finish loading and observe again** — confidence: 0.7, retryable: yes, priority: 1
 - **Confirm the UI Bridge provider is mounted in the app** — confidence: 0.5, retryable: no, priority: 2
 
 ### See also

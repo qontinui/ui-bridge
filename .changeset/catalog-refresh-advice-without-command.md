@@ -3,4 +3,4 @@
 'ui-bridge-python': patch
 ---
 
-The diagnostics catalog's reload advice no longer carries `refresh` or `refresh page`. Neither parses as an instruction, so `attemptRecovery` ran it ahead of the advice without a command, failed with a parse error and spent a retry; with `maxRetries: 1` the original instruction was never replayed. The advice stays.
+The diagnostics catalog and the React relay no longer put a command on recovery advice that could never run: `refresh` and `refresh page` did not parse, and `wait for element`, `wait for page to load`, `wait for loading` and `scroll to element` searched for elements of those names. Each failed and spent a retry; with `maxRetries: 1` the original instruction was never replayed. The advice stays.

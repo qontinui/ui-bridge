@@ -552,7 +552,6 @@ function getRecoverySuggestions(errorCode: string) {
       return [
         {
           suggestion: 'Wait for the page to fully load',
-          command: 'wait for page to load',
           confidence: 0.7,
           retryable: true,
         },
@@ -566,7 +565,6 @@ function getRecoverySuggestions(errorCode: string) {
       return [
         {
           suggestion: 'Scroll to make the element visible',
-          command: 'scroll to element',
           confidence: 0.9,
           retryable: true,
         },
