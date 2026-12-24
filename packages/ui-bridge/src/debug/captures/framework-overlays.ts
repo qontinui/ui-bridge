@@ -237,13 +237,19 @@ export function getActiveOverlays(): DetectedErrorOverlay[] {
 // Public: install MutationObserver-based capture
 // ---------------------------------------------------------------------------
 
-export function installFrameworkOverlayCapture(emit: Emit): () => void {
+/**
+ * `reported` holds the overlays that were recorded while they were visible. A
+ * caller that installs this again passes the same set, and an overlay that is
+ * still there is not recorded a second time. An overlay is known by its framework:
+ * another error that has taken its place since is not recorded either.
+ */
+export function installFrameworkOverlayCapture(
+  emit: Emit,
+  reported: Set<string> = new Set()
+): () => void {
   if (typeof window === 'undefined' || typeof MutationObserver === 'undefined') {
     return () => {};
   }
-
-  // Track which overlays we've already reported as visible to avoid duplicates
-  const reported = new Set<string>();
 
   function check() {
     let overlays: DetectedErrorOverlay[];
@@ -299,6 +305,5 @@ export function installFrameworkOverlayCapture(emit: Emit): () => void {
 
   return () => {
     observer.disconnect();
-    reported.clear();
   };
 }

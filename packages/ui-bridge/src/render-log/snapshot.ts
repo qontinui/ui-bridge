@@ -4,6 +4,7 @@
  * Manages render log entries and provides persistence options.
  */
 
+import { watchHistory } from '../core/watch-history';
 import type { DOMSnapshot, DOMChange, CaptureOptions } from './dom-capture';
 import { captureDOMSnapshot, DOMChangeObserver } from './dom-capture';
 
@@ -207,6 +208,7 @@ export class RenderLogManager {
   private storage: RenderLogStorage;
   private changeObserver: DOMChangeObserver | null = null;
   private snapshotTimer: ReturnType<typeof setInterval> | null = null;
+  private stopWatchingHistory: (() => void) | null = null;
   private pendingChanges: DOMChange[] = [];
   private options: RenderLogOptions;
   private started = false;
@@ -217,10 +219,16 @@ export class RenderLogManager {
   }
 
   /**
-   * Start capturing
+   * Start capturing. Throws, with nothing started, on a page that has locked its
+   * `history`.
    */
   start(): void {
     if (this.started) return;
+
+    // Set up navigation observer. First, because it is the part that can throw.
+    if (this.options.captureOnNavigation !== false) {
+      this.stopWatchingHistory = this.watchNavigation();
+    }
     this.started = true;
 
     // Set up change observer
@@ -236,11 +244,6 @@ export class RenderLogManager {
         },
       });
       this.changeObserver.start();
-    }
-
-    // Set up navigation observer
-    if (this.options.captureOnNavigation !== false) {
-      this.setupNavigationObserver();
     }
 
     // Set up periodic snapshots
@@ -263,6 +266,9 @@ export class RenderLogManager {
 
     this.changeObserver?.stop();
     this.changeObserver = null;
+
+    this.stopWatchingHistory?.();
+    this.stopWatchingHistory = null;
 
     if (this.snapshotTimer) {
       clearInterval(this.snapshotTimer);
@@ -433,43 +439,14 @@ export class RenderLogManager {
     this.options.onEntry?.(entry);
   }
 
-  private setupNavigationObserver(): void {
+  private watchNavigation(): () => void {
     let lastUrl = window.location.href;
-
-    // History API
-    const originalPushState = history.pushState;
-    const originalReplaceState = history.replaceState;
-
-    history.pushState = (...args) => {
-      const result = originalPushState.apply(history, args);
+    return watchHistory((change) => {
       const newUrl = window.location.href;
-      if (newUrl !== lastUrl) {
-        this.logNavigation(lastUrl, newUrl, 'push');
-        this.captureSnapshot({ trigger: 'navigation' });
-        lastUrl = newUrl;
-      }
-      return result;
-    };
-
-    history.replaceState = (...args) => {
-      const result = originalReplaceState.apply(history, args);
-      const newUrl = window.location.href;
-      if (newUrl !== lastUrl) {
-        this.logNavigation(lastUrl, newUrl, 'replace');
-        this.captureSnapshot({ trigger: 'navigation' });
-        lastUrl = newUrl;
-      }
-      return result;
-    };
-
-    // Popstate (back/forward)
-    window.addEventListener('popstate', () => {
-      const newUrl = window.location.href;
-      if (newUrl !== lastUrl) {
-        this.logNavigation(lastUrl, newUrl, 'pop');
-        this.captureSnapshot({ trigger: 'navigation' });
-        lastUrl = newUrl;
-      }
+      if (newUrl === lastUrl) return;
+      this.logNavigation(lastUrl, newUrl, change);
+      this.captureSnapshot({ trigger: 'navigation' });
+      lastUrl = newUrl;
     });
   }
 }

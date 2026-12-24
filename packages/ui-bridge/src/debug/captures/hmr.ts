@@ -121,6 +121,13 @@ interface Listenable {
   readonly readyState?: number;
 }
 
+/**
+ * The HMR transports a capture was listening to when it stopped. The page keeps
+ * them, so the wrapped constructors never see them again: a caller that installs
+ * the capture again passes the same map, and it listens to them again.
+ */
+export type HmrTransports = Map<'WebSocket' | 'EventSource', Listenable[]>;
+
 /** One HMR transport this capture listens to, with the listener that prunes it. */
 interface TrackedSource {
   source: Listenable;
@@ -155,7 +162,8 @@ interface TrackedSource {
 function installConstructorCapture(
   name: 'WebSocket' | 'EventSource',
   emit: Emit,
-  cleanups: (() => void)[]
+  cleanups: (() => void)[],
+  transports: HmrTransports
 ): void {
   const win = window as unknown as Record<string, unknown>;
   const Original = win[name] as (new (...args: unknown[]) => Listenable) | undefined;
@@ -193,6 +201,34 @@ function installConstructorCapture(
   const sweepClosed = (): void => {
     for (const entry of [...tracked]) if (isClosed(entry)) untrack(entry);
   };
+  const listenTo = (source: Listenable): void => {
+    const handler = (event: MessageEvent) => {
+      if (sink && typeof event.data === 'string') processHmrMessage(event.data, sink);
+    };
+    const entry: TrackedSource = {
+      source,
+      handler,
+      pruneEvent,
+      prune: () => {
+        if (pruneEvent === 'close') return untrack(entry);
+        // An EventSource `error` with any state but CLOSED is a reconnect —
+        // unless a later listener on the same dispatch closes it. Re-check in
+        // a TASK, not a microtask: a browser drains microtasks after EACH
+        // listener of a dispatched event, so a microtask would run before
+        // the app's later `onerror` had closed the source.
+        if (isClosed(entry)) return untrack(entry);
+        const timer = setTimeout(() => {
+          pendingRechecks.delete(timer);
+          if (isClosed(entry)) untrack(entry);
+        }, 0);
+        pendingRechecks.add(timer);
+      },
+    };
+    source.addEventListener('message', handler);
+    if (pruneEvent === 'close') source.addEventListener('close', entry.prune);
+    else if (closedState !== null) source.addEventListener('error', entry.prune);
+    tracked.push(entry);
+  };
 
   // A constructor in every respect the native one is: callable only with
   // `new` (a TypeError otherwise), every argument forwarded, and `new.target`
@@ -208,33 +244,8 @@ function installConstructorCapture(
     ) as Listenable;
     const url = args[0];
     if (sink && isHmrUrl(typeof url === 'string' ? url : String(url))) {
-      const handler = (event: MessageEvent) => {
-        if (sink && typeof event.data === 'string') processHmrMessage(event.data, sink);
-      };
-      const entry: TrackedSource = {
-        source,
-        handler,
-        pruneEvent,
-        prune: () => {
-          if (pruneEvent === 'close') return untrack(entry);
-          // An EventSource `error` with any state but CLOSED is a reconnect —
-          // unless a later listener on the same dispatch closes it. Re-check in
-          // a TASK, not a microtask: a browser drains microtasks after EACH
-          // listener of a dispatched event, so a microtask would run before
-          // the app's later `onerror` had closed the source.
-          if (isClosed(entry)) return untrack(entry);
-          const timer = setTimeout(() => {
-            pendingRechecks.delete(timer);
-            if (isClosed(entry)) untrack(entry);
-          }, 0);
-          pendingRechecks.add(timer);
-        },
-      };
       sweepClosed();
-      source.addEventListener('message', handler);
-      if (pruneEvent === 'close') source.addEventListener('close', entry.prune);
-      else if (closedState !== null) source.addEventListener('error', entry.prune);
-      tracked.push(entry);
+      listenTo(source);
     }
     return source;
   } as unknown as Record<string, unknown> & { prototype: unknown };
@@ -247,10 +258,17 @@ function installConstructorCapture(
 
   win[name] = Patched;
 
+  for (const source of transports.get(name) ?? []) listenTo(source);
+  sweepClosed();
+
   cleanups.push(() => {
     sink = null;
     for (const timer of pendingRechecks) clearTimeout(timer);
     pendingRechecks.clear();
+    transports.set(
+      name,
+      tracked.map(({ source }) => source)
+    );
     for (const entry of tracked) detach(entry);
     tracked.length = 0;
     if (win[name] === Patched) win[name] = Original;
@@ -261,7 +279,7 @@ function installConstructorCapture(
 // Public API
 // ---------------------------------------------------------------------------
 
-export function installHmrCapture(emit: Emit): () => void {
+export function installHmrCapture(emit: Emit, transports: HmrTransports = new Map()): () => void {
   if (typeof window === 'undefined') return () => {};
 
   const cleanups: (() => void)[] = [];
@@ -274,8 +292,8 @@ export function installHmrCapture(emit: Emit): () => void {
   // Install both transports — the one matching the bundler will intercept. Where
   // the page has locked the second, the first is put back and the install throws.
   try {
-    installConstructorCapture('WebSocket', emit, cleanups); // Next.js 15+
-    installConstructorCapture('EventSource', emit, cleanups); // Next.js ≤14 / other bundlers
+    installConstructorCapture('WebSocket', emit, cleanups, transports); // Next.js 15+
+    installConstructorCapture('EventSource', emit, cleanups, transports); // Next.js ≤14 / other bundlers
   } catch (error) {
     stop();
     throw error;

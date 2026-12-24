@@ -457,6 +457,27 @@ describe('executeCommand · waitForRouteChange (browser-side)', () => {
     expect(result.to).toBe('/page-a');
   });
 
+  it("leaves the page's history methods as it found them, and a router's wrapper on top", async () => {
+    const { pushState, replaceState } = window.history;
+    const pending = executeCommand(
+      'waitForRouteChange',
+      { toRoute: '/arrived', timeoutMs: 2000 },
+      emptyBridge
+    );
+    await vi.waitFor(() => expect(window.history.pushState).not.toBe(pushState));
+
+    // A router that loads while the command waits
+    const below = window.history.pushState;
+    const router: History['pushState'] = (...args) => below.apply(window.history, args);
+    window.history.pushState = router;
+    window.history.pushState(null, '', '/arrived');
+
+    expect(await pending).toMatchObject({ from: '/', to: '/arrived' });
+    expect(window.history.pushState).toBe(router);
+    expect(window.history.replaceState).toBe(replaceState);
+    window.history.pushState = pushState;
+  });
+
   it('returns timeout envelope when no matching route change occurs', async () => {
     const run = startOnFakeClock('waitForRouteChange', {
       toRoute: '/never-visited',

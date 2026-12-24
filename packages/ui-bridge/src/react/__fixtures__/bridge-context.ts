@@ -90,6 +90,7 @@ export function makeUIBridgeInternals(
     changeObserver: new ChangeObserver(),
     elementEventLog: null,
     wsClient: null,
+    trackersRunning: false,
     ...overrides,
   };
 }

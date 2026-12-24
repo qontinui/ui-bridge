@@ -59,6 +59,8 @@ export interface UIBridgeInternals {
   changeObserver: ChangeObserver;
   elementEventLog: ElementEventLog | null;
   wsClient: UIBridgeWSClient | null;
+  /** Whether what watches the page runs: see {@link stopTrackers}. */
+  trackersRunning: boolean;
 }
 
 export interface InitializeUIBridgeArgs {
@@ -102,6 +104,49 @@ function installBrowserCapture(config?: BrowserCaptureConfig): BrowserEventCaptu
 }
 
 /**
+ * Install the trackers that feed the registry's event bus. The navigation
+ * tracker goes last, because it throws on a page that has locked `history`.
+ */
+function installTrackers({
+  registry,
+  navigationTracker,
+  shortcutTracker,
+  toastCapture,
+}: Pick<
+  UIBridgeInternals,
+  'registry' | 'navigationTracker' | 'shortcutTracker' | 'toastCapture'
+>): void {
+  shortcutTracker.install();
+
+  toastCapture.install((data: ToastEventData) => {
+    registry.dispatchEvent(data.action === 'appeared' ? 'toast:appeared' : 'toast:dismissed', data);
+  });
+
+  navigationTracker.install((data: NavigationEventData) => {
+    registry.dispatchEvent('navigation:change', data);
+    if (
+      typeof window !== 'undefined' &&
+      data.from?.pathname !== data.to?.pathname &&
+      data.trigger !== 'initial'
+    ) {
+      try {
+        window.dispatchEvent(
+          new CustomEvent('ui-bridge-route-change', {
+            detail: {
+              from: data.from?.pathname,
+              to: data.to?.pathname,
+              trigger: data.trigger,
+            },
+          })
+        );
+      } catch {
+        void 0;
+      }
+    }
+  });
+}
+
+/**
  * Build and wire every tracker the provider owns. Mirrors the original
  * one-shot initialization block in UIBridgeProvider so the refactor is a
  * pure move, not a behavior change.
@@ -140,39 +185,12 @@ export function initializeUIBridge({
   const browserCapture = installBrowserCapture(browserCaptureConfig);
 
   const navigationTracker = new NavigationTracker();
-  navigationTracker.install((data: NavigationEventData) => {
-    registry.dispatchEvent('navigation:change', data);
-    if (
-      typeof window !== 'undefined' &&
-      data.from?.pathname !== data.to?.pathname &&
-      data.trigger !== 'initial'
-    ) {
-      try {
-        window.dispatchEvent(
-          new CustomEvent('ui-bridge-route-change', {
-            detail: {
-              from: data.from?.pathname,
-              to: data.to?.pathname,
-              trigger: data.trigger,
-            },
-          })
-        );
-      } catch {
-        void 0;
-      }
-    }
-  });
-
   const shortcutTracker = new ShortcutTracker();
-  shortcutTracker.install();
+  const toastCapture = new ToastCapture();
+  installTrackers({ registry, navigationTracker, shortcutTracker, toastCapture });
 
   // Modal detector is stateless — no install step.
   const modalDetector = new ModalDetector();
-
-  const toastCapture = new ToastCapture();
-  toastCapture.install((data: ToastEventData) => {
-    registry.dispatchEvent(data.action === 'appeared' ? 'toast:appeared' : 'toast:dismissed', data);
-  });
 
   const relationshipTracker = new RelationshipTracker();
   const dragDropDetector = new DragDropDetector();
@@ -233,7 +251,52 @@ export function initializeUIBridge({
     changeObserver,
     elementEventLog,
     wsClient,
+    trackersRunning: true,
   };
+}
+
+/**
+ * Stop what watches the page, which gets its own `fetch`, `console` and `history`
+ * back. What was recorded can still be read.
+ */
+export function stopTrackers(internals: UIBridgeInternals): void {
+  internals.trackersRunning = false;
+  internals.renderLog?.stop();
+  internals.navigationTracker.uninstall();
+  internals.toastCapture.uninstall();
+  internals.shortcutTracker.uninstall();
+  internals.browserCapture?.setOnEvent(null);
+  internals.browserCapture?.uninstall();
+}
+
+/**
+ * Start again what {@link stopTrackers} stopped, and make it the page's again.
+ * What the page has locked in the meantime is reported and stays stopped.
+ *
+ * The render log runs while its feature is on (`logRenders`), which can change
+ * while the provider is mounted.
+ */
+export function startTrackers(internals: UIBridgeInternals, logRenders: boolean): void {
+  if (!internals.trackersRunning) {
+    internals.trackersRunning = true;
+    try {
+      internals.browserCapture?.install();
+    } catch (error) {
+      noteUnavailable('the provider could not start its browser capture again:', error);
+    }
+    try {
+      installTrackers(internals);
+    } catch (error) {
+      noteUnavailable('the provider could not start all its trackers again:', error);
+    }
+    exposeProviderOnWindow(internals);
+  }
+  try {
+    if (logRenders) internals.renderLog?.start();
+    else internals.renderLog?.stop();
+  } catch (error) {
+    noteUnavailable('the provider could not start its render log:', error);
+  }
 }
 
 /**
@@ -262,9 +325,9 @@ export function exposeProviderOnWindow(internals: UIBridgeInternals): void {
   // search-engine's `UI_BRIDGE_DEBUG_FIND` path to fingerprint instance
   // identity (see `__UI_BRIDGE_LAST_FIND_DIAGNOSTIC__.registryTags`).
   root.registry = internals.registry;
-  // A provider without a capture leaves the page the one it has: the injected
-  // runtime's, or another provider's.
-  if (internals.browserCapture) {
+  // A provider whose capture does not record leaves the page the one it has: the
+  // injected runtime's, or another provider's.
+  if (isRecording(internals.browserCapture)) {
     root.browserCapture = internals.browserCapture;
     // Backward-compat alias (same instance supports getSince / getRecent).
     root.consoleCapture = internals.browserCapture;
@@ -289,6 +352,21 @@ export function exposeProviderOnWindow(internals: UIBridgeInternals): void {
     return mutationOccurred(baseUrl !== undefined ? { baseUrl } : {});
   };
 
+  publishProviders(internals);
+}
+
+/** What {@link exposeProviderOnWindow} publishes to, once a provider has. */
+function publishedRoot(): Record<string, unknown> | undefined {
+  if (typeof window === 'undefined') return undefined;
+  const w = window as unknown as Record<string, unknown>;
+  return w.__UI_BRIDGE__ as Record<string, unknown> | undefined;
+}
+
+/** Publish the diagnostics provider list: what this provider has mounted. */
+export function publishProviders(internals: UIBridgeInternals): void {
+  const root = publishedRoot();
+  if (!root) return;
+
   const providers: string[] = ['UIBridgeProvider'];
   if (isRecording(root.browserCapture as BrowserEventCapture | undefined)) {
     providers.push('BrowserCapture');
@@ -305,8 +383,6 @@ export function exposeProviderOnWindow(internals: UIBridgeInternals): void {
 
 /** Clear the diagnostics provider list on unmount. */
 export function clearProvidersOnWindow(): void {
-  if (typeof window === 'undefined') return;
-  const w = window as unknown as Record<string, unknown>;
-  const root = w.__UI_BRIDGE__ as Record<string, unknown> | undefined;
+  const root = publishedRoot();
   if (root) root.providers = [];
 }

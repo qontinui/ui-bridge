@@ -8,6 +8,7 @@
  * Works with any SPA framework — no developer configuration required.
  */
 
+import { watchHistory } from '../core/watch-history';
 import type {
   PageNavigationEntry,
   NavigationTrigger,
@@ -43,10 +44,7 @@ export class NavigationTracker {
   private _completionSeenKeys = new Set<string>();
   private _completionListeners: Array<(data: NavigationCompleteData) => void> = [];
 
-  // Original History API methods (saved for cleanup)
-  private origPushState: typeof history.pushState | null = null;
-  private origReplaceState: typeof history.replaceState | null = null;
-  private boundPopState: (() => void) | null = null;
+  private stopWatchingHistory: (() => void) | null = null;
   private boundHashChange: (() => void) | null = null;
 
   constructor(options: NavigationTrackerOptions = {}) {
@@ -66,28 +64,14 @@ export class NavigationTracker {
     this.currentPageInfo = this.capturePageInfo();
     this.lastTitle = this.currentPageInfo.title;
 
-    // Record initial navigation
-    this.record('initial', this.currentPageInfo.url);
+    // Record where tracking begins. A tracker that is installed again on the page
+    // where it stopped goes on from there: nothing was loaded in between.
+    if (this.history[this.history.length - 1]?.to !== this.currentPageInfo.url) {
+      this.record('initial', this.currentPageInfo.url);
+    }
 
-    // Intercept pushState
-    this.origPushState = history.pushState.bind(history);
-    history.pushState = (state: unknown, title: string, url?: string | URL | null) => {
-      // Always call through — origPushState is kept alive even after uninstall
-      // so that other wrappers in the monkey-patch chain aren't broken.
-      this.origPushState!(state, title, url);
-      if (this.installed) this.handleNavigation('push');
-    };
-
-    // Intercept replaceState
-    this.origReplaceState = history.replaceState.bind(history);
-    history.replaceState = (state: unknown, title: string, url?: string | URL | null) => {
-      this.origReplaceState!(state, title, url);
-      if (this.installed) this.handleNavigation('replace');
-    };
-
-    // Listen for back/forward navigation
-    this.boundPopState = () => this.handleNavigation('pop');
-    window.addEventListener('popstate', this.boundPopState);
+    // pushState, replaceState, back and forward
+    this.stopWatchingHistory = watchHistory((change) => this.handleNavigation(change));
 
     // Listen for hash changes
     this.boundHashChange = () => this.handleNavigation('hash');
@@ -105,17 +89,9 @@ export class NavigationTracker {
   uninstall(): void {
     if (!this.installed) return;
 
-    // Do NOT restore history.pushState/replaceState or null the saved originals.
-    // Other monkey-patch wrappers (navigation capture, render-log) may hold
-    // references to our wrapper. Nulling origPushState would crash them with
-    // "this.origPushState is not a function". Instead, the wrapper becomes a
-    // pass-through (skips handleNavigation) via the `installed` flag check.
+    this.stopWatchingHistory?.();
+    this.stopWatchingHistory = null;
 
-    // Remove event listeners
-    if (this.boundPopState) {
-      window.removeEventListener('popstate', this.boundPopState);
-      this.boundPopState = null;
-    }
     if (this.boundHashChange) {
       window.removeEventListener('hashchange', this.boundHashChange);
       this.boundHashChange = null;

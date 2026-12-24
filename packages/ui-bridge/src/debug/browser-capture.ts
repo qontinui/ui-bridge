@@ -21,7 +21,7 @@ import { installResourceErrorCapture } from './captures/resource-errors';
 import { installResourceStatusCapture } from './captures/resource-status';
 import { installWebVitalsCapture } from './captures/web-vitals';
 import { installMemoryCapture } from './captures/memory';
-import { installHmrCapture } from './captures/hmr';
+import { installHmrCapture, type HmrTransports } from './captures/hmr';
 import { installLoafCapture } from './captures/long-animation-frames';
 import {
   installFrameworkOverlayCapture,
@@ -109,6 +109,11 @@ export class BrowserEventCapture {
   private droppedCount = 0;
   private maxEntries: number;
   private installed = false;
+  private installedBefore = false;
+  /** The error overlays recorded so far that are still there. */
+  private readonly reportedOverlays = new Set<string>();
+  /** The dev server connections it listened to when it stopped. */
+  private readonly hmrTransports: HmrTransports = new Map();
   private cleanups: (() => void)[] = [];
   /** The single prop slot `setOnEvent` writes (the provider's `onBrowserEvent`). */
   private onEvent: OnBrowserEventCallback | null = null;
@@ -193,6 +198,12 @@ export class BrowserEventCapture {
     if (this.installed) return;
 
     const cfg = { ...DEFAULT_CAPTURE_CONFIG, ...this.config };
+    // The browser replays the long tasks and frames it has buffered. A capture
+    // that is installed again holds those already, and a second replay, stamped
+    // with the time of the replay, would push errors out of the buffer. The web
+    // vitals do ask again: each is one value for the whole page, which a capture
+    // that knew only what comes from now on would get wrong.
+    const replay = !this.installedBefore;
     const emit = (event: AnyCapturedEvent) => {
       // Feed memory events to the trend analyzer
       if (event.type === 'memory' && this.memoryTrend) {
@@ -222,10 +233,10 @@ export class BrowserEventCapture {
         this.cleanups.push(installNavigationCapture(emit));
       }
       if (cfg.longTasks) {
-        this.cleanups.push(installLongTaskCapture(emit));
+        this.cleanups.push(installLongTaskCapture(emit, replay));
       }
       if (cfg.longAnimationFrames) {
-        this.cleanups.push(installLoafCapture(emit));
+        this.cleanups.push(installLoafCapture(emit, replay));
       }
       if (cfg.resourceErrors) {
         this.cleanups.push(installResourceErrorCapture(emit));
@@ -241,10 +252,10 @@ export class BrowserEventCapture {
         this.cleanups.push(installMemoryCapture(emit, cfg.memoryIntervalMs));
       }
       if (cfg.hmr) {
-        this.cleanups.push(installHmrCapture(emit));
+        this.cleanups.push(installHmrCapture(emit, this.hmrTransports));
       }
       if (cfg.frameworkOverlays) {
-        this.cleanups.push(installFrameworkOverlayCapture(emit));
+        this.cleanups.push(installFrameworkOverlayCapture(emit, this.reportedOverlays));
       }
       if (cfg.freezeDetector) {
         this.cleanups.push(
@@ -257,12 +268,14 @@ export class BrowserEventCapture {
     } catch (error) {
       // A sub-install threw: undo the sub-modules installed before it, so their
       // patches do not outlive the failed install and a retry does not stack
-      // them. The throwing sub-install's own partial setup is not reachable.
+      // them. The throwing sub-install's own partial setup is not reachable from
+      // here, so each of them undoes its own.
       this.runCleanups();
       throw error;
     }
 
     this.installed = true;
+    this.installedBefore = true;
   }
 
   /**
