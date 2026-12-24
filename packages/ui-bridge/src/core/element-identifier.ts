@@ -186,9 +186,18 @@ export function createElementIdentifier(element: HTMLElement | SVGElement): Elem
   };
 }
 
-/** Is `node` an element under `root`? A `//` xpath searches the whole document. */
-function isWithin(root: ParentNode, node: Node | null): node is HTMLElement | SVGElement {
-  return isDomElement(node) && root.contains(node);
+/**
+ * The first element under `root` that `xpath` matches. A `//` xpath searches the
+ * whole document, so matches outside `root` are skipped. Throws on an invalid
+ * xpath.
+ */
+function firstXPathElementWithin(xpath: string, root: ParentNode): HTMLElement | SVGElement | null {
+  const result = document.evaluate(xpath, root, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
+  for (let i = 0; i < result.snapshotLength; i++) {
+    const node = result.snapshotItem(i);
+    if (isDomElement(node) && root.contains(node)) return node;
+  }
+  return null;
 }
 
 /**
@@ -236,16 +245,7 @@ export function findElementByIdentifier(
 
     // Try as XPath
     try {
-      const result = document.evaluate(
-        identifier,
-        root,
-        null,
-        XPathResult.FIRST_ORDERED_NODE_TYPE,
-        null
-      );
-      if (isWithin(root, result.singleNodeValue)) {
-        return result.singleNodeValue;
-      }
+      return firstXPathElementWithin(identifier, root);
     } catch {
       // Invalid XPath, ignore
     }
@@ -286,16 +286,7 @@ export function findElementByIdentifier(
   // Try XPath
   if (identifier.xpath) {
     try {
-      const result = document.evaluate(
-        identifier.xpath,
-        root,
-        null,
-        XPathResult.FIRST_ORDERED_NODE_TYPE,
-        null
-      );
-      if (isWithin(root, result.singleNodeValue)) {
-        return result.singleNodeValue;
-      }
+      return firstXPathElementWithin(identifier.xpath, root);
     } catch {
       // Invalid XPath
     }
