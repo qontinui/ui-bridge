@@ -1,14 +1,7 @@
 /**
- * `UIBridgeWSHandler` takes PARTIAL handlers, as the engine's does
- * (`packages/ui-bridge/src/server/websocket-handler.ts`): a message whose
- * handler is absent answers a failed `response` frame naming the handler,
- * where it used to throw `this.handlers.<name> is not a function` and surface
- * as a generic `HANDLER_ERROR`.
- *
- * The constructor used to demand a full `UIBridgeServerHandlers`, while the
- * shared test `websocket-handler.non-object.test.ts` (byte-identical to the
- * engine's copy) constructs it with `{}`. Plan
- * `2026-12-07-ui-bridge-sibling-packages-test-files-type-check` Phase 2.
+ * `UIBridgeWSHandler` takes PARTIAL handlers: a message whose handler is absent
+ * answers a failed `response` frame naming the handler, rather than throwing
+ * `this.handlers.<name> is not a function` as a generic `HANDLER_ERROR`.
  */
 import { describe, it, expect } from 'vitest';
 import { UIBridgeWSHandler, type WebSocketLike } from './websocket-handler';

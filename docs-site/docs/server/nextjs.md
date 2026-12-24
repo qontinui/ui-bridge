@@ -91,7 +91,7 @@ curl http://localhost:3000/api/ui-bridge/health
 # {"status":"ok","timestamp":1234567890}
 
 curl http://localhost:3000/api/ui-bridge/_routes
-# {"success":true,"data":{"routes":[...],"count":50},"timestamp":...}
+# {"success":true,"data":{"routes":[...],"count":...},"timestamp":...}
 ```
 
 `/health` returns the same `{ status, timestamp }` the

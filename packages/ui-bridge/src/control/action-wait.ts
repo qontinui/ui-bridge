@@ -925,21 +925,6 @@ export function buildActionWaitTimeoutFailure(
  * wait longer than that budget there ends in the IPC timeout, not in its own
  * `UB-ACTION-TIMEOUT`. That gap predates this cap and is recorded as a
  * follow-up.
- *
- * A second recorded gap: the standalone server package
- * (`packages/ui-bridge-server`, `src/handlers.ts` `executeElementAction`)
- * forwards `waitOptions` to the executor unread. Nothing caps it there and no
- * wire check runs. Its element and component routes forward `waitAfterTimeout`
- * the same way (`./wait-after.ts`), so the executor reads it unbound there too,
- * and they pass no `waitAfterDeadline` (they do hand the executor's
- * `idleWaitOutcome` back, as they hand back the whole answer).
- * That package imports `@qontinui/ui-bridge` only through its built subpath
- * exports, under the dependency range in its `package.json`, and no published
- * `@qontinui/ui-bridge/control` exports {@link readWaitOptions} or the
- * wait-after readers. So applying them there needs them exported first. The
- * release that ships the export can carry the change that applies them: a
- * changeset naming both packages raises that package's dependency floor to
- * the release (`.changeset/README.md`, co-release floors).
  */
 export const MAX_ACTION_WAIT_TIMEOUT_MS = 29000;
 

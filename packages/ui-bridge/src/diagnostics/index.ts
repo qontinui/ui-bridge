@@ -16,7 +16,7 @@ export type {
 } from './codes.generated';
 export { UI_BRIDGE_ERROR_CODES, DIAGNOSTICS } from './codes.generated';
 
-import type { UiBridgeErrorCode, RecoverySuggestion } from './codes.generated';
+import type { DiagnosticEntry, UiBridgeErrorCode, RecoverySuggestion } from './codes.generated';
 import type { UnknownCode } from '../observation/observation';
 import { DIAGNOSTICS } from './codes.generated';
 // Phase 2 (plan 2026-08-20-ui-bridge-action-declaration-shape). `param-schema`
@@ -83,6 +83,34 @@ function renderSuggestion(
     rendered.command = renderTemplateString(suggestion.command, context);
   }
   return rendered;
+}
+
+/** One code's public catalog entry, in the shape of a `codes.json` entry. */
+export type DiagnosticCatalogEntry = DiagnosticEntry & { code: UiBridgeErrorCode };
+
+/**
+ * The public catalog entry of a code, or `undefined` for a code the catalog
+ * does not hold. A copy: a caller cannot edit the catalog through it.
+ */
+export function diagnosticCatalogEntry(code: string): DiagnosticCatalogEntry | undefined {
+  if (!Object.prototype.hasOwnProperty.call(DIAGNOSTICS, code)) return undefined;
+  const known = code as UiBridgeErrorCode;
+  const entry = DIAGNOSTICS[known];
+  return {
+    code: known,
+    category: entry.category,
+    description: entry.description,
+    commonCauses: [...entry.commonCauses],
+    recoveryTemplate: entry.recoveryTemplate.map((r) => ({ ...r })),
+  };
+}
+
+/** Every code's catalog entry, for `GET /diagnostics/catalog`. */
+export function diagnosticCatalog(): { codes: DiagnosticCatalogEntry[]; count: number } {
+  const codes = (Object.keys(DIAGNOSTICS) as UiBridgeErrorCode[]).map(
+    (code) => diagnosticCatalogEntry(code)!
+  );
+  return { codes, count: codes.length };
 }
 
 /**
@@ -171,8 +199,8 @@ export interface BuiltActionFailureDetails {
  * `relay-handlers.ts`) plus its prose message to a canonical
  * `UiBridgeErrorCode`.
  *
- * Single source for `ui-bridge-server/src/error-mapper.ts` and the
- * `ui-bridge` `server/relay-handlers.ts` `error()` helper (Phase 1). The
+ * Single source for the server handlers' and adapters' `error()` helpers
+ * (Phase 1). The
  * legacy strings are an internal SDK convention, not a public wire vocabulary
  * (no `legacy:[]` recognition surface — D1); this mapper exists only to
  * convert them at the response boundary so `APIResponse.code` is canonical.

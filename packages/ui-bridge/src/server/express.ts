@@ -14,6 +14,7 @@ import type {
 } from './types';
 import { UI_BRIDGE_ROUTES } from './types';
 import { queryAndContextArgs, typedRouteQuery, withoutReservedCaller } from './reserved-caller';
+import { routeCatalogResponse } from './route-catalog';
 import { scopedCallerRefusal } from './scoped-refusal';
 import { mapInternalErrorCode } from '../diagnostics';
 import type { SSEManager } from './sse-handler';
@@ -259,6 +260,11 @@ export function createExpressRouter(
       }
     });
   }
+
+  // Endpoint discovery (`./route-catalog.ts`).
+  router.get('/_routes', (_req: Request, res: Response) => {
+    res.json(routeCatalogResponse());
+  });
 
   // Register routes
   for (const route of UI_BRIDGE_ROUTES) {

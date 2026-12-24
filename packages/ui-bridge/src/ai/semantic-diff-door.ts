@@ -1,7 +1,7 @@
 /**
  * The semantic-diff door: the ONE module behind every `/ai/diff` door
- * (in-process `createHandlers` / `createAIHandlers`, the relay command, and
- * `@qontinui/ui-bridge-server`'s two handler sets), so each door reads `since`
+ * (in-process `createHandlers` / `createAIHandlers` and the relay command), so
+ * each door reads `since`
  * the same way and computes the same diff (plan
  * `2026-12-13-game-bridge-followups-residue`, Phase 1, D1 and D3).
  *

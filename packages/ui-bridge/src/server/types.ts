@@ -6,7 +6,7 @@
 
 import type { WaitForElementTimeoutResponse } from '../core/visible-wait-timeout';
 import type { UIBridgeConfig, ElementHistoryOptions } from '../core';
-import type { UiBridgeErrorCode } from '../diagnostics';
+import type { DiagnosticCatalogEntry, UiBridgeErrorCode } from '../diagnostics';
 import type {
   ControlActionRequest,
   ControlActionResponse,
@@ -96,6 +96,7 @@ import type {
   FormDiff,
   FindResult,
   FindContext,
+  ScreenAnalysis,
 } from '../ai';
 import type { InteractionStateName, StateStyles } from '../core/types';
 import type { StyleGuideConfig } from '../specs/style-types';
@@ -1000,6 +1001,7 @@ export interface UIBridgeServerHandlers {
     context?: HandlerContext
   ) => Promise<APIResponse<SemanticDiff | null>>;
   getPageSummary: (context?: HandlerContext) => Promise<APIResponse<string>>;
+  getScreenAnalysis: (context?: HandlerContext) => Promise<APIResponse<ScreenAnalysis>>;
 
   // Change tracking endpoints
   executeWithDiff: (
@@ -1719,6 +1721,15 @@ export interface UIBridgeServerHandlers {
 
   // Diagnostics endpoint
   getDiagnostics: (context?: HandlerContext) => Promise<APIResponse<SdkDiagnostics>>;
+  // The error-code catalog. It ships with the SDK, so every handler set
+  // answers it itself, with no page involved.
+  getDiagnosticsCatalog: (
+    context?: HandlerContext
+  ) => Promise<APIResponse<{ codes: DiagnosticCatalogEntry[]; count: number }>>;
+  getDiagnosticCode: (
+    code: string,
+    context?: HandlerContext
+  ) => Promise<APIResponse<DiagnosticCatalogEntry>>;
 
   // Navigation adapter endpoints (`../react/navigation-commands.ts`)
   getRoutes: (context?: HandlerContext) => Promise<APIResponse<RoutesAnswer>>;
@@ -2202,6 +2213,7 @@ export const UI_BRIDGE_ROUTES: RouteDefinition[] = [
   { method: 'GET', path: '/ai/snapshot', handler: 'getSemanticSnapshot', queryRequired: true },
   { method: 'GET', path: '/ai/diff', handler: 'getSemanticDiff', queryRequired: true },
   { method: 'GET', path: '/ai/summary', handler: 'getPageSummary' },
+  { method: 'GET', path: '/ai/analyze', handler: 'getScreenAnalysis' },
   { method: 'POST', path: '/ai/semantic-search', handler: 'aiSemanticSearch', bodyRequired: true },
 
   // Change tracking
@@ -2825,6 +2837,14 @@ export const UI_BRIDGE_ROUTES: RouteDefinition[] = [
 
   // Diagnostics
   { method: 'GET', path: '/diagnostics', handler: 'getDiagnostics' },
+  // The literal `/diagnostics/catalog` stays before `/diagnostics/:code`.
+  { method: 'GET', path: '/diagnostics/catalog', handler: 'getDiagnosticsCatalog' },
+  {
+    method: 'GET',
+    path: '/diagnostics/:code',
+    handler: 'getDiagnosticCode',
+    params: ['code'],
+  },
 
   // Navigation adapter
   { method: 'GET', path: '/control/page/routes', handler: 'getRoutes' },

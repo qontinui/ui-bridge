@@ -269,6 +269,7 @@ describe('relay-handlers · context-arg scoping (§4.2 follow-up)', () => {
       getElementTree: (h, context) => h.getElementTree!(context),
       clearConsoleErrors: (h, context) => h.clearConsoleErrors!(context),
       getPageSummary: (h, context) => h.getPageSummary!(context),
+      getScreenAnalysis: (h, context) => h.getScreenAnalysis!(context),
       categorizeLastDiff: (h, context) => h.categorizeLastDiff!(context),
       enableChangeBuffer: (h, context) => h.enableChangeBuffer!(context),
       disableChangeBuffer: (h, context) => h.disableChangeBuffer!(context),

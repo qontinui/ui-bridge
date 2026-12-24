@@ -116,9 +116,8 @@ POST /control/workflow/:id/run
 
 **Response:**
 
-This route STARTS the run and answers at once: on the SDK servers
-(`@qontinui/ui-bridge`'s server handlers and `@qontinui/ui-bridge-server`),
-which proxy to the runner's unified workflow engine, the answer is the run as
+This route STARTS the run and answers at once: on the SDK server,
+which proxies to the runner's unified workflow engine, the answer is the run as
 it started — `status: "running"`, no steps yet, and the verdict
 `unknown(not_reported)` (or `failed`, with `status: "failed"`, if the start
 already failed). It is never `passed`: poll

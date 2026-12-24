@@ -108,18 +108,23 @@ export const UI_BRIDGE = {
   outputs: [
     'dist/index.js',
     'dist/index.d.ts',
-    // ui-bridge-scene: `@qontinui/ui-bridge`, and `/server/handlers` (src/test-support/mount.tsx).
+    // ui-bridge-scene: `@qontinui/ui-bridge`, and `/server/handlers` (src/test-support/mount.tsx),
+    // which ui-bridge-server re-exports too.
     'dist/index.mjs',
     'dist/server/handlers.mjs',
     // ui-bridge-wrapper: the injected runtime its `injected` transport loads. ui-bridge-scene:
     // the same file, which src/registry/control-batch-scene.test.tsx reads by path and runs.
     'dist/injected/bundle.global.js',
-    // ui-bridge-server: `/ai` (e2e too), `/core`, `/diagnostics`, `/observation`, `/server`.
+    // e2e: `/ai`.
     'dist/ai/index.mjs',
-    'dist/core/index.mjs',
-    'dist/diagnostics/index.mjs',
+    // ui-bridge-server: what its entries re-export, and the declarations its public-surface test reads.
     'dist/observation/index.mjs',
+    'dist/observation/index.d.ts',
     'dist/server/index.mjs',
+    'dist/server/index.d.ts',
+    'dist/server/express.mjs',
+    'dist/server/nextjs.mjs',
+    'dist/server/standalone.mjs',
     // ui-bridge-native: `/specs`, imported by its tests and `require`d by src/server/design-handlers.ts.
     'dist/specs/index.mjs',
     'dist/specs/index.js',

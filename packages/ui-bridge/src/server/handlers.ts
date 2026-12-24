@@ -176,8 +176,14 @@ import { isContentRedacted, scrubContent, readScrubbedText } from '../core/redac
 import type { ActionActuation, ElementState } from '../core/types';
 import type { RenderLogEntry } from '../render-log';
 import type { ActionFailureDetails, FillResult } from '../core';
-import type { UiBridgeErrorCode } from '../diagnostics';
-import { codeOfThrown, getRecoverySuggestions, mapInternalErrorCode } from '../diagnostics';
+import type { DiagnosticCatalogEntry, UiBridgeErrorCode } from '../diagnostics';
+import {
+  codeOfThrown,
+  diagnosticCatalog,
+  getRecoverySuggestions,
+  mapInternalErrorCode,
+} from '../diagnostics';
+import { diagnosticCodeResponse } from './diagnostic-code';
 import type {
   SearchCriteria,
   SearchResponse,
@@ -219,6 +225,7 @@ import type {
   FindContext,
   DiffReadDeps,
   DiffReadResult,
+  ScreenAnalysis,
 } from '../ai';
 import {
   isAssertionRequestError,
@@ -226,6 +233,7 @@ import {
   normalizeAssertionBatch,
 } from '../ai/nl-assertion-parser';
 import { find } from '../ai/find';
+import { buildScreenAnalysis } from '../ai/screen-analysis';
 import { isSemanticSearchRequestError, runSemanticSearch } from '../ai/semantic-search';
 import { stateSourceFromRegistry, type StateRegistryLike } from '../ai/timeline-recorder';
 import { captureFormSnapshot, diffFormSnapshots } from '../ai/form-diff';
@@ -402,6 +410,16 @@ function contributionsOf(registry: RegistryLike): {
   return typeof registry.getSemanticContributions === 'function'
     ? { contributionSource: () => registry.getSemanticContributions?.() }
     : {};
+}
+
+/**
+ * The port of the runner whose workflow engine `runWorkflow` and
+ * `getWorkflowStatus` proxy to: `QONTINUI_PORT`, else 9876. Read per call, so
+ * a host that sets it after import is honoured.
+ */
+function workflowRunnerPort(): string {
+  const configured = typeof process === 'undefined' ? undefined : process.env?.QONTINUI_PORT;
+  return configured || '9876';
 }
 
 /**
@@ -2529,12 +2547,7 @@ export function createHandlers(
           // Same defect, same fix, as `relayCommand` in `relay-handlers.ts`:
           // the verdict flips, the payload is preserved verbatim under `data`.
           //
-          // This is not a new contract — it is parity. The sibling package
-          // `@qontinui/ui-bridge-server` (`src/handlers.ts`, the
-          // `executeElementAction` failure arm) already returns exactly this
-          // envelope, with the comment "don't wrap in success() which creates
-          // double-wrapping: {success: true, data: {success: false}}". That fix
-          // was simply never carried back to this copy, nor to the relay seam.
+          // A handler's own `code` (`TERMINAL_EXITED`) is kept verbatim.
           const rawCode = (actionResult as unknown as { code?: unknown }).code;
           const preservedCode =
             typeof rawCode === 'string' && rawCode.length > 0
@@ -3172,7 +3185,7 @@ export function createHandlers(
         }
 
         // Proxy to runner's unified workflow execution engine
-        const runnerPort = 9876;
+        const runnerPort = workflowRunnerPort();
         const req = (request && typeof request === 'object' ? request : {}) as Record<
           string,
           unknown
@@ -3223,7 +3236,7 @@ export function createHandlers(
     getWorkflowStatus: async (runId: string) => {
       try {
         // Proxy to runner's task run status
-        const runnerPort = 9876;
+        const runnerPort = workflowRunnerPort();
         const response = await fetch(
           `http://127.0.0.1:${runnerPort}/task-runs/${encodeURIComponent(runId)}`
         );
@@ -3232,7 +3245,10 @@ export function createHandlers(
 
         if (!response.ok || result.success === false) {
           return error(
-            result.error || `Runner returned ${response.status}`,
+            result.error ||
+              (response.ok
+                ? `Runner answered success:false for run ${runId}`
+                : `Runner returned ${response.status}`),
             'WORKFLOW_STATUS_ERROR'
           );
         }
@@ -3876,6 +3892,18 @@ export function createHandlers(
       }
     },
 
+    getScreenAnalysis: async (): Promise<APIResponse<ScreenAnalysis>> => {
+      try {
+        return success(
+          buildScreenAnalysis(registry.createSnapshot(), {
+            inFlightRequests: networkTracker?.getInFlight().length,
+          })
+        );
+      } catch (err) {
+        return error((err as Error).message, 'SCREEN_ANALYSIS_ERROR');
+      }
+    },
+
     // =========================================================================
     // App-Agnostic Convenience Endpoints
     // =========================================================================
@@ -4029,6 +4057,11 @@ export function createHandlers(
         return error((err as Error).message, 'DIAGNOSTICS_ERROR');
       }
     },
+
+    getDiagnosticsCatalog: async () => success(diagnosticCatalog()),
+
+    getDiagnosticCode: async (code: string): Promise<APIResponse<DiagnosticCatalogEntry>> =>
+      diagnosticCodeResponse(code),
 
     // =========================================================================
     // Navigation Adapter Endpoints
@@ -6408,6 +6441,12 @@ export function createHandlers(
                   description: 'Get natural language page summary',
                 },
                 {
+                  method: 'GET',
+                  path: '/ai/analyze',
+                  description:
+                    'Get everything actionable about the screen in one answer: grouped elements, forms, modals, errors, toasts and loading state',
+                },
+                {
                   method: 'POST',
                   path: '/ai/semantic-search',
                   description: 'Search using semantic embeddings',
@@ -7880,6 +7919,7 @@ export function createAIHandlers(
   | 'getSemanticSnapshot'
   | 'getSemanticDiff'
   | 'getPageSummary'
+  | 'getScreenAnalysis'
 > {
   // As `createHandlers`: one recording executor (`../core/element-action-events.ts`).
   const actionExecutor = recordingActionExecutor(rawActionExecutor, registry);
@@ -8075,6 +8115,14 @@ export function createAIHandlers(
           code: mapInternalErrorCode('PAGE_SUMMARY_ERROR', (err as Error).message),
           timestamp: Date.now(),
         };
+      }
+    },
+
+    getScreenAnalysis: async (): Promise<APIResponse<ScreenAnalysis>> => {
+      try {
+        return success(buildScreenAnalysis(registry.createSnapshot()));
+      } catch (err) {
+        return error((err as Error).message, 'SCREEN_ANALYSIS_ERROR');
       }
     },
   };

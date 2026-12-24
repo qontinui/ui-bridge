@@ -1,8 +1,8 @@
 /**
  * The verdict of a run of the RUNNER's unified workflow engine.
  *
- * The SDK server's `runWorkflow` / `getWorkflowStatus` handlers (here and in
- * `@qontinui/ui-bridge-server`) proxy to that engine; this SDK's own engine
+ * The SDK server's `runWorkflow` / `getWorkflowStatus` handlers
+ * (`server/handlers.ts`) proxy to that engine; this SDK's own engine
  * (`control/workflow-engine.ts`) does not answer those routes. The runner's
  * payload reports no per-step verdicts there, so the fold is over ONE
  * run-level verdict, read in this order — a contradiction in the payload is

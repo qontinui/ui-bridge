@@ -1,9 +1,7 @@
 /**
  * The Next.js App Router `params` contract, pinned in both directions.
  *
- * Ported from `packages/ui-bridge-server/src/nextjs-route-params.test.ts`
- * (0c7a01ff), which fixed the same type in the sibling package; this copy of
- * the adapter was missed. `createUIBridgeHandler()` and
+ * `createUIBridgeHandler()` and
  * `createNextRouteHandlers()` are what a reader exports from
  * `app/api/ui-bridge/[...path]/route.ts`. Until this test existed they were
  * typed `context: { params: Record<string, string> }`, which is wrong on BOTH
@@ -30,6 +28,7 @@ import {
 import { CommandRelay } from './command-relay';
 import { createHandlers, type ActionExecutorLike, type RegistryLike } from './handlers';
 import type { ControlSnapshot } from '../control';
+import { UI_BRIDGE_ROUTES } from './types';
 import { makeServerHandlers } from './__fixtures__/server-handlers';
 
 type NextRequest = Parameters<NextRouteHandler>[0];
@@ -114,6 +113,28 @@ describe('Next.js route params', () => {
 
     expect(res.status).toBe(200);
     expect(queued.mock.calls.map(([, , options]) => options?.targetTabId)).toEqual([tabId]);
+  });
+
+  it('serves route discovery through the awaited params, not around it', async () => {
+    const res = await handler(request('/_routes'), {
+      params: Promise.resolve({ path: ['_routes'] }),
+    });
+
+    expect(res.status).toBe(200);
+    // Reachable only once `path` resolved; a params shape the handler cannot
+    // read would 404 here instead.
+    const body = (await res.json()) as { success: boolean; data: { count: number } };
+    expect(body.success).toBe(true);
+    expect(body.data.count).toBe(UI_BRIDGE_ROUTES.length);
+  });
+
+  it('answers /health with no relay, as the express and standalone adapters do', async () => {
+    const res = await handler(request('/health'), {
+      params: Promise.resolve({ path: ['health'] }),
+    });
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ status: 'ok' });
   });
 
   it('404s an unknown path rather than mistaking it for the catch-all root', async () => {

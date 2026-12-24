@@ -1,25 +1,24 @@
 /**
- * `GET /ai/diff?since=<id>` through this package's Express route reaches the
+ * `GET /ai/diff?since=<id>` through the Express route reaches the
  * `/ai/diff` door as that id (plan `2026-12-13-game-bridge-followups-residue`,
  * Phase 1 step 5).
  *
  * The adapter hands a GET handler the whole `req.query`, so the handler reads
  * `query.since`; and `GET /ai/snapshot` records into the same door, so the
  * `snapshotId` and the `timestamp` it answers each name a snapshot `since` can
- * diff from. Both of this package's handler sets are driven, each behind the
+ * diff from. Both handler sets are driven, each behind the
  * real Express app.
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import type { SemanticContribution, SemanticDiff, SemanticSnapshot } from '@qontinui/ui-bridge/ai';
+import type { SemanticContribution, SemanticDiff, SemanticSnapshot } from '../ai';
 import { createExpressApp } from './express';
 import { createAIHandlers, createHandlers, type RegistryLike } from './handlers';
 import type { APIResponse, UIBridgeServerHandlers } from './types';
 import { fakeRegistryLike } from './__fixtures__/registry-like';
-import { makeActionExecutorLike } from './__fixtures__/action-executor';
-import { makeServerHandlers } from './__fixtures__/server-handlers';
+import { makeActionExecutorLike, makeServerHandlers } from './__fixtures__/server-handlers';
 
 let server: Server | undefined;
 

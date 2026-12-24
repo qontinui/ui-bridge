@@ -45,9 +45,7 @@
  * inside its budget. A batch's steps share one deadline: its arrival plus the
  * bound that door applies to the batch (`./control-batch.ts`). The executor
  * called in-process gets no deadline: an in-process caller keeps any finite
- * timeout, as it does for `waitOptions`. `@qontinui/ui-bridge-server`'s routes
- * pass no deadline either: they hand the fields to the host's executor, the
- * same recorded gap as their `waitOptions` (`./action-wait.ts`).
+ * timeout, as it does for `waitOptions`.
  *
  * `waitAfter` asks for a wait when it is anything but `undefined` or `null`.
  * The two modifiers never ask on their own (`./request-field-handling.ts`), so

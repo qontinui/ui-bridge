@@ -163,14 +163,6 @@ every returned row, answered in the row's `projection`:
 parameters: comma-separated, a repeated key, or both
 (`?properties=hyphens&properties=outline-offset,--color-accent`).
 
-The projection is served by the `@qontinui/ui-bridge/server` adapters. The
-separate `@qontinui/ui-bridge-server` package forwards `find` / `discover` to
-the `@qontinui/ui-bridge` action executor it is given, so those rows carry
-`projection` when that executor's build serves one; but it routes
-`GET /control/element/:id/state` with no query, so on that route it ignores
-`properties` / `attributes` and answers the state with no `projection` and no
-refusal.
-
 Each media row carries `mediaMetadata`: one observation envelope
 (`{ status, value, provenance }`) whose `value` holds the measured facts —
 natural and rendered size, `devicePixelRatio`, `effectiveResolution` (source

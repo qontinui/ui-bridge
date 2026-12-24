@@ -1,8 +1,7 @@
 /**
  * The one reader of a request's query string, for every HTTP adapter: the
  * Express router (`express.ts`), the Next.js adapter (`nextjs.ts`) and the
- * standalone server (`standalone.ts`), and `@qontinui/ui-bridge-server`'s
- * three, which import it from `@qontinui/ui-bridge/server`. Each adapter reads
+ * standalone server (`standalone.ts`). Each adapter reads
  * the query once, through {@link readRouteQuery}, before anything uses it —
  * the tab pin it routes by included — so a request reads one way on all of
  * them.

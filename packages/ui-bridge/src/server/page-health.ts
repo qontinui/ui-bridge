@@ -13,11 +13,8 @@
  *
  * ONE implementation for both web SDK transports: the in-page handler
  * (`server/handlers.ts`) and the relay handler (`server/relay-handlers.ts`)
- * both call {@link diagnosePageHealth}. `@qontinui/ui-bridge-server` does
- * NOT use it: it carries its own, different analyzer (triggered-only
- * findings keyed `low-spatial-coverage` etc., a `healthy/degraded/unhealthy`
- * roll-up) answering in the same envelope under producer
- * `sdk-server/page-health`. The two were deliberately not collapsed. The
+ * both call {@link diagnosePageHealth}, and `@qontinui/ui-bridge-server`
+ * re-exports those handlers. The
  * React Native variant is also separate because its geometry input is
  * different (pixel `state.layout`, not `normalizedRect`).
  *
@@ -366,8 +363,8 @@ export function diagnosePageHealth(
  * command (`react/commandHandlers.ts`). Exported from the package root and
  * `@qontinui/ui-bridge/observation` so a host answering page health over its
  * own transport (the qontinui-runner webview's `pageHealth` IPC) calls this
- * step instead of restating it. (`ui-bridge-server` and
- * `ui-bridge-native` carry their own analyzers.) A missing `elements` key reaches the producer
+ * step instead of restating it. (`ui-bridge-native`
+ * carries its own analyzer.) A missing `elements` key reaches the producer
  * as missing, never as `[]` (`?? []` is how "could not see" turns into "saw
  * nothing"), and a missing `components` array is a `null` count, not zero.
  */
