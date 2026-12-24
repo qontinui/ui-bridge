@@ -133,15 +133,6 @@ tab whose UI Bridge SDK predates the projection answers without one, and that
 answer is refused with `UB-OBS-CAPABILITY-UNAVAILABLE-IN-BUILD` rather than
 passed on as a state that lacks the values asked for.
 
-The projection is served by the `@qontinui/ui-bridge/server` adapters
-(`createHandlers`, `createRelayHandlers`). **`@qontinui/ui-bridge-server` does
-not serve it on this route**: that package routes
-`GET /control/element/:id/state` with no query, so it ignores `properties` and
-`attributes` and answers the state alone — no `projection`, and no refusal
-either. Read a projection there through `POST /control/find`, which that
-package forwards to the `@qontinui/ui-bridge` action executor it is given: its
-rows carry `projection` when that executor's build serves one.
-
 The id `document` names `<html>` itself, which has no registration: its state
 read answers `{ id, sentinel: "document", tagName: "html" }` plus the
 projection asked for (`?attributes=lang,dir&properties=--color-accent`). A
@@ -367,8 +358,8 @@ executor payload (including `failureDetails`) is preserved under `data`:
 Branch on the **envelope**. A failure is never reported as
 `{"success": true, "data": {"success": false}}` — that shape told every caller
 that checks the envelope (which is all of them) that a refused action had
-completed. It is identical on every transport: direct, relay, and the
-`@qontinui/ui-bridge-server` adapters all emit the same verdict.
+completed. It is identical on every transport: direct and
+relay emit the same verdict.
 
 When a custom action handler throws with its own `code` (e.g.
 `TERMINAL_EXITED`), that code is propagated **verbatim** rather than mapped into
@@ -1306,12 +1297,12 @@ found and `unmeasured` is not empty, `verdict` is `unknown_unmeasured`.
 
 #### Verdicts
 
-| `verdict`                | Meaning                                                   |
-| ------------------------ | --------------------------------------------------------- |
-| `clear`                  | Elements were swept and nothing (unexpected) is covered.  |
-| `occlusions_found`       | At least one entry in `occlusions`.                       |
+| `verdict`                | Meaning                                                               |
+| ------------------------ | --------------------------------------------------------------------- |
+| `clear`                  | Elements were swept and nothing (unexpected) is covered.              |
+| `occlusions_found`       | At least one entry in `occlusions`.                                   |
 | `unknown_unmeasured`     | No occlusion was found, but some elements were not measured. UNKNOWN. |
-| `unknown_empty_registry` | The registry held no elements, so nothing could be swept. |
+| `unknown_empty_registry` | The registry held no elements, so nothing could be swept.             |
 
 `unknown_empty_registry` exists so an empty `occlusions` list is never mistaken
 for a pass. **It means UNKNOWN, not "nothing is covered."**

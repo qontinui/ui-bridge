@@ -19,13 +19,10 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { StandaloneServer } from './standalone';
 import { createHandlers } from './handlers';
 import type { RegistryLike, ActionExecutorLike } from './handlers';
-import { fakeRegistryLike, makeControlSnapshot } from './__fixtures__/registry-like';
-import { makeActionExecutorLike } from './__fixtures__/action-executor';
-import {
-  DIAGNOSTICS,
-  UI_BRIDGE_ERROR_CODES,
-  type DiagnosticEntry,
-} from '@qontinui/ui-bridge/diagnostics';
+import { fakeRegistryLike } from './__fixtures__/registry-like';
+import { makeControlSnapshot } from '../control/__fixtures__/control-snapshot';
+import { makeActionExecutorLike } from './__fixtures__/server-handlers';
+import { DIAGNOSTICS, UI_BRIDGE_ERROR_CODES, type DiagnosticEntry } from '../diagnostics';
 import type { APIResponse } from './types';
 
 /** One catalog entry as `catalogEntry` in handlers.ts builds it. */

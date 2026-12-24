@@ -1,23 +1,16 @@
 /**
- * Manual-test iter-4 remediation tests for page-health POST empty body.
- *
- * Item B — `POST /control/page-health` with `Content-Type: application/json`
- * but a zero-byte body must NOT 400 with "Unexpected end of JSON input"
- * (EOF). The handler takes no required parameters, so a no-body POST is
- * the natural shape for callers; making it a 400 forces callers to send
- * `'{}'` payloads they shouldn't have to construct.
- *
- * Fix lives in `express.ts` (pre-body-parser middleware normalizes empty
- * JSON bodies to `{}`) and `standalone.ts` (already correct — verified
- * here to lock in the contract). The handler itself is parameterless.
+ * `POST /control/page-health` takes no required parameters, so a POST with no
+ * body is a normal request: it must not answer 400 "Unexpected end of JSON
+ * input", with a JSON Content-Type or with none.
  */
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { StandaloneServer } from './standalone';
 import { createHandlers } from './handlers';
 import type { RegistryLike, ActionExecutorLike } from './handlers';
-import { fakeRegistryLike, makeControlSnapshot } from './__fixtures__/registry-like';
-import { makeActionExecutorLike } from './__fixtures__/action-executor';
+import { fakeRegistryLike } from './__fixtures__/registry-like';
+import { makeControlSnapshot } from '../control/__fixtures__/control-snapshot';
+import { makeActionExecutorLike } from './__fixtures__/server-handlers';
 import type { PageHealthObservation } from './page-health';
 import type { APIResponse } from './types';
 
@@ -36,9 +29,7 @@ const registry: RegistryLike = fakeRegistryLike({
   createSnapshot: () => makeControlSnapshot({ timestamp: Date.now() }),
 });
 
-const actionExecutor: ActionExecutorLike = makeActionExecutorLike({
-  find: async () => ({ elements: [] }),
-});
+const actionExecutor: ActionExecutorLike = makeActionExecutorLike();
 
 let server: StandaloneServer;
 let base: string;
@@ -73,7 +64,7 @@ describe('iter-4 Item B — POST /control/page-health empty body', () => {
     expect(body.data?.status).toBe('unknown');
     if (body.data?.status !== 'unknown') throw new Error('expected an unknown Observation');
     expect(body.data.unknown.code).toBe('producer_not_run');
-    expect(body.data.provenance.producer.id).toBe('sdk-server/page-health');
+    expect(body.data.provenance.producer.id).toBe('sdk/page-health');
     expect(JSON.stringify(body)).not.toContain('unhealthy');
   });
 

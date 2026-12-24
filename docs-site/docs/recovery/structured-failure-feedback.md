@@ -362,7 +362,7 @@ stop.
 
 ## Server-Side Codes
 
-Handlers built with `@qontinui/ui-bridge-server` map their internal error
+The server handlers (`createHandlers`) map their internal error
 strings onto the same vocabulary via `mapInternalErrorCode`, and
 `buildActionFailureDetails` assembles the `failureDetails` field carried on
 component-action and workflow-step results:
@@ -380,3 +380,7 @@ const details = buildActionFailureDetails('UB-ELEM-NOT-VISIBLE', 'Submit is off-
 
 This is why an HTTP error body and an in-process failure agree on the code: both
 render from the generated catalog, and neither hand-maintains a table.
+
+The catalog itself is served over HTTP. `GET /diagnostics/catalog` answers every
+entry, and `GET /diagnostics/:code` answers one, or a failure for a code the
+catalog does not hold.

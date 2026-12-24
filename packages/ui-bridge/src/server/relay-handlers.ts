@@ -10,7 +10,8 @@
  */
 
 import type { CommandRelay, QueueCommandOptions } from './command-relay';
-import { mapInternalErrorCode, type UiBridgeErrorCode } from '../diagnostics';
+import { diagnosticCatalog, mapInternalErrorCode, type UiBridgeErrorCode } from '../diagnostics';
+import { diagnosticCodeResponse } from './diagnostic-code';
 import { EMPTY_WAIT_PREDICATE_MESSAGE, predicateNamesAField } from '../core/wait-predicate';
 import { componentActionInvocation } from './component-action-invocation';
 import { scopedCallerRefusal } from './scoped-refusal';
@@ -208,12 +209,8 @@ function error(message: string, code?: string, suggestions?: string[]): APIRespo
  * (snapshots, element lists, find responses — none of them have a `success`
  * field at all), so their envelopes are untouched.
  *
- * The verdict is not a new contract, it is parity: the sibling package
- * `@qontinui/ui-bridge-server` (`src/handlers.ts`, the `executeElementAction`
- * failure arm) already returns `{success:false, error, code, data}` for an
- * inner failure, with the comment "don't wrap in success() which creates
- * double-wrapping: {success: true, data: {success: false}}". That fix was
- * never carried back to this seam.
+ * The in-process `executeElementAction` failure arm (`handlers.ts`) answers the
+ * same `{success:false, error, code, data}` for an inner failure.
  */
 function readRelayInnerFailure(result: unknown): { message: string; code: string } | undefined {
   if (result === null || typeof result !== 'object' || Array.isArray(result)) return undefined;
@@ -2618,6 +2615,10 @@ export function createRelayHandlers(
       return relayCommand('getPageSummary', {}, ctxOpts(context));
     },
 
+    async getScreenAnalysis(context) {
+      return relayCommand('getScreenAnalysis', {}, ctxOpts(context));
+    },
+
     // ========================================================================
     // Change Tracking
     // ========================================================================
@@ -3812,6 +3813,13 @@ export function createRelayHandlers(
     // Diagnostics
     async getDiagnostics(context) {
       return relayCommand('getDiagnostics', {}, ctxOpts(context));
+    },
+    // The error-code catalog ships with the SDK: answered here, never relayed.
+    async getDiagnosticsCatalog() {
+      return success(diagnosticCatalog());
+    },
+    async getDiagnosticCode(code) {
+      return diagnosticCodeResponse(code);
     },
 
     // Navigation adapter

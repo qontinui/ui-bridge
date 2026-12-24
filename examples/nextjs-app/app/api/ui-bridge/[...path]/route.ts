@@ -10,7 +10,7 @@
  * docs-site/docs/server/nextjs.md.
  */
 
-import { createUIBridgeHandler } from '@qontinui/ui-bridge-server/nextjs';
+import { createUIBridgeHandler } from '@qontinui/ui-bridge/server/nextjs';
 
 const handler = createUIBridgeHandler();
 

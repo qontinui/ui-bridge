@@ -41,8 +41,7 @@ export function queryAndContextArgs(
  * whose value does not parse — the `{ ok: false, key, message }` shape
  * `readRouteQuery` answers, which every adapter answers 400
  * `INVALID_REQUEST`. A route that declares no `queryTypes` gets `query`
- * itself. One function for every adapter, `@qontinui/ui-bridge-server`'s
- * included, so `?limit=5` reaches a handler as `5` on all of them.
+ * itself. One function for every adapter, so `?limit=5` reaches a handler as `5` on all of them.
  */
 export function typedRouteQuery<Q extends object>(
   route: { queryTypes?: QueryTypes },

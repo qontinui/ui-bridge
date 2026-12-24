@@ -1,67 +1,26 @@
 /**
  * UI Bridge Server
  *
- * HTTP/WebSocket server adapters for UI Bridge.
+ * `@qontinui/ui-bridge/server` under this package's name, with the page-health
+ * and observation names a server consumer reads its answers by. There is no
+ * implementation here: a change to a route, a handler or an adapter is made in
+ * `packages/ui-bridge/src/server`.
  */
 
-// Types
-export * from './types';
+export * from '@qontinui/ui-bridge/server';
 
-// Handler factory
-export {
-  createHandlers,
-  createAIHandlers,
-  type RegistryLike,
-  type ActionExecutorLike,
-  type CreateHandlersConfig,
-} from './handlers';
-
-// Express adapter
-export {
-  createExpressRouter,
-  createExpressApp,
-  uiBridgeMiddleware,
-  type ExpressAdapterConfig,
-} from './express';
-
-// Next.js adapter
-export {
-  createNextRouteHandlers,
-  createUIBridgeHandler,
-  createRenderLogHandlers,
-  createControlHandlers,
-  createDebugHandlers,
-  type NextJSAdapterConfig,
-  type NextRouteHandler,
-} from './nextjs';
-
-// Standalone server
-export {
-  StandaloneServer,
-  createStandaloneServer,
-  startCLI,
-  type StandaloneServerConfig,
-} from './standalone';
-
-// WebSocket handler
-export { UIBridgeWSHandler, type WebSocketLike } from './websocket-handler';
-
-// Page health diagnostics (producer `sdk-server/page-health`)
+// Page health diagnostics, and the observation envelope every page-health
+// answer rides in, so a consumer need not import
+// `@qontinui/ui-bridge/observation` itself.
 export {
   diagnosePageHealth,
   pageHealthUnknown,
-  SERVER_PAGE_HEALTH_PRODUCER_ID,
   type PageHealthValue,
   type PageHealthObservation,
   type PageHealthInput,
   type PageHealthOptions,
   type PageHealthFinding,
   type PageHealthSeverity,
-} from './page-health';
-
-// The observation envelope every page-health answer rides in — re-exported so
-// a server consumer need not import `@qontinui/ui-bridge/observation` itself.
-export {
   Observation,
   ObservationError,
   UNKNOWN_CODES,

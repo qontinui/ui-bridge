@@ -1,20 +1,13 @@
 /**
- * Phase 1 — Diagnostic discipline: APIResponse.code via error-mapper.
+ * `mapInternalErrorCode` turns every loose internal code string the server
+ * handlers and adapters use into a canonical `UiBridgeErrorCode`, so
+ * `APIResponse.code` is one of them on every `success: false`.
  *
  * Plan: 2026-05-18-ui-bridge-diagnostic-discipline-plan.md §8 (Phase 1).
- *
- * The `error()` / `wrapError()` helpers across `handlers.ts`,
- * `relay-handlers.ts` and the framework adapters now route their loose
- * legacy code string through `mapInternalErrorCode`, so `APIResponse.code`
- * is always a canonical `UiBridgeErrorCode` on `success: false`. This test
- * fires the mapper over every internal code string actually used in the
- * server handlers (the full set of `error(msg, 'X')` second arguments) and
- * asserts each result is a valid catalog code.
  */
 
 import { describe, it, expect } from 'vitest';
-import { toCanonicalErrorCode, mapThrownError } from './error-mapper';
-import { UI_BRIDGE_ERROR_CODES } from '@qontinui/ui-bridge/diagnostics';
+import { mapInternalErrorCode, UI_BRIDGE_ERROR_CODES } from './index';
 
 const VALID = new Set<string>(UI_BRIDGE_ERROR_CODES);
 
@@ -73,7 +66,7 @@ const INTERNAL_CODES = [
 describe('Phase 1 — APIResponse.code error-mapper', () => {
   it('every internal handler code maps to a valid canonical UiBridgeErrorCode', () => {
     for (const code of INTERNAL_CODES) {
-      const mapped = toCanonicalErrorCode(code, 'some failure message');
+      const mapped = mapInternalErrorCode(code, 'some failure message');
       expect(VALID.has(mapped), `${code} -> ${mapped} must be a catalog code`).toBe(true);
       expect(mapped).toMatch(/^UB-/);
     }
@@ -81,33 +74,29 @@ describe('Phase 1 — APIResponse.code error-mapper', () => {
 
   it('canonical codes pass through unchanged (idempotent)', () => {
     for (const code of UI_BRIDGE_ERROR_CODES) {
-      expect(toCanonicalErrorCode(code)).toBe(code);
+      expect(mapInternalErrorCode(code)).toBe(code);
     }
   });
 
   it('semantic mappings are correct for the load-bearing codes', () => {
-    expect(toCanonicalErrorCode('NOT_FOUND')).toBe('UB-ELEM-NOT-FOUND');
-    expect(toCanonicalErrorCode('VALIDATION_ERROR')).toBe('UB-VALIDATION-ERROR');
-    expect(toCanonicalErrorCode('INVALID_REQUEST')).toBe('UB-VALIDATION-ERROR');
-    expect(toCanonicalErrorCode('NOT_IMPLEMENTED')).toBe('UB-UNSUPPORTED-ACTION');
-    expect(toCanonicalErrorCode('RUNNER_UNAVAILABLE')).toBe('UB-OBS-APP-UNREACHABLE');
-    expect(toCanonicalErrorCode('RUNNER_ERROR')).toBe('UB-OBS-PRODUCER-FAILED');
-    expect(toCanonicalErrorCode('RUNNER_REQUIRED')).toBe('UB-CAPABILITY-UNAVAILABLE');
+    expect(mapInternalErrorCode('NOT_FOUND')).toBe('UB-ELEM-NOT-FOUND');
+    expect(mapInternalErrorCode('VALIDATION_ERROR')).toBe('UB-VALIDATION-ERROR');
+    expect(mapInternalErrorCode('INVALID_REQUEST')).toBe('UB-VALIDATION-ERROR');
+    expect(mapInternalErrorCode('NOT_IMPLEMENTED')).toBe('UB-UNSUPPORTED-ACTION');
+    expect(mapInternalErrorCode('RUNNER_UNAVAILABLE')).toBe('UB-OBS-APP-UNREACHABLE');
+    expect(mapInternalErrorCode('RUNNER_ERROR')).toBe('UB-OBS-PRODUCER-FAILED');
+    expect(mapInternalErrorCode('RUNNER_REQUIRED')).toBe('UB-CAPABILITY-UNAVAILABLE');
   });
 
   it('falls back to message heuristic when no code given', () => {
-    expect(toCanonicalErrorCode(undefined, 'Element not found: btn-1')).toBe('UB-ELEM-NOT-FOUND');
-    expect(toCanonicalErrorCode(undefined, 'request timed out')).toBe('UB-ACTION-TIMEOUT');
-    expect(toCanonicalErrorCode(undefined, 'totally opaque')).toBe('UB-UNKNOWN-ERROR');
-  });
-
-  it('mapThrownError uses the Error message', () => {
-    expect(mapThrownError(new Error('element not found anywhere'))).toBe('UB-ELEM-NOT-FOUND');
-    expect(mapThrownError('disconnected from network')).toBe('UB-NET-ERROR');
+    expect(mapInternalErrorCode(undefined, 'Element not found: btn-1')).toBe('UB-ELEM-NOT-FOUND');
+    expect(mapInternalErrorCode(undefined, 'request timed out')).toBe('UB-ACTION-TIMEOUT');
+    expect(mapInternalErrorCode(undefined, 'disconnected from network')).toBe('UB-NET-ERROR');
+    expect(mapInternalErrorCode(undefined, 'totally opaque')).toBe('UB-UNKNOWN-ERROR');
   });
 
   it('an unknown code with no message resolves to UB-UNKNOWN-ERROR (never undefined)', () => {
-    const mapped = toCanonicalErrorCode('SOME_BRAND_NEW_CODE');
+    const mapped = mapInternalErrorCode('SOME_BRAND_NEW_CODE');
     expect(VALID.has(mapped)).toBe(true);
     expect(mapped).toBe('UB-UNKNOWN-ERROR');
   });

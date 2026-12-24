@@ -71,7 +71,7 @@ const POPULATION_FLOORS: Record<string, number> = {
   'packages/ui-bridge-headless': 34,
   'packages/ui-bridge-native': 57,
   'packages/ui-bridge-scene': 29,
-  'packages/ui-bridge-server': 10,
+  'packages/ui-bridge-server': 5,
   'packages/ui-bridge-wrapper': 32,
 };
 
@@ -107,10 +107,6 @@ const PRODUCTION_ESCAPE_BUDGET: Record<string, Counts> = {
   'packages/ui-bridge-scene/src/geometry/projection.ts': { doubleCast: 1 },
   'packages/ui-bridge-scene/src/geometry/visibility.ts': { doubleCast: 1 },
   'packages/ui-bridge-scene/src/registry/runtimes.ts': { doubleCast: 1 },
-  'packages/ui-bridge-server/src/express.ts': { doubleCast: 1 },
-  'packages/ui-bridge-server/src/handlers.ts': { doubleCast: 6, partialCast: 3 },
-  'packages/ui-bridge-server/src/nextjs.ts': { partialCast: 1 },
-  'packages/ui-bridge-server/src/websocket-handler.ts': { doubleCast: 1, partialCast: 7 },
   'packages/ui-bridge-wrapper/src/timeline-capture.ts': { doubleCast: 1 },
   'packages/ui-bridge-wrapper/src/transports/injected.ts': { doubleCast: 7 },
   'packages/ui-bridge/src/ai/assertions.ts': { doubleCast: 1 },

@@ -257,9 +257,7 @@ unknown, else `passed`; an `"any"` batch is `passed` if any passed, else
 the assertions after the first one that did not pass are still answered,
 as `unknown` with `code: "not_attempted_by_policy"`.
 
-Through the `@qontinui/ui-bridge/server` adapters (relay and in-process —
-the sibling `@qontinui/ui-bridge-server` package does not make this
-refusal yet), an entry that is not an assertion object or a string (`null`, a number,
+Through the server adapters (relay and in-process), an entry that is not an assertion object or a string (`null`, a number,
 an array), or that names nothing to check — no `target` and no
 `assertion` (`{}`, `{ "type": "exists" }`), or a search-criteria
 `target` that selects nothing — refuses the whole batch with
@@ -276,6 +274,19 @@ way. Through the relay the refusal is made before anything reaches a tab.
 
 > **Note:** the batch endpoint is also exposed at the alias path
 > `/ai/assert/batch`.
+
+## Screen analysis
+
+```http
+GET /ai/analyze
+```
+
+Everything actionable about the current screen in one answer: a `summary`, the
+`elements` grouped by category as compact rows (`id`, `type`, `label`, `text`,
+`visible`, `enabled`, `actions`, `bounds: [x, y, width, height]`, and
+`visibilityReason` on a row that is not visible), plus `errors`, `modals`,
+`toasts`, `focus` and `loading`. `loading.inFlightRequests` counts requests only
+while network monitoring is running; without it the count is `0`.
 
 ## Page summary
 

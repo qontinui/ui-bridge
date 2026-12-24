@@ -486,7 +486,8 @@ interface UIBridgeGlobal {
    * idle detector and interaction timeline listen on it; without it the relay
    * creates and installs its own.
    */
-  networkTracker?: Pick<NetworkRequestTracker, 'onEvent'>;
+  networkTracker?: Pick<NetworkRequestTracker, 'onEvent'> &
+    Partial<Pick<NetworkRequestTracker, 'getInFlight'>>;
 }
 
 interface BrowserCapture {
@@ -5124,6 +5125,18 @@ export async function executeCommand(
         };
       });
       return generatePageSummary(aiEls as Parameters<typeof generatePageSummary>[0]);
+    }
+
+    case 'getScreenAnalysis': {
+      // The SAME producer the direct transport runs, over the registry's own
+      // snapshot (which refreshes scraped labels itself).
+      const { buildScreenAnalysis } = await import('../ai');
+      return buildScreenAnalysis(getGlobalRegistry().createSnapshot(), {
+        // A tracker already running only: a read installs none.
+        inFlightRequests: (getBridge().networkTracker ?? relayNetworkTracker)
+          ?.getInFlight?.()
+          .filter((e) => !isRelayOwnTraffic(e.request.url)).length,
+      });
     }
 
     case 'aiSemanticSearch':

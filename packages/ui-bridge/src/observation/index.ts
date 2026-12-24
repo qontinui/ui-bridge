@@ -2,8 +2,8 @@
  * Observation module — the envelope every UI Bridge observation surface
  * answers in, and the SDK's own observation producers.
  *
- * Kept free of server / React / Node imports so `@qontinui/ui-bridge-server`
- * and `@qontinui/ui-bridge-native` (React Native) can import it at runtime
+ * Kept free of server / React / Node imports so
+ * `@qontinui/ui-bridge-native` (React Native) can import it at runtime
  * without dragging a transport along.
  */
 

@@ -81,9 +81,15 @@ export const { GET, POST, DELETE } = createNextRouteHandlers(handlers);
 - Serverless compatible
 - Same deployment
 
+`@qontinui/ui-bridge-server` re-exports `@qontinui/ui-bridge/server` and its
+`/express`, `/nextjs`, `/standalone` and `/handlers` subpaths, so an app that
+already depends on `@qontinui/ui-bridge` can import them from there and install
+only that package.
+
 ## Endpoints
 
-All server options provide the same HTTP API:
+`GET /_routes`, under the mount path, lists every route the server answers. All
+server options provide the same HTTP API:
 
 | Endpoint                                  | Method | Description              |
 | ----------------------------------------- | ------ | ------------------------ |

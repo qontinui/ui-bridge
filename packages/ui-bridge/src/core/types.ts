@@ -3427,9 +3427,8 @@ export interface WSExecuteComponentActionMessage extends WSMessageBase {
    *
    * Typed as the request itself rather than a hand-written copy of its fields:
    * a copy is how `timeoutMs` (the only cancellation a WebSocket caller has)
-   * and later `verifyEffect` went missing from this channel. Both WS handlers
-   * (`ui-bridge` and `ui-bridge-server`, which imports this type) hand the
-   * request fields on, and the executor validates them.
+   * and later `verifyEffect` went missing from this channel. The WS
+   * handler hands the request fields on, and the executor validates them.
    */
   payload: ComponentActionRequest & { componentId: string };
 }

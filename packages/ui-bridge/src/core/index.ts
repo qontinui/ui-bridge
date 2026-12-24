@@ -51,8 +51,7 @@ export {
 
 // The one role rule (`./aria-role`): ASCII case-insensitive, first recognised
 // token wins, a blank request names no role. Exported so a host outside this
-// package — `@qontinui/ui-bridge-server`'s semantic search first — reads a role
-// by the same rule instead of re-folding it by hand.
+// package reads a role by the same rule instead of re-folding it by hand.
 export {
   requestedRole,
   roleAttrForMatching,
@@ -63,8 +62,7 @@ export {
 
 // The ONE semantic-search role: the row role a registered element reports
 // (`registeredRowRole`) and the role a semantic-search row answers to and
-// reports (`semanticRole`). Both semantic-search surfaces — this package's
-// `aiSemanticSearch` and the one in `@qontinui/ui-bridge-server` — read it.
+// reports (`semanticRole`), which `aiSemanticSearch` reads.
 export { registeredRowRole } from './a11y';
 export { semanticRole } from './element-kind';
 // Whether a row's kind answers to a type a caller NAMED (`input` finds a

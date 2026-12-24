@@ -45,6 +45,7 @@ import { CommandStreamLease, readStreamClient, STREAM_HIGH_WATER_MARK } from './
 import { slotActionForEnd, type CommandStreamHandle } from './stream-slot';
 import { CDPTabDiscovery } from './cdp-tabs';
 import { queryAndContextArgs, typedRouteQuery, withoutReservedCaller } from './reserved-caller';
+import { routeCatalogResponse } from './route-catalog';
 import { scopedCallerRefusal } from './scoped-refusal';
 import { readJsonBody } from './request-body';
 import { queryValue, readRouteQuery, type RouteQuery, type RouteQueryRead } from './request-query';
@@ -140,9 +141,7 @@ function queryRefusal(read: { message: string }): Response {
  * The value type is `string | string[]` because a catch-all segment
  * (`[...path]`) yields an array — the catch-all handler below has always
  * branched on `Array.isArray`, so the previous `Record<string, string>`
- * contradicted its own implementation. Ported from
- * `packages/ui-bridge-server/src/nextjs.ts` (0c7a01ff), where the same type
- * was fixed first.
+ * contradicted its own implementation.
  */
 export type NextRouteContext<P = Record<string, string | string[]>> = {
   params: P | Promise<P>;
@@ -164,7 +163,7 @@ export type NextRouteHandler = (
  * @example
  * ```ts
  * // app/api/ui-bridge/[...path]/route.ts
- * import { createNextRouteHandlers } from '@qontinui/ui-bridge-server/nextjs';
+ * import { createNextRouteHandlers } from '@qontinui/ui-bridge/server/nextjs';
  * import { handlers } from '@/lib/ui-bridge';
  *
  * export const { GET, POST, DELETE } = createNextRouteHandlers(handlers);
@@ -196,6 +195,9 @@ export function createNextRouteHandlers(
       // >= 15 and a plain object before it; awaiting covers both.
       const path = pathFromCatchAll((await context.params).path);
       const method = request.method;
+
+      // Endpoint discovery (`./route-catalog.ts`).
+      if (method === 'GET' && path === '/_routes') return jsonResponse(routeCatalogResponse());
 
       // The query, read once before anything uses it — the SSE filters, the
       // relay routes and the tab pin included. A repeated scalar key is
@@ -251,6 +253,12 @@ export function createNextRouteHandlers(
           config
         );
         if (relayResponse) return await relayResponse;
+      }
+
+      // With no relay to report on, the health check answers what the other two
+      // adapters do. A relay's own `/health` was served above.
+      if (method === 'GET' && (path === '/health' || path === '/status')) {
+        return jsonResponse({ status: 'ok', timestamp: Date.now() });
       }
 
       // Find matching route

@@ -20,7 +20,12 @@ import { createControlHandlers, createNextRouteHandlers, createRenderLogHandlers
 import { CommandRelay } from './command-relay';
 import { createExpressApp, createExpressRouter } from './express';
 import { StandaloneServer } from './standalone';
-import type { APIResponse, HandlerContext, UIBridgeServerHandlers } from './types';
+import {
+  UI_BRIDGE_ROUTES,
+  type APIResponse,
+  type HandlerContext,
+  type UIBridgeServerHandlers,
+} from './types';
 import { makeServerHandlers } from './__fixtures__/server-handlers';
 import { makeNextRequest } from './__fixtures__/next-request';
 
@@ -144,6 +149,23 @@ describe.each(ADAPTERS)('%s', (_name, mount) => {
     expect(status).toBe(200);
     expect(body.success, body.error).toBe(true);
     expect((body.data as { fromSnapshotId?: string } | null)?.fromSnapshotId).toBe(id);
+  });
+
+  it('answers GET /_routes with every route, sorted, whatever the query holds', async () => {
+    const get = await mount(makeServerHandlers());
+    const { status, body } = await get('/_routes?x=1&x=2');
+
+    expect(status).toBe(200);
+    expect(body.success).toBe(true);
+    const { routes, count } = body.data as {
+      routes: Array<{ method: string; path: string }>;
+      count: number;
+    };
+    expect(count).toBe(UI_BRIDGE_ROUTES.length);
+    expect(routes).toHaveLength(count);
+    expect(routes).toContainEqual({ method: 'GET', path: '/ai/analyze' });
+    const paths = routes.map((r) => r.path);
+    expect(paths).toEqual([...paths].sort((a, b) => a.localeCompare(b)));
   });
 
   it('refuses a repeated ?tabId= on a route that takes no query, and pins a single one', async () => {

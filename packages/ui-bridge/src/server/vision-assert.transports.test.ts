@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * `POST /vision/assert` and the `/ai/assert` refusals, through both handler
  * factories and each HTTP adapter.
@@ -9,9 +10,8 @@ import { createAIHandlers, createHandlers, type ActionExecutorLike } from './han
 import { createExpressApp } from './express';
 import { StandaloneServer } from './standalone';
 import { createNextRouteHandlers } from './nextjs';
-import { makeServerHandlers } from './__fixtures__/server-handlers';
+import { makeActionExecutorLike, makeServerHandlers } from './__fixtures__/server-handlers';
 import { fakeRegistryLike } from './__fixtures__/registry-like';
-import { makeActionExecutorLike } from './__fixtures__/action-executor';
 import { makeNextRequest } from './__fixtures__/next-request';
 import { UI_BRIDGE_ROUTES } from './types';
 

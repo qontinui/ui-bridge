@@ -385,12 +385,10 @@ export function impliedAriaRole(type: string): string | undefined {
  * implied role, else the row's role as a custom role (trimmed,
  * ASCII-lower-cased), else `undefined`. Lower-cased in every arm.
  *
- * Shared by every semantic-search surface: the engine's `runSemanticSearch`
- * (`ai/semantic-search.ts` — the producer behind the engine's `createHandlers`
- * `aiSemanticSearch` and the relay's `aiSemanticSearch` command), and
- * `@qontinui/ui-bridge-server`'s `createHandlers` `aiSemanticSearch`, which
- * searches rows built by `SemanticSnapshotManager.convertElement`. Because
- * `convertElement` builds EVERY `SemanticSnapshot`, this is also the `role`
+ * Shared by every semantic-search surface: `runSemanticSearch`
+ * (`ai/semantic-search.ts`) is the producer behind `createHandlers`'
+ * `aiSemanticSearch` and the relay's `aiSemanticSearch` command. Because
+ * `SemanticSnapshotManager.convertElement` builds EVERY `SemanticSnapshot`, this is also the `role`
  * of every semantic snapshot element: the `/ai/snapshot`, diff and summary
  * routes, the change tracker, the background observer and the `ai/`
  * analyzers all see it. `UIBridgeRegistry.searchElements` (`core/registry.ts`)

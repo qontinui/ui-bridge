@@ -65,8 +65,7 @@ function realHandlers() {
 /**
  * The server's wait where the test expects the run's own verdict. It is far
  * longer than the stubbed polls need, so a loaded machine cannot use it up
- * before the terminal poll (a 200 ms wait did expire in ui-bridge-server's
- * twin of this file). A test about the wait running out passes its own short
+ * before the terminal poll. A test about the wait running out passes its own short
  * one.
  */
 const VERDICT_WAIT = { timeoutMs: 30_000, pollIntervalMs: 1 };
@@ -193,6 +192,16 @@ describe('UIBridgeWSHandler executeWorkflow waits for the final verdict (real ha
     expect(reply.success).toBe(true);
     expect(reply.data).toMatchObject({ runId: 'tr-1', outcome: 'passed' });
     expect(calls.length).toBeGreaterThan(1);
+  });
+
+  it('a runner status envelope reading success:false is an unanswered poll: the wait goes on', async () => {
+    stubRunner(START, [
+      { success: false, data: { status: 'completed', outcome: 'passed' } },
+      status({ status: 'complete', outcome: 'failed' }),
+    ]);
+    const res = await executeWorkflow();
+
+    expect(res.data).toMatchObject({ outcome: 'failed' });
   });
 
   it('ignores a timeoutMs that is not a finite number >= 0, and clamps a huge one', async () => {

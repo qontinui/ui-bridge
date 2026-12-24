@@ -18,6 +18,7 @@ import { UIBridgeWSHandler, type WebSocketLike } from './websocket-handler';
 import { createWSStreamBroadcast } from './ws-stream-adapter';
 import { SSEManager } from './sse-handler';
 import { queryAndContextArgs, typedRouteQuery, withoutReservedCaller } from './reserved-caller';
+import { routeCatalogResponse } from './route-catalog';
 import { scopedCallerRefusal } from './scoped-refusal';
 import {
   MAX_BODY_BYTES,
@@ -372,6 +373,12 @@ export class StandaloneServer {
     let path = url.pathname;
     if (path.startsWith(basePath)) {
       path = path.slice(basePath.length) || '/';
+    }
+
+    // Endpoint discovery (`./route-catalog.ts`).
+    if (method === 'GET' && path === '/_routes') {
+      this.sendJSON(res, routeCatalogResponse());
+      return;
     }
 
     // The query, read once before anything uses it — the SSE filters and the

@@ -1,8 +1,9 @@
 # `@qontinui/ui-bridge-server`
 
 HTTP adapters that expose a UI Bridge handler set over Express, Next.js, or a
-bare Node server. This package holds the transport; the elements, components
-and actions it serves come from [`@qontinui/ui-bridge`](../ui-bridge).
+bare Node server. It re-exports `@qontinui/ui-bridge/server` and its adapter
+subpaths from [`@qontinui/ui-bridge`](../ui-bridge), where the implementation
+lives; an app that already depends on that package can import them from there.
 
 ```bash
 npm install @qontinui/ui-bridge-server
@@ -93,7 +94,7 @@ awaits `start()`. Import the class directly to construct without starting.
 
 | Subpath        | Exports                                                                                                                       |
 | -------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `.`            | `createHandlers`, the `RegistryLike` / `ActionExecutorLike` contracts, shared types                                           |
+| `.`            | Everything `@qontinui/ui-bridge/server` exports, plus the page-health and observation names                                   |
 | `./express`    | `uiBridgeMiddleware`, `createExpressRouter`                                                                                   |
 | `./nextjs`     | `createNextRouteHandlers`, `createUIBridgeHandler`, `createControlHandlers`, `createRenderLogHandlers`, `createDebugHandlers` |
 | `./standalone` | `createStandaloneServer`, `StandaloneServer`                                                                                  |
