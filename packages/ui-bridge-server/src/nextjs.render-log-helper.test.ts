@@ -2,7 +2,7 @@
  * `createRenderLogHandlers`, the helper an app mounts at `/render-log` itself,
  * reads its query as the catch-all route does — plan
  * 2026-12-24-ui-bridge-docs-use-members-that-do-not-exist-and-no-check-sees-it,
- * Phase 3. It used to `parseInt`, so `limit=abc` answered an empty list.
+ * Phase 3. It used to `parseInt`, so `limit=abc` answered the whole log.
  */
 
 import { expect, it, vi } from 'vitest';

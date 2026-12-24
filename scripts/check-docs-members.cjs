@@ -48,8 +48,9 @@
 // So does a name that nobody provides, or that the page declares out of reach, but
 // only where the example uses members of what the name stands for, or gives it
 // props or an object whose keys would be judged (see hidesMembers). Fragments call
-// helpers like `handleSubmit()` all the time, and nothing that could be judged is
-// lost there.
+// helpers like `handleSubmit()` all the time. A use this misses, such as a member of a
+// variable assigned later (`b = x(); b.a`), still counts in the summary as a member
+// use with no known type.
 //
 // THE BLIND SPOT, PRINTED
 //
@@ -461,7 +462,8 @@ function isReference(node) {
  *   const [v] = x()   where the example then uses a member of `v`
  *   x({ a: 1 })   <x a={1} />   and with `x` as a type.
  *
- * It would not in `x(1);`, `<x>…</x>` or `onPress={x}`, where nothing is lost.
+ * It would not in `x(1);`, `<x>…</x>` or `onPress={x}`. Rarer forms are not listed
+ * (`b = x(); b.a`): their uses count only as having no known type.
  */
 function hidesMembers(node, sf, seen = new Set()) {
   if (ts.isTypeReferenceNode(node.parent) || ts.isQualifiedName(node.parent)) return true;
