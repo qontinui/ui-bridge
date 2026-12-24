@@ -469,7 +469,7 @@ Page health: the main content area is nearly empty while the sidebar/left region
 
 ### Default recovery template
 
-- **Reload the view and re-run the health check** — command: `refresh page`, confidence: 0.6, retryable: yes, priority: 1
+- **Reload the view and re-run the health check** — confidence: 0.6, retryable: yes, priority: 1
 
 ### See also
 
@@ -566,7 +566,7 @@ Page health: all visible elements are navigation-type, suggesting the content bo
 
 ### Default recovery template
 
-- **Reload the page and re-run the health check** — command: `refresh page`, confidence: 0.5, retryable: yes, priority: 1
+- **Reload the page and re-run the health check** — confidence: 0.5, retryable: yes, priority: 1
 
 ### See also
 
@@ -626,7 +626,7 @@ Page health: no elements were found in the content region.
 
 ### Default recovery template
 
-- **Reload the page and re-run the health check** — command: `refresh page`, confidence: 0.6, retryable: yes, priority: 1
+- **Reload the page and re-run the health check** — confidence: 0.6, retryable: yes, priority: 1
 
 ### See also
 
@@ -1248,7 +1248,7 @@ The page failed to load correctly.
 
 ### Default recovery template
 
-- **Refresh the page** — command: `refresh page`, confidence: 0.8, retryable: yes, priority: 1
+- **Refresh the page** — confidence: 0.8, retryable: yes, priority: 1
 - **Check network connectivity** — confidence: 0.6, retryable: no, priority: 2
 
 ### See also
@@ -1332,7 +1332,7 @@ The element or page is in an unexpected state.
 
 ### Default recovery template
 
-- **Refresh the page state** — command: `refresh`, confidence: 0.7, retryable: yes, priority: 1
+- **Refresh the page state** — confidence: 0.7, retryable: yes, priority: 1
 - **Wait for state to stabilize** — command: `wait 2 seconds`, confidence: 0.6, retryable: yes, priority: 2
 
 ### See also
