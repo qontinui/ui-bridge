@@ -42,7 +42,7 @@ import { BrowserEventCapture } from '../debug/browser-capture';
 import { publishInjectedCapture, retireInjectedCapture } from '../debug/injected-capture';
 import { startRelayClient, type RelayClientHandle } from '../relay/relay-client';
 import { isRelayOwnTraffic, registerRelayTrafficBase } from '../relay/relay-traffic';
-import { observeAndSeed } from './seed-registry';
+import { observeAndSeed, type SeedObserver } from './seed-registry';
 import { createSettleTracker } from './settle';
 import { bridgeAccessOver } from './bridge-access';
 import type { InjectedRuntimeApi } from './types';
@@ -166,7 +166,7 @@ function isSdkDiagnostic(args: unknown[]): boolean {
   };
 
   let disposed = false;
-  let disconnectObserver: (() => void) | null = null;
+  let disconnectObserver: SeedObserver | null = null;
   let relay: RelayClientHandle | undefined;
 
   const dispose = (): void => {
@@ -210,8 +210,12 @@ function isSdkDiagnostic(args: unknown[]): boolean {
     elementCount: 0,
     version: typeof __SDK_VERSION__ === 'string' ? __SDK_VERSION__ : 'unknown',
     whenSettled: (timeoutMs?: number) => settle.whenSettled(timeoutMs),
-    execute: (action: string, payload?: unknown) =>
-      Promise.resolve(executeCommand(action, payload as Record<string, unknown>, bridge)),
+    execute: async (action: string, payload?: unknown) => {
+      // A driver that waited for an element and then lists the page must see
+      // it, not the registry as it was before the re-seed's debounce ran out.
+      if (action === 'find' || action === 'discover') disconnectObserver?.flushPending();
+      return executeCommand(action, payload as Record<string, unknown>, bridge);
+    },
     dispose,
   };
   window.__uiBridgeInjected = api;

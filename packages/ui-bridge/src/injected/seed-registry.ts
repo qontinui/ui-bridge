@@ -442,10 +442,21 @@ export interface ObserveOptions {
   onSeed?: (elementCount: number) => void;
 }
 
+/** What {@link observeAndSeed} returns: call it to disconnect. */
+export interface SeedObserver {
+  (): void;
+  /**
+   * Run a re-seed that is waiting out its debounce NOW. No-op when none is
+   * pending, so a read of a quiet page costs nothing.
+   */
+  flushPending(): void;
+}
+
 /**
  * Seed once, then keep the registry live via a `MutationObserver` mirroring
  * `useAutoRegister`: new subtrees are (debounced) re-seeded; removed nodes are
- * unregistered immediately. Returns a disconnect function.
+ * unregistered immediately. Returns a disconnect function, which also carries
+ * {@link SeedObserver.flushPending}.
  *
  * Safe to call only once the page realm has a `document.body` — the injected
  * bootstrap defers this until DOM-ready (init-scripts run at document_start,
@@ -455,7 +466,7 @@ export function observeAndSeed(
   registry: UIBridgeRegistry,
   root: HTMLElement | SVGElement = document.body,
   options: ObserveOptions = {}
-): () => void {
+): SeedObserver {
   const tracked = new Map<HTMLElement | SVGElement, string>();
   const debounceMs = options.debounceMs ?? 100;
   const onSeed = options.onSeed;
@@ -591,7 +602,13 @@ export function observeAndSeed(
   root.addEventListener('transitionend', handleRootFadeEnd, true);
   root.addEventListener('animationend', handleRootFadeEnd, true);
 
-  return () => {
+  const flushPending = (): void => {
+    if (timer === null) return;
+    clearTimeout(timer);
+    runReseed();
+  };
+
+  const disconnect = (): void => {
     observer.disconnect();
     root.removeEventListener('transitionend', handleRootFadeEnd, true);
     root.removeEventListener('animationend', handleRootFadeEnd, true);
@@ -603,4 +620,5 @@ export function observeAndSeed(
     // A stopped seeder no longer keeps its refused set current, so it withdraws it.
     registry.endContentCount(SEED_DROP_SOURCE);
   };
+  return Object.assign(disconnect, { flushPending });
 }
