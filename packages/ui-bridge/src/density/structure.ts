@@ -85,11 +85,11 @@ interface ParsedChain {
 
 /**
  * One xpath segment: `div`, `div[2]`, `section[@id="x"]`, `div[@data-testid="y"]`,
- * the value single-quoted when it holds a `"`. A value holding both quotes is
- * written as `concat(…)` and is not read.
+ * the value single-quoted when it holds a `"`, and as `concat(…)` when it holds
+ * both quotes.
  */
 const SEGMENT =
-  /^(\*\[local-name\(\.\)="([^"]+)"\]|[^[\]/]+)(?:\[(\d+)\]|\[@(id|data-testid)=(?:"(.*)"|'(.*)')\])?$/s;
+  /^(\*\[local-name\(\.\)="([^"]+)"\]|[^[\]/]+)(?:\[(\d+)\]|\[@(id|data-testid)=(?:"(.*)"|'(.*)'|concat\((.*)\))\])?$/s;
 
 /** Split on `/` outside brackets, so an id holding `/` stays one segment. */
 function splitSegments(text: string): string[] | null {
@@ -115,6 +115,11 @@ function splitSegments(text: string): string[] | null {
   return depth === 0 && !quoted ? out : null;
 }
 
+/** The value a `concat(…)` of quoted pieces spells. */
+function joinConcat(pieces: string): string {
+  return (pieces.match(/"[^"]*"|'[^']*'/g) ?? []).map((piece) => piece.slice(1, -1)).join('');
+}
+
 function anchorKey(kind: string, value: string): string {
   return kind === 'id' ? `@id=${value}` : `@testid=${value}`;
 }
@@ -125,18 +130,28 @@ function anchorKey(kind: string, value: string): string {
  * whose ancestry is unknown (`ownId`).
  */
 function parseXPath(xpath: string): (ParsedChain & { ownId: boolean }) | null {
-  const own = /^\/\/\*\[@id=(?:"([^"]*)"|'([^']*)')\]$/.exec(xpath);
-  if (own) return { keys: [anchorKey('id', own[1] ?? own[2])], tags: ['*'], ownId: true };
+  const own = /^\/\/\*\[@id=(?:"([^"]*)"|'([^']*)'|concat\(((?:"[^"]*"|'[^']*'|, )*)\))\]$/.exec(
+    xpath
+  );
+  if (own)
+    return {
+      keys: [anchorKey('id', own[1] ?? own[2] ?? joinConcat(own[3]))],
+      tags: ['*'],
+      ownId: true,
+    };
   let rest: string;
   const keys: string[] = [];
   const tags: string[] = [];
   // `//*[@id="X"]/...` is not what generateXPath writes, but it names the same
   // anchor, so it is read as one.
-  const anchored = /^\/\/\*\[@id=(?:"([^"]*)"|'([^']*)')\]\/(.+)$/s.exec(xpath);
+  const anchored =
+    /^\/\/\*\[@id=(?:"([^"]*)"|'([^']*)'|concat\(((?:"[^"]*"|'[^']*'|, )*)\))\]\/(.+)$/s.exec(
+      xpath
+    );
   if (anchored) {
-    keys.push(anchorKey('id', anchored[1] ?? anchored[2]));
+    keys.push(anchorKey('id', anchored[1] ?? anchored[2] ?? joinConcat(anchored[3])));
     tags.push('*');
-    rest = anchored[3];
+    rest = anchored[4];
   } else if (xpath.startsWith('/')) {
     // `//tag[@...]/...` anchors at any depth; older xpaths wrote one slash.
     rest = xpath.slice(xpath.startsWith('//') ? 2 : 1);
@@ -153,7 +168,7 @@ function parseXPath(xpath: string): (ParsedChain & { ownId: boolean }) | null {
     if (m[4] !== undefined) {
       // An attribute anchor is only ever the chain's first segment.
       if (keys.length > 0) return null;
-      keys.push(anchorKey(m[4] === 'id' ? 'id' : 'testid', m[5] ?? m[6]));
+      keys.push(anchorKey(m[4] === 'id' ? 'id' : 'testid', m[5] ?? m[6] ?? joinConcat(m[7])));
     } else {
       // Only an attribute anchor can follow `//`.
       if (i === 0 && keys.length === 0 && xpath.startsWith('//')) return null;
