@@ -5,7 +5,7 @@
  * Phase 1).
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { executeCommand, type BridgeAccess } from './commandHandlers';
 import { getGlobalRegistry, resetGlobalRegistry } from '../core/registry';
 import type { GeometryReading } from '../core/types';
@@ -105,12 +105,17 @@ describe('relay waits on an unmeasured visibility', () => {
   });
 
   it('an element removed during the wait is a timeout, not unmeasured', async () => {
-    register(null);
-    setTimeout(() => getGlobalRegistry().unregisterElement('go'), 200);
-    expect(await waitVisible({ id: 'go' }, 500)).toMatchObject({
-      reason: 'timeout',
-      closestMatch: { id: 'go' },
-    });
+    // Fake timers: on real ones a loaded machine can end the wait before the removal.
+    vi.useFakeTimers();
+    try {
+      register(null);
+      setTimeout(() => getGlobalRegistry().unregisterElement('go'), 200);
+      const wait = waitVisible({ id: 'go' }, 500);
+      await vi.advanceTimersByTimeAsync(600);
+      expect(await wait).toMatchObject({ reason: 'timeout', closestMatch: { id: 'go' } });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it.each(['visible', 'absent'])(
