@@ -2495,7 +2495,22 @@ async function relayExecuteWithDiff(payload: P, bridge: BridgeAccess): Promise<A
 }
 
 /** The relay ChangeTracker's `executeWithDiff` over a relay request. */
-function runRelayExecuteWithDiff(
+/**
+ * The settle budget for a `withDiff` timed wait whose caller named none: what
+ * the wait leaves of the relay's 8 s command budget, so a page that never goes
+ * idle is still answered. `undefined` (the tracker's default) otherwise.
+ */
+async function timedWaitSettleTimeout(
+  instruction: string | undefined
+): Promise<number | undefined> {
+  if (instruction === undefined) return undefined;
+  const { parseNLInstruction, timedWaitMs } = await import('../ai');
+  const parsed = parseNLInstruction(instruction);
+  const waitMs = parsed ? timedWaitMs(parsed) : undefined;
+  return waitMs === undefined ? undefined : Math.min(5000, Math.max(500, 6500 - waitMs));
+}
+
+async function runRelayExecuteWithDiff(
   tracker: import('../ai').ChangeTracker,
   req: Partial<ActionWithDiffRequest>,
   eId: string | undefined,
@@ -2509,7 +2524,7 @@ function runRelayExecuteWithDiff(
       req.instruction === undefined && eId !== undefined && eAct !== undefined
         ? { elementId: eId, action: eAct, params: eParams }
         : undefined,
-    settleTimeout: req.settleTimeout,
+    settleTimeout: req.settleTimeout ?? (await timedWaitSettleTimeout(req.instruction)),
     settleMinStable: req.settleMinStable,
     scope: req.scope,
     categorize: req.categorize,

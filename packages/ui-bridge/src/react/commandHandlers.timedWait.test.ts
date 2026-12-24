@@ -3,7 +3,8 @@
  * an element called "20 ms", on the `withDiff` path too.
  */
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { ChangeTracker } from '../ai/change-tracker';
 import { executeCommand, type BridgeAccess } from './commandHandlers';
 
 const emptyBridge: BridgeAccess = {
@@ -56,5 +57,23 @@ describe('relay aiExecute — the fields every answer carries', () => {
       elementUsed: { id },
       elementState: { visible: id === 'page' },
     });
+  });
+});
+
+describe('relay aiExecute — the settle around a withDiff timed wait', () => {
+  it.each([
+    [{ instruction: 'wait 4 seconds' }, 2500],
+    [{ instruction: 'wait 20 ms' }, 5000],
+    [{ instruction: 'wait 4 seconds', settleTimeout: 4000 }, 4000],
+    [{ instruction: 'click Publish' }, undefined],
+  ])('%j settles for %s ms', async (payload, settleTimeout) => {
+    const spy = vi
+      .spyOn(ChangeTracker.prototype, 'executeWithDiff')
+      .mockRejectedValue(new Error('stop here'));
+
+    await run({ ...payload, withDiff: true }).catch(() => undefined);
+
+    expect(spy.mock.calls[0]?.[0].settleTimeout).toBe(settleTimeout);
+    spy.mockRestore();
   });
 });
