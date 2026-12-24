@@ -7,4 +7,3 @@ An element id, `data-testid` or field name containing a quote or backslash no lo
 
 `generateXPath` now writes paths that resolve: an attribute anchor is written as `//tag[@...]` and only when one element carries that value; otherwise the path is positional.
 SVG steps are written as `*[local-name(.)="..."]`, a shadow-root element never gets a `//` path, and element serialization loops share one sibling-index pass.
-SVG steps are written as `*[local-name(.)="..."]`, a shadow-root element never gets a `//` path, and element serialization loops share one sibling-index pass.
