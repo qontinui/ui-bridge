@@ -121,7 +121,34 @@ page('literal.md', fence(["usePage({ name: 'a', route: '/a' });"]));
 page('jsx.md', fence(['const p = <Panel title="a" colour="red" />;']));
 page('clean.md', fence(["const p = <Panel title='a' />;", "useBridge().run('a');"]));
 page('incomplete.md', fence(['useBridge().run(1, 2);', 'notDeclaredAnywhere.x;', '...']));
+page('renamed.md', fence(['const { elements } = useBridgeRenamed();', 'elements.nope;']));
+page(
+  'helper.md',
+  fence(["useBridge().run('a');", 'handleSubmit();', 'const p = <Panel title={label} />;'])
+);
 page('unknown-owner.md', fence(['const f = (v: unknown) => { const { a } = v; };']));
+// What React's hooks hold when a fragment leaves out the type argument.
+const hooks = "import { useRef, useState } from 'react';";
+page(
+  'state-array.md',
+  fence([hooks, 'const [items] = useState([]);', 'items.map((i) => i.name);'])
+);
+page('state-null.md', fence([hooks, 'const [user] = useState(null);', 'user && user.name;']));
+page('ref-null.md', fence([hooks, 'const ref = useRef(null);', 'ref.current?.focus();']));
+page('state-object.md', fence([hooks, 'const [form] = useState({});', 'form.email;']));
+page('string-key.md', fence(['const b = useBridge();', "b['elements'];", "b['renderLog'];"]));
+page('dynamic-key.md', fence(['const b = useBridge();', 'const f = (key: string) => b[key];']));
+page(
+  'namespace.md',
+  fence([
+    "import * as ub from '@qontinui/ui-bridge';",
+    'let a!: ub.Bridge;',
+    'let b!: ub.NopeType;',
+  ])
+);
+// A wrong name in the import itself is check-docs-symbols.cjs's to report.
+page('wrong-import.md', fence(["import { Brigde } from '@qontinui/ui-bridge';"]));
+page('ts-ignore.md', fence(['// @ts-ignore', 'useBridge().renderLog;']));
 page('vite.md', fence(['const on = import.meta.env.DEV && import.meta.nope;']));
 page('js.md', fence(['const o = {};', 'o.added = 1;', 'useBridge().nope;'], 'js'));
 page('vue.md', fence(['<template/>', '<script>', 'useBridge().nope;', '</script>'], 'vue'));
@@ -191,7 +218,7 @@ function found(name) {
   const file = path.resolve(REPO_ROOT, name);
   return result.findings
     .filter((f) => f.file === file)
-    .map((f) => `${f.line}: ${f.message.match(/'([^']+)' does not exist/)[1]}`);
+    .map((f) => `${f.line}: ${f.message.match(/'([^']+)'(?= does not exist|\.)/)[1]}`);
 }
 const statuses = (name) =>
   result.examples.filter((e) => e.file === path.resolve(REPO_ROOT, name)).map((e) => e.status);
@@ -225,6 +252,39 @@ test('a correct example has no finding and counts as judged', () => {
 
 test('wrong arguments, unknown names and unfinished code are not reported', () => {
   assert.deepEqual(found('incomplete.md'), []);
+  assert.deepEqual(statuses('incomplete.md'), ['not-judged']);
+});
+
+test('members of a name declared nowhere count as not judged, never as a pass', () => {
+  assert.deepEqual(found('renamed.md'), []);
+  assert.deepEqual(statuses('renamed.md'), ['not-judged']);
+});
+
+test('a helper a fragment only calls or passes on hides nothing', () => {
+  assert.deepEqual(statuses('helper.md'), ['judged']);
+});
+
+for (const name of ['state-array.md', 'state-null.md', 'ref-null.md', 'state-object.md']) {
+  test(`a hook without a type argument states no members: ${name}`, () => {
+    assert.deepEqual(found(name), []);
+    assert.deepEqual(statuses(name), ['nothing-to-judge']);
+    const file = path.join(REPO_ROOT, name);
+    assert.ok(result.examples.find((e) => e.file === file).members.blind > 0);
+  });
+}
+
+test("a wrong member written as b['x'] is found, a computed key is not judged", () => {
+  assert.deepEqual(found('string-key.md'), ['4: renderLog']);
+  assert.deepEqual(found('dynamic-key.md'), []);
+});
+
+test('a wrong type on a namespace import is found, a wrong import is not ours', () => {
+  assert.deepEqual(found('namespace.md'), ['4: NopeType']);
+  assert.deepEqual(found('wrong-import.md'), []);
+});
+
+test('@ts-ignore does not hide a wrong member', () => {
+  assert.deepEqual(found('ts-ignore.md'), ['3: renderLog']);
 });
 
 test('an owner of type `unknown` has no members to be wrong about', () => {
@@ -258,6 +318,7 @@ test('a value comes from the nearest example above that declares it', () => {
 
 test('a name the page declares out of reach is not taken from our packages', () => {
   assert.deepEqual(found('nested.md'), []);
+  assert.deepEqual(statuses('nested.md'), ['nothing-to-judge', 'not-judged']);
 });
 
 test('a name two packages export is not judged when the page decides nothing', () => {

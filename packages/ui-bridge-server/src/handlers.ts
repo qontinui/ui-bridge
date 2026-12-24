@@ -583,7 +583,7 @@ export function createHandlers(
     clearRenderLog: async (): Promise<APIResponse<void>> => {
       try {
         if (!registry.clearRenderLog) {
-          return instrumentUnavailable(noRenderLog('nothing was cleared'));
+          return instrumentUnavailable(noRenderLog('it had nothing to clear'));
         }
         registry.clearRenderLog();
         return success(undefined);

@@ -29,6 +29,8 @@ export function App({ children }: { children: React.ReactNode }) {
 }
 ```
 
+The provider creates the log when it mounts, so turning the feature on later has no effect.
+
 Two `config` options belong to it:
 
 | Option           | Default | Description                                                                   |
@@ -38,12 +40,12 @@ Two `config` options belong to it:
 
 ## When an Entry Is Written
 
-| Entry type                       | Written                                                                           |
-| -------------------------------- | --------------------------------------------------------------------------------- |
-| `snapshot`                       | When the log starts, after each navigation, and whenever you capture one          |
-| `navigation`                     | When the address changes through `pushState`, `replaceState`, or back and forward |
-| `change`                         | Just before the next snapshot: one entry with all the changes since the last one  |
-| `interaction`, `error`, `custom` | Only when your app calls `logInteraction()`, `logError()` or `logCustom()`        |
+| Entry type                       | Written                                                                                                            |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `snapshot`                       | When the log starts, after each navigation, and whenever you capture one                                           |
+| `navigation`                     | When the address changes through `pushState`, `replaceState`, or back and forward                                  |
+| `change`                         | Just before the next snapshot: one entry with the changes since the last one (the newest 1000 on a very busy page) |
+| `interaction`, `error`, `custom` | Only when your app calls `logInteraction()`, `logError()` or `logCustom()`                                         |
 
 A change is therefore not in the log until something captures a snapshot. To see the changes that an action
 made, capture a snapshot after it.
@@ -172,6 +174,9 @@ An edit inside an existing text node is not recorded.
 
 Mark an element with `data-bridge-redact="true"` and it becomes a redaction boundary: text, names and attribute
 values inside it read `[REDACTED]`, in snapshots and in changes. The `value` of a password field is always redacted.
+
+An element's `id` and test id are never redacted: they appear in `identifier`, `bestId` and a change's
+`elementId`. Do not put private data in them.
 
 Changes are recorded shortly after they happen. When the same batch of changes also removed a node, moved a
 boundary or changed an input's `type`, the log cannot tell what was private before, so every attribute value in

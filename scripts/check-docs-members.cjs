@@ -5,12 +5,12 @@
 //
 // `check-docs-symbols.cjs` judges the IMPORTS of every documented example and
 // nothing after them. So `docs-site/docs/react/render-logging.md` told its
-// readers for ten months to write
+// readers, since January 2026, to write
 //
 //     const { renderLog } = useUIBridge();
 //     await renderLog.captureSnapshot({ trigger: 'manual' });
 //
-// — a crash, because the hook returns no `renderLog` — and CI passed it. This
+// — a crash, because the hook returns no `renderLog` — and no check saw it. This
 // gate type-checks the examples and reports each member that does not exist.
 //
 // WHAT IT REPORTS, AND WHY ONLY THAT
@@ -45,9 +45,17 @@
 // JUDGED (a wrong member in the rest of it is still reported). The same holds for a browser-only global on a React Native page
 // (`Crypto` there is some library's, not the DOM's).
 //
+// So does a name that nobody provides, or that the page declares out of reach, but
+// only where the example uses members of what the name stands for (see
+// hidesMembers). Fragments call helpers like `handleSubmit()` all the time, and
+// nothing that could be judged is lost there.
+//
 // THE BLIND SPOT, PRINTED
 //
-// Whatever has the type `any` is not judged, and that looks exactly like a pass.
+// Whatever has the type `any` is not judged, and that looks exactly like a pass. The
+// same goes for `never`, `{}` and `unknown`, which is what `useState([])`,
+// `useState({})` and an untyped handler give a fragment. (A `@ts-ignore` in an
+// example hides nothing: it is made void before the example is judged.)
 // The summary therefore says how many examples were judged, how many were not and
 // how many member uses had a known type; `--verbose` names them.
 //
@@ -88,8 +96,17 @@ const {
  *   2551  the same, with a "did you mean"
  *   2353  Object literal may only specify known properties
  *   2561  the same, with a "did you mean"
+ *   2694  Namespace 'N' has no exported member 'x' (`ub.x` as a type)
+ *   2724  the same, with a "did you mean"
+ *
+ * The last two are also what a wrong name in an import gets, and that one is
+ * check-docs-symbols.cjs's to report: see memberError.
  */
-const MEMBER_ERRORS = new Set([2339, 2551, 2353, 2561]);
+const MEMBER_ERRORS = new Set([2339, 2551, 2353, 2561, 2694, 2724]);
+const EXPORT_ERRORS = new Set([2694, 2724]);
+
+/** `b['x']` with no `x` is a 7053 that carries a 2339 or 2551 inside. */
+const NOT_AN_INDEX = 7053;
 
 /** A JSX prop that does not exist is a 2322 that carries a 2339 or 2551 inside. */
 const NOT_ASSIGNABLE = 2322;
@@ -368,7 +385,8 @@ function isReactNativePage(page, packages) {
 
 /**
  * Where a name that `example` leaves out comes from: `{ import }`, `{ unknown:
- * reason }`, or null when nobody provides it (it stays an unknown name).
+ * reason }` where our packages do not decide it, `{ unreachable: reason }` where the
+ * page declares it out of reach, or null when nobody provides it.
  */
 function provideName(name, example, page, published, packages) {
   // 1. The page. The nearest example above is what a reader has in mind; then the
@@ -389,7 +407,9 @@ function provideName(name, example, page, published, packages) {
     return { import: `import { ${name} } from ${JSON.stringify(page.own.module)};` };
   }
   if (others.some((o) => o.provides.imported.has(name) || o.provides.nested.has(name))) {
-    return { unknown: null };
+    return {
+      unreachable: `\`${name}\` is declared on this page where the example cannot reach it`,
+    };
   }
 
   // 2. Our packages.
@@ -432,6 +452,35 @@ function isReference(node) {
   return !(ts.isNamedDeclaration?.(parent) ?? 'name' in parent) || parent.name !== node;
 }
 
+/**
+ * Does the example use members of what `node`, a name without a declaration,
+ * stands for? It does in `x.a`, `x().a`, `const { a } = x()`, `const v = x()` and
+ * with `x` as a type. It does not in `x(1);`, `[a, b] = x()` or `onPress={x}`,
+ * where nothing that could be judged is lost.
+ */
+function hidesMembers(node) {
+  if (ts.isTypeReferenceNode(node.parent) || ts.isQualifiedName(node.parent)) return true;
+  let value = node;
+  while (
+    ts.isAwaitExpression(value.parent) ||
+    ts.isParenthesizedExpression(value.parent) ||
+    ts.isNonNullExpression(value.parent) ||
+    ((ts.isCallExpression(value.parent) || ts.isNewExpression(value.parent)) &&
+      value.parent.expression === value)
+  ) {
+    value = value.parent;
+  }
+  const { parent } = value;
+  if (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) {
+    return parent.expression === value;
+  }
+  return (
+    ts.isVariableDeclaration(parent) &&
+    parent.initializer === value &&
+    !ts.isArrayBindingPattern(parent.name)
+  );
+}
+
 /** The names one example uses and does not provide, and what they resolve to today. */
 function missingNames(program, sf) {
   const checker = program.getTypeChecker();
@@ -444,7 +493,11 @@ function missingNames(program, sf) {
   // A name that resolves to a global is a candidate too: the page may declare its
   // own `Notification`, and on a React Native page the DOM's is not there.
   const globals = new Map();
+  const hiding = new Set();
   const visit = (node) => {
+    if (ts.isIdentifier(node) && isReference(node)) {
+      if (hidesMembers(node)) hiding.add(node.text);
+    }
     if (ts.isIdentifier(node) && isReference(node) && !unresolved.has(node.text)) {
       const symbol = ts.isShorthandPropertyAssignment(node.parent)
         ? checker.getShorthandAssignmentValueSymbol(node.parent)
@@ -466,7 +519,7 @@ function missingNames(program, sf) {
     ts.forEachChild(node, visit);
   };
   visit(sf);
-  return { unresolved, globals };
+  return { unresolved, globals, hiding };
 }
 
 // ---------------------------------------------------------------------------
@@ -485,25 +538,29 @@ function chainOf(messageText, code) {
 }
 
 /**
- * The message of a "this member does not exist" error, or null for any other.
- *
- * `unknown` is no owner without the member but one whose members are not stated:
- * `({ email }) => …` for a handler that takes `unknown` leaves out a type, as
- * fragments do. (TypeScript has another code for the same thing written
- * `params.email`, so without this the verdict would depend on the spelling.)
+ * Types that state no members, so that none can be missing. They stand where a
+ * fragment leaves out a type: `useState([])` holds `never`s, `useState(null)` and
+ * `useRef(null)` narrow to `never`, `useState({})` is `{}`, and a handler that
+ * takes `unknown` says nothing about its argument.
  */
+const STATES_NO_MEMBERS = new Set(['any', 'unknown', 'never', '{}']);
+const ON_NO_MEMBERS = / (on|in) type '(unknown|never|\{\})'\./;
+
+/** The message of a "this member does not exist" error, or null for any other. */
 function memberError(diagnostic) {
   const chain = chainOf(diagnostic.messageText, diagnostic.code);
-  if (/ on type 'unknown'\.$/.test(chain[0].text)) return null;
-  if (MEMBER_ERRORS.has(diagnostic.code)) return chain[0].text;
-  if (diagnostic.code !== NOT_ASSIGNABLE) return null;
-  return chain.find((link) => MEMBER_ERRORS.has(link.code))?.text ?? null;
+  const { code, file, start } = diagnostic;
+  if (!MEMBER_ERRORS.has(code) && code !== NOT_ASSIGNABLE && code !== NOT_AN_INDEX) return null;
+  if (EXPORT_ERRORS.has(code) && !/\.\s*$/.test(file.text.slice(0, start))) return null;
+  const text = chain.find((link) => MEMBER_ERRORS.has(link.code))?.text;
+  return text && !ON_NO_MEMBERS.test(text) ? text : null;
 }
 
 /**
  * Every member use of an example: `{ known, ours }`.
  *
- * `known` is false where the owner is `any`, which is where this gate is blind.
+ * `known` is false where the owner is `any` or another type that states
+ * no members, which is where this gate is blind.
  * `ours` is true where the member is declared in one of our packages.
  */
 function memberUses(program, sf, isOurs) {
@@ -511,9 +568,9 @@ function memberUses(program, sf, isOurs) {
   const uses = [];
   const record = (ownerType, name) => {
     if (!ownerType) return;
-    const known = !(ownerType.flags & ts.TypeFlags.Any);
-    const property =
-      known && checker.getPropertyOfType(checker.getNonNullableType(ownerType), name);
+    const owner = checker.getNonNullableType(ownerType);
+    const known = !STATES_NO_MEMBERS.has(checker.typeToString(owner));
+    const property = known && checker.getPropertyOfType(owner, name);
     const files = (property?.declarations ?? []).map((d) => d.getSourceFile().fileName);
     uses.push({ known, ours: files.some(isOurs) });
   };
@@ -522,6 +579,11 @@ function memberUses(program, sf, isOurs) {
   const visit = (node) => {
     if (ts.isPropertyAccessExpression(node)) {
       record(checker.getTypeAtLocation(node.expression), node.name.text);
+    } else if (
+      ts.isElementAccessExpression(node) &&
+      ts.isStringLiteralLike(node.argumentExpression)
+    ) {
+      record(checker.getTypeAtLocation(node.expression), node.argumentExpression.text);
     } else if (ts.isObjectBindingPattern(node)) {
       const owner = checker.getTypeAtLocation(node);
       for (const e of node.elements) {
@@ -570,7 +632,7 @@ function untypedImports(program, sf, packages) {
  *   for a source file, whose comments the blocks come from.
  * @param packages  workspace packages, as readWorkspacePackages returns them
  * @returns `{ findings: [{ file, line, message }], examples: [{ file, line, status,
- *   reasons }], members: { known, blind }, provided }`, where `status` is `judged`,
+ *   reasons, members }], members: { known, blind }, provided }`, where `status` is `judged`,
  *   `not-judged` or `nothing-to-judge`
  */
 function checkMembers(documents, packages) {
@@ -596,7 +658,9 @@ function checkMembers(documents, packages) {
       // example declares is how another example of the page gets at it, and makes
       // the file a module, so that two examples do not share their names.
       const rest = [...names.declared].filter((n) => !names.exported.has(n));
-      const text = `${example.code}\nexport { ${rest.join(', ')} };\n`;
+      // `@ts-ignore` and its kin silence TypeScript. They do not silence this gate.
+      const code = example.code.replace(/@ts-(?=ignore|expect-error|nocheck)/g, '@xx-');
+      const text = `${code}\nexport { ${rest.join(', ')} };\n`;
       virtual.set(file, text);
       page.examples.push({ ...example, file, module, provides: names, text, reasons: [] });
     });
@@ -623,21 +687,29 @@ function checkMembers(documents, packages) {
   for (const page of pages) {
     const native = isReactNativePage(page, packages);
     for (const example of page.examples) {
-      const { unresolved, globals } = missingNames(draft, draft.getSourceFile(example.file));
+      const { unresolved, globals, hiding } = missingNames(
+        draft,
+        draft.getSourceFile(example.file)
+      );
       const lines = [];
       const unknown = (name) => `import { ${name} } from ${JSON.stringify(UNKNOWN_MODULE)};`;
       for (const name of unresolved) {
         const from = provideName(name, example, page, published, packages);
         if (from?.import) lines.push(from.import);
-        if (from?.unknown) example.reasons.push(from.unknown);
+        else if (from?.unknown) example.reasons.push(from.unknown);
+        else if (hiding.has(name)) {
+          example.reasons.push(from?.unreachable ?? `\`${name}\` is declared nowhere`);
+        }
       }
       for (const [name, browserOnly] of globals) {
         // For a global, only the PAGE may say otherwise; a name of ours that is
         // also a global has to be imported to be meant.
         const from = provideName(name, example, page, new Map(), packages);
         if (from?.import) lines.push(from.import);
-        else if (from) lines.push(unknown(name));
-        else if (native && browserOnly) {
+        else if (from) {
+          lines.push(unknown(name));
+          if (hiding.has(name)) example.reasons.push(from.unreachable);
+        } else if (native && browserOnly) {
           lines.push(unknown(name));
           example.reasons.push(`\`${name}\` is a browser global, on a React Native page`);
         }
@@ -671,7 +743,8 @@ function checkMembers(documents, packages) {
       let status = 'nothing-to-judge';
       if (reasons.length) status = 'not-judged';
       else if (found || uses.some((u) => u.ours)) status = 'judged';
-      result.examples.push({ file: page.file, line: example.line, status, reasons });
+      const members = { known, blind: uses.length - known };
+      result.examples.push({ file: page.file, line: example.line, status, reasons, members });
     }
   }
   return result;

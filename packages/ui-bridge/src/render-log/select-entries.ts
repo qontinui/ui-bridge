@@ -20,8 +20,10 @@ export function selectRenderLogEntries<T extends { type?: string; timestamp: num
 ): T[] {
   let results = [...entries];
   if (query?.type) results = results.filter((e) => e.type === query.type);
-  if (query?.since) results = results.filter((e) => e.timestamp >= query.since!);
-  if (query?.until) results = results.filter((e) => e.timestamp <= query.until!);
-  if (query?.limit) results = results.slice(-query.limit);
+  const { since, until, limit } = query ?? {};
+  if (since !== undefined) results = results.filter((e) => e.timestamp >= since);
+  if (until !== undefined) results = results.filter((e) => e.timestamp <= until);
+  // Not `slice(-limit)` alone: `slice(-0)` is the whole log.
+  if (limit !== undefined) results = limit > 0 ? results.slice(-limit) : [];
   return results;
 }

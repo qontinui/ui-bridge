@@ -379,7 +379,7 @@ jobs:
         # example does with them. It puts every example of the same surfaces into
         # one in-memory TypeScript program, against packages/*/src (no build), and
         # reports the members that do not exist — `useUIBridge().renderLog` stood
-        # in the docs for ten months behind a green build. Wrong arguments and
+        # in the docs since January 2026, seen by no check. Wrong arguments and
         # wrong types are not reported: an example is usually a fragment. The
         # summary line says how many examples it could judge.
         #

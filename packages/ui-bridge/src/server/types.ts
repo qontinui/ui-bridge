@@ -34,6 +34,7 @@ import {
   ERROR_SNAPSHOTS_QUERY_TYPES,
   EVENT_WINDOW_QUERY_TYPES,
   NETWORK_QUERY_TYPES,
+  RENDER_LOG_QUERY_TYPES,
   type QueryTypes,
 } from '../core/query-values';
 import type { NavigatedAnswer, RoutesAnswer } from '../react/navigation-commands';
@@ -1976,12 +1977,19 @@ export interface RouteDefinition {
  */
 export const UI_BRIDGE_ROUTES: RouteDefinition[] = [
   // Render log
-  { method: 'GET', path: '/render-log', handler: 'getRenderLog', queryRequired: true },
+  {
+    method: 'GET',
+    path: '/render-log',
+    handler: 'getRenderLog',
+    queryRequired: true,
+    queryTypes: RENDER_LOG_QUERY_TYPES,
+  },
   {
     method: 'GET',
     path: '/control/render-log',
     handler: 'getRenderLog',
     queryRequired: true,
+    queryTypes: RENDER_LOG_QUERY_TYPES,
   }, // Alias under /control/
   { method: 'DELETE', path: '/render-log', handler: 'clearRenderLog' },
   { method: 'POST', path: '/render-log/snapshot', handler: 'captureSnapshot' },

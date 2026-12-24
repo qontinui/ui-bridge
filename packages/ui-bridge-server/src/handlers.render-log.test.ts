@@ -29,7 +29,7 @@ function handlersOver(renderLog: Partial<RegistryLike>) {
 describe('a registry with no render log', () => {
   it.each([
     ['getRenderLog', 'its entries are UNKNOWN (not none)'],
-    ['clearRenderLog', 'nothing was cleared'],
+    ['clearRenderLog', 'it had nothing to clear'],
     ['captureSnapshot', 'no snapshot was captured'],
   ] as const)('%s refuses', async (name, consequence) => {
     const message = `RENDER_LOG_UNAVAILABLE: No render log is running in this page, so ${consequence}`;

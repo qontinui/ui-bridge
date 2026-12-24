@@ -11,8 +11,10 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import { createHandlers, type RegistryLike } from './handlers';
+import { createNextRouteHandlers } from './nextjs';
 import type { RenderLogEntry } from '../render-log';
 import { fakeRegistryLike } from './__fixtures__/registry-like';
+import { makeNextRequest } from './__fixtures__/next-request';
 import { makeActionExecutorLike } from './__fixtures__/server-handlers';
 
 const ENTRIES: RenderLogEntry[] = [
@@ -32,7 +34,7 @@ function handlersOver(renderLog: Partial<RegistryLike>) {
 describe('a registry with no render log', () => {
   it.each([
     ['getRenderLog', 'its entries are UNKNOWN (not none)'],
-    ['clearRenderLog', 'nothing was cleared'],
+    ['clearRenderLog', 'it had nothing to clear'],
     ['captureSnapshot', 'no snapshot was captured'],
   ] as const)('%s refuses', async (name, consequence) => {
     const message = `RENDER_LOG_UNAVAILABLE: No render log is running in this page, so ${consequence}`;
@@ -45,7 +47,41 @@ describe('a registry with no render log', () => {
   });
 });
 
+it('GET /render-log refuses through the Next.js adapter', async () => {
+  const response = await createNextRouteHandlers(handlersOver({})).GET(
+    makeNextRequest('http://app.test/ui-bridge/render-log'),
+    { params: Promise.resolve({ path: ['render-log'] }) }
+  );
+  expect(await response.json()).toMatchObject({
+    success: false,
+    code: 'UB-OBS-PRODUCER-NOT-RUN',
+  });
+});
+
 describe('a registry with a render log', () => {
+  it.each([
+    ['limit', '0'],
+    ['limit', '-1'],
+    ['limit', 'abc'],
+    ['since', 'abc'],
+    ['until', 'abc'],
+  ])('refuses %s=%s, naming the key', async (key, value) => {
+    const response = await createNextRouteHandlers(
+      handlersOver({ getRenderLog: () => ENTRIES })
+    ).GET(makeNextRequest(`http://app.test/ui-bridge/render-log?${key}=${value}`), {
+      params: Promise.resolve({ path: ['render-log'] }),
+    });
+    expect(response.status).toBe(400);
+    const body = (await response.json()) as { success: boolean; error: string };
+    expect(body.success).toBe(false);
+    expect(body.error).toContain(`"${key}"`);
+  });
+
+  it('`until: 0` is a bound', async () => {
+    const answer = await handlersOver({ getRenderLog: () => ENTRIES }).getRenderLog({ until: 0 });
+    expect(answer.data).toEqual([]);
+  });
+
   it('an empty log answers no entries, not a refusal', async () => {
     const answer = await handlersOver({ getRenderLog: () => [] }).getRenderLog();
     expect(answer).toMatchObject({ success: true, data: [] });

@@ -324,6 +324,7 @@ import {
   CONSOLE_ERRORS_QUERY_TYPES,
   ERROR_SNAPSHOTS_QUERY_TYPES,
   EVENT_WINDOW_QUERY_TYPES,
+  RENDER_LOG_QUERY_TYPES,
   queryValueFailure,
   typedQuery,
   type QueryTypes,
@@ -6709,14 +6710,16 @@ export async function executeCommand(
     // ======================================================================
 
     case 'getRenderLog': {
+      const typed = typedQuery(payload, RENDER_LOG_QUERY_TYPES);
+      if (!typed.ok) return queryValueFailure(typed);
       const entries = await (bridge?.renderLog ?? g.renderLog)?.getEntries?.();
       if (!entries) return noRenderLog();
-      const results = selectRenderLogEntries(entries, payload as RenderLogEntryQuery);
+      const results = selectRenderLogEntries(entries, typed.query as RenderLogEntryQuery);
       return { count: results.length, entries: results };
     }
 
     case 'clearRenderLog': {
-      if (!bridge?.renderLog) return noRenderLog('nothing was cleared');
+      if (!bridge?.renderLog) return noRenderLog('it had nothing to clear');
       await bridge.renderLog.clear();
       return { success: true, timestamp: Date.now() };
     }

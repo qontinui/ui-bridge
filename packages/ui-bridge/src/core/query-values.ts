@@ -58,6 +58,11 @@ export type TypedQueryRead<Q> = { ok: true; query: Q } | QueryValueRefusal;
 
 /** `limit` and `since` over a capture buffer: a positive count and a millisecond timestamp. */
 export const EVENT_WINDOW_QUERY_TYPES: QueryTypes = { limit: 'positive', since: 'number' };
+/** `GET /render-log`. */
+export const RENDER_LOG_QUERY_TYPES: QueryTypes = {
+  ...EVENT_WINDOW_QUERY_TYPES,
+  until: 'number',
+};
 /** `GET /control/console-errors`. */
 export const CONSOLE_ERRORS_QUERY_TYPES: QueryTypes = {
   ...EVENT_WINDOW_QUERY_TYPES,

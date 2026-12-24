@@ -58,7 +58,7 @@ afterEach(() => {
 describe('no render log in the page', () => {
   const ARMS = [
     ['getRenderLog', 'its entries are UNKNOWN (not none)'],
-    ['clearRenderLog', 'nothing was cleared'],
+    ['clearRenderLog', 'it had nothing to clear'],
     ['captureSnapshot', 'no snapshot was captured'],
   ] as const;
 

@@ -22,24 +22,37 @@ interface Posted {
 }
 const posted: Posted[] = [];
 
-/** The relay as the tab sees it: one command on an open stream, and a door for the answer. */
-function relayServing(command: Record<string, unknown>) {
-  const encoder = new TextEncoder();
-  return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = String(input);
-    if (url.includes('/commands/stream')) {
-      const body = new ReadableStream<Uint8Array>({
-        start(controller) {
-          controller.enqueue(encoder.encode(`data: ${JSON.stringify(command)}\n\n`));
-        },
-      });
-      return new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
-    }
-    if (url.endsWith('/commands') && init?.method === 'POST') {
-      posted.push(JSON.parse(String(init.body)) as Posted);
-    }
-    return new Response('{}', { status: 200 });
-  });
+/** The relay as the tab sees it: an open command stream, and a door for the answer. */
+function openRelay() {
+  let stream: ReadableStreamDefaultController<Uint8Array> | undefined;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/commands/stream')) {
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            stream = controller;
+          },
+        });
+        return new Response(body, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' },
+        });
+      }
+      if (url.endsWith('/commands') && init?.method === 'POST') {
+        posted.push(JSON.parse(String(init.body)) as Posted);
+      }
+      return new Response('{}', { status: 200 });
+    })
+  );
+  return async function readRenderLog(): Promise<Posted> {
+    await waitFor(() => expect(stream).toBeDefined(), { timeout: 3000 });
+    const command = { commandId: 'cmd-1', action: 'getRenderLog', payload: { type: 'snapshot' } };
+    stream!.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(command)}\n\n`));
+    await waitFor(() => expect(posted.length).toBe(1), { timeout: 3000 });
+    return posted[0];
+  };
 }
 
 function RelayTab() {
@@ -47,18 +60,18 @@ function RelayTab() {
   return null;
 }
 
-async function answerWith(renderLog: boolean): Promise<Posted> {
-  vi.stubGlobal(
-    'fetch',
-    relayServing({ commandId: 'cmd-1', action: 'getRenderLog', payload: { type: 'snapshot' } })
-  );
-  render(
+function app(renderLog: boolean) {
+  return (
     <UIBridgeProvider features={{ renderLog }}>
       <RelayTab />
     </UIBridgeProvider>
   );
-  await waitFor(() => expect(posted.length).toBe(1), { timeout: 3000 });
-  return posted[0];
+}
+
+async function answerWith(renderLog: boolean): Promise<Posted> {
+  const readRenderLog = openRelay();
+  render(app(renderLog));
+  return readRenderLog();
 }
 
 beforeEach(() => {
@@ -83,4 +96,13 @@ it('with it on, the tab answers the entries its log holds', async () => {
   expect(answer.success).toBe(true);
   // Starting the log writes a first snapshot.
   expect(answer.result?.entries?.[0]?.type).toBe('snapshot');
+});
+
+it('turned off after it ran, the tab refuses instead of answering the stopped log', async () => {
+  const readRenderLog = openRelay();
+  const { rerender } = render(app(true));
+  rerender(app(false));
+  const answer = await readRenderLog();
+  expect(answer.success).toBe(false);
+  expect(answer.error).toContain('RENDER_LOG_UNAVAILABLE');
 });

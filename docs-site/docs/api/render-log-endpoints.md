@@ -20,12 +20,15 @@ GET /render-log
 
 **Query Parameters:**
 
-| Parameter | Type   | Description                                                                |
-| --------- | ------ | -------------------------------------------------------------------------- |
-| `type`    | string | Only entries of this type                                                  |
-| `since`   | number | Only entries at or after this time (milliseconds since the epoch)          |
-| `until`   | number | Only entries at or before this time (milliseconds since the epoch)         |
-| `limit`   | number | At most this many entries: the newest ones that match the other parameters |
+| Parameter | Type   | Description                                                                                         |
+| --------- | ------ | --------------------------------------------------------------------------------------------------- |
+| `type`    | string | Only entries of this type                                                                           |
+| `since`   | number | Only entries at or after this time (milliseconds since the epoch)                                   |
+| `until`   | number | Only entries at or before this time (milliseconds since the epoch)                                  |
+| `limit`   | number | A positive whole number. At most this many entries: the newest ones that match the other parameters |
+
+A `limit` below 1, or a `limit`, `since` or `until` that is not a number, is refused with HTTP 400 and a
+message that names the parameter.
 
 `data` is the list of entries, oldest first. `GET /render-log?type=navigation&limit=1`:
 
@@ -48,7 +51,8 @@ GET /render-log
 }
 ```
 
-`GET /render-log?type=change&limit=1`. One `change` entry holds every change since the last one was written:
+`GET /render-log?type=change&limit=1`. One `change` entry holds the changes since the last one was written. On a very busy page
+it keeps the newest 1000 of them:
 
 ```json
 {
