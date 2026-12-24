@@ -22,7 +22,6 @@ import {
   sleep,
   waitForActionTarget,
 } from './action-wait';
-import { getElementState } from '../core/element-state';
 import { isGeometryElement, type GeometryRegisteredElement } from '../core/geometry-element';
 import type {
   ElementState,
@@ -135,10 +134,10 @@ function registrationOf(
 }
 
 /**
- * Whether `action` is a custom action only the unmounted node's registration
- * declares: the id is registered with a node other than `node`, and nothing
- * has registered `node` yet. Its handler belongs to the component that went
- * away, and a built-in verb of the same name is not what was asked for.
+ * Whether `action` is a custom action the id's registration declares for a node
+ * other than `node`, and that `node`'s own registration, if it has one yet, does
+ * not. Its handler belongs to the component that went away, and a built-in verb
+ * of the same name is not what was asked for.
  */
 function handlerIsUnmounted(
   ctx: ExecutorContext,
@@ -147,8 +146,8 @@ function handlerIsUnmounted(
   action: string
 ): boolean {
   return (
-    registrationOf(ctx, elementId, node) === undefined &&
-    ctx.registry.getElement(elementId)?.customActions?.[action] !== undefined
+    ctx.registry.getElement(elementId)?.customActions?.[action] !== undefined &&
+    registrationOf(ctx, elementId, node)?.customActions?.[action] === undefined
   );
 }
 
@@ -171,18 +170,6 @@ export function probeActionTarget(
   elementId: string
 ): HTMLElement | SVGElement | null {
   return resolveActionTarget(ctx, elementId, { probe: true });
-}
-
-/**
- * The state a failure response reports for `elementId`: a geometry element's
- * reading, else that of the node an action on it reaches. The node the id is
- * registered with, when nothing connected resolves (it left the page).
- */
-function failureStateOf(ctx: ExecutorContext, elementId: string): ElementState | undefined {
-  const reg = ctx.registry.getElement(elementId);
-  if (isGeometryElement(reg)) return reg.getState();
-  const node = probeActionTarget(ctx, elementId) ?? reg?.element;
-  return node ? getElementState(node) : undefined;
 }
 
 /**
@@ -430,7 +417,9 @@ export async function executeAction(
     // its declared verbs and custom actions, not a re-inference. The same
     // holds for an id still registered with a node that left the page.
     const holdsLiveNode = isGeometryElement(registered) || registered?.element?.isConnected;
-    // For such an id the CTR counts too: nothing lets it through below.
+    // For such an id the CTR counts too: nothing lets it through below. (One
+    // from an SDK older than 0.25.0 cannot be probed, so there the refusal
+    // still describes the old registration.)
     const scanned =
       holdsLiveNode || ctrPassesThrough
         ? undefined
@@ -438,8 +427,11 @@ export async function executeAction(
           ? (probeActionTarget(ctx, elementId) ?? undefined)
           : resolveUnregisteredNode(ctx, elementId);
     const scannedOwner = scanned ? ctx.registry.findByDOMElement(scanned) : undefined;
-    const owner = scannedOwner ?? registered;
-    if (!owner?.customActions?.[actionName] && !ctrPassesThrough) {
+    // A verb only the id's old registration declares passes too: it is refused
+    // as stale once the node is resolved, not as unknown.
+    const declared =
+      scannedOwner?.customActions?.[actionName] ?? registered?.customActions?.[actionName];
+    if (!declared && !ctrPassesThrough) {
       // The refusal lists THAT node's verbs — its registration's, else as its
       // scanned row advertised them — not the global list, which suggested
       // `sendKeys` for `press` on a scanned button. Nor an unmounted
@@ -520,6 +512,10 @@ export async function executeAction(
     }
   }
 
+  // The node (or geometry element) the action was dispatched to: a refusal
+  // reports ITS state, not that of whatever the id resolves to by then.
+  let acted: HTMLElement | SVGElement | GeometryRegisteredElement | undefined;
+  const actedState = (): ElementState | undefined => acted && actionTargetState(acted);
   try {
     // Find the element. Every arm records WHICH strategy produced it, so the
     // response can say what the match is worth — an exact registry hit and a
@@ -608,10 +604,10 @@ export async function executeAction(
     // element to a new node replaces it with that node's.
     let registered: RegisteredElement | undefined =
       geometry ?? (element ? registrationOf(ctx, elementId, element) : undefined);
-    // The node on the page has no handlers yet, and the ones the id is
-    // registered with are the unmounted component's: stale, as on the relay.
+    // The handler is another node's, usually an unmounted component's: stale,
+    // as on the relay.
     const refuseUnmountedHandler = (waitedMs?: number): ControlActionResponse => {
-      const message = `Element not found: ${elementId}. Element '${elementId}' is remounting: the node on the page is not the one it is registered with, and is not registered itself yet, so its '${request.action}' action cannot run. Try again once that node is registered.`;
+      const message = `Element not found: ${elementId}. The '${request.action}' action of element '${elementId}' belongs to a node other than the one on the page, so it cannot run there. The element may be remounting: try again once the node on the page is registered.`;
       return {
         success: false,
         error: message,
@@ -712,6 +708,8 @@ export async function executeAction(
         }
       }
     }
+
+    acted = target;
 
     // Capture browser events snapshot BEFORE the action (for diff)
     const actionStartTime = Date.now();
@@ -954,7 +952,7 @@ export async function executeAction(
     let failureDetails;
     if (error instanceof ElementDisabledError) {
       try {
-        elementState = failureStateOf(ctx, elementId);
+        elementState = actedState();
       } catch {
         // Best-effort — never let snapshot failure mask the original error.
       }
@@ -987,7 +985,7 @@ export async function executeAction(
       }
     } else if (error instanceof ElementNotVisibleError) {
       try {
-        elementState = failureStateOf(ctx, elementId);
+        elementState = actedState();
       } catch {
         // Best-effort snapshot — never mask the original error.
       }
@@ -998,7 +996,7 @@ export async function executeAction(
       });
     } else if (error instanceof ElementBlockedError) {
       try {
-        elementState = failureStateOf(ctx, elementId);
+        elementState = actedState();
       } catch {
         // Best-effort snapshot — never mask the original error.
       }

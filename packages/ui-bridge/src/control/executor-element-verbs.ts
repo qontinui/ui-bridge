@@ -2,21 +2,14 @@
  * Action executor — the element verbs
  *
  * Every DOM verb the executor dispatches on a resolved element (`performAction`
- * and the `perform*` arms behind it), a geometry element's dispatch, and the
- * state a failure response reports. Moved out of `DefaultActionExecutor`
- * unchanged (plan `2026-12-14-game-bridge-residue-followups`, Phase 11a); the
- * functions that read executor state take an {@link ExecutorContext}.
+ * and the `perform*` arms behind it) and a geometry element's dispatch. Moved
+ * out of `DefaultActionExecutor` unchanged (plan
+ * `2026-12-14-game-bridge-residue-followups`, Phase 11a); the functions that
+ * read executor state take an {@link ExecutorContext}.
  */
 
 import { findScrollContainer } from './page-scroll-container';
 import { scrollIntoViewVerified, noScrollIntoViewMessage, settleScroll } from './scroll-visibility';
-// The ONE `ElementState` reader — the same one behind every registry snapshot
-// entry. This file used to carry a private copy whose `visible` was
-// occlusion-blind and counted `opacity: 0` as visible, so an action response
-// or a wait could contradict the snapshot taken a moment earlier (plan
-// `2026-11-08-ui-bridge-element-state-has-two-readers-and-no-aria-busy`, D1).
-// It reads the LIVE element, not the registry's action overlay: a wait must
-// observe fields change, and the overlay freezes the ones an action wrote.
 // The ONE element-action wait, shared with the React relay's
 // `executeElementAction` (plan
 // `2026-12-08-the-ui-bridge-relay-drops-the-wait-an-element-action-asks-for`).

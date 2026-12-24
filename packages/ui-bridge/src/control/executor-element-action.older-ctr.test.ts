@@ -73,4 +73,14 @@ describe('an executor beside the target registry of an older SDK', () => {
     expect(answer.success, answer.error).toBe(true);
     expect(clicks).toBe(1);
   });
+
+  it("reports the acted-on node's state in a refusal, not the unmounted one's", async () => {
+    registry.registerElement('save-target', document.createElement('button'), { type: 'button' });
+    save.disabled = true;
+    const result = await new DefaultActionExecutor(registry).executeAction('save-target', {
+      action: 'click',
+    });
+    expect(result.failureDetails?.errorCode).toBe('UB-ELEM-DISABLED');
+    expect(result.elementState?.enabled).toBe(false);
+  });
 });
