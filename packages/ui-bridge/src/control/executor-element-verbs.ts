@@ -241,8 +241,9 @@ export async function performAction(
   // Precedence is decided on THIS element's own registration, never on a
   // global name check: an element that does not register `sendKeys` still
   // gets the built-in. `executeAction` threads that registration down; the
-  // DOM lookup is the fallback when it found none. (`owner` and `customAction` are read above, before the gate, which refuses a
-  // custom action on a natively disabled control whatever its name.)
+  // DOM lookup is the fallback when it found none. (`owner` and
+  // `customAction` are read above, before the gate, which refuses a custom
+  // action on a natively disabled control whatever its name.)
   if (customAction) {
     // A handler throw propagates to `executeAction`'s outer catch, which
     // preserves the handler's typed `code` via `readHandlerErrorEnvelope`.
