@@ -51,6 +51,7 @@
     "dev": "tsup --watch",
     "test": "vitest run",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json --noEmit",
+    "typecheck:react-18": "tsc -p tsconfig.react-18.json",
     "lint": "eslint src --ext .ts,.tsx",
     "prepublishOnly": "node ../../scripts/check-clean-tree.cjs && npm run build"
   },

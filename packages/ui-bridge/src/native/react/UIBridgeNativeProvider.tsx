@@ -4,7 +4,7 @@
  * React context provider for UI Bridge Native functionality.
  */
 
-import React, { createContext, use, useMemo, useEffect, useCallback, useRef } from 'react';
+import React, { createContext, useContext, useMemo, useEffect, useCallback, useRef } from 'react';
 import type {
   NativeUIBridgeFeatures,
   NativeUIBridgeConfig,
@@ -190,7 +190,9 @@ export function UIBridgeNativeProvider({
     [features, config, registry, executor, getElements, getComponents, createSnapshot, on, off]
   );
 
-  return <UIBridgeNativeContext value={contextValue}>{children}</UIBridgeNativeContext>;
+  return (
+    <UIBridgeNativeContext.Provider value={contextValue}>{children}</UIBridgeNativeContext.Provider>
+  );
 }
 
 /**
@@ -199,7 +201,7 @@ export function UIBridgeNativeProvider({
  * Access the UI Bridge Native context. Throws if used outside provider.
  */
 export function useUIBridgeNative(): UIBridgeNativeContextValue {
-  const context = use(UIBridgeNativeContext);
+  const context = useContext(UIBridgeNativeContext);
   if (!context) {
     throw new Error('useUIBridgeNative must be used within a UIBridgeNativeProvider');
   }
@@ -212,7 +214,7 @@ export function useUIBridgeNative(): UIBridgeNativeContextValue {
  * Access the UI Bridge Native context, returning null if outside provider.
  */
 export function useUIBridgeNativeOptional(): UIBridgeNativeContextValue | null {
-  return use(UIBridgeNativeContext);
+  return useContext(UIBridgeNativeContext);
 }
 
 /**

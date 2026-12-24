@@ -36,6 +36,7 @@
     "build": "rimraf dist && tsup && tsc -p tsconfig.build.json",
     "dev": "rimraf dist && tsup --watch",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.vitest.json",
+    "typecheck:react-18": "tsc -p tsconfig.react-18.json",
     "test": "vitest run",
     "test:smoke": "vitest run smoke --reporter=default --reporter=json --outputFile.json=.smoke-report.json && node ../../test-support/assert-no-skipped-tests.mjs .smoke-report.json",
     "clean": "rimraf dist",

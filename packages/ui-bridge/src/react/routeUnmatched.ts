@@ -35,7 +35,7 @@
  * been made.
  */
 
-import { createContext, use, useLayoutEffect, useState } from 'react';
+import { createContext, useContext, useLayoutEffect, useState } from 'react';
 
 /** A provider-owned counter of mounted not-found boundaries. */
 export interface RouteUnmatchedSignal {
@@ -100,7 +100,7 @@ export const RouteUnmatchedContext = createContext<RouteUnmatchedSignal | null>(
  * (it is not below its own provider) must pass it: `useMarkRouteUnmatched(unmatched)`.
  */
 export function useMarkRouteUnmatched(signal?: RouteUnmatchedSignal | null): void {
-  const fromContext = use(RouteUnmatchedContext);
+  const fromContext = useContext(RouteUnmatchedContext);
   const target = signal ?? fromContext;
   useLayoutEffect(() => {
     if (!target) return;

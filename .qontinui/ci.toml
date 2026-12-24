@@ -478,6 +478,15 @@ name = "typecheck"
 command = ["npm", "run", "typecheck"]
 
 [[steps]]
+name = "typecheck-react-18"
+# parity: ci.yml lint-and-test "Type check against React 18"
+# ci.yml "Type check against React 18" → `typecheck:react-18` = `npm run
+# typecheck:react-18 --workspaces --if-present`: the packages whose peer range
+# allows React 18, checked against React 18's types. Runs after the builds, like
+# the step above.
+command = ["npm", "run", "typecheck:react-18"]
+
+[[steps]]
 name = "test"
 # parity: ci.yml lint-and-test "Test"
 # ci.yml "Test" → `node scripts/vitest-verdict.cjs`, which runs `npm run test`

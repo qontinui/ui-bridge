@@ -8,7 +8,7 @@
 
 import React, {
   createContext,
-  use,
+  useContext,
   useMemo,
   useEffect,
   useCallback,
@@ -490,7 +490,7 @@ export function UIBridgeProvider({
     ]
   );
 
-  return <UIBridgeContext value={contextValue}>{children}</UIBridgeContext>;
+  return <UIBridgeContext.Provider value={contextValue}>{children}</UIBridgeContext.Provider>;
 }
 
 /**
@@ -499,7 +499,7 @@ export function UIBridgeProvider({
  * Access the UI Bridge context. Throws if used outside provider.
  */
 export function useUIBridgeContext(): UIBridgeContextValue {
-  const context = use(UIBridgeContext);
+  const context = useContext(UIBridgeContext);
   if (!context) {
     throw new Error('useUIBridgeContext must be used within a UIBridgeProvider');
   }
@@ -512,5 +512,5 @@ export function useUIBridgeContext(): UIBridgeContextValue {
  * Access the UI Bridge context, returning null if outside provider.
  */
 export function useUIBridgeOptional(): UIBridgeContextValue | null {
-  return use(UIBridgeContext);
+  return useContext(UIBridgeContext);
 }

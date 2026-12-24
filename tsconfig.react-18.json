@@ -1,0 +1,11 @@
+{
+  "//": "Shared by the typecheck:react-18 programs of the packages whose peer range allows React 18. This repository installs React 19, so React 18's types come as types-react-18. `types` names them a second time on purpose: tsc passes over a path that leads nowhere and would check against React 19, but it stops at a missing entry of `types`. `files` is empty because this file is only ever extended: without that line, running tsc on the file itself writes .js files beside every source of the repository.",
+  "files": [],
+  "compilerOptions": {
+    "types": ["node", "types-react-18"],
+    "paths": {
+      "react": ["./node_modules/types-react-18"],
+      "react/*": ["./node_modules/types-react-18/*"]
+    }
+  }
+}

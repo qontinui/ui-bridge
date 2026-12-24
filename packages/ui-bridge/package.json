@@ -174,6 +174,7 @@
     "test:smoke": "vitest run smoke --reporter=default --reporter=json --outputFile.json=.smoke-report.json && node ../../test-support/assert-no-skipped-tests.mjs .smoke-report.json",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json --noEmit && tsc -p tsconfig.native.json --noEmit",
+    "typecheck:react-18": "tsc -p tsconfig.react-18.json && tsc -p tsconfig.native.react-18.json",
     "lint": "eslint src --ext .ts,.tsx",
     "prepublishOnly": "node ../../scripts/check-clean-tree.cjs && npm run build"
   },
