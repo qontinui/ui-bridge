@@ -84,7 +84,9 @@ export const ceilingBridge: Bridge = {
               bounds: t.bounds.known ? t.bounds.value : null,
               visibility: t.visibility.known ? t.visibility.value : 'unmeasured',
               occludedPct: t.occludedPct.known ? (t.occludedPct.value ?? undefined) : undefined,
-              occludedBy: t.occludedBy.known ? (t.occludedBy.value ?? undefined) : undefined,
+              occludedBy: t.occludedBy.known
+                ? (t.occludedBy.value ?? undefined)
+                : (t.occludedBy.among?.[0] ?? undefined),
               enabled: e.state ? (e.state.enabled ?? true) : undefined,
               values: e.state ? { ...e.state.values } : undefined,
               position: [...body.world.t],

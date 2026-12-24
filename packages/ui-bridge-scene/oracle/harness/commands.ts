@@ -9,7 +9,8 @@ import { familyReport, serialise, REPORT_SCHEMA, type FamilyReport } from '../co
 import { sentinels } from '../compare/sentinels';
 import { failureOf, fingerprint, shrink } from '../compare/shrink';
 import { FAMILIES, generate, generateWithRedraws, seedList } from '../generator/index';
-import { bankCases, bankIndex, bankPath, loadCaseFile } from './bank';
+import { bankCases, bankIndex, bankPath, loadCaseFile, ORACLE_DIR } from './bank';
+import { heldoutFamily, type KnownFailure } from './heldout';
 import { explain } from './explain';
 import { realBridge } from './real-bridge';
 
@@ -89,8 +90,10 @@ function table(sweeps: Map<string, Sweep>): string[] {
   for (const [family, { report, redraws, redrawnCases }] of sweeps) {
     lines.push(
       `${family}: ${report.cases} cases, ${report.pass} pass, ${report.fail} fail, ${report.unknown} unknown ` +
-        `(${(100 * report.unknownRate).toFixed(2)}%), ${redrawnCases} cases redrawn for ties (${redraws} redraws) -> ${report.verdict}`
+        `(${(100 * report.unknownRate).toFixed(2)}%), ${redrawnCases} cases redrawn for boundary ties (${redraws} redraws) -> ${report.verdict}`
     );
+    const { count: tied, of } = report.tie_unjudged;
+    lines.push(`  tie_unjudged: ${tied} of ${of} occludedBy checks`);
     for (const [k, n] of Object.entries(report.failClasses)) lines.push(`  FAIL ${k}: ${n}`);
     for (const [k, n] of Object.entries(report.unknownReasons)) lines.push(`  UNKNOWN ${k}: ${n}`);
   }
@@ -252,14 +255,11 @@ async function heldout(req: CliRequest): Promise<CliResult> {
   const { land, cluster } = req.options;
   if (!land || !/^[0-9a-f]{40}$/.test(land)) throw new Error('heldout needs --land <full sha>');
   if (!cluster) throw new Error('heldout needs --cluster <fingerprint>');
-  let family = req.options.family;
-  if (!family) {
-    for (const c of bankCases()) {
-      const failure = failureOf((await runCase(c, realBridge)).verdicts);
-      if (failure && fingerprint(c, failure) === cluster) family = c.family;
-    }
-  }
-  if (!family) throw new Error(`no failing bank case has fingerprint ${cluster}: pass --family`);
+  const known = JSON.parse(readFileSync(resolve(ORACLE_DIR, 'known-failures.json'), 'utf8')) as {
+    failures: KnownFailure[];
+  };
+  const family = heldoutFamily(cluster, req.options, bankIndex().cases, known.failures);
+  if (!FAMILIES[family]) throw new Error(`unknown family ${family}`);
   const seeds = Array.from({ length: 40 }, (_, i) =>
     createHash('sha256').update(`${land}|${cluster}|${i}`).digest('hex')
   );

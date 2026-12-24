@@ -246,8 +246,15 @@ export function validateCase(value: unknown): OracleCase {
       num(s.y, `${path}.y`);
     } else if (s.op !== 'snapshot') fail(path, 'unknown op');
   });
+  if (c.checks.length === 0) fail('$.checks', 'a case that checks nothing');
   c.checks.forEach((k, i) => {
     if (!CHECKS.includes(k)) fail(`$.checks[${i}]`, `unknown check ${k}`);
   });
+  if (c.focus !== undefined) {
+    if (!Array.isArray(c.focus) || c.focus.length === 0) fail('$.focus', 'names no entity');
+    c.focus.forEach((id, i) => {
+      if (!ids.has(id)) fail(`$.focus[${i}]`, `unknown entity ${id}`);
+    });
+  }
   return c;
 }

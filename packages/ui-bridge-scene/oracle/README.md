@@ -15,6 +15,7 @@ node scripts/scene-oracle.mjs replay --seed <seed> --family <family>
 node scripts/scene-oracle.mjs explain --case half-panel --svg panel.svg
 node scripts/scene-oracle.mjs shrink --seed <seed> --family <family> --out small.case.json
 node scripts/scene-oracle.mjs ci --mode main --out scene-oracle-report
+node scripts/scene-oracle.mjs heldout --land <full sha> --cluster <fingerprint> --family <family>
 node scripts/scene-oracle.mjs version
 ```
 
@@ -44,14 +45,29 @@ refuses.
   to 0.01). A device pixel ratio moves no bound.
 - `occludedBy` is pooled by served name.
 
+## Ties in `occludedBy`
+
+Where several names block the same number of samples, the contract fixes the set
+and not the pick. An answer outside the set is `FAIL`. An answer inside it is
+`UNKNOWN(contract_undefined:tie-break)` for that check, never `PASS`, and the
+other checks still judge the case. So a case can read `PASS` with `occludedBy`
+unjudged: every report counts this per family as `tie_unjudged` (`count` of `of`
+`occludedBy` checks). Read it beside the pass count. It is common in `district`.
+A deliberately generated tie (the honesty canary) reads `UNKNOWN` as a case.
+
 ## Generator choices that shape the numbers
 
-A world whose grid samples sit within 0.01 device px of an outline, or that
-holds a tie (two blockers with equal counts, coplanar depth), is drawn again,
-except in the deliberate tie hazards. This keeps ties out of the fresh-case
-UNKNOWN rate; the canary covers them on purpose. `district` worlds hold an
-`occludedBy` tie often, so most of them are drawn more than once; `run` prints
-the redraw count beside the rates.
+A world with a grid sample within 0.01 device px of an outline, or with two
+surfaces at one depth, is drawn again, except in the deliberate tie hazards.
+Both are placements on a geometric boundary that decide every check of an
+entity; the canary covers them on purpose. `run` prints the redraw count.
+
+## Episodes
+
+`harness/episode.ts` is the episode API: `reset(seed, family, lane)` builds a
+world and returns its first observation; `step(action)` fixes the predicted
+change before dispatching the action and returns it beside the observed one.
+Only lane `L0` exists.
 
 ## Tolerances
 

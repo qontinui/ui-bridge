@@ -164,6 +164,11 @@ export function readReport(dir) {
   return valid ? { report } : { unknown: 'artifact is schema-invalid' };
 }
 
+const l0Families = () =>
+  Object.entries(
+    JSON.parse(readFileSync(join(PKG, 'oracle/families.json'), 'utf8')).families
+  ).flatMap(([name, f]) => (f.lane === 'L0' ? [name] : []));
+
 /** D6: a pure function of the artifact and what the verdict run knows about it. */
 export function verdict({ report, unknown }, { sha, newestSha, floor, known }) {
   const state = (reason) => ({ conformance: 'unknown', regression: 'unknown', reason });
@@ -174,9 +179,18 @@ export function verdict({ report, unknown }, { sha, newestSha, floor, known }) {
   const executed = report.bank.cases.length;
   const least = floor ?? report.bank.total;
   if (executed === 0 || executed < least) return state(`executed ${executed} of ${least} cases`);
+  if (report.mode !== 'main' && report.mode !== 'pr') return state(`run mode ${report.mode}`);
+  // A main run owes every L0 family a decided verdict; a missing one is not a pass.
+  if (report.mode === 'main') {
+    for (const name of l0Families()) {
+      const family = report.families[name];
+      if (family?.lane !== 'L0') return state(`family ${name} missing`);
+    }
+  }
   for (const [name, family] of Object.entries(report.families)) {
-    if (family.lane === 'L0' && family.verdict === 'UNKNOWN')
+    if (family.lane === 'L0' && family.verdict !== 'PASS' && family.verdict !== 'FAIL') {
       return state(`family ${name} UNKNOWN`);
+    }
   }
   const undecided = report.bank.cases.find((c) => c.outcome === 'UNKNOWN');
   if (undecided) return state(`bank case ${undecided.case} UNKNOWN`);

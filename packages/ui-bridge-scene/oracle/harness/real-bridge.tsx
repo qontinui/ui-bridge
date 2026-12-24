@@ -10,6 +10,7 @@ import type {
   Observation,
   ObservedCamera,
   ObservedRect,
+  PickAnswer,
 } from '../compare/observation';
 import { AppStore, World } from './scene';
 
@@ -29,6 +30,11 @@ function setViewport(width: number, height: number): void {
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
   Object.defineProperty(window, 'innerHeight', { configurable: true, value: height });
 }
+
+/** A result with no `entityId` stays `undefined`: it is not "nothing here". */
+export const pickAnswer = (result: Record<string, unknown>): PickAnswer => ({
+  entityId: result.entityId as string | null | undefined,
+});
 
 export async function openReal(c: OracleCase): Promise<BridgeSession> {
   const registry = new UIBridgeRegistry();
@@ -95,9 +101,7 @@ export async function openReal(c: OracleCase): Promise<BridgeSession> {
     async pick(x, y) {
       await settle();
       const a = await component('pick', { x, y });
-      return a.refused !== undefined
-        ? { refused: a.refused }
-        : { entityId: (a.result.entityId as string | null | undefined) ?? null };
+      return a.refused !== undefined ? { refused: a.refused } : pickAnswer(a.result);
     },
     async cameraSet(step) {
       const { position, target, fov } = step;

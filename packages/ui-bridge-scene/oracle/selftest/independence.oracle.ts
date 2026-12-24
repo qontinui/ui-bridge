@@ -6,29 +6,52 @@ import { describe, expect, it } from 'vitest';
 import { ORACLE_DIR } from '../harness/bank';
 import { forbiddenImports } from './forbidden-imports';
 
-const truth = resolve(ORACLE_DIR, 'truth');
+function scanWith(dir: 'truth' | 'case', line: string): string[] {
+  const root = mkdtempSync(join(tmpdir(), 'scene-oracle-plant-'));
+  try {
+    for (const d of ['truth', 'case']) {
+      cpSync(resolve(ORACLE_DIR, d), join(root, d), { recursive: true });
+    }
+    writeFileSync(join(root, dir, 'planted.ts'), `${line}\n`);
+    return forbiddenImports(root).map((f) => f.file);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
 
 describe('independence', () => {
-  it('truth/ has no forbidden import', () => {
-    expect(forbiddenImports(truth)).toEqual([]);
+  it('truth/ and case/ import only what is allowed', () => {
+    expect(forbiddenImports(ORACLE_DIR)).toEqual([]);
   });
 
   it.each([
     "import { Vector3 } from 'three';",
     "import { useThree } from '@react-three/fiber';",
     "import { projectBounds } from '../../src/projection';",
-    "const m = await import('../../src');",
+    "import { projectBounds } from '../../dist/index.js';",
+    "import { World } from '../harness/scene';",
+    "const m = await import('../harness/scene');",
+    'const m = await import(`three`);',
+    'const name = "three"; const m = await import(name);',
+    "const t = require('three');",
+    "import t = require('three');",
+    "type T = import('three').Vector3;",
     "export * from '@qontinui/ui-bridge-scene';",
     "import 'three/examples/jsm/loaders/GLTFLoader.js';",
+    "const all = import.meta.glob('../../src/*.ts');",
+    "import { readFileSync } from 'node:fs';",
+    "import { x } from './../harness/scene';",
   ])('refuses a planted %s', (line) => {
-    const root = mkdtempSync(join(tmpdir(), 'scene-oracle-plant-'));
-    try {
-      const planted = join(root, 'oracle', 'truth');
-      cpSync(truth, planted, { recursive: true });
-      writeFileSync(join(planted, 'planted.ts'), `${line}\n`);
-      expect(forbiddenImports(planted).map((f) => f.file)).toEqual(['planted.ts']);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    expect(scanWith('truth', line)).toContain('truth/planted.ts');
+  });
+
+  it('refuses an import carried in through case/', () => {
+    expect(scanWith('case', "export * from '../harness/scene';")).toEqual(['case/planted.ts']);
+  });
+
+  it('allows a sibling and a case/ import', () => {
+    expect(
+      scanWith('truth', "import './math';\nimport type { Vec3 } from '../case/schema';")
+    ).toEqual([]);
   });
 });
