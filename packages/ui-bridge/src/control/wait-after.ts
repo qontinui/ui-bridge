@@ -100,6 +100,13 @@ export interface WaitAfterLimits {
   readonly maxTimeoutMs?: number;
 }
 
+/** Why a door that otherwise waits has no idle detector. */
+export interface DetectorLoadFailure {
+  readonly reason: string;
+  /** The page itself rules a detector out, so a retry fails the same way. */
+  readonly onThisPage?: true;
+}
+
 /** A request field, read from any value: a non-object request carries none. */
 function requestField(request: unknown, field: WaitAfterField): unknown {
   return request !== null && typeof request === 'object' ? Reflect.get(request, field) : undefined;
@@ -170,13 +177,14 @@ export function readWaitAfter(request: unknown, limits: WaitAfterLimits = {}): W
  * action runs: the wait itself treats every failure as non-fatal, so
  * a wait refused only afterwards would answer success with no wait. A door
  * whose detector failed to load passes why as `detectorLoadFailure`, so the
- * refusal names the failure instead of telling the caller the door never waits.
+ * refusal names the failure instead of telling the caller the door never waits,
+ * and advises a retry only where one can help.
  */
 export function waitAfterRefusal(
   request: unknown,
   detector: CompositeIdleDetector | null | undefined,
   limits: WaitAfterLimits = {},
-  detectorLoadFailure?: string
+  detectorLoadFailure?: DetectorLoadFailure
 ): WaitAfterRefusal | undefined {
   const waitAfter = requestField(request, 'waitAfter');
   if (!requestFieldAsks('value', waitAfter)) return undefined;
@@ -189,7 +197,9 @@ export function waitAfterRefusal(
       message:
         detectorLoadFailure === undefined
           ? "This door cannot honour the request field 'waitAfter' (it has no idle detector to wait with). Send the request without it."
-          : `This door cannot honour the request field 'waitAfter' now: its idle detector failed to load (${detectorLoadFailure}). Retry the request, or send it without 'waitAfter'.`,
+          : detectorLoadFailure.onThisPage
+            ? `This door cannot honour the request field 'waitAfter' on this page: ${detectorLoadFailure.reason}. Send the request without it.`
+            : `This door cannot honour the request field 'waitAfter' now: its idle detector failed to load (${detectorLoadFailure.reason}). Retry the request, or send it without 'waitAfter'.`,
     };
   }
   const target = waitAfterTargetRefusal(waitAfter, () => detector.getSignalNames());

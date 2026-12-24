@@ -163,6 +163,7 @@ import {
   readWaitAfter,
   waitAfterAction,
   waitAfterRefusal,
+  type DetectorLoadFailure,
   type WaitAfterResult,
   type WaitAfterSpec,
 } from '../control/wait-after';
@@ -184,6 +185,7 @@ import { createStableRef, resolveStableRef } from '../core/stable-ref';
 import type { StableElementRef } from '../core/stable-ref';
 import type { WaitTarget } from '../idle/types';
 import type { CompositeIdleDetector } from '../idle/composite-idle';
+import type { DOMSettlingDetector } from '../idle/dom-settling';
 import type { AnyCapturedEvent } from '../debug/browser-capture-types';
 import { buildComponentNotFoundError } from '../server/component-not-found';
 import {
@@ -303,7 +305,15 @@ import {
 } from './element-command-payload';
 import { evaluateVisionAssertions } from '../vision/dom-assertions';
 import { VisionAssertRequestError } from '../vision/assertion-request';
-import { createInstrumentUnavailable, noCapture } from '../core/instrument-unavailable';
+import {
+  CAPTURE_STOPPED,
+  createInstrumentUnavailable,
+  isRecording,
+  noCapture,
+  noteUnavailable,
+  type InstrumentUnavailable,
+} from '../core/instrument-unavailable';
+import { replaceMethod } from '../core/replace-method';
 import {
   CONSOLE_ERRORS_QUERY_TYPES,
   ERROR_SNAPSHOTS_QUERY_TYPES,
@@ -468,6 +478,8 @@ interface UIBridgeGlobal {
 }
 
 interface BrowserCapture {
+  /** `false` once it was uninstalled; an older SDK's capture does not say. */
+  readonly isInstalled?: boolean;
   getSince: (ts: number) => unknown[];
   getRecent: (n: number) => unknown[];
   getByType: (type: string) => unknown[];
@@ -636,6 +648,23 @@ const noIdleDetector = () =>
     'IDLE_DETECTOR_UNAVAILABLE',
     'No idle detector is available in this page, so whether it is idle is UNKNOWN (not idle)'
   );
+/** What is missing on a page whose `fetch` cannot be replaced (`../core/replace-method.ts`). */
+const FETCH_NOT_REPLACEABLE = "This page's fetch cannot be replaced";
+/**
+ * The answer of a read over the page's capture. A capture that has stopped still
+ * serves what it recorded (the errors that led to a crash, say, which unmounts
+ * the provider with the app), marked `recording: false`. Where it holds nothing
+ * of what was asked for, the answer is UNKNOWN.
+ */
+function fromCapture<T extends object>(
+  cap: BrowserCapture,
+  subject: string,
+  found: readonly unknown[],
+  answer: T
+): T | (T & { recording: false }) | InstrumentUnavailable {
+  if (isRecording(cap)) return answer;
+  return found.length > 0 ? { ...answer, recording: false } : noCapture(subject, CAPTURE_STOPPED);
+}
 /** A detector is present but lacks the method this action needs. */
 const idleDetectorLacks = (method: 'waitForSignal' | 'waitFor', subject: string) =>
   createInstrumentUnavailable(
@@ -1370,8 +1399,14 @@ function elementToFindResult(
   };
 }
 
-/** A network event source: what the relay's idle detector and timeline subscribe to. */
-type RelayNetworkSource = Pick<NetworkRequestTracker, 'onEvent'>;
+/**
+ * A network event source: what the relay's idle detector and timeline subscribe
+ * to. `null` where the relay cannot watch the page's requests, because the page's
+ * `fetch` or `XMLHttpRequest` cannot be replaced: the relay then has no idle
+ * detector (whether the page is idle is UNKNOWN), and its timeline does not name
+ * `network` as observed.
+ */
+type RelayNetworkSource = Pick<NetworkRequestTracker, 'onEvent'> | null;
 
 /**
  * The relay's NetworkRequestTracker: the app's own (`__UI_BRIDGE__.
@@ -1382,6 +1417,8 @@ type RelayNetworkSource = Pick<NetworkRequestTracker, 'onEvent'>;
  * `createHandlers` in `server/handlers.ts`.
  */
 let relayNetworkTracker: NetworkRequestTracker | null = null;
+/** Whether the page's console has been told that its requests cannot be watched. */
+let relayNetworkRefusalLogged = false;
 
 function resolveRelayNetworkTracker(): RelayNetworkSource {
   const appTracker = getBridge().networkTracker;
@@ -1391,7 +1428,16 @@ function resolveRelayNetworkTracker(): RelayNetworkSource {
     // original fetch): its long-lived SSE stream is never wrapped, and the
     // relay's Authorization header never lands in an entry.
     const tracker = new NetworkRequestTracker({ ignore: isRelayOwnTraffic });
-    tracker.install();
+    try {
+      tracker.install();
+    } catch (error) {
+      // Once: every command tries again.
+      if (!relayNetworkRefusalLogged) {
+        relayNetworkRefusalLogged = true;
+        noteUnavailable("the relay cannot watch this page's requests:", error);
+      }
+      return null;
+    }
     relayNetworkTracker = tracker;
   }
   return relayNetworkTracker;
@@ -1402,7 +1448,9 @@ function resolveRelayNetworkTracker(): RelayNetworkSource {
  * (`isRelayOwnTraffic`): the transport carrying a command is not page
  * activity. Works for an app-supplied tracker without touching its config.
  */
-function withoutRelayTraffic(source: RelayNetworkSource): RelayNetworkSource {
+function withoutRelayTraffic(
+  source: NonNullable<RelayNetworkSource>
+): NonNullable<RelayNetworkSource> {
   return {
     onEvent: (callback) =>
       source.onEvent((event) => {
@@ -1506,7 +1554,7 @@ async function getIdleDetector(
 /** The relay's idle detector, or `null` and why it failed to load. */
 interface IdleDetectorLoad {
   readonly detector: CompositeIdleDetector | null;
-  readonly failure?: string;
+  readonly failure?: DetectorLoadFailure;
   /**
    * Give the lease back. Every relay wait holds one for as long as it runs, so
    * a network-source change parks the detector instead of destroying it under
@@ -1538,6 +1586,11 @@ async function resolveIdleDetector(
     followRegistrySignals(detector);
     return { detector, release: lease ? leaseIdleDetector(detector) : NO_LEASE };
   };
+  if (!source) {
+    const reason =
+      'its requests cannot be watched (its fetch or XMLHttpRequest cannot be replaced)';
+    return { detector: null, failure: { reason, onThisPage: true }, release: NO_LEASE };
+  }
   if (idleDetector && idleDetectorSource === source) return served(idleDetector);
   try {
     const { CompositeIdleDetector } = await import('../idle');
@@ -1563,7 +1616,7 @@ async function resolveIdleDetector(
     console.warn('[ui-bridge] the relay could not load its idle detector:', error);
     return {
       detector: null,
-      failure: error instanceof Error ? error.message : String(error),
+      failure: { reason: error instanceof Error ? error.message : String(error) },
       release: NO_LEASE,
     };
   }
@@ -1596,6 +1649,30 @@ async function getRelayDiffDoor(): Promise<SemanticDiffDoor> {
 }
 
 /**
+ * The DOM signal alone, for a page whose requests cannot be watched. The settle
+ * before a read waits on the DOM and nothing else, so such a page settles as any
+ * other does. It is no idle detector: that page has none, because a detector
+ * without its network signal would call the page idle.
+ */
+let relayDomSignal: DOMSettlingDetector | null = null;
+
+async function resolveRelayDomSignal(): Promise<DOMSettlingDetector | null> {
+  if (relayDomSignal) return relayDomSignal;
+  try {
+    const { DOMSettlingDetector } = await import('../idle');
+    if (!relayDomSignal) {
+      const signal = new DOMSettlingDetector();
+      signal.install();
+      relayDomSignal = signal;
+    }
+    return relayDomSignal;
+  } catch (error) {
+    noteUnavailable('the relay could not load its DOM signal:', error);
+    return null;
+  }
+}
+
+/**
  * Wait briefly for the DOM idle signal so the registry settles before a
  * read. Mirrors the standalone server's `awaitDOMSettled` so the relay
  * path's aiFind/aiExecute/aiAssert see the same element set as
@@ -1613,8 +1690,7 @@ async function awaitDOMSettledRelay(
   // it runs parks the detector instead of destroying it under the wait.
   const { detector, release } = await loadIdleDetector(source);
   try {
-    if (!detector) return;
-    const domSignal = detector.getSignal?.('dom');
+    const domSignal = source ? detector?.getSignal?.('dom') : await resolveRelayDomSignal();
     if (!domSignal || domSignal.isIdle?.()) return;
     try {
       await domSignal.waitForIdle({ timeout, minStableMs: 0 });
@@ -1668,10 +1744,9 @@ const MAX_TRACKED_REQUESTS = 500;
  */
 function installNetworkInterceptor() {
   if (networkIntercepted) return;
-  networkIntercepted = true;
 
   const originalFetch = window.fetch;
-  window.fetch = async function (...args: Parameters<typeof fetch>) {
+  const interceptedFetch = async function (this: unknown, ...args: Parameters<typeof fetch>) {
     // Extract URL + method WITHOUT constructing a `new Request(...)` because
     // jsdom (and some older runtimes) reject relative URLs there even though
     // real browsers accept them via fetch. Mirror what `network/tracker.ts`
@@ -1736,7 +1811,21 @@ function installNetworkInterceptor() {
       throw err;
     }
   };
+  replaceMethod(window, 'fetch', interceptedFetch);
+  networkIntercepted = true;
 }
+
+/** Whether the interceptor is installed, now if need be: not where the page's `fetch` cannot be replaced. */
+function interceptsNetwork(): boolean {
+  try {
+    installNetworkInterceptor();
+    return true;
+  } catch {
+    return false;
+  }
+}
+const noNetworkCapture = () =>
+  noCapture('its requests are UNKNOWN (not none)', FETCH_NOT_REPLACEABLE);
 
 // Change buffer
 interface ChangeEntry {
@@ -2136,7 +2225,7 @@ function createRelayChangeTracker(
     return relayTracker;
   }
   const { ChangeTracker, createSnapshotManager, registeredIdsInScope } = ai;
-  const network = withoutRelayTraffic(source);
+  const network = source && withoutRelayTraffic(source);
   const bridgeNow = (): BridgeAccess => {
     if (!relayTrackerBridge) throw new Error('relay ChangeTracker used outside a command');
     return relayTrackerBridge;
@@ -2197,28 +2286,30 @@ function createRelayChangeTracker(
       );
     },
     // The same tracker the idle detector listens on, minus relay traffic.
-    subscribeNetworkEvents: (callback) =>
-      network.onEvent((event) =>
-        callback({
-          type: event.type,
-          timestamp: event.timestamp,
-          entry: {
-            request: {
-              id: event.entry.request.id,
-              url: event.entry.request.url,
-              method: event.entry.request.method,
-              startedAt: event.entry.request.startedAt,
-            },
-            response: event.entry.response
-              ? {
-                  statusCode: event.entry.response.statusCode,
-                  durationMs: event.entry.response.durationMs,
-                }
-              : undefined,
-            ...(event.entry.error !== undefined ? { error: event.entry.error } : {}),
-          },
-        })
-      ),
+    subscribeNetworkEvents: network
+      ? (callback) =>
+          network.onEvent((event) =>
+            callback({
+              type: event.type,
+              timestamp: event.timestamp,
+              entry: {
+                request: {
+                  id: event.entry.request.id,
+                  url: event.entry.request.url,
+                  method: event.entry.request.method,
+                  startedAt: event.entry.request.startedAt,
+                },
+                response: event.entry.response
+                  ? {
+                      statusCode: event.entry.response.statusCode,
+                      durationMs: event.entry.response.durationMs,
+                    }
+                  : undefined,
+                ...(event.entry.error !== undefined ? { error: event.entry.error } : {}),
+              },
+            })
+          )
+      : undefined,
     states: stateSourceFromRegistry(liveRegistryView()),
   });
   if (idle) relayTrackerIdleDetectors.set(tracker, idle);
@@ -2315,11 +2406,15 @@ export function __resetRelayForTest(): void {
   relayDiffDoorRegistry = null;
   relayNetworkTracker?.destroy();
   relayNetworkTracker = null;
+  relayNetworkRefusalLogged = false;
+  networkIntercepted = false;
   try {
     idleDetector?.destroy();
   } catch {
     // ignore
   }
+  relayDomSignal?.destroy();
+  relayDomSignal = null;
   for (const parked of parkedIdleDetectors) destroyIdleDetectorQuietly(parked);
   parkedIdleDetectors.clear();
   idleDetectorLeases.clear();
@@ -2955,7 +3050,7 @@ export async function executeCommand(
       // page's registry and the capture / navigation pieces the page carries.
       return buildSdkDiagnostics({
         registeredElements: elements.length,
-        hasConsoleCapture: !!g.consoleCapture,
+        hasConsoleCapture: isRecording(g.consoleCapture),
         hasNavigationTracker: !!g.navigationTracker,
         hasNavigationAdapter: !!resolveNavigationAdapter(g),
       });
@@ -6602,12 +6697,16 @@ export async function executeCommand(
         limit = 100,
       } = typed.query as { type?: string; since?: number; limit?: number };
       const cap = g.browserCapture;
-      if (!cap) return noCapture('its browser events are UNKNOWN (not none)');
+      const subject = 'its browser events are UNKNOWN (not none)';
+      if (!cap) return noCapture(subject);
       let events: unknown[];
       if (type) events = cap.getByType(type);
       else if (since) events = cap.getSince(since);
       else events = cap.getRecent(limit);
-      return { events: events.slice(0, limit), timestamp: Date.now() };
+      return fromCapture(cap, subject, events, {
+        events: events.slice(0, limit),
+        timestamp: Date.now(),
+      });
     }
 
     case 'getTimeline': {
@@ -6615,25 +6714,30 @@ export async function executeCommand(
       if (!typed.ok) return queryValueFailure(typed);
       const { since, limit = 100 } = typed.query as { since?: number; limit?: number };
       const cap = g.browserCapture;
-      if (!cap) return noCapture('its event timeline is UNKNOWN (not empty)');
+      const subject = 'its event timeline is UNKNOWN (not empty)';
+      if (!cap) return noCapture(subject);
       const events = since ? cap.getSince(since) : cap.getRecent(limit);
-      return { events: events.slice(0, limit), timestamp: Date.now() };
+      return fromCapture(cap, subject, events, {
+        events: events.slice(0, limit),
+        timestamp: Date.now(),
+      });
     }
 
     case 'getHealthReport': {
       const cap = g.browserCapture;
-      if (!cap) return noCapture('its health is UNKNOWN (not healthy)');
+      const subject = 'its health is UNKNOWN (not healthy)';
+      if (!cap) return noCapture(subject);
       const errors = cap.getConsoleRecent(50);
       const memTrend = cap.getMemoryTrend?.() ?? null;
       const overlays = cap.getFrameworkOverlays?.() ?? null;
-      return {
+      return fromCapture(cap, subject, errors, {
         healthy: errors.length === 0,
         errorCount: errors.length,
         recentErrors: errors.slice(0, 10),
         memoryTrend: memTrend,
         frameworkOverlays: overlays,
         timestamp: Date.now(),
-      };
+      });
     }
 
     // ======================================================================
@@ -6686,16 +6790,15 @@ export async function executeCommand(
       };
       const cap = g.browserCapture;
       // Flat and grouped alike: no capture means the errors are UNKNOWN.
-      if (!cap) {
-        return noCapture(
-          'its console errors are UNKNOWN (not zero)',
-          'No console capture is installed in this page'
-        );
-      }
+      const subject = 'its console errors are UNKNOWN (not zero)';
+      if (!cap) return noCapture(subject, 'No console capture is installed in this page');
       const errors = since ? cap.getConsoleSince(since) : cap.getConsoleRecent(limit);
 
       if (!group) {
-        return { errors: errors.slice(0, limit), timestamp: Date.now() };
+        return fromCapture(cap, subject, errors, {
+          errors: errors.slice(0, limit),
+          timestamp: Date.now(),
+        });
       }
 
       // Grouped mode: aggregate errors by the chosen groupBy strategy
@@ -6769,24 +6872,25 @@ export async function executeCommand(
       }
 
       const groups = insertionOrder.map((k) => groupMap.get(k)!);
-      return {
+      return fromCapture(cap, subject, rawEvents, {
         groups,
         totalErrors: rawEvents.length,
         totalGroups: groups.length,
         timestamp: Date.now(),
-      };
+      });
     }
 
     case 'clearConsoleErrors':
       g.browserCapture?.clear();
-      return { success: true, timestamp: Date.now() };
+      // As the HTTP handler answers: with no capture, nothing was cleared.
+      return { success: true, cleared: Boolean(g.browserCapture), timestamp: Date.now() };
 
     // ======================================================================
     // Network
     // ======================================================================
 
     case 'getNetworkRequests': {
-      installNetworkInterceptor();
+      if (!interceptsNetwork()) return noNetworkCapture();
       // `status` here is the HTTP status code a tracked request answered, so
       // it is an integer; `"404"` compared with `===` matched no row.
       const typed = typedQuery(payload, NETWORK_REQUESTS_QUERY);
@@ -6829,13 +6933,13 @@ export async function executeCommand(
     }
 
     case 'getNetworkRequestsInFlight': {
-      installNetworkInterceptor();
+      if (!interceptsNetwork()) return noNetworkCapture();
       const inFlight = networkRequests.filter((r) => r.inFlight);
       return { requests: inFlight, count: inFlight.length, timestamp: Date.now() };
     }
 
     case 'waitForNetworkRequest': {
-      installNetworkInterceptor();
+      if (!interceptsNetwork()) return noNetworkCapture();
       const {
         url: urlMatch,
         method: methodMatch,
@@ -6869,7 +6973,7 @@ export async function executeCommand(
     }
 
     case 'getNetworkRequest': {
-      installNetworkInterceptor();
+      if (!interceptsNetwork()) return noNetworkCapture();
       const req = networkRequests.find((r) => r.id === (payload.id as string));
       return req ?? { error: `Request ${payload.id} not found` };
     }
@@ -6878,13 +6982,14 @@ export async function executeCommand(
       const cap = g.browserCapture;
       const typed = typedQuery(payload, EVENT_WINDOW_QUERY_TYPES);
       if (!typed.ok) return queryValueFailure(typed);
-      if (!cap) return noCapture('its network chains are UNKNOWN (not none)');
+      const subject = 'its network chains are UNKNOWN (not none)';
+      if (!cap) return noCapture(subject);
       const events = cap.getByType('network');
       // `limit` is a positive integer or absent (`EVENT_WINDOW_QUERY_TYPES`).
-      return {
+      return fromCapture(cap, subject, events, {
         chains: events.slice(-((typed.query.limit as number | undefined) ?? 50)),
         timestamp: Date.now(),
-      };
+      });
     }
 
     // ======================================================================
@@ -6904,7 +7009,9 @@ export async function executeCommand(
         };
       }
       // Ensure the interceptor is actually attached so the stub fires.
-      installNetworkInterceptor();
+      if (!interceptsNetwork()) {
+        return noCapture('no stub can answer its requests', FETCH_NOT_REPLACEABLE);
+      }
       const id = getGlobalStubRegistry().register(payload as unknown as StubRequestSpec);
       return { success: true, id, timestamp: Date.now() };
     }
@@ -7003,8 +7110,11 @@ export async function executeCommand(
       // Refused, not started: a session whose baseline is an unmeasured `[]`
       // would report every later error as new.
       const cap = g.browserCapture;
-      if (!cap) {
-        return noCapture('its starting errors are UNKNOWN, and an error session cannot be started');
+      if (!cap || !isRecording(cap)) {
+        return noCapture(
+          'its starting errors are UNKNOWN, and an error session cannot be started',
+          cap && CAPTURE_STOPPED
+        );
       }
       currentErrorSession = {
         id: `session-${Date.now()}`,
@@ -7024,9 +7134,13 @@ export async function executeCommand(
       if (!currentErrorSession) return { success: false, error: 'No active error session' };
       const cap = g.browserCapture;
       // Refused before the session is touched: its new errors are unmeasured.
-      if (!cap) return noCapture("the error session's new errors are UNKNOWN (not none)");
-      currentErrorSession.endTime = Date.now();
+      const subject = "the error session's new errors are UNKNOWN (not none)";
+      if (!cap) return noCapture(subject);
       const currentErrors = cap.getConsoleSince(currentErrorSession.startTime);
+      if (currentErrors.length === 0 && !isRecording(cap)) {
+        return noCapture(subject, CAPTURE_STOPPED);
+      }
+      currentErrorSession.endTime = Date.now();
       const session = {
         ...currentErrorSession,
         newErrors: currentErrors,
@@ -7034,7 +7148,7 @@ export async function executeCommand(
       };
       errorSessions.push(session);
       currentErrorSession = null;
-      return { session, timestamp: Date.now() };
+      return fromCapture(cap, subject, currentErrors, { session, timestamp: Date.now() });
     }
 
     case 'getErrorSessions':
@@ -7044,7 +7158,9 @@ export async function executeCommand(
       const { label } = payload as { label: string };
       const cap = g.browserCapture;
       // No baseline is stored: an unmeasured `[]` would make every later error "new".
-      if (!cap) return noCapture('its baseline errors are UNKNOWN (not zero)');
+      if (!cap || !isRecording(cap)) {
+        return noCapture('its baseline errors are UNKNOWN (not zero)', cap && CAPTURE_STOPPED);
+      }
       const errors = cap.getConsoleRecent(200);
       errorBaselines.set(label, { label, timestamp: Date.now(), errors: errors as unknown[] });
       return { success: true, label, errorCount: errors.length, timestamp: Date.now() };
@@ -7057,7 +7173,10 @@ export async function executeCommand(
       const baseline = errorBaselines.get(label);
       if (!baseline) return { success: false, error: `Baseline '${label}' not found` };
       const cap = g.browserCapture;
-      if (!cap) return noCapture('its current errors are UNKNOWN (not zero)');
+      // The answer is a count, and one that stopped growing is no current count.
+      if (!cap || !isRecording(cap)) {
+        return noCapture('its current errors are UNKNOWN (not zero)', cap && CAPTURE_STOPPED);
+      }
       const current = cap.getConsoleRecent(200);
       return {
         baseline: { label, errorCount: baseline.errors.length, timestamp: baseline.timestamp },
@@ -7071,18 +7190,20 @@ export async function executeCommand(
       if (!typed.ok) return queryValueFailure(typed);
       const { limit = 10 } = typed.query as { limit?: number };
       const cap = g.browserCapture;
-      if (!cap) return noCapture('its error snapshots are UNKNOWN (not none)');
+      const subject = 'its error snapshots are UNKNOWN (not none)';
+      if (!cap) return noCapture(subject);
       const errors = cap.getConsoleRecent(limit);
-      return { snapshots: errors, timestamp: Date.now() };
+      return fromCapture(cap, subject, errors, { snapshots: errors, timestamp: Date.now() });
     }
 
     case 'getErrorReport': {
       // Refused as a WHOLE read (not per half), as the direct transport does.
       const cap = g.browserCapture;
-      if (!cap) return noCapture('its error report is UNKNOWN (not healthy)');
+      const subject = 'its error report is UNKNOWN (not healthy)';
+      if (!cap) return noCapture(subject);
       const errors = cap.getConsoleRecent(50);
       const overlays = cap.getFrameworkOverlays?.() ?? null;
-      return {
+      return fromCapture(cap, subject, errors, {
         healthy: errors.length === 0,
         recentErrors: errors.slice(0, 20),
         frameworkOverlays: overlays,
@@ -7095,7 +7216,7 @@ export async function executeCommand(
           : null,
         sessionCount: errorSessions.length,
         timestamp: Date.now(),
-      };
+      });
     }
 
     // ======================================================================

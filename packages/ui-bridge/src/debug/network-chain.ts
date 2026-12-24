@@ -20,6 +20,7 @@
 import type { AnyCapturedEvent, ConsoleCapturedEvent } from './browser-capture-types';
 import type { NetworkRequestTracker } from '../network/tracker';
 import type { NetworkRequestEntry } from '../network/types';
+import { putBackMethods, replaceMethod } from '../core/replace-method';
 import { truncateCodePoints } from '../core/text';
 
 // ---------------------------------------------------------------------------
@@ -159,7 +160,8 @@ export class NetworkChainTracker {
 
   /**
    * Install the fetch and XHR interceptors (standalone mode), or subscribe
-   * to a NetworkRequestTracker (tracker-driven mode).
+   * to a NetworkRequestTracker (tracker-driven mode). Throws, with nothing
+   * patched, where the page does not let one of them be replaced.
    * No-ops in non-browser environments (SSR / Node).
    */
   install(): void {
@@ -177,7 +179,15 @@ export class NetworkChainTracker {
       return;
     }
 
-    const cleanups: Array<() => void> = [];
+    const replaced: Array<() => void> = [];
+    const replace = <T extends object, K extends keyof T>(target: T, key: K, patch: T[K]) => {
+      try {
+        replaced.push(replaceMethod(target, key, patch));
+      } catch (error) {
+        putBackMethods(replaced);
+        throw error;
+      }
+    };
 
     // ----- Fetch interceptor ------------------------------------------------
 
@@ -185,7 +195,8 @@ export class NetworkChainTracker {
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const self = this;
 
-    window.fetch = async function (
+    const chainedFetch = async function (
+      this: unknown,
       input: RequestInfo | URL,
       init?: RequestInit
     ): Promise<Response> {
@@ -270,9 +281,7 @@ export class NetworkChainTracker {
       }
     };
 
-    cleanups.push(() => {
-      window.fetch = originalFetch;
-    });
+    replace(window, 'fetch', chainedFetch);
 
     // ----- XHR interceptor --------------------------------------------------
 
@@ -281,7 +290,7 @@ export class NetworkChainTracker {
       const originalSend = XMLHttpRequest.prototype.send;
       const originalSetRequestHeader = XMLHttpRequest.prototype.setRequestHeader;
 
-      XMLHttpRequest.prototype.open = function (
+      const chainedOpen = function (
         this: XMLHttpRequest,
         method: string,
         url: string | URL,
@@ -298,20 +307,18 @@ export class NetworkChainTracker {
         // Call the original open with all arguments (async, user, pass are optional)
         return (originalOpen as (...args: unknown[]) => void).apply(this, [method, url, ...rest]);
       };
+      replace(XMLHttpRequest.prototype, 'open', chainedOpen);
 
-      XMLHttpRequest.prototype.setRequestHeader = function (
-        this: XMLHttpRequest,
-        name: string,
-        value: string
-      ) {
+      const chainedSetRequestHeader = function (this: XMLHttpRequest, name: string, value: string) {
         const meta = xhrMetaMap.get(this);
         if (meta) {
           meta.requestHeaders[name.toLowerCase()] = value;
         }
         return originalSetRequestHeader.call(this, name, value);
       };
+      replace(XMLHttpRequest.prototype, 'setRequestHeader', chainedSetRequestHeader);
 
-      XMLHttpRequest.prototype.send = function (
+      const chainedSend = function (
         this: XMLHttpRequest,
         body?: Document | XMLHttpRequestBodyInit | null
       ) {
@@ -418,17 +425,10 @@ export class NetworkChainTracker {
 
         return originalSend.call(this, body);
       };
-
-      cleanups.push(() => {
-        XMLHttpRequest.prototype.open = originalOpen;
-        XMLHttpRequest.prototype.send = originalSend;
-        XMLHttpRequest.prototype.setRequestHeader = originalSetRequestHeader;
-      });
+      replace(XMLHttpRequest.prototype, 'send', chainedSend);
     }
 
-    this.cleanup = () => {
-      for (const fn of cleanups) fn();
-    };
+    this.cleanup = () => putBackMethods(replaced);
     this.installed = true;
   }
 

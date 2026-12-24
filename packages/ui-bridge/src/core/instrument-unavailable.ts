@@ -55,3 +55,33 @@ export function noCapture(
 ): InstrumentUnavailable {
   return createInstrumentUnavailable('CAPTURE_UNAVAILABLE', `${missing}, so ${subject}`);
 }
+
+/** What is missing when the page's capture is there, but was uninstalled. */
+export const CAPTURE_STOPPED = "This page's browser capture has stopped recording";
+
+/**
+ * Whether a capture is there and still records. One that was uninstalled, when
+ * its provider unmounted for instance, keeps what it recorded, and that is
+ * evidence. That it holds nothing is not: since then nothing was watching. A
+ * capture that does not say (an older build's, or a duck-typed one) counts as
+ * recording.
+ */
+export function isRecording(
+  capture: { readonly isInstalled?: boolean } | null | undefined
+): boolean {
+  return capture != null && capture.isInstalled !== false;
+}
+
+/**
+ * Tell the page's console that an instrument could not be installed. As `info`:
+ * a capture that does record takes the page's errors and warnings, and what the
+ * SDK says about itself must not read as one of them. Best-effort, because
+ * nothing that reports may take the host app down.
+ */
+export function noteUnavailable(message: string, cause: unknown): void {
+  try {
+    console.info(`[ui-bridge] ${message}`, cause);
+  } catch {
+    // A page without a usable console has nobody to tell.
+  }
+}

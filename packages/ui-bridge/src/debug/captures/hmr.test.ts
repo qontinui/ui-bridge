@@ -300,3 +300,9 @@ describe('an EventSource constructor with no numeric CLOSED is never pruned by s
     uninstall();
   });
 });
+
+it("where the page has locked EventSource, the install throws and WebSocket is the page's own", () => {
+  Object.defineProperty(window, 'EventSource', { value: StubEventSource, writable: false });
+  expect(() => installHmrCapture(emit)).toThrow(TypeError);
+  expect(window.WebSocket).toBe(StubWebSocket);
+});

@@ -1285,6 +1285,79 @@ describe('NetworkRequestTracker', () => {
     });
   });
 
+  describe('a page that does not let its requests be watched', () => {
+    /** The page's `fetch` as a getter alone: assigning to it throws. */
+    const lockFetch = (value: typeof fetch) =>
+      Object.defineProperty(globalThis, 'fetch', { configurable: true, get: () => value });
+    const unlockFetch = () =>
+      Object.defineProperty(globalThis, 'fetch', {
+        configurable: true,
+        writable: true,
+        value: mockFetch,
+      });
+    afterEach(unlockFetch);
+
+    it('its fetch cannot be replaced: install throws, and the tracker is still uninstalled', async () => {
+      const send = XMLHttpRequest.prototype.send;
+      lockFetch(mockFetch);
+      tracker = new NetworkRequestTracker();
+      expect(() => tracker.install()).toThrow(TypeError);
+      expect(XMLHttpRequest.prototype.send).toBe(send);
+
+      // Once the page allows it, the same tracker installs, and sees the page's requests.
+      unlockFetch();
+      tracker.install();
+      await fetch('/api/orders');
+      expect(tracker.getCompleted()).toHaveLength(1);
+    });
+
+    it('its XMLHttpRequest cannot be patched: install throws, and what it had patched is put back', () => {
+      const page = XMLHttpRequest.prototype;
+      const { open } = page;
+      const send = Object.getOwnPropertyDescriptor(page, 'send')!;
+      Object.defineProperty(page, 'send', { ...send, writable: false });
+      try {
+        tracker = new NetworkRequestTracker();
+        expect(() => tracker.install()).toThrow(TypeError);
+        expect(globalThis.fetch).toBe(mockFetch);
+        expect(page.open).toBe(open);
+      } finally {
+        Object.defineProperty(page, 'send', send);
+      }
+    });
+
+    it('it locks them once the tracker is in place: destroy puts the rest back, says so, and tracks no more', async () => {
+      const page = XMLHttpRequest.prototype;
+      const { open } = page;
+      const ownSend = Object.getOwnPropertyDescriptor(page, 'send')!;
+      const send = vi.fn();
+      page.send = send;
+      tracker = new NetworkRequestTracker();
+      tracker.install();
+      lockFetch(globalThis.fetch);
+      Object.defineProperty(page, 'send', { value: page.send, writable: false });
+      try {
+        expect(() => tracker.destroy()).toThrow(TypeError);
+        expect(page.open).toBe(open);
+
+        // The patches that had to stay forward the page's requests, and no more.
+        const onEvent = vi.fn();
+        tracker.onEvent(onEvent);
+        mockFetch.mockClear();
+        await fetch('/api/orders');
+        const request = new XMLHttpRequest();
+        request.open('GET', '/api/orders');
+        request.send();
+        expect(mockFetch).toHaveBeenCalledTimes(1);
+        expect(send).toHaveBeenCalledTimes(1);
+        expect(onEvent).not.toHaveBeenCalled();
+        expect(tracker.getCompleted()).toEqual([]);
+      } finally {
+        Object.defineProperty(page, 'send', ownSend);
+      }
+    });
+  });
+
   describe('response body cloning', () => {
     it('a 200 response with errorBodiesOnly is never cloned (no tee buffering a stream)', async () => {
       const response = okResponse('streaming body');

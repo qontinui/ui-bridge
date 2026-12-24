@@ -1058,6 +1058,14 @@ export interface ActionDiffResult {
   timeline?: ChangeTimeline;
   /** Whether idle settling timed out */
   settleTimedOut: boolean;
+  /**
+   * `false` where there was no idle detector to settle on: the page got a fixed
+   * delay (`settleMinStable`) instead, so whether it had settled is UNKNOWN, and
+   * `settleTimedOut: false` does not say that it had. Absent in every other
+   * case. Happens only with `timeline: false`; a timeline settles on the changes
+   * it records.
+   */
+  settleMeasured?: false;
   /** Budget-aware text summary (if summaryBudget was set) */
   budgetSummary?: string;
   /** Structured change analysis (if analyzeStructured was true) */
@@ -1081,6 +1089,7 @@ export type NLActionWithDiffResponse = NLActionResponse &
     | 'categorized'
     | 'timeline'
     | 'settleTimedOut'
+    | 'settleMeasured'
     | 'budgetSummary'
     | 'structuredChanges'
   >;

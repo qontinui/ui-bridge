@@ -207,7 +207,7 @@ export function UIBridgeProvider({
   const prevWsStateRef = useRef<WSConnectionState>('disconnected');
 
   const executor = useMemo(
-    () => createActionExecutor(registry, browserCapture),
+    () => createActionExecutor(registry, browserCapture ?? undefined),
     [registry, browserCapture]
   );
   const workflowEngine = useMemo(
@@ -245,7 +245,7 @@ export function UIBridgeProvider({
       const prev = prevWsStateRef.current;
       prevWsStateRef.current = state;
       setWsConnectionState(state);
-      browserCapture.reportWsStateChange(prev, state);
+      browserCapture?.reportWsStateChange(prev, state);
     });
   }, [wsClient, browserCapture]);
 
@@ -286,7 +286,7 @@ export function UIBridgeProvider({
 
   // onBrowserEvent prop is live — re-register the callback when it changes.
   useEffect(() => {
-    browserCapture.setOnEvent(onBrowserEvent ?? null);
+    browserCapture?.setOnEvent(onBrowserEvent ?? null);
   }, [onBrowserEvent, browserCapture]);
 
   // ChangeObserver: registry events → batched changes → WS push to server.
@@ -355,8 +355,8 @@ export function UIBridgeProvider({
   useEffect(() => {
     return () => {
       renderLog?.stop();
-      browserCapture.setOnEvent(null);
-      browserCapture.uninstall();
+      browserCapture?.setOnEvent(null);
+      browserCapture?.uninstall();
       navigationTracker.uninstall();
       shortcutTracker.uninstall();
       toastCapture.uninstall();

@@ -12,6 +12,7 @@
  * wraps nothing and listens for nothing.
  */
 
+import { putBackMethods, replaceMethod } from '../../core/replace-method';
 import type { ConsoleCapturedEvent, AnyCapturedEvent } from '../browser-capture-types';
 
 type Emit = (event: AnyCapturedEvent) => void;
@@ -64,8 +65,8 @@ export function installConsoleCapture(
     ignore?: (args: unknown[]) => boolean;
   }
 ): () => void {
-  // UIBridgeProvider installs this capture during render and uninstalls it in
-  // an effect's cleanup. A server render runs no effects, so a patch made
+  // UIBridgeProvider installs this capture during render and uninstalls it
+  // after an effect's cleanup. A server render runs no effects, so a patch made
   // there would never be undone, and each render would wrap the console once
   // more.
   if (typeof window === 'undefined') return () => {};
@@ -107,7 +108,9 @@ export function installConsoleCapture(
   // dropped). Uninstall restores a method's original only while the
   // console slot still holds OUR patch: a wrapper someone installed on top of
   // it since (a dev overlay, an error reporter) is left in place, and our
-  // patch underneath it keeps forwarding without recording.
+  // patch underneath it keeps forwarding without recording. Where one method
+  // cannot be replaced, the ones before it are put back and the install throws.
+  const undo: Array<() => void> = [];
   const levelNames = ['error', 'warn', 'debug', 'log', 'info'] as const;
   const patches = levelNames.map((level) => {
     const original = console[level];
@@ -115,7 +118,13 @@ export function installConsoleCapture(
       record(level, args);
       original.apply(console, args);
     };
-    console[level] = patch;
+    try {
+      undo.push(replaceMethod(console, level, patch));
+    } catch (error) {
+      sink = null;
+      putBackMethods(undo);
+      throw error;
+    }
     return { level, original, patch };
   });
 

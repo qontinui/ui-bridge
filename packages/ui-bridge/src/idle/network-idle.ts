@@ -19,6 +19,7 @@ import type {
   SignalTransitionCallback,
 } from './types';
 
+import { putBackMethods, replaceMethod } from '../core/replace-method';
 import type { NetworkRequestTracker } from '../network/tracker';
 
 interface TrackedRequest {
@@ -41,10 +42,8 @@ export class NetworkIdleDetector implements IdleSignal<NetworkSignalStatus> {
   private listeners: Array<SignalTransitionCallback<NetworkSignalStatus>> = [];
   private installed = false;
 
-  // Saved originals for cleanup (standalone mode only)
-  private originalFetch: typeof globalThis.fetch | null = null;
-  private originalXHROpen: typeof XMLHttpRequest.prototype.open | null = null;
-  private originalXHRSend: typeof XMLHttpRequest.prototype.send | null = null;
+  /** What puts back each method this detector replaced (standalone mode only). */
+  private readonly replaced: Array<() => void> = [];
 
   // Tracker-driven mode
   private tracker: NetworkRequestTracker | null = null;
@@ -70,47 +69,38 @@ export class NetworkIdleDetector implements IdleSignal<NetworkSignalStatus> {
     this.tracker = config.tracker ?? null;
   }
 
+  /**
+   * Start watching. All or nothing, as the tracker's own `install`: where the
+   * page does not let its fetch or XHR be replaced, this throws with nothing
+   * patched, since a detector that called itself installed there would call the
+   * page idle.
+   */
   install(): void {
     if (this.installed) return;
     // Without a shared tracker this patches the global fetch; in a server
     // runtime (no page) that would observe the server's own calls. Stay
     // uninstalled there, as the DOM signals do.
     if (!this.tracker && typeof document === 'undefined') return;
-    this.installed = true;
 
     if (this.tracker) {
       this.installTrackerSubscription();
     } else {
-      this.installFetchInterceptor();
-      if (this.trackXHR && typeof XMLHttpRequest !== 'undefined') {
-        this.installXHRInterceptor();
+      try {
+        this.installFetchInterceptor();
+        if (this.trackXHR && typeof XMLHttpRequest !== 'undefined') {
+          this.installXHRInterceptor();
+        }
+      } catch (error) {
+        putBackMethods(this.replaced);
+        throw error;
       }
     }
+    this.installed = true;
   }
 
   destroy(): void {
     if (!this.installed) return;
     this.installed = false;
-
-    if (this.trackerUnsubscribe) {
-      // Tracker-driven mode: just unsubscribe
-      this.trackerUnsubscribe();
-      this.trackerUnsubscribe = null;
-    } else {
-      // Standalone mode: restore patched globals
-      if (this.originalFetch) {
-        globalThis.fetch = this.originalFetch;
-        this.originalFetch = null;
-      }
-      if (this.originalXHROpen) {
-        XMLHttpRequest.prototype.open = this.originalXHROpen;
-        this.originalXHROpen = null;
-      }
-      if (this.originalXHRSend) {
-        XMLHttpRequest.prototype.send = this.originalXHRSend;
-        this.originalXHRSend = null;
-      }
-    }
 
     if (this.idleTimer) {
       clearTimeout(this.idleTimer);
@@ -119,6 +109,15 @@ export class NetworkIdleDetector implements IdleSignal<NetworkSignalStatus> {
 
     this.pending.clear();
     this.listeners = [];
+
+    if (this.trackerUnsubscribe) {
+      // Tracker-driven mode: just unsubscribe
+      this.trackerUnsubscribe();
+      this.trackerUnsubscribe = null;
+    } else {
+      // Standalone mode: restore patched globals
+      putBackMethods(this.replaced);
+    }
   }
 
   isIdle(): boolean {
@@ -306,16 +305,18 @@ export class NetworkIdleDetector implements IdleSignal<NetworkSignalStatus> {
   }
 
   private installFetchInterceptor(): void {
-    this.originalFetch = globalThis.fetch;
+    const original = globalThis.fetch;
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const self = this;
-    const original = this.originalFetch;
 
-    globalThis.fetch = function (input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+    const watchedFetch = function (
+      input: RequestInfo | URL,
+      init?: RequestInit
+    ): Promise<Response> {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
       const method = init?.method?.toUpperCase() || 'GET';
 
-      if (self.shouldIgnore(url)) {
+      if (!self.installed || self.shouldIgnore(url)) {
         return original.call(globalThis, input, init);
       }
 
@@ -332,16 +333,18 @@ export class NetworkIdleDetector implements IdleSignal<NetworkSignalStatus> {
         }
       );
     };
+    this.replaced.push(replaceMethod(globalThis, 'fetch', watchedFetch));
   }
 
   private installXHRInterceptor(): void {
-    this.originalXHROpen = XMLHttpRequest.prototype.open;
-    this.originalXHRSend = XMLHttpRequest.prototype.send;
+    const originalOpen = XMLHttpRequest.prototype.open;
+    const originalSend = XMLHttpRequest.prototype.send;
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const self = this;
 
     // Patch open to capture URL and method
-    XMLHttpRequest.prototype.open = function (
+    const watchedOpen = function (
+      this: XMLHttpRequest,
       method: string,
       url: string | URL,
       async?: boolean,
@@ -353,11 +356,15 @@ export class NetworkIdleDetector implements IdleSignal<NetworkSignalStatus> {
       ).__uiBridgeMethod = method;
       (this as XMLHttpRequest & { __uiBridgeUrl?: string }).__uiBridgeUrl =
         typeof url === 'string' ? url : url.href;
-      return self.originalXHROpen!.call(this, method, url, async ?? true, username, password);
+      return originalOpen.call(this, method, url, async ?? true, username, password);
     };
+    this.replaced.push(replaceMethod(XMLHttpRequest.prototype, 'open', watchedOpen));
 
     // Patch send to track the request
-    XMLHttpRequest.prototype.send = function (body?: Document | XMLHttpRequestBodyInit | null) {
+    const watchedSend = function (
+      this: XMLHttpRequest,
+      body?: Document | XMLHttpRequestBodyInit | null
+    ) {
       const xhr = this as XMLHttpRequest & {
         __uiBridgeMethod?: string;
         __uiBridgeUrl?: string;
@@ -366,8 +373,8 @@ export class NetworkIdleDetector implements IdleSignal<NetworkSignalStatus> {
       const url = xhr.__uiBridgeUrl || '';
       const method = (xhr.__uiBridgeMethod || 'GET').toUpperCase();
 
-      if (self.shouldIgnore(url)) {
-        return self.originalXHRSend!.call(this, body);
+      if (!self.installed || self.shouldIgnore(url)) {
+        return originalSend.call(this, body);
       }
 
       const id = self.trackRequest(url, method);
@@ -377,7 +384,8 @@ export class NetworkIdleDetector implements IdleSignal<NetworkSignalStatus> {
         self.completeRequest(id, xhr.status);
       });
 
-      return self.originalXHRSend!.call(this, body);
+      return originalSend.call(this, body);
     };
+    this.replaced.push(replaceMethod(XMLHttpRequest.prototype, 'send', watchedSend));
   }
 }

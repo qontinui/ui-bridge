@@ -181,6 +181,12 @@ export interface RateLimitOptions {
 }
 
 /**
+ * What a read of the browser capture answers with. Over the relay, a capture that has
+ * stopped marks it `recording: false`: what it holds is not the present.
+ */
+type FromCapture<T> = T & { recording?: false };
+
+/**
  * API response wrapper
  */
 export interface APIResponse<T = unknown> {
@@ -927,17 +933,19 @@ export interface UIBridgeServerHandlers {
     context?: HandlerContext
   ) => Promise<
     APIResponse<
-      | {
-          errors: CapturedError[];
-          count: number;
-          /** Cursor for the next call — last returned entry's id, or `sinceId` if empty. */
-          nextSinceId?: number;
-          /** Lifetime total of entries evicted from the underlying buffer. */
-          droppedCount?: number;
-          /** Current buffer size (not filtered by level/since). */
-          bufferedCount?: number;
-        }
-      | { groups: unknown[]; totalErrors: number; totalGroups: number }
+      FromCapture<
+        | {
+            errors: CapturedError[];
+            count: number;
+            /** Cursor for the next call — last returned entry's id, or `sinceId` if empty. */
+            nextSinceId?: number;
+            /** Lifetime total of entries evicted from the underlying buffer. */
+            droppedCount?: number;
+            /** Current buffer size (not filtered by level/since). */
+            bufferedCount?: number;
+          }
+        | { groups: unknown[]; totalErrors: number; totalGroups: number }
+      >
     >
   >;
   clearConsoleErrors: (context?: HandlerContext) => Promise<APIResponse<{ cleared: boolean }>>;
@@ -1201,7 +1209,7 @@ export interface UIBridgeServerHandlers {
       deduplicate?: boolean;
     },
     context?: HandlerContext
-  ) => Promise<APIResponse<BrowserEventsResponse>>;
+  ) => Promise<APIResponse<FromCapture<BrowserEventsResponse>>>;
   getTimeline: (
     params?: {
       since?: number;
@@ -1209,13 +1217,13 @@ export interface UIBridgeServerHandlers {
       minSeverity?: string;
     },
     context?: HandlerContext
-  ) => Promise<APIResponse<{ entries: TimelineEntry[]; count: number }>>;
+  ) => Promise<APIResponse<FromCapture<{ entries: TimelineEntry[]; count: number }>>>;
 
   // Health score endpoint
   getHealthReport: (
     params?: { windowMs?: number },
     context?: HandlerContext
-  ) => Promise<APIResponse<HealthReport>>;
+  ) => Promise<APIResponse<FromCapture<HealthReport>>>;
 
   // Network chain endpoints
   getNetworkChains: (
@@ -1226,14 +1234,16 @@ export interface UIBridgeServerHandlers {
       url?: string;
     },
     context?: HandlerContext
-  ) => Promise<APIResponse<{ chains: NetworkChain[]; count: number }>>;
+  ) => Promise<APIResponse<FromCapture<{ chains: NetworkChain[]; count: number }>>>;
 
   // Error session endpoints
   startErrorSession: (
     request: { label?: string },
     context?: HandlerContext
   ) => Promise<APIResponse<{ sessionId: string }>>;
-  endErrorSession: (context?: HandlerContext) => Promise<APIResponse<ErrorSessionSummary | null>>;
+  endErrorSession: (
+    context?: HandlerContext
+  ) => Promise<APIResponse<FromCapture<ErrorSessionSummary> | null>>;
   getErrorSessions: (context?: HandlerContext) => Promise<APIResponse<ErrorSessionSummary[]>>;
   captureErrorBaseline: (
     request: { label: string },
@@ -1250,16 +1260,18 @@ export interface UIBridgeServerHandlers {
       limit?: number;
     },
     context?: HandlerContext
-  ) => Promise<APIResponse<{ snapshots: ErrorSnapshot[]; count: number }>>;
+  ) => Promise<APIResponse<FromCapture<{ snapshots: ErrorSnapshot[]; count: number }>>>;
 
   // Composite error report (health + recent errors + session in one call)
   getErrorReport: (context?: HandlerContext) => Promise<
-    APIResponse<{
-      health: HealthReport;
-      recentErrors: AnyCapturedEvent[];
-      activeSession: ErrorSessionSummary | null;
-      snapshots: ErrorSnapshot[];
-    }>
+    APIResponse<
+      FromCapture<{
+        health: HealthReport;
+        recentErrors: AnyCapturedEvent[];
+        activeSession: ErrorSessionSummary | null;
+        snapshots: ErrorSnapshot[];
+      }>
+    >
   >;
 
   // Design review endpoints

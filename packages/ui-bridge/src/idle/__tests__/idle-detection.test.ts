@@ -352,6 +352,53 @@ describe('NetworkIdleDetector', () => {
     expect(globalThis.fetch).toBe(fetchAfterFirstInstall);
   });
 
+  it('a page whose XMLHttpRequest cannot be patched: install throws, and nothing stays patched', () => {
+    const page = XMLHttpRequest.prototype;
+    const { open } = page;
+    const send = Object.getOwnPropertyDescriptor(page, 'send')!;
+    Object.defineProperty(page, 'send', { ...send, writable: false });
+    detector = new NetworkIdleDetector();
+    try {
+      expect(() => detector.install()).toThrow(TypeError);
+      expect(globalThis.fetch).toBe(mockFetch);
+      expect(page.open).toBe(open);
+    } finally {
+      Object.defineProperty(page, 'send', send);
+    }
+
+    // Once the page allows it, the same detector installs, and sees a request.
+    detector.install();
+    mockFetch.mockReturnValueOnce(new Promise<Response>(() => {}));
+    void globalThis.fetch('https://api.example.com/data');
+    expect(detector.isIdle()).toBe(false);
+  });
+
+  it('a page that locks both once the detector is in place: destroy says so, and what stays there only forwards', () => {
+    const page = XMLHttpRequest.prototype;
+    const ownSend = Object.getOwnPropertyDescriptor(page, 'send')!;
+    const send = vi.fn();
+    page.send = send;
+    detector = new NetworkIdleDetector();
+    detector.install();
+    Object.defineProperty(globalThis, 'fetch', { value: globalThis.fetch, writable: false });
+    Object.defineProperty(page, 'send', { value: page.send, writable: false });
+    try {
+      expect(() => detector.destroy()).toThrow(TypeError);
+
+      mockFetch.mockReturnValueOnce(new Promise<Response>(() => {}));
+      void globalThis.fetch('https://api.example.com/data');
+      const request = new XMLHttpRequest();
+      request.open('GET', 'https://api.example.com/data');
+      request.send();
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(detector.getStatus().pendingCount).toBe(0);
+    } finally {
+      Object.defineProperty(globalThis, 'fetch', { writable: true });
+      Object.defineProperty(page, 'send', ownSend);
+    }
+  });
+
   it('should handle fetch errors (rejected promises)', async () => {
     createDetector({ debounceMs: 100 });
 

@@ -28,6 +28,7 @@ import type { CapturedError, AnyCapturedEvent } from '../debug/browser-capture-t
 import { classifyEvent, filterBySeverity } from '../debug/error-severity';
 import { computeFingerprint, extractSourceLocation } from '../debug/error-fingerprint';
 import { findElementByIdentifier } from '../core/element-identifier';
+import { isRecording } from '../core/instrument-unavailable';
 // Phase 1/2 of plan `2026-08-20-ui-bridge-snapshot-identity-and-selector-candidates`:
 // the snapshot-identity fold — used here to PARSE a caller-cited id, to compare
 // it against the registry's cheap live mount fold, and to stamp `find()`'s own
@@ -779,6 +780,7 @@ export async function executeAction(
       browserEvents,
       errorDiff,
       errorImpact,
+      ...(isRecording(ctx.consoleCapture) ? {} : { browserEventsMeasured: false as const }),
       effectVerification,
       elementResolution,
       snapshotFreshness,

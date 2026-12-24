@@ -451,6 +451,7 @@ export class ChangeTracker {
     const settleTimeout = request.settleTimeout ?? this.config.defaultSettleTimeout;
     const settleMinStable = request.settleMinStable ?? this.config.defaultSettleMinStable;
     let settleTimedOut = false;
+    let settleMeasured: false | undefined;
     let timeline: ChangeTimeline | undefined;
 
     if (recorder) {
@@ -474,8 +475,9 @@ export class ChangeTracker {
         settleTimedOut = true;
       }
     } else {
-      // Fallback: simple delay
+      // Nothing to settle on: a fixed delay, and the answer says so.
       await sleep(settleMinStable);
+      settleMeasured = false;
     }
 
     // 4. Snapshot after
@@ -535,6 +537,7 @@ export class ChangeTracker {
       categorized: categorized && { ...categorized, diff: answered },
       timeline,
       settleTimedOut,
+      settleMeasured,
       budgetSummary,
       structuredChanges,
       durationMs: performance.now() - startTime,
@@ -2185,6 +2188,7 @@ export function mergeNLActionWithDiff(result: ActionDiffResult): NLActionWithDif
     budgetSummary: result.budgetSummary,
     structuredChanges: result.structuredChanges,
     settleTimedOut: result.settleTimedOut,
+    settleMeasured: result.settleMeasured,
     timeline: result.timeline,
   };
 }
