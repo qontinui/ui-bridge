@@ -4825,7 +4825,10 @@ export async function executeCommand(
       const waitMs = timedWaitMs(parsed);
       if (waitMs !== undefined) {
         const { defaultTimeout } = DEFAULT_EXECUTOR_CONFIG;
-        const limitMs = Math.min(Number.isFinite(timeout) ? (timeout as number) : defaultTimeout, defaultTimeout);
+        const limitMs = Math.min(
+          Number.isFinite(timeout) ? (timeout as number) : defaultTimeout,
+          defaultTimeout
+        );
         if (waitMs > limitMs)
           return {
             ...unmatched(),
