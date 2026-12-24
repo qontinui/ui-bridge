@@ -50,7 +50,8 @@ export function viewToScreen(cam: Camera, v: Vec3): [number, number] {
   return [left + ((nx + 1) / 2) * width, top + ((1 - ny) / 2) * height];
 }
 
-export const project = (cam: Camera, p: Vec3): [number, number] => viewToScreen(cam, toView(cam, p));
+export const project = (cam: Camera, p: Vec3): [number, number] =>
+  viewToScreen(cam, toView(cam, p));
 
 /** The ray through a screen point. Its parameter `t` IS the view depth. */
 export function ray(cam: Camera, sx: number, sy: number): { origin: Vec3; dir: Vec3 } {

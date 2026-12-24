@@ -1,8 +1,8 @@
 /** Case generation: seeds, the margin rule and the families. */
 import { createHash } from 'node:crypto';
 import { validateCase, type OracleCase } from '../case/schema';
-import { MARGINS, Model } from '../compare/model';
-import { sampleClearance, truth, world } from '../truth/replica';
+import { Model } from '../compare/model';
+import { sampleClearance, truth } from '../truth/replica';
 import { adversarial } from './adversarial';
 import { basic } from './basic';
 import { CANARY_KINDS } from './canary';
@@ -35,7 +35,8 @@ export function hasTie(c: OracleCase): boolean {
     if (sampleClearance(w) <= MARGIN_DEVICE_PX) return true;
     for (const t of truth(w).values()) {
       for (const e of [t.visibility, t.occludedPct, t.occludedBy]) {
-        if (!e.known && (e.reason.startsWith('tie:') || e.reason.endsWith(':tie-break'))) return true;
+        if (!e.known && (e.reason.startsWith('tie:') || e.reason.endsWith(':tie-break')))
+          return true;
       }
     }
   }

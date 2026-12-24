@@ -15,19 +15,57 @@
   "families": {
     "basic": {
       "lane": "L0",
-      "checks": ["census", "state", "bounds", "visibility", "occludedPct", "occludedBy", "pick", "camera.set", "camera.frame"]
+      "checks": [
+        "census",
+        "state",
+        "bounds",
+        "visibility",
+        "occludedPct",
+        "occludedBy",
+        "pick",
+        "camera.set",
+        "camera.frame"
+      ]
     },
     "district": {
       "lane": "L0",
-      "checks": ["census", "state", "bounds", "visibility", "occludedPct", "occludedBy", "pick", "camera.set", "camera.frame"]
+      "checks": [
+        "census",
+        "state",
+        "bounds",
+        "visibility",
+        "occludedPct",
+        "occludedBy",
+        "pick",
+        "camera.set",
+        "camera.frame"
+      ]
     },
     "adversarial-geometry": {
       "lane": "L0",
-      "checks": ["census", "state", "bounds", "visibility", "occludedPct", "occludedBy", "pick", "camera.set"]
+      "checks": [
+        "census",
+        "state",
+        "bounds",
+        "visibility",
+        "occludedPct",
+        "occludedBy",
+        "pick",
+        "camera.set"
+      ]
     },
     "entities-actions": {
       "lane": "L0",
-      "checks": ["census", "state", "bounds", "visibility", "occludedPct", "occludedBy", "pick", "action"]
+      "checks": [
+        "census",
+        "state",
+        "bounds",
+        "visibility",
+        "occludedPct",
+        "occludedBy",
+        "pick",
+        "action"
+      ]
     }
   }
 }

@@ -271,9 +271,7 @@ export function entityTruth(w: World, self: Body): EntityTruth {
   }
   if (self.gpuDriven) return { bounds, ...plain('unmeasured') };
 
-  const others = w.bodies.filter(
-    (b) => b === self || (b.visible && !b.gpuDriven && b.occludes)
-  );
+  const others = w.bodies.filter((b) => b === self || (b.visible && !b.gpuDriven && b.occludes));
   const edges = others.flatMap((b) => outlineEdges(w.cam, b));
   const grid = tally(w, self, gridPoints(clipped), edges);
   if (grid.tie) return { bounds, ...every(unknown(grid.tie)) };

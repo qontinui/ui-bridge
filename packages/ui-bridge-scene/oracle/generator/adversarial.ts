@@ -217,7 +217,14 @@ export function adversarial(r: Rng, seed: string): OracleCase {
     if (pick) c.steps.push(pick);
   }
   // Orbiting around a world that reaches far sideways puts it behind the camera.
-  const wide = ['fov-narrow', 'fov-wide', 'near-straddle', 'full-canvas', 'partly-offscreen', 'offscreen'];
+  const wide = [
+    'fov-narrow',
+    'fov-wide',
+    'near-straddle',
+    'full-canvas',
+    'partly-offscreen',
+    'offscreen',
+  ];
   if (!wide.includes(hazard) && r.chance(1, 3)) {
     c.steps.push(...cameraSteps(r, c, target, distance));
   }

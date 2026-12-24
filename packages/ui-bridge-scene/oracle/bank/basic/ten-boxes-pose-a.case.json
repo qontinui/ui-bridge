@@ -1,0 +1,118 @@
+{
+  "camera": {
+    "far": 100,
+    "fov": 45,
+    "near": 0.1,
+    "position": [6, 3, 12],
+    "target": [6, 0.5, 0],
+    "type": "perspective"
+  },
+  "canvas": { "dpr": 1, "height": 800, "left": 0, "top": 0, "width": 1280 },
+  "checks": ["census", "state", "bounds", "visibility", "occludedPct", "occludedBy"],
+  "clock": { "rule": "static", "tick": 0 },
+  "entities": [
+    {
+      "color": "#808080",
+      "geometry": { "size": [1.6, 3, 0.2], "type": "box" },
+      "id": "occluder-wall",
+      "kind": "wall",
+      "label": "Occluder wall",
+      "transform": { "position": [12.1, 1.5, 3], "rotation": [0, 0, 0], "scale": [1, 1, 1] }
+    },
+    {
+      "color": "#e6194b",
+      "geometry": { "size": [1, 1, 1], "type": "box" },
+      "id": "plot-0",
+      "kind": "plot",
+      "label": "Plot 0",
+      "transform": { "position": [0, 0.5, 0], "rotation": [0, 0, 0], "scale": [1, 1, 1] }
+    },
+    {
+      "color": "#3cb44b",
+      "geometry": { "size": [1, 1, 1], "type": "box" },
+      "id": "plot-1",
+      "kind": "plot",
+      "label": "Plot 1",
+      "transform": { "position": [2, 0.5, 0], "rotation": [0, 0, 0], "scale": [1, 1, 1] }
+    },
+    {
+      "color": "#ffe119",
+      "geometry": { "size": [1, 1, 1], "type": "box" },
+      "id": "plot-2",
+      "kind": "plot",
+      "label": "Plot 2",
+      "transform": { "position": [4, 0.5, 0], "rotation": [0, 0, 0], "scale": [1, 1, 1] }
+    },
+    {
+      "color": "#4363d8",
+      "geometry": { "size": [1, 1, 1], "type": "box" },
+      "id": "plot-3",
+      "kind": "plot",
+      "label": "Plot 3",
+      "transform": { "position": [6, 0.5, 0], "rotation": [0, 0, 0], "scale": [1, 1, 1] }
+    },
+    {
+      "color": "#f58231",
+      "geometry": { "size": [1, 1, 1], "type": "box" },
+      "id": "plot-4",
+      "kind": "plot",
+      "label": "Plot 4",
+      "transform": { "position": [8, 0.5, 0], "rotation": [0, 0, 0], "scale": [1, 1, 1] }
+    },
+    {
+      "color": "#911eb4",
+      "geometry": { "size": [1, 1, 1], "type": "box" },
+      "id": "plot-5",
+      "kind": "plot",
+      "label": "Plot 5",
+      "transform": { "position": [10, 0.5, 0], "rotation": [0, 0, 0], "scale": [1, 1, 1] }
+    },
+    {
+      "color": "#46f0f0",
+      "geometry": { "size": [1, 1, 1], "type": "box" },
+      "id": "plot-6",
+      "kind": "plot",
+      "label": "Plot 6",
+      "transform": { "position": [12, 0.5, 0], "rotation": [0, 0, 0], "scale": [1, 1, 1] }
+    },
+    {
+      "color": "#f032e6",
+      "geometry": { "size": [1, 1, 1], "type": "box" },
+      "id": "plot-7",
+      "kind": "plot",
+      "label": "Plot 7",
+      "transform": { "position": [14, 0.5, 0], "rotation": [0, 0, 0], "scale": [1, 1, 1] }
+    },
+    {
+      "color": "#bcf60c",
+      "geometry": { "size": [1, 1, 1], "type": "box" },
+      "id": "plot-8",
+      "kind": "plot",
+      "label": "Plot 8",
+      "transform": { "position": [16, 0.5, 0], "rotation": [0, 0, 0], "scale": [1, 1, 1] }
+    },
+    {
+      "color": "#fabebe",
+      "geometry": { "size": [1, 1, 1], "type": "box" },
+      "id": "plot-9",
+      "kind": "plot",
+      "label": "Plot 9",
+      "transform": { "position": [18, 0.5, 0], "rotation": [0, 0, 0], "scale": [1, 1, 1] }
+    }
+  ],
+  "family": "basic",
+  "groups": [],
+  "hazards": ["anchor"],
+  "id": "ten-boxes-pose-a",
+  "sceneId": "city",
+  "scenery": [
+    {
+      "color": "#2f4f2f",
+      "geometry": { "size": [60, 60], "type": "plane" },
+      "name": "ground",
+      "transform": { "position": [9, -0.01, 0], "rotation": [-90, 0, 0], "scale": [1, 1, 1] }
+    }
+  ],
+  "schema": "scene-oracle/case@1",
+  "steps": [{ "op": "snapshot" }]
+}

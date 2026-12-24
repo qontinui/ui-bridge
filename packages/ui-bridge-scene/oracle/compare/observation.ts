@@ -57,7 +57,9 @@ export interface ActionReport {
 export interface BridgeSession {
   snapshot(): Promise<Observation>;
   pick(x: number, y: number): Promise<PickAnswer>;
-  cameraSet(step: Extract<Step, { op: 'camera.set' }>): Promise<{ camera?: ObservedCamera; refused?: string }>;
+  cameraSet(
+    step: Extract<Step, { op: 'camera.set' }>
+  ): Promise<{ camera?: ObservedCamera; refused?: string }>;
   cameraFrame(entity: string): Promise<FrameAnswer>;
   entityAction(step: Extract<Step, { op: 'entityAction' }>): Promise<ActionReport>;
   close(): Promise<void>;

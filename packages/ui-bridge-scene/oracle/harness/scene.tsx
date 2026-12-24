@@ -60,10 +60,7 @@ function SurfaceGeometry({ geometry }: { geometry: Surface['geometry'] }) {
   const mesh = useMemo(() => {
     if (geometry.type !== 'mesh') return null;
     const g = new BufferGeometry();
-    g.setAttribute(
-      'position',
-      new BufferAttribute(new Float32Array(geometry.vertices.flat()), 3)
-    );
+    g.setAttribute('position', new BufferAttribute(new Float32Array(geometry.vertices.flat()), 3));
     g.setIndex(geometry.indices.flat());
     return g;
   }, [geometry]);

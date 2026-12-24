@@ -88,7 +88,12 @@ function wrap(name: DegenerateName, s: BridgeSession, c: OracleCase): BridgeSess
       };
     case 'all-visible':
       return mapSnapshot(s, (o) =>
-        rows(o, (e) => ({ ...e, visibility: 'visible', occludedPct: undefined, occludedBy: undefined }))
+        rows(o, (e) => ({
+          ...e,
+          visibility: 'visible',
+          occludedPct: undefined,
+          occludedBy: undefined,
+        }))
       );
     case 'all-hidden':
       return mapSnapshot(s, (o) =>
@@ -106,7 +111,11 @@ function wrap(name: DegenerateName, s: BridgeSession, c: OracleCase): BridgeSess
       );
     case 'at-origin':
       return mapSnapshot(s, (o) =>
-        rows(o, (e) => ({ ...e, position: [0, 0, 0], bounds: { x: left, y: top, width: 0, height: 0 } }))
+        rows(o, (e) => ({
+          ...e,
+          position: [0, 0, 0],
+          bounds: { x: left, y: top, width: 0, height: 0 },
+        }))
       );
     case 'one-frame-stale':
       return stale(s);
