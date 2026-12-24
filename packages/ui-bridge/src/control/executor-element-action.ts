@@ -690,6 +690,11 @@ export async function executeAction(
       ) {
         return refuseUnmountedHandler(waitDurationMs);
       }
+      // No poll re-reads the owner when none can resolve the node (a CTR from
+      // an SDK older than 0.25.0), and it may have re-registered meanwhile.
+      if (!byRegistration && !isGeometryTarget(settled)) {
+        registered = registrationOf(ctx, elementId, settled);
+      }
       if (settled !== resolved) {
         target = settled;
         // The reported resolution describes the node acted on.

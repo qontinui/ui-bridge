@@ -1083,6 +1083,39 @@ describe('DefaultActionExecutor - waitOptions precondition', () => {
     expect(result.elementState).toEqual(getElementState(el));
   });
 
+  it.each([
+    ['without a wait', false],
+    ['found by a wait', true],
+  ])("reports the new node's state when it is covered, %s", async (_case, waits) => {
+    const cover = document.createElement('div');
+    container.appendChild(cover);
+    const realElementFromPoint = document.elementFromPoint;
+    try {
+      const before = document.createElement('button');
+      if (waits) {
+        before.setAttribute('data-testid', 'mid');
+        before.disabled = true;
+        container.appendChild(before);
+        stubRect(before, { x: 50, y: 50, width: 120, height: 32 });
+      }
+      const run = waits
+        ? executor.executeAction('mid', { action: 'click', waitOptions: { timeout: 2000 } })
+        : undefined;
+      before.remove();
+      const { el } = midRemount('mid', 'pick');
+      // The wait's two readings (state, reachability) sample nine points each
+      // and find the node clear; the refusal's own reading finds the cover.
+      let clear = waits ? 18 : 0;
+      document.elementFromPoint = () => (clear-- > 0 ? el : cover);
+      const result = await (run ?? executor.executeAction('mid', { action: 'click' }));
+      expect(result.failureDetails?.errorCode).toBe('UB-ELEM-BLOCKED');
+      expect(result.elementState).toEqual(getElementState(el));
+      expect(result.elementState?.visibilityReason).toBe('occluded');
+    } finally {
+      document.elementFromPoint = realElementFromPoint;
+    }
+  });
+
   it('uses the registration the id names when its node is registered twice', async () => {
     const ran: string[] = [];
     const el = document.createElement('button');
