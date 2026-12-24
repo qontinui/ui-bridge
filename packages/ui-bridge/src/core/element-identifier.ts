@@ -41,7 +41,10 @@ export function generateXPath(element: HTMLElement | SVGElement): string {
   // XPath cannot enter a shadow root, so a `//` path for an element in one
   // could only name a light-DOM element. Its path keeps one `/`, which finds
   // nothing.
-  const inShadow = typeof ShadowRoot !== 'undefined' && element.getRootNode() instanceof ShadowRoot;
+  // Structural, not `instanceof`: a shadow root inside an iframe belongs to
+  // that frame's realm.
+  const root = element.getRootNode();
+  const inShadow = root.nodeType === Node.DOCUMENT_FRAGMENT_NODE && 'host' in root;
   const anywhere = inShadow ? '/' : '//';
 
   if (!inShadow && element.id && isUniqueAnchor(element, 'id', element.id)) {
