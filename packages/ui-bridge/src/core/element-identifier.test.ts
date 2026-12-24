@@ -300,7 +300,7 @@ describe('identifiers that would break a quoted attribute selector', () => {
       document.body.appendChild(element);
 
       for (const node of [element, child]) {
-        expect(findElementByIdentifier({ xpath: generateXPath(node) })).toBe(node);
+        expect(findElementByIdentifier({ selector: '', xpath: generateXPath(node) })).toBe(node);
       }
       element.remove();
     }
