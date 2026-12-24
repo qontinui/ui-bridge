@@ -188,7 +188,9 @@ describe('discardRest', () => {
     const c = client(port);
     c.socket.write(head(512 * 1024) + 'x'.repeat(512 * 1024));
     await expect.poll(() => requestEnded, { timeout: 3000 }).toBe(true);
-    expect(c.received()).toContain('413');
+    // The server reading the upload to its end does not mean the response has
+    // reached this client yet.
+    await expect.poll(() => c.received(), { timeout: 3000 }).toContain('413');
     // The same connection serves the next request.
     c.socket.write('GET / HTTP/1.1\r\nHost: x\r\n\r\n');
     await expect.poll(() => c.received(), { timeout: 3000 }).toContain('again');
