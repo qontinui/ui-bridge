@@ -226,15 +226,15 @@ it('createSnapshotAsync indexes siblings afresh for every batch', async () => {
 
   const identifier = (id: string) => snapshot.elements.find((e) => e.id === id)!.identifier;
   expect(identifier('a')).toMatchObject({
-    xpath: '/div[@id="root"]/span[1]',
+    xpath: '//div[@id="root"]/span[1]',
     selector: '#root > span:nth-child(1)',
   });
   expect(identifier('b')).toMatchObject({
-    xpath: '/div[@id="root"]/span[1]',
+    xpath: '//div[@id="root"]/span[1]',
     selector: '#root > span:nth-child(1)',
   });
   expect(identifier('c')).toMatchObject({
-    xpath: '/div[@id="root"]/span[2]',
+    xpath: '//div[@id="root"]/span[2]',
     selector: '#root > span:nth-child(2)',
   });
 });

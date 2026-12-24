@@ -140,8 +140,9 @@ function parseXPath(xpath: string): (ParsedChain & { ownId: boolean }) | null {
     keys.push(anchorKey('id', anchored[1] ?? anchored[2]));
     tags.push('*');
     rest = anchored[3];
-  } else if (xpath.startsWith('/') && !xpath.startsWith('//')) {
-    rest = xpath.slice(1);
+  } else if (xpath.startsWith('/')) {
+    // `//tag[@...]/...` anchors at any depth; older xpaths wrote one slash.
+    rest = xpath.slice(xpath.startsWith('//') ? 2 : 1);
   } else {
     return null;
   }
@@ -157,6 +158,8 @@ function parseXPath(xpath: string): (ParsedChain & { ownId: boolean }) | null {
       if (keys.length > 0) return null;
       keys.push(anchorKey(m[3] === 'id' ? 'id' : 'testid', m[4] ?? m[5]));
     } else {
+      // Only an attribute anchor can follow `//`.
+      if (i === 0 && keys.length === 0 && xpath.startsWith('//')) return null;
       const seg = m[2] !== undefined ? `${tag}[${m[2]}]` : tag;
       keys.push(keys.length === 0 ? `/${seg}` : `${keys[keys.length - 1]}/${seg}`);
     }

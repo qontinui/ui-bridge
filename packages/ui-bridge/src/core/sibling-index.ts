@@ -12,6 +12,7 @@
  */
 
 import { classString } from './class-name';
+import { cssStringBody } from './selector-literals';
 
 /**
  * An element's place in one grouping of its siblings: the group's members in
@@ -42,6 +43,12 @@ interface ChildIndex {
  */
 let activeChildIndexes: Map<Element, ChildIndex> | undefined;
 
+/** An attribute `generateXPath` anchors on. */
+export type AnchorAttribute = 'data-testid' | 'id';
+
+/** Bearers per value of each anchor attribute in one tree, memoised for the pass. */
+let activeAnchorCounts: Map<Node, Map<AnchorAttribute, Map<string, number>>> | undefined;
+
 /**
  * Run `fn` (SYNCHRONOUSLY: never across an await or a yield, because the memo
  * holds one moment of the DOM) as one sibling-index pass. Every sibling read
@@ -52,11 +59,43 @@ let activeChildIndexes: Map<Element, ChildIndex> | undefined;
 export function withSiblingIndexPass<T>(fn: () => T): T {
   if (activeChildIndexes) return fn();
   activeChildIndexes = new Map();
+  activeAnchorCounts = new Map();
   try {
     return fn();
   } finally {
     activeChildIndexes = undefined;
+    activeAnchorCounts = undefined;
   }
+}
+
+/**
+ * Whether at most one element under `element`'s root node carries `value` in
+ * `attribute`, so that a `//` XPath step on it can only name one element.
+ */
+export function isUniqueAnchor(
+  element: Element,
+  attribute: AnchorAttribute,
+  value: string
+): boolean {
+  const root = element.getRootNode() as Element | Document | DocumentFragment;
+  if (!activeAnchorCounts) {
+    return root.querySelectorAll(`[${attribute}="${cssStringBody(value)}"]`).length <= 1;
+  }
+  let byAttribute = activeAnchorCounts.get(root);
+  if (!byAttribute) {
+    byAttribute = new Map();
+    activeAnchorCounts.set(root, byAttribute);
+  }
+  let counts = byAttribute.get(attribute);
+  if (!counts) {
+    counts = new Map();
+    for (const bearer of Array.from(root.querySelectorAll(`[${attribute}]`))) {
+      const v = bearer.getAttribute(attribute) as string;
+      counts.set(v, (counts.get(v) ?? 0) + 1);
+    }
+    byAttribute.set(attribute, counts);
+  }
+  return (counts.get(value) ?? 0) <= 1;
 }
 
 /** `parent`'s index in the pass memo, or a fresh one outside a pass. */

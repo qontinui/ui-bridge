@@ -11,6 +11,7 @@ import {
   findElementByIdentifier,
   elementMatchesIdentifier,
 } from './element-identifier';
+import { withSiblingIndexPass } from './sibling-index';
 
 describe('element-identifier', () => {
   let container: HTMLDivElement;
@@ -257,6 +258,36 @@ describe('element-identifier', () => {
   });
 });
 
+describe('generateXPath anchored at an attribute', () => {
+  const resolve = (xpath: string) =>
+    document.evaluate(xpath, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE).singleNodeValue;
+
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  it('finds a unique anchor at any depth', () => {
+    document.body.innerHTML =
+      '<main><ul data-testid="orders"><li></li><li><b></b></li></ul></main>';
+    const b = document.querySelector('b')!;
+    expect(generateXPath(b)).toBe('//ul[@data-testid="orders"]/li[2]/b');
+    expect(resolve(generateXPath(b))).toBe(b);
+  });
+
+  it.each(['data-testid', 'id'])('walks past a repeated %s to name one element', (attribute) => {
+    document.body.innerHTML = `<div ${attribute}="row"><b></b></div><div ${attribute}="row"><b></b></div>`;
+    for (const node of Array.from(document.body.querySelectorAll<HTMLElement>('*'))) {
+      const xpath = generateXPath(node);
+      expect(xpath).not.toContain('@');
+      expect(resolve(xpath)).toBe(node);
+    }
+    withSiblingIndexPass(() => {
+      const second = document.body.querySelectorAll('b')[1];
+      expect(generateXPath(second)).toBe('/html/body/div[2]/b');
+    });
+  });
+});
+
 describe('identifiers that would break a quoted attribute selector', () => {
   afterEach(() => {
     document.body.innerHTML = '';
@@ -299,9 +330,8 @@ describe('identifiers that would break a quoted attribute selector', () => {
       const child = element.appendChild(document.createElement('span'));
       document.body.appendChild(element);
 
-      // An attribute chain is written with one `/`; `//` finds its anchor.
       for (const node of [element, child]) {
-        const xpath = `/${generateXPath(node)}`.replace(/^\/{3}/, '//');
+        const xpath = generateXPath(node);
         const found = document.evaluate(xpath, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE);
         expect(found.singleNodeValue).toBe(node);
       }

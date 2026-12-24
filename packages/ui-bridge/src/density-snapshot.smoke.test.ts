@@ -250,8 +250,8 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)(
         const raw = (snapshot as { elements: RawElement[] }).elements;
         const xpathOf = (id: string) => raw.find((e) => e.id === id)?.identifier?.xpath;
         expect(xpathOf('app.orders')).toBe('//*[@id="orders"]');
-        expect(xpathOf('app.orders.open-1')).toBe('/section[@id="orders"]/div[1]');
-        expect(xpathOf('app.orders.open-2')).toBe('/section[@id="orders"]/div[2]');
+        expect(xpathOf('app.orders.open-1')).toBe('//section[@id="orders"]/div[1]');
+        expect(xpathOf('app.orders.open-2')).toBe('//section[@id="orders"]/div[2]');
         // The structure pass reads that chain: the rows' parent is the section
         // their chain is anchored at, and the section's own-id xpath names no
         // ancestor.

@@ -206,7 +206,7 @@ describe('density adapter reads the fields the registry serializer writes', () =
     const list = byId['app.orders.list'].identifier as Record<string, unknown>;
     expect([list.xpath, list.htmlId, list.testId]).toEqual(['//*[@id="ol"]', 'ol', 'orders-list']);
     expect((byId['app.orders.row'].identifier as Record<string, unknown>).xpath).toBe(
-      '/ul[@data-testid="orders-list"]/li'
+      '//ul[@data-testid="orders-list"]/li'
     );
     const relationships = (snapshot.relationships as Record<string, unknown>).relationships;
     expect(relationships).toContainEqual(

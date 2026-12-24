@@ -12,7 +12,7 @@
  */
 
 import type { ElementIdentifier } from './types';
-import { childPosition, sameTagSlot } from './sibling-index';
+import { childPosition, isUniqueAnchor, sameTagSlot } from './sibling-index';
 import { cssStringBody, xpathLiteral } from './selector-literals';
 
 /**
@@ -36,7 +36,7 @@ export const ID_ATTRIBUTES = [
  * Generate a unique XPath for an element
  */
 export function generateXPath(element: HTMLElement | SVGElement): string {
-  if (element.id) {
+  if (element.id && isUniqueAnchor(element, 'id', element.id)) {
     return `//*[@id=${xpathLiteral(element.id)}]`;
   }
 
@@ -46,19 +46,19 @@ export function generateXPath(element: HTMLElement | SVGElement): string {
   while (current && current.nodeType === Node.ELEMENT_NODE) {
     let selector = current.nodeName.toLowerCase();
 
-    // Check for identifying attributes
+    // An attribute only one element carries anchors the path: `//` finds it
+    // at any depth. A repeated one would name whichever bearer comes first, so
+    // the walk continues past it.
     const testId = current.getAttribute('data-testid');
-    if (testId) {
-      selector += `[@data-testid=${xpathLiteral(testId)}]`;
-      parts.unshift(selector);
-      break;
+    if (testId && isUniqueAnchor(current, 'data-testid', testId)) {
+      parts.unshift(`${selector}[@data-testid=${xpathLiteral(testId)}]`);
+      return '//' + parts.join('/');
     }
 
     const id = current.id;
-    if (id) {
-      selector += `[@id=${xpathLiteral(id)}]`;
-      parts.unshift(selector);
-      break;
+    if (id && isUniqueAnchor(current, 'id', id)) {
+      parts.unshift(`${selector}[@id=${xpathLiteral(id)}]`);
+      return '//' + parts.join('/');
     }
 
     // Calculate position among siblings with same tag
