@@ -17,7 +17,6 @@ import { scrollIntoViewVerified, noScrollIntoViewMessage, settleScroll } from '.
 // `2026-11-08-ui-bridge-element-state-has-two-readers-and-no-aria-busy`, D1).
 // It reads the LIVE element, not the registry's action overlay: a wait must
 // observe fields change, and the overlay freezes the ones an action wrote.
-import { getElementState } from '../core/element-state';
 // The ONE element-action wait, shared with the React relay's
 // `executeElementAction` (plan
 // `2026-12-08-the-ui-bridge-relay-drops-the-wait-an-element-action-asks-for`).
@@ -31,12 +30,7 @@ import {
 } from './action-wait';
 import { isGeometryElement, type GeometryRegisteredElement } from '../core/geometry-element';
 import { focusAndReadBack } from '../core/composed-tree';
-import type {
-  ElementState,
-  StandardAction,
-  GeometryPointerVerb,
-  RegisteredElement,
-} from '../core/types';
+import type { StandardAction, GeometryPointerVerb, RegisteredElement } from '../core/types';
 import { selectNativeOptions } from './native-select';
 import { findScrollToElement } from './scroll-to-element';
 import { autocompleteSelect, comboboxSelect } from './combobox-select';
@@ -183,17 +177,6 @@ export async function performGeometryAction(
   assertParamsPassGate(arm, action, params, entry.id);
   onActuation(ActuationRecorder.forHandlerWithoutBox('geometry-entity'));
   return arm.handler(params, { signal: inertAbortSignal() });
-}
-
-/**
- * The state a failure response reports for `elementId`: a geometry
- * element's reading, else the live state of the node the id resolves to.
- */
-export function failureStateOf(ctx: ExecutorContext, elementId: string): ElementState | undefined {
-  const reg = ctx.registry.getElement(elementId);
-  if (isGeometryElement(reg)) return reg.getState();
-  const el = reg?.element ?? findElementByIdentifier(elementId);
-  return el ? getElementState(el) : undefined;
 }
 
 /**

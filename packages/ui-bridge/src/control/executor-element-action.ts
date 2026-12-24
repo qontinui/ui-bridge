@@ -22,6 +22,7 @@ import {
   sleep,
   waitForActionTarget,
 } from './action-wait';
+import { getElementState } from '../core/element-state';
 import { isGeometryElement, type GeometryRegisteredElement } from '../core/geometry-element';
 import type {
   ElementState,
@@ -94,7 +95,7 @@ import {
   pickRefreshFields,
 } from './executor-support';
 import type { ActuationRecorder } from './actuation';
-import { failureStateOf, performAction, performGeometryAction } from './executor-element-verbs';
+import { performAction, performGeometryAction } from './executor-element-verbs';
 import type { ExecutorContext } from './executor-context';
 
 /**
@@ -170,6 +171,18 @@ export function probeActionTarget(
   elementId: string
 ): HTMLElement | SVGElement | null {
   return resolveActionTarget(ctx, elementId, { probe: true });
+}
+
+/**
+ * The state a failure response reports for `elementId`: a geometry element's
+ * reading, else that of the node an action on it reaches. The node the id is
+ * registered with, when nothing connected resolves (it left the page).
+ */
+function failureStateOf(ctx: ExecutorContext, elementId: string): ElementState | undefined {
+  const reg = ctx.registry.getElement(elementId);
+  if (isGeometryElement(reg)) return reg.getState();
+  const node = probeActionTarget(ctx, elementId) ?? reg?.element;
+  return node ? getElementState(node) : undefined;
 }
 
 /**
@@ -417,20 +430,27 @@ export async function executeAction(
     // its declared verbs and custom actions, not a re-inference. The same
     // holds for an id still registered with a node that left the page.
     const holdsLiveNode = isGeometryElement(registered) || registered?.element?.isConnected;
+    // For such an id the CTR counts too: nothing lets it through below.
     const scanned =
-      holdsLiveNode || ctrPassesThrough ? undefined : resolveUnregisteredNode(ctx, elementId);
+      holdsLiveNode || ctrPassesThrough
+        ? undefined
+        : registered
+          ? (probeActionTarget(ctx, elementId) ?? undefined)
+          : resolveUnregisteredNode(ctx, elementId);
     const scannedOwner = scanned ? ctx.registry.findByDOMElement(scanned) : undefined;
     const owner = scannedOwner ?? registered;
     if (!owner?.customActions?.[actionName] && !ctrPassesThrough) {
       // The refusal lists THAT node's verbs — its registration's, else as its
       // scanned row advertised them — not the global list, which suggested
-      // `sendKeys` for `press` on a scanned button.
+      // `sendKeys` for `press` on a scanned button. Nor an unmounted
+      // registration's custom actions, which a retry would be refused.
+      const listed = scanned ? scannedOwner : registered;
       const hint = unknownActionHintFor(
         hasVerb ? actionName : wireAction,
         registered?.id ?? (scanned ? elementId : undefined),
-        owner,
-        owner?.actions ?? (scanned ? inferActions(inferElementType(scanned), scanned) : []),
-        owner?.type ?? (scanned ? inferElementType(scanned) : undefined)
+        listed,
+        listed?.actions ?? (scanned ? inferActions(inferElementType(scanned), scanned) : []),
+        listed?.type ?? (scanned ? inferElementType(scanned) : undefined)
       );
       const message = hint.message;
       return {
