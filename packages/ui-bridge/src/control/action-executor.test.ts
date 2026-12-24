@@ -1002,7 +1002,7 @@ describe('DefaultActionExecutor - waitOptions precondition', () => {
       expect(result.success).toBe(false);
       expect(result.failureDetails?.errorCode).toBe('UB-STALE-ELEMENT');
       expect(result.failureDetails?.staleReason).toBe('rerendered');
-      expect(result.error).toContain('is remounting');
+      expect(result.error).toContain('may be remounting');
       expect(result.waitDurationMs).toBeUndefined();
       expect(ran).toEqual([]);
     });
@@ -1028,6 +1028,17 @@ describe('DefaultActionExecutor - waitOptions precondition', () => {
         expect(ran).toEqual(['new']);
       }
     });
+
+    it.each(['pick', 'click'])(
+      "refuses the old registration's %s when the new node's owner does not declare it",
+      async (verb) => {
+        const { el, ran } = midRemount('mid', verb);
+        registry.registerElement('mid-owner', el, { type: 'button' });
+        const result = await executor.executeAction('mid', { action: verb, waitOptions });
+        expect(result.failureDetails?.errorCode).toBe('UB-STALE-ELEMENT');
+        expect(ran).toEqual([]);
+      }
+    );
 
     it("predicts from the new node's registration, never from the unmounted one", async () => {
       const { el } = midRemount('mid', 'pick', { reveals: ['old-menu'] });
@@ -1057,12 +1068,35 @@ describe('DefaultActionExecutor - waitOptions precondition', () => {
     expect(result.error).not.toContain('pick');
   });
 
-  it("reports the new node's state when it refuses a built-in verb on it", async () => {
+  it.each([
+    ['disabled', 'UB-ELEM-DISABLED', (el: HTMLButtonElement) => el.setAttribute('disabled', '')],
+    [
+      'hidden',
+      'UB-ELEM-NOT-VISIBLE',
+      (el: HTMLButtonElement) => el.style.setProperty('display', 'none'),
+    ],
+  ] as const)("reports the new node's state when it is %s", async (_case, code, refuse) => {
     const { el } = midRemount('mid', 'pick');
-    el.disabled = true;
+    refuse(el);
     const result = await executor.executeAction('mid', { action: 'click' });
-    expect(result.failureDetails?.errorCode).toBe('UB-ELEM-DISABLED');
-    expect(result.elementState?.enabled).toBe(false);
+    expect(result.failureDetails?.errorCode).toBe(code);
+    expect(result.elementState).toEqual(getElementState(el));
+  });
+
+  it('uses the registration the id names when its node is registered twice', async () => {
+    const ran: string[] = [];
+    const el = document.createElement('button');
+    container.appendChild(el);
+    stubRect(el, { x: 50, y: 50, width: 120, height: 32 });
+    for (const id of ['twice-a', 'twice-b']) {
+      registry.registerElement(id, el, {
+        type: 'button',
+        customActions: { pick: { id: 'pick', label: 'Pick', handler: () => ran.push(id) } },
+      });
+    }
+    await executor.executeAction('twice-a', { action: 'pick' });
+    await executor.executeAction('twice-b', { action: 'pick' });
+    expect(ran).toEqual(['twice-a', 'twice-b']);
   });
 
   it('runs a verb of the registration that owns a node only the target registry finds', async () => {
