@@ -1,0 +1,22 @@
+{
+  "schema": "scene-oracle/tolerances@1",
+  "digest": "7989c9be0ee2985ff9ca662ff14c2ecd321a35bae348b3acf9cee8b26c68ecd7",
+  "register": {
+    "bounds.edge": 0.011,
+    "bounds.rounding_tie_band": 0.002,
+    "vis.replica_pct": 0,
+    "vis.sample_edge_tie": 0.001,
+    "vis.depth_tie_rel": 1e-9,
+    "pick.interior_margin": 1,
+    "camera.pose_abs": 0.000001,
+    "camera.frame_slack": 0.5,
+    "time.tick": 0,
+    "family.unknown_rate_max": 0.05,
+    "family.unknown_rate_promotion_max": 0.02,
+    "family.coverage_floor": 0.9,
+    "repro.iterations": 30,
+    "vis.fidelity_median": "provisional",
+    "vis.fidelity_p99": "provisional",
+    "drawn.idpass_vs_exact": "provisional"
+  }
+}

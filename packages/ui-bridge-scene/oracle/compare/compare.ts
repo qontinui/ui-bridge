@@ -1,0 +1,336 @@
+/**
+ * The comparator: runs a case's steps against a bridge and judges each check
+ * against the contract replica. An expectation the contract leaves open is
+ * `UNKNOWN(reason)`, never PASS or FAIL.
+ */
+import type { CheckName, OracleCase, Step, Vec3 } from '../case/schema';
+import families from '../families.json';
+import { bodies } from '../truth/geometry';
+import { entityTruth, pickTruth, placement, type Expect } from '../truth/replica';
+import { forwardOf, Model, REGISTER } from './model';
+import type {
+  Bridge,
+  BridgeSession,
+  Observation,
+  ObservedEntity,
+  ObservedRect,
+} from './observation';
+
+export type Outcome = 'PASS' | 'FAIL' | 'UNKNOWN';
+
+export interface Verdict {
+  step: number;
+  check: CheckName;
+  criterion: string;
+  entity?: string;
+  outcome: Outcome;
+  /** The kind of failure. */
+  class?: string;
+  reason?: string;
+  expected?: unknown;
+  actual?: unknown;
+}
+
+export interface CaseResult {
+  family: string;
+  id: string;
+  seed?: string;
+  hazards: string[];
+  outcome: Outcome;
+  verdicts: Verdict[];
+}
+
+const criterionOf = (check: CheckName): string => families.checks[check].criterion;
+
+class Judge {
+  readonly verdicts: Verdict[] = [];
+  step = 0;
+
+  constructor(private readonly c: OracleCase) {}
+
+  wants(check: CheckName, entity?: string): boolean {
+    return (
+      this.c.checks.includes(check) &&
+      (entity === undefined || !this.c.focus || this.c.focus.includes(entity))
+    );
+  }
+
+  add(check: CheckName, entity: string | undefined, v: Omit<Verdict, 'step' | 'check' | 'criterion'>) {
+    this.verdicts.push({ step: this.step, check, criterion: criterionOf(check), entity, ...v });
+  }
+
+  judge(check: CheckName, entity: string | undefined, ok: boolean, detail: Partial<Verdict> = {}) {
+    if (!this.wants(check, entity)) return;
+    this.add(check, entity, ok ? { outcome: 'PASS' } : { outcome: 'FAIL', ...detail });
+  }
+
+  expect<T>(
+    check: CheckName,
+    entity: string | undefined,
+    expected: Expect<T>,
+    actual: unknown,
+    matches: (want: T) => boolean,
+    failClass: string
+  ) {
+    if (!this.wants(check, entity)) return;
+    if (!expected.known) return this.add(check, entity, { outcome: 'UNKNOWN', reason: expected.reason });
+    this.add(
+      check,
+      entity,
+      matches(expected.value)
+        ? { outcome: 'PASS' }
+        : { outcome: 'FAIL', class: failClass, expected: expected.value, actual: actual ?? null }
+    );
+  }
+}
+
+const near = (a: number, b: number, tol: number) => Math.abs(a - b) <= tol;
+
+export function rectMatches(want: ObservedRect | null, got: ObservedRect | null): boolean {
+  if (want === null || got === null) return want === got;
+  const tol = REGISTER['bounds.edge'];
+  return (
+    near(want.x, got.x, tol) &&
+    near(want.y, got.y, tol) &&
+    near(want.x + want.width, got.x + got.width, tol) &&
+    near(want.y + want.height, got.y + got.height, tol)
+  );
+}
+
+function compareSnapshot(j: Judge, model: Model, obs: Observation): void {
+  const want = model.c.entities;
+  const ids = obs.entities.map((e) => e.id).sort();
+  const elementsOk = obs.entities.every((e) => {
+    const spec = want.find((x) => x.id === e.id);
+    return (
+      spec !== undefined &&
+      e.elementId === `scene:${model.c.sceneId}:${e.id}` &&
+      e.kind === spec.kind &&
+      e.label === spec.label
+    );
+  });
+  const census = JSON.stringify(ids) === JSON.stringify(want.map((e) => e.id).sort()) && elementsOk;
+  j.judge('census', undefined, census, {
+    class: 'census',
+    expected: want.map((e) => e.id).sort(),
+    actual: ids,
+  });
+
+  const w = model.world();
+  for (const spec of want) {
+    const body = w.bodies.find((b) => b.entity === spec.id)!;
+    const got: ObservedEntity | undefined = obs.entities.find((e) => e.id === spec.id);
+    const t = entityTruth(w, body);
+    const absent = got === undefined;
+    j.expect('bounds', spec.id, t.bounds, got?.bounds, (v) => !absent && rectMatches(v, got.bounds), 'bounds');
+    j.expect(
+      'visibility',
+      spec.id,
+      t.visibility,
+      got?.visibility,
+      (v) => got?.visibility === v,
+      'visibility'
+    );
+    j.expect(
+      'occludedPct',
+      spec.id,
+      t.occludedPct,
+      got?.occludedPct,
+      (v) => !absent && (v === null ? !got.occludedPct : got.occludedPct === v),
+      'occludedPct'
+    );
+    j.expect(
+      'occludedBy',
+      spec.id,
+      t.occludedBy,
+      got?.occludedBy,
+      (v) => !absent && (v === null ? got.occludedBy === undefined : got.occludedBy === v),
+      'occludedBy'
+    );
+    const position = body.world.t;
+    const state = spec.state;
+    const stateOk =
+      got !== undefined &&
+      position.every((p, i) => near(p, got.position[i], 1e-5)) &&
+      (state === undefined
+        ? got.values === undefined && got.enabled !== false
+        : (got.enabled ?? true) === (state.enabled ?? true) &&
+          sameValues(got.values ?? {}, state.values ?? {}));
+    j.judge('state', spec.id, stateOk, {
+      class: 'state',
+      expected: { position, state: state ?? null },
+      actual: got ? { position: got.position, enabled: got.enabled, values: got.values } : null,
+    });
+  }
+}
+
+function sameValues(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
+  const keys = Object.keys(b);
+  return keys.length === Object.keys(a).length && keys.every((k) => a[k] === b[k]);
+}
+
+/** The observable declared state, flattened to `entity.field` → value. */
+function stateFields(obs: Observation): Map<string, unknown> {
+  const out = new Map<string, unknown>();
+  for (const e of obs.entities) {
+    out.set(`${e.id}.enabled`, e.enabled ?? true);
+    out.set(`${e.id}.position`, e.position.map((n) => Math.round(n * 1e5)).join(','));
+    for (const [k, v] of Object.entries(e.values ?? {})) out.set(`${e.id}.values.${k}`, v);
+  }
+  return out;
+}
+
+function modelFields(model: Model): Map<string, unknown> {
+  const out = new Map<string, unknown>();
+  const bs = bodies(model.c);
+  for (const e of model.c.entities) {
+    const position = bs.find((b) => b.entity === e.id)!.world.t;
+    out.set(`${e.id}.enabled`, e.state?.enabled ?? true);
+    out.set(`${e.id}.position`, position.map((n) => Math.round(n * 1e5)).join(','));
+    for (const [k, v] of Object.entries(e.state?.values ?? {})) out.set(`${e.id}.values.${k}`, v);
+  }
+  return out;
+}
+
+const changes = (before: Map<string, unknown>, after: Map<string, unknown>): Set<string> =>
+  new Set(
+    [...new Set([...before.keys(), ...after.keys()])]
+      .filter((k) => before.get(k) !== after.get(k))
+      .map((k) => `${k}=${String(after.get(k))}`)
+  );
+
+async function compareAction(
+  j: Judge,
+  model: Model,
+  session: BridgeSession,
+  step: Extract<Step, { op: 'entityAction' }>
+): Promise<void> {
+  const before = await session.snapshot();
+  const predictedBefore = modelFields(model);
+  model.applyAction(step);
+  const predicted = changes(predictedBefore, modelFields(model));
+  const report = await session.entityAction(step);
+  const after = await session.snapshot();
+  const observed = changes(stateFields(before), stateFields(after));
+  if (!j.wants('action', step.entity)) return;
+  j.judge('action', step.entity, report.success && report.handlerCalls === 1, {
+    class: report.success ? 'handler_calls' : 'refused',
+    expected: { success: true, handlerCalls: 1 },
+    actual: { success: report.success, handlerCalls: report.handlerCalls, code: report.refused },
+  });
+  j.judge('action', step.entity, !report.fabricatedPrediction, {
+    class: 'fabricated_prediction',
+    expected: { effectVerification: 'absent' },
+    actual: { action: step.action, effectVerification: 'present' },
+  });
+  const missing = [...predicted].filter((p) => !observed.has(p));
+  const extra = [...observed].filter((o) => !predicted.has(o));
+  const unobservable = missing.filter((m) => {
+    const key = m.slice(0, m.indexOf('='));
+    return key.includes('.values.') && !after.entities.some((e) => e.values && key.startsWith(`${e.id}.`));
+  });
+  if (unobservable.length > 0 && extra.length === 0) {
+    j.add('action', step.entity, { outcome: 'UNKNOWN', reason: 'blind' });
+    return;
+  }
+  const cls = missing.length ? (extra.length ? 'both' : 'missing_effect') : 'extra_effect';
+  j.judge('action', step.entity, missing.length === 0 && extra.length === 0, {
+    class: cls,
+    expected: [...predicted].sort(),
+    actual: [...observed].sort(),
+  });
+}
+
+async function compareCameraSet(
+  j: Judge,
+  model: Model,
+  session: BridgeSession,
+  step: Extract<Step, { op: 'camera.set' }>
+): Promise<void> {
+  const answer = await session.cameraSet(step);
+  model.setCamera(step);
+  if (!j.wants('camera.set')) return;
+  const cam = answer.camera;
+  if (!cam) {
+    return j.judge('camera.set', undefined, false, { class: 'refused', actual: answer.refused });
+  }
+  const d = step.target.map((t, i) => t - step.position[i]) as Vec3;
+  const n = Math.hypot(...d);
+  const forward = forwardOf(cam.quaternion);
+  const tol = REGISTER['camera.pose_abs'];
+  const ok =
+    step.position.every((p, i) => near(p, cam.position[i], tol)) &&
+    forward.every((f, i) => near(f, d[i] / n, 1e-5)) &&
+    (step.fov === undefined || (cam.fov !== undefined && near(cam.fov, step.fov, 1e-6)));
+  j.judge('camera.set', undefined, ok, { class: 'pose', expected: step, actual: cam });
+}
+
+async function compareCameraFrame(
+  j: Judge,
+  model: Model,
+  session: BridgeSession,
+  step: Extract<Step, { op: 'camera.frame' }>
+): Promise<void> {
+  const answer = await session.cameraFrame(step.entity);
+  if (!answer.camera) {
+    j.judge('camera.frame', step.entity, false, { class: 'refused', actual: answer.refused });
+    return;
+  }
+  model.adoptCamera(answer.camera);
+  const w = model.world();
+  const where = placement(w, w.bodies.find((b) => b.entity === step.entity)!);
+  const slack = REGISTER['camera.frame_slack'];
+  const { left, top, width, height } = model.c.canvas;
+  const inside = (r: ObservedRect) =>
+    r.x >= left - slack &&
+    r.y >= top - slack &&
+    r.x + r.width <= left + width + slack &&
+    r.y + r.height <= top + height + slack;
+  const ok = where.kind === 'in' && inside(where.rect) && !!answer.bounds && inside(answer.bounds);
+  j.judge('camera.frame', step.entity, ok, {
+    class: 'not_inside_canvas',
+    expected: 'inside the canvas',
+    actual: where.kind === 'in' ? where.rect : where.kind,
+  });
+}
+
+export async function runCase(c: OracleCase, bridge: Bridge): Promise<CaseResult> {
+  const session = await bridge.open(c);
+  const j = new Judge(c);
+  const model = new Model(c);
+  try {
+    for (const [i, step] of c.steps.entries()) {
+      j.step = i;
+      if (step.op === 'snapshot') compareSnapshot(j, model, await session.snapshot());
+      else if (step.op === 'pick') {
+        const answer = await session.pick(step.x, step.y);
+        const got = 'entityId' in answer ? answer.entityId : undefined;
+        j.expect(
+          'pick',
+          undefined,
+          pickTruth(model.world(), step.x, step.y),
+          'refused' in answer ? answer.refused : got,
+          (v) => got === v,
+          'pick'
+        );
+      } else if (step.op === 'camera.set') await compareCameraSet(j, model, session, step);
+      else if (step.op === 'camera.frame') await compareCameraFrame(j, model, session, step);
+      else await compareAction(j, model, session, step);
+    }
+  } finally {
+    await session.close();
+  }
+  const outcome: Outcome = j.verdicts.some((v) => v.outcome === 'FAIL')
+    ? 'FAIL'
+    : j.verdicts.some((v) => v.outcome === 'UNKNOWN') || j.verdicts.length === 0
+      ? 'UNKNOWN'
+      : 'PASS';
+  return {
+    family: c.family,
+    id: c.id,
+    seed: c.seed,
+    hazards: c.hazards,
+    outcome,
+    verdicts: j.verdicts,
+  };
+}
