@@ -13,6 +13,7 @@
 
 import type { ElementIdentifier } from './types';
 import { childPosition, sameTagSlot } from './sibling-index';
+import { cssStringBody } from './css-string';
 
 /**
  * Data attributes used for element identification (in priority order).
@@ -83,12 +84,12 @@ export function generateCSSSelector(element: HTMLElement | SVGElement): string {
   // Check for identifying attributes first
   const testId = element.getAttribute('data-testid');
   if (testId) {
-    return `[data-testid="${testId}"]`;
+    return `[data-testid="${cssStringBody(testId)}"]`;
   }
 
   const awasId = element.getAttribute('data-awas-element');
   if (awasId) {
-    return `[data-awas-element="${awasId}"]`;
+    return `[data-awas-element="${cssStringBody(awasId)}"]`;
   }
 
   if (element.id) {
@@ -105,7 +106,7 @@ export function generateCSSSelector(element: HTMLElement | SVGElement): string {
     // Check for unique identifiers on ancestors
     const parentTestId = current.getAttribute('data-testid');
     if (parentTestId && current !== element) {
-      path.unshift(`[data-testid="${parentTestId}"]`);
+      path.unshift(`[data-testid="${cssStringBody(parentTestId)}"]`);
       break;
     }
 
@@ -188,11 +189,15 @@ export function findElementByIdentifier(
     if (byPinnedId) return byPinnedId;
 
     // Try data-testid
-    const byTestId = root.querySelector<HTMLElement>(`[data-testid="${identifier}"]`);
+    const byTestId = root.querySelector<HTMLElement>(
+      `[data-testid="${cssStringBody(identifier)}"]`
+    );
     if (byTestId) return byTestId;
 
     // Try data-awas-element
-    const byAwasId = root.querySelector<HTMLElement>(`[data-awas-element="${identifier}"]`);
+    const byAwasId = root.querySelector<HTMLElement>(
+      `[data-awas-element="${cssStringBody(identifier)}"]`
+    );
     if (byAwasId) return byAwasId;
 
     // Try id
@@ -228,12 +233,16 @@ export function findElementByIdentifier(
 
   // If ElementIdentifier object, try in priority order
   if (identifier.testId) {
-    const el = root.querySelector<HTMLElement>(`[data-testid="${identifier.testId}"]`);
+    const el = root.querySelector<HTMLElement>(
+      `[data-testid="${cssStringBody(identifier.testId)}"]`
+    );
     if (el) return el;
   }
 
   if (identifier.awasId) {
-    const el = root.querySelector<HTMLElement>(`[data-awas-element="${identifier.awasId}"]`);
+    const el = root.querySelector<HTMLElement>(
+      `[data-awas-element="${cssStringBody(identifier.awasId)}"]`
+    );
     if (el) return el;
   }
 
@@ -293,9 +302,9 @@ export function findAllElementsByIdentifier(
 
   // Try partial matching on data attributes
   const partials = [
-    `[data-testid*="${pattern}"]`,
-    `[data-awas-element*="${pattern}"]`,
-    `[id*="${pattern}"]`,
+    `[data-testid*="${cssStringBody(pattern)}"]`,
+    `[data-awas-element*="${cssStringBody(pattern)}"]`,
+    `[id*="${cssStringBody(pattern)}"]`,
   ];
 
   for (const selector of partials) {

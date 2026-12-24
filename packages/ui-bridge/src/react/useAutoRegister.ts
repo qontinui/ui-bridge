@@ -17,6 +17,7 @@ import { useEffect, useRef, useCallback } from 'react';
 import { useUIBridgeOptional } from './UIBridgeProvider';
 import { trackElementBbox } from './bbox-tracker';
 import { classString } from '../core/class-name';
+import { cssStringBody } from '../core/css-string';
 import { computeElementFingerprint } from '../core/element-fingerprint';
 import { isBridgeInvisible } from '../core/registry';
 import { paintedAwayByAncestor } from '../core/composed-tree';
@@ -259,7 +260,7 @@ function getAccessibleLabel(element: HTMLElement | SVGElement): string | undefin
 
   // Associated label (for inputs)
   if (element.id) {
-    const label = document.querySelector(`label[for="${element.id}"]`);
+    const label = document.querySelector(`label[for="${cssStringBody(element.id)}"]`);
     if (label) return textExcludingBoundaries(label)?.trim();
   }
 

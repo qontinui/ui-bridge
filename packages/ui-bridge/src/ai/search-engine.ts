@@ -27,6 +27,7 @@ import { getGlobalRegistry } from '../core/registry';
 import { GEOMETRY_TAG_NAME, geometryName, isGeometryElement } from '../core/geometry-element';
 import { serializeElementCustomActions } from '../core/element-actions';
 import { truncateCodePoints } from '../core/text';
+import { cssStringBody } from '../core/css-string';
 import { answersToNamedType, impliedAriaRole, isElementKind } from '../core/element-kind';
 import {
   verdictOf,
@@ -609,7 +610,9 @@ export class SearchEngine {
 
       try {
         if (element.element.id) {
-          const labelEl = document.querySelector(`label[for="${element.element.id}"]`);
+          const labelEl = document.querySelector(
+            `label[for="${cssStringBody(element.element.id)}"]`
+          );
           labelText = readScrubbedText(labelEl) || undefined;
         }
         // Fall back to a wrapping <label> ancestor if no explicit `for=` match

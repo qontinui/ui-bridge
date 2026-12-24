@@ -38,6 +38,7 @@ import {
 import { pageSentinelState, resolvePageSentinel } from '../core/page-sentinel';
 import { focusAndReadBack } from '../core/composed-tree';
 import { truncateCodePoints } from '../core/text';
+import { cssStringBody } from '../core/css-string';
 import { withoutInspectorPanelRecords } from '../core/inspector-panel';
 import { buildKeyboardEventInit, normalizeKeyDescriptors } from '../core/key-events';
 import {
@@ -7424,7 +7425,7 @@ export async function executeCommand(
       if (!form) return { success: false, error: 'Form not found' };
       const filled: string[] = [];
       for (const [name, value] of Object.entries(fields)) {
-        const field = form.querySelector(`[name="${name}"]`) as HTMLInputElement;
+        const field = form.querySelector(`[name="${cssStringBody(name)}"]`) as HTMLInputElement;
         if (field) {
           const proto =
             field instanceof HTMLTextAreaElement

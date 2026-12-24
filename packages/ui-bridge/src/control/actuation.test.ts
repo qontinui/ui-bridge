@@ -231,6 +231,12 @@ describe.each(doors)('actuation — %s', (_name, act) => {
     expect(readField(res, 'error')).toContain(why);
   });
 
+  it('drops on a target whose data-testid holds a quote', async () => {
+    mount('<div id="target" draggable="true"></div><div data-testid=\'a"b\'></div>');
+    const res = await act('target', { action: 'drag', params: { target: { elementId: 'a"b' } } });
+    expect(readField(res, 'success')).toBe(true);
+  });
+
   it.each([{}, { target: { elementId: 'nope' } }, { target: { selector: '[[' } }])(
     'a drag with nowhere to drop (%j) sends nothing and carries none',
     async (params) => {

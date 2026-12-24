@@ -49,6 +49,7 @@ import {
   REDACTED_VALUE,
 } from '../core/redaction';
 import { readAriaLabelAttr } from '../core/a11y';
+import { cssStringBody } from '../core/css-string';
 
 /* -------------------------------------------------------------------------- */
 /*  Formik-specific types                                                     */
@@ -331,11 +332,9 @@ export class FormikAdapter implements FormFrameworkAdapter {
       const isDirty = value !== initialValues[name];
 
       // Try to find the corresponding DOM element for label/type info
-      const domField = document.querySelector(`[name="${name}"], #${CSS.escape(name)}`) as
-        | HTMLInputElement
-        | HTMLTextAreaElement
-        | HTMLSelectElement
-        | null;
+      const domField = document.querySelector(
+        `[name="${cssStringBody(name)}"], #${CSS.escape(name)}`
+      ) as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement | null;
 
       const placeholder = domField && 'placeholder' in domField ? domField.placeholder : undefined;
 

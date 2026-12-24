@@ -256,3 +256,39 @@ describe('element-identifier', () => {
     });
   });
 });
+
+describe('identifiers that would break a quoted attribute selector', () => {
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  const odd = ['a"b', 'a\\b', 'a\nb'];
+
+  it.each(['data-testid', 'data-awas-element'])('finds an element by an odd %s', (attribute) => {
+    for (const value of odd) {
+      const element = document.createElement('button');
+      element.setAttribute(attribute, value);
+      document.body.appendChild(element);
+
+      expect(findElementByIdentifier(value)).toBe(element);
+      const identifier = createElementIdentifier(element);
+      expect(findElementByIdentifier(identifier)).toBe(element);
+      expect(document.querySelector(generateCSSSelector(element))).toBe(element);
+      element.remove();
+    }
+  });
+
+  it('answers null, not a throw, for an odd identifier nothing carries', () => {
+    for (const value of odd) expect(findElementByIdentifier(value)).toBeNull();
+  });
+
+  it('builds a resolvable path through an ancestor with an odd data-testid', () => {
+    const parent = document.createElement('div');
+    parent.setAttribute('data-testid', 'a"b');
+    const child = document.createElement('span');
+    parent.appendChild(child);
+    document.body.appendChild(parent);
+
+    expect(document.querySelector(generateCSSSelector(child))).toBe(child);
+  });
+});

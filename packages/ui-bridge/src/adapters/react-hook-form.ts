@@ -50,6 +50,7 @@ import {
   REDACTED_VALUE,
 } from '../core/redaction';
 import { readAriaLabelAttr } from '../core/a11y';
+import { cssStringBody } from '../core/css-string';
 
 /* -------------------------------------------------------------------------- */
 /*  Global augmentation for RHF-specific window properties                    */
@@ -340,11 +341,9 @@ export class ReactHookFormAdapter implements FormFrameworkAdapter {
       const dirty = dirtyFields[name] ?? false;
 
       // Try to find the corresponding DOM element for label/type info
-      const domField = document.querySelector(`[name="${name}"], #${CSS.escape(name)}`) as
-        | HTMLInputElement
-        | HTMLTextAreaElement
-        | HTMLSelectElement
-        | null;
+      const domField = document.querySelector(
+        `[name="${cssStringBody(name)}"], #${CSS.escape(name)}`
+      ) as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement | null;
 
       const placeholder = domField && 'placeholder' in domField ? domField.placeholder : undefined;
 

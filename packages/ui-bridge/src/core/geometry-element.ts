@@ -19,6 +19,7 @@
  * identity an entity serializes with.
  */
 
+import { cssStringBody } from './css-string';
 import { scrubContentByVerdict, type RedactionVerdict, type Scrubbed } from './redaction';
 import type {
   ElementBbox,
@@ -263,11 +264,6 @@ export function geometryBbox(state: Pick<ElementState, 'rect'>): ElementBbox | u
   const { rect } = state;
   if (!(rect.width > 0 && rect.height > 0)) return undefined;
   return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
-}
-
-/** `s` as a CSS double-quoted string body. */
-function cssStringBody(s: string): string {
-  return s.replace(/[\\"]/g, '\\$&').replace(/\n/g, '\\a ');
 }
 
 /** `s` as an XPath 1.0 string literal (which has no escape character). */

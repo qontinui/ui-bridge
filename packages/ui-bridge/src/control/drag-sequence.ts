@@ -150,8 +150,7 @@ export async function performDragSequence(
       // `querySelector` throws on a selector that is not valid CSS. Any other
       // throw is the door's own refusal.
       if ((error as Error).name !== 'SyntaxError') throw error;
-      // An odd `elementId` throws the same way, and the caller sent no selector.
-      invalidSelector = !options.target.elementId;
+      invalidSelector = true;
     }
     if (!targetElement) {
       return {
