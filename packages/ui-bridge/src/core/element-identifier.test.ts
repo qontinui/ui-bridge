@@ -317,6 +317,13 @@ describe('generateXPath outside the light HTML tree', () => {
     const found = document.evaluate(xpath, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE);
     expect(found.singleNodeValue).toBe(g);
   });
+
+  it('resolves an SVG element through the xpath fallback', () => {
+    document.body.innerHTML = '<div><svg><g></g></svg></div>';
+    const g = document.querySelector('g') as SVGElement;
+    expect(findElementByIdentifier({ xpath: generateXPath(g), selector: '' })).toBe(g);
+    expect(findElementByIdentifier(generateXPath(g))).toBe(g);
+  });
 });
 
 describe('identifiers that would break a quoted attribute selector', () => {
