@@ -9,6 +9,15 @@ describe('a timed wait', () => {
     expect(result.durationMs).toBeGreaterThanOrEqual(10);
   });
 
+  it.each(['wait for 30s', 'wait for the 30s button', 'wait for the 1 second link'])(
+    'is not what "%s" asks for',
+    async (instruction) => {
+      const result = await new NLActionExecutor().execute({ instruction });
+
+      expect(result.errorCode).toBe('UB-ELEM-NOT-FOUND');
+    }
+  );
+
   it('is refused when it outlasts the action timeout', async () => {
     const result = await new NLActionExecutor().execute({
       instruction: 'wait 2 seconds',

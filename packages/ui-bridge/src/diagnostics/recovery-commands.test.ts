@@ -21,7 +21,8 @@ describe('diagnostics catalog recovery commands', () => {
     expect(commands.length).toBeGreaterThan(0);
     const unwanted = commands.filter((command) => {
       const action = parseNLInstruction(command);
-      return !action || !(isPageScroll(action) || timedWaitMs(action) !== undefined);
+      // 5000 ms is the executor's default action timeout.
+      return !action || !(isPageScroll(action) || (timedWaitMs(action) ?? Infinity) <= 5000);
     });
     expect(unwanted).toEqual([]);
   });

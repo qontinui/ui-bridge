@@ -607,18 +607,19 @@ export const NL_PAGE_SCROLL_STEP = 300;
 /** Targets that name the page itself rather than an element in it. */
 const PAGE_SCROLL_TARGETS = new Set(['', 'page', 'window', 'document', 'body', 'screen']);
 
-const TIMED_WAIT_TARGET = /^(\d+(?:\.\d+)?)\s*(ms|milliseconds?|s|secs?|seconds?)$/i;
+// The whole instruction, not the parsed target: the target has lost "the" and a
+// trailing "button", and a label can read like a duration ("wait for the 30s
+// button"). After "for", only a spelled-out unit is a duration.
+const TIMED_WAIT =
+  /^wait\s+(?:for\s+(?=[\d.]+\s*(?:milli)?seconds?\b))?(\d+(?:\.\d+)?)\s*(ms|milliseconds?|s|secs?|seconds?)[.!?]*$/i;
 
 /**
  * How long a wait that names a duration and no element ("wait 2 seconds") lasts,
  * in milliseconds; undefined for any other instruction.
  */
 export function timedWaitMs(action: ParsedAction): number | undefined {
-  if (action.action !== 'wait' || action.waitCondition) return undefined;
-  const match = action.targetDescription
-    .trim()
-    .replace(/[.!?]+$/, '')
-    .match(TIMED_WAIT_TARGET);
+  if (action.action !== 'wait') return undefined;
+  const match = action.rawInstruction.trim().match(TIMED_WAIT);
   if (!match) return undefined;
   const unit = match[2].toLowerCase();
   return Number(match[1]) * (unit === 'ms' || unit.startsWith('milli') ? 1 : 1000);
