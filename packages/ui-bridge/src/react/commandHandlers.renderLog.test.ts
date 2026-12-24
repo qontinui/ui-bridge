@@ -8,7 +8,7 @@
  * success for work nobody did. Each now answers `RENDER_LOG_UNAVAILABLE`.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { executeCommand, __resetRelayForTest, type BridgeAccess } from './commandHandlers';
 import { bridgeAccessOver } from '../injected/bridge-access';
 import { UIBridgeRegistry } from '../core/registry';
@@ -41,16 +41,26 @@ const ENTRIES = [
   entry('e', 500, 'error'),
 ];
 
-async function bridgeWith(entries: RenderLogEntry[]): Promise<BridgeAccess> {
+const logs: RenderLogManager[] = [];
+
+/** A page whose render log is running and holds exactly `entries`. */
+async function bridgeWith(entries: RenderLogEntry[]) {
   const storage = new InMemoryRenderLogStorage();
+  const renderLog = new RenderLogManager({ storage, captureChanges: false });
+  logs.push(renderLog);
+  renderLog.start();
+  // Starting writes a first snapshot.
+  await vi.waitFor(async () => expect(await storage.getEntries()).toHaveLength(1));
+  await renderLog.clear();
   for (const e of entries) await storage.append(e);
-  return { ...bridgeWithout, renderLog: new RenderLogManager({ storage }) };
+  return { ...bridgeWithout, renderLog };
 }
 
 const ids = (answer: unknown) => (answer as { entries: RenderLogEntry[] }).entries.map((e) => e.id);
 
 beforeEach(() => setBridgeGlobal({}));
 afterEach(() => {
+  for (const log of logs.splice(0)) log.stop();
   setBridgeGlobal(undefined);
   __resetRelayForTest();
 });
@@ -109,6 +119,26 @@ describe('a render log in the page', () => {
     expect(ids(await executeCommand('getRenderLog', payload, await bridgeWith(ENTRIES)))).toEqual(
       expected
     );
+  });
+
+  it('a log that never started, or stopped with nothing in it, refuses', async () => {
+    const stopped = await bridgeWith([]);
+    stopped.renderLog.stop();
+    for (const bridge of [{ ...bridgeWithout, renderLog: new RenderLogManager() }, stopped]) {
+      expect(await executeCommand('getRenderLog', {}, bridge)).toMatchObject({
+        success: false,
+        failureDetails: { errorCode: 'RENDER_LOG_UNAVAILABLE' },
+      });
+    }
+  });
+
+  it('a stopped log still answers the entries it holds', async () => {
+    const bridge = await bridgeWith(ENTRIES);
+    bridge.renderLog.stop();
+    expect(ids(await executeCommand('getRenderLog', { type: 'error' }, bridge))).toEqual([
+      'b',
+      'e',
+    ]);
   });
 
   it('captures into the log, and clears it', async () => {

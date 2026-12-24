@@ -8,3 +8,5 @@ The render log routes say when there is no render log. `GET /render-log`, `DELET
 A read over the relay now honours `until`, and an in-process read with `limit` keeps the newest entries instead of the oldest. `@qontinui/ui-bridge/render-log` exports the selection both use, `selectRenderLogEntries`.
 
 `GET /render-log` refuses a `limit`, `since` or `until` that is not a number (or a `limit` below 1) with HTTP 400, naming the parameter. It used to ignore the value or answer the wrong entries.
+
+A render log that is switched on but could not start refuses too, instead of answering an empty list. Entries it recorded before it stopped are still answered. `RenderLogManager` has a read-only `isRunning`.

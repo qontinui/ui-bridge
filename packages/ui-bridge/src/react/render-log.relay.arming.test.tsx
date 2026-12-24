@@ -9,6 +9,7 @@
  * and the answer read from what the tab POSTs back.
  */
 
+import { useLayoutEffect } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { cleanup, render, waitFor } from '@testing-library/react';
 import { UIBridgeProvider } from './UIBridgeProvider';
@@ -105,6 +106,42 @@ it('turned off after it ran, the tab refuses instead of answering the stopped lo
   const answer = await readRenderLog();
   expect(answer.success).toBe(false);
   expect(answer.error).toContain('RENDER_LOG_UNAVAILABLE');
+});
+
+it('a log that could not start refuses instead of answering an empty list', async () => {
+  const original = Object.getOwnPropertyDescriptor(history, 'pushState');
+  const { pushState } = history;
+  // The provider starts its log after the app's own effects, so this lock comes first.
+  function LocksHistory() {
+    useLayoutEffect(() => {
+      Object.defineProperty(history, 'pushState', {
+        value: pushState,
+        writable: false,
+        configurable: true,
+      });
+    }, []);
+    return null;
+  }
+  const readRenderLog = openRelay();
+  const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+  try {
+    render(
+      <UIBridgeProvider features={{ renderLog: true }}>
+        <LocksHistory />
+        <RelayTab />
+      </UIBridgeProvider>
+    );
+    const answer = await readRenderLog();
+    expect(
+      info.mock.calls.some(([m]) => String(m).includes('could not start its render log'))
+    ).toBe(true);
+    expect(answer.success).toBe(false);
+    expect(answer.error).toContain('RENDER_LOG_UNAVAILABLE');
+  } finally {
+    info.mockRestore();
+    if (original) Object.defineProperty(history, 'pushState', original);
+    else delete (history as { pushState?: unknown }).pushState;
+  }
 });
 
 it('a tab with no log at all refuses instead of answering an empty list', async () => {

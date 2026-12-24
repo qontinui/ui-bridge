@@ -405,7 +405,9 @@ export interface BridgeAccess {
    * feature is off). The hook's `getRenderLogEntries()` answers an empty list
    * then, so the commands read this instead and can refuse.
    */
-  renderLog?: Pick<RenderLogManager, 'getEntries' | 'clear' | 'captureSnapshot'>;
+  renderLog?: Pick<RenderLogManager, 'getEntries' | 'clear' | 'captureSnapshot'> & {
+    readonly isRunning?: boolean;
+  };
   getMetrics?: () => unknown;
   getActionHistory?: () => unknown[];
   find?: (options?: unknown) => Promise<unknown>;
@@ -487,7 +489,10 @@ interface UIBridgeGlobal {
    */
   navigationAdapter?: NavigationAdapter;
   /** Render log access for getRenderLog relay command */
-  renderLog?: { getEntries?: () => RenderLogEntry[] | Promise<RenderLogEntry[]> };
+  renderLog?: {
+    getEntries?: () => RenderLogEntry[] | Promise<RenderLogEntry[]>;
+    readonly isRunning?: boolean;
+  };
   /**
    * The page's NetworkRequestTracker, when the app exposes one. The relay's
    * idle detector and interaction timeline listen on it; without it the relay
@@ -6792,9 +6797,12 @@ export async function executeCommand(
     case 'getRenderLog': {
       const typed = typedQuery(payload, RENDER_LOG_QUERY_TYPES);
       if (!typed.ok) return queryValueFailure(typed);
-      const entries = await (bridge?.renderLog ?? g.renderLog)?.getEntries?.();
-      if (!entries) return noRenderLog();
+      const renderLog = bridge?.renderLog ?? g.renderLog;
+      const entries = await renderLog?.getEntries?.();
+      if (!renderLog || !entries) return noRenderLog();
       const results = selectRenderLogEntries(entries, typed.query as RenderLogEntryQuery);
+      // What a log that is not running holds is evidence; that it holds nothing is not.
+      if (results.length === 0 && renderLog.isRunning === false) return noRenderLog();
       return { count: results.length, entries: results };
     }
 

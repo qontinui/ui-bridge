@@ -297,6 +297,13 @@ function seedServerLog(handlers: ReturnType<typeof createRelayHandlers>): void {
   addRenderLogEntry(handlers, SERVER_ENTRY);
 }
 
+it('relay getRenderLog with no live answer refuses a filter that is not a number', async () => {
+  const handlers = createRelayHandlers(freshRelay());
+  const answer = await handlers.getRenderLog!({ limit: 'abc' } as never);
+  expect(answer.success).toBe(false);
+  expect(answer.error).toContain('limit');
+});
+
 describe('relay getRenderLog · a live answer is the answer', () => {
   it("a live `entries` answer is the tab's entries, unmarked", async () => {
     const relay = freshRelay();

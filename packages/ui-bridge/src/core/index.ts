@@ -307,11 +307,6 @@ export type { GeometryRegisteredElement } from './geometry-element';
 // occluder exactly the way core does.
 export { describeOccluder, describeOccluderAt } from './element-state';
 
-// The refusal for a render log command with no render log running, exported so
-// `@qontinui/ui-bridge-server` answers it exactly as this package's transports do.
-export { noRenderLog } from './instrument-unavailable';
-export type { InstrumentUnavailable, InstrumentUnavailableCode } from './instrument-unavailable';
-
 // "This state's visibility was not measured": the one test every reader of
 // `state.visible` uses to tell UNKNOWN from hidden.
 export { isVisibilityUnmeasured } from './element-state';

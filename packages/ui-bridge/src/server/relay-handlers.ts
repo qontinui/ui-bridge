@@ -54,6 +54,7 @@ import type {
   ComponentCaptureQuery,
 } from './types';
 import type { InstrumentUnavailableCode } from '../core/instrument-unavailable';
+import { RENDER_LOG_QUERY_TYPES, typedQuery } from '../core/query-values';
 import type { RenderLogEntry } from '../render-log';
 import { selectRenderLogEntries } from '../render-log/select-entries';
 import type {
@@ -1455,8 +1456,10 @@ export function createRelayHandlers(
       if (effectiveUserId || pinned !== undefined) {
         return noLiveAnswerResponse(live, routing?.ownerCheck);
       }
+      const typed = typedQuery(query ?? {}, RENDER_LOG_QUERY_TYPES);
+      if (!typed.ok) return error(typed.message, 'INVALID_REQUEST');
       return success(
-        selectRenderLogEntries(renderLogEntries, query),
+        selectRenderLogEntries(renderLogEntries, typed.query),
         cacheFallbackMeta('getRenderLog', live.cause, "the server's render log, which names no tab")
       );
     },

@@ -204,6 +204,11 @@ export class RenderLogManager {
     this.storage = options.storage ?? new InMemoryRenderLogStorage(options.maxEntries);
   }
 
+  /** Whether the log is capturing. Stopped, it keeps the entries it has. */
+  get isRunning(): boolean {
+    return this.started;
+  }
+
   /**
    * Start capturing. Throws, with nothing started, on a page that has locked its
    * `history`.
