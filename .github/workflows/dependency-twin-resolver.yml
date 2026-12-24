@@ -25,6 +25,18 @@ on:
   workflow_dispatch:
   # A manifest/lock change re-checks install-safety promptly.
   push:
+    # Never on coord's merge candidates. coord waits for every check on a
+    # candidate, and this one runs on a hosted runner: on 2026-12-24 a batch
+    # whose other checks were all green waited over 2 h for it to start. It is
+    # not a gate, and coord keeps only the newest observation per package, so
+    # the push to main after the land records the same facts.
+    branches-ignore:
+      - 'merge-candidate/**'
+      - 'merge-candidate-spec/**'
+      - 'merge-candidate-batch/**'
+    # A branch filter alone would stop tag pushes, which run this today.
+    tags:
+      - '**'
     paths:
       - 'packages/*/package.json'
       - 'package-lock.json'
