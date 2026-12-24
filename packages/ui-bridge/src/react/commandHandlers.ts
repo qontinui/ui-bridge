@@ -4744,11 +4744,22 @@ export async function executeCommand(
         return mergeNLActionWithDiff(outcome.result);
       }
       const t0 = performance.now();
-      const { parseNLInstruction, createSearchEngine, isPageScroll, pageScrollDelta } =
-        await import('../ai');
-      const { instruction, confidenceThreshold = 0.7 } = payload as {
+      const {
+        parseNLInstruction,
+        createSearchEngine,
+        isPageScroll,
+        pageScrollDelta,
+        timedWaitMs,
+        DEFAULT_EXECUTOR_CONFIG,
+      } = await import('../ai');
+      const {
+        instruction,
+        confidenceThreshold = 0.7,
+        timeout,
+      } = payload as {
         instruction: string;
         confidenceThreshold?: number;
+        timeout?: number;
       };
       const parsed = parseNLInstruction(instruction);
       if (!parsed)
@@ -4789,6 +4800,29 @@ export async function executeCommand(
           executedAction: `pageScroll ${parsed.scrollDirection}`,
           confidence: 1,
           actuation,
+          durationMs: performance.now() - t0,
+          timestamp: Date.now(),
+        };
+      }
+      // A timed wait ("wait 2 seconds") names no element either: sit it out,
+      // as NLActionExecutor does, within the same default action timeout.
+      const waitMs = timedWaitMs(parsed);
+      if (waitMs !== undefined) {
+        const limitMs = timeout ?? DEFAULT_EXECUTOR_CONFIG.defaultTimeout;
+        if (waitMs > limitMs)
+          return {
+            success: false,
+            executedAction: instruction,
+            error: `A wait of ${waitMs}ms is longer than the ${limitMs}ms action timeout`,
+            errorCode: 'UB-VALIDATION-ERROR',
+            durationMs: performance.now() - t0,
+            timestamp: Date.now(),
+          };
+        await new Promise((resolve) => setTimeout(resolve, waitMs));
+        return {
+          success: true,
+          executedAction: instruction,
+          confidence: 1,
           durationMs: performance.now() - t0,
           timestamp: Date.now(),
         };
@@ -4849,13 +4883,14 @@ export async function executeCommand(
         switch (parsed.action) {
           case 'wait':
           case 'assert':
-            // No element-action verb exists for these; only the NLActionExecutor
-            // path (`withDiff: true`) implements them. Refuse rather than report
-            // a success for an action that never ran.
+            // No element-action verb exists for these, and this arm (which
+            // `withDiff: true` runs through too) implements only the timed wait
+            // above. Refuse rather than report a success for an action that
+            // never ran.
             return {
               success: false,
               executedAction: instruction,
-              error: `"${parsed.action}" is not executable on this path; send withDiff: true`,
+              error: `"${parsed.action}" is not executable through the relay`,
               errorCode: 'ACTION_REJECTED',
               durationMs: performance.now() - t0,
               timestamp: Date.now(),
