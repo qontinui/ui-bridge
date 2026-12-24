@@ -210,6 +210,12 @@ describe('RedisRelayBus with the real ioredis (tripwire)', () => {
           onError: (s) => summaries.push(s),
         });
         bus?.publishCommand({ commandId: 'c1', action: 'getStates', payload: {}, timestamp: 0 });
+        // Wait for the first report: a loaded machine can take over 400 ms to connect and fail.
+        await vi.waitFor(() => expect(summaries.length).toBeGreaterThan(0), {
+          timeout: 30_000,
+          interval: 20,
+        });
+        // Then leave time for the retries to print.
         await new Promise((r) => setTimeout(r, 400));
       });
       // control: the failing connection really did produce reports, so an empty capture cannot pass
