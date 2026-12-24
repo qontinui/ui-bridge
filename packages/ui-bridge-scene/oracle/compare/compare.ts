@@ -30,6 +30,8 @@ export interface Verdict {
   reason?: string;
   /** A tie in the contract's argmax set: the other checks still judge the case. */
   tieUnjudged?: boolean;
+  /** Set on an `occludedBy` verdict whose truth names a blocker. */
+  blocked?: boolean;
   expected?: unknown;
   actual?: unknown;
 }
@@ -41,6 +43,14 @@ export interface CaseResult {
   hazards: string[];
   outcome: Outcome;
   verdicts: Verdict[];
+}
+
+/** A bridge may answer NaN or Infinity; a report holds no non-finite number. */
+function finite(v: unknown): unknown {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : String(v);
+  if (Array.isArray(v)) return v.map(finite);
+  if (v === null || typeof v !== 'object') return v;
+  return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, finite(x)]));
 }
 
 const criterionOf = (check: CheckName): string => families.checks[check].criterion;
@@ -63,7 +73,14 @@ class Judge {
     entity: string | undefined,
     v: Omit<Verdict, 'step' | 'check' | 'criterion'>
   ) {
-    this.verdicts.push({ step: this.step, check, criterion: criterionOf(check), entity, ...v });
+    const clean = 'actual' in v ? { ...v, actual: finite(v.actual) } : v;
+    this.verdicts.push({
+      step: this.step,
+      check,
+      criterion: criterionOf(check),
+      entity,
+      ...clean,
+    });
   }
 
   judge(check: CheckName, entity: string | undefined, ok: boolean, detail: Partial<Verdict> = {}) {
@@ -80,6 +97,10 @@ class Judge {
     failClass: string
   ) {
     if (!this.wants(check, entity)) return;
+    const hasBlocker =
+      check === 'occludedBy' &&
+      (expected.known ? expected.value !== null : expected.among !== undefined);
+    const mark = hasBlocker ? { blocked: true } : {};
     if (!expected.known) {
       const set = expected.among;
       if (set === undefined) {
@@ -90,16 +111,22 @@ class Judge {
         check,
         entity,
         set.includes(actual as T)
-          ? { outcome: 'UNKNOWN', reason: expected.reason, tieUnjudged: true }
-          : { outcome: 'FAIL', class: failClass, expected: set, actual: actual ?? null }
+          ? { outcome: 'UNKNOWN', reason: expected.reason, tieUnjudged: true, ...mark }
+          : { outcome: 'FAIL', class: failClass, expected: set, actual: actual ?? null, ...mark }
       );
     }
     this.add(
       check,
       entity,
       matches(expected.value)
-        ? { outcome: 'PASS' }
-        : { outcome: 'FAIL', class: failClass, expected: expected.value, actual: actual ?? null }
+        ? { outcome: 'PASS', ...mark }
+        : {
+            outcome: 'FAIL',
+            class: failClass,
+            expected: expected.value,
+            actual: actual ?? null,
+            ...mark,
+          }
     );
   }
 }
