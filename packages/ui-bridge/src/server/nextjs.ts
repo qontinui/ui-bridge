@@ -516,6 +516,10 @@ async function bodyOf<T>(request: Request): Promise<T | Response> {
   return read.body === undefined ? ({} as T) : withoutReservedCaller(read.body as T);
 }
 
+const RENDER_LOG_ROUTE = UI_BRIDGE_ROUTES.find(
+  (route) => route.method === 'GET' && route.path === '/render-log'
+)!;
+
 /**
  * Individual route handler creators for more granular control. Each one
  * passes the handler the verified caller context, exactly as the catch-all
@@ -526,17 +530,10 @@ export function createRenderLogHandlers(handlers: UIBridgeServerHandlers) {
     async GET(request: NextRequest): Promise<Response> {
       const read = requestOf(request);
       if (read instanceof Response) return read;
-      const intOf = (key: string): number | undefined => {
-        const value = queryValue(read.query, key);
-        return value ? parseInt(value) : undefined;
-      };
-      const query: RenderLogQuery = {
-        type: queryValue(read.query, 'type') as RenderLogQuery['type'],
-        since: intOf('since'),
-        until: intOf('until'),
-        limit: intOf('limit'),
-      };
-      const result = await handlers.getRenderLog(query, read.context);
+      // The catch-all's reading: numbers typed by the route, anything else refused.
+      const typed = typedRouteQuery<RenderLogQuery>(RENDER_LOG_ROUTE, read.query as RenderLogQuery);
+      if (!typed.ok) return jsonResponse(wrapError(typed.message, 'INVALID_REQUEST'), 400);
+      const result = await handlers.getRenderLog(typed.query, read.context);
       return jsonResponse(result);
     },
     async DELETE(request?: NextRequest): Promise<Response> {

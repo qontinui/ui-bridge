@@ -52,6 +52,7 @@ examples/react-app/
 ### Provider Setup
 
 ```tsx title="src/main.tsx"
+import ReactDOM from 'react-dom/client';
 import { UIBridgeProvider, CommandRelayListener } from '@qontinui/ui-bridge';
 
 ReactDOM.createRoot(document.getElementById('root')!).render(

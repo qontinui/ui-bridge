@@ -54,10 +54,11 @@ export interface NativeAutoRegisterHandle {
  * ```tsx
  * function App() {
  *   const autoRegister = useAutoRegister({ enabled: __DEV__ });
+ *   const ref = useRef(null);
  *
  *   // Programmatic registration (rare use case)
  *   useEffect(() => {
- *     autoRegister.register('custom-element', {
+ *     autoRegister.register('custom-element', ref, {
  *       type: 'button',
  *       label: 'Custom Button',
  *     });
@@ -65,7 +66,7 @@ export interface NativeAutoRegisterHandle {
  *     return () => autoRegister.unregister('custom-element');
  *   }, []);
  *
- *   return <YourApp />;
+ *   return <Pressable ref={ref} />;
  * }
  * ```
  */

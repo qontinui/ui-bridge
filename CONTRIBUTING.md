@@ -161,6 +161,10 @@ ui-bridge/
   surfaces, so an example that drifts from the code fails CI; an example the
   fence does not enclose is read by nothing, and the same check fails on that
   too rather than passing over it in silence.
+  `npm run docs:check-members` then type-checks the examples, there and in the
+  Markdown docs, and fails on a member that does not exist
+  (`useUIBridge().renderLog`). An example may stay a fragment: a name it leaves
+  out is taken from the same page or from our packages.
 
 ````typescript
 /**

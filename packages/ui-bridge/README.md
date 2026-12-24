@@ -91,7 +91,8 @@ callers it has not paired.
 import on this page — and every one in a fenced `@example` block in this
 package's own source comments, which is what an IDE hover shows you — against
 these `exports` entries and their real export surfaces, so an example cannot
-drift from the code without failing CI.
+drift from the code without failing CI. `npm run docs:check-members` does the
+same for the members an example uses.
 
 ## CLI
 

@@ -321,15 +321,19 @@ import {
   createInstrumentUnavailable,
   isRecording,
   noCapture,
+  noRenderLog,
   noteUnavailable,
   type InstrumentUnavailable,
 } from '../core/instrument-unavailable';
 import { replaceMethod } from '../core/replace-method';
 import { watchHistory } from '../core/watch-history';
+import type { RenderLogEntry, RenderLogManager } from '../render-log';
+import { selectRenderLogEntries, type RenderLogEntryQuery } from '../render-log/select-entries';
 import {
   CONSOLE_ERRORS_QUERY_TYPES,
   ERROR_SNAPSHOTS_QUERY_TYPES,
   EVENT_WINDOW_QUERY_TYPES,
+  RENDER_LOG_QUERY_TYPES,
   queryValueFailure,
   typedQuery,
   type QueryTypes,
@@ -396,9 +400,12 @@ export interface BridgeAccess {
   executeComponentAction?: (componentId: string, request: unknown) => Promise<unknown>;
   runWorkflow?: (workflowId: string, request?: unknown) => Promise<unknown>;
   getWorkflowStatus?: (runId: string) => Promise<unknown>;
-  captureRenderLog?: () => Promise<void>;
-  getRenderLogEntries?: () => Promise<unknown[]>;
-  clearRenderLog?: () => Promise<void>;
+  /**
+   * The page's render log, absent when none is running (the `renderLog`
+   * feature is off). The hook's `getRenderLogEntries()` answers an empty list
+   * then, so the commands read this instead and can refuse.
+   */
+  renderLog?: Pick<RenderLogManager, 'getEntries' | 'clear' | 'captureSnapshot'>;
   getMetrics?: () => unknown;
   getActionHistory?: () => unknown[];
   find?: (options?: unknown) => Promise<unknown>;
@@ -480,7 +487,7 @@ interface UIBridgeGlobal {
    */
   navigationAdapter?: NavigationAdapter;
   /** Render log access for getRenderLog relay command */
-  renderLog?: { getEntries?: () => unknown[] };
+  renderLog?: { getEntries?: () => RenderLogEntry[] | Promise<RenderLogEntry[]> };
   /**
    * The page's NetworkRequestTracker, when the app exposes one. The relay's
    * idle detector and interaction timeline listen on it; without it the relay
@@ -4726,7 +4733,8 @@ export async function executeCommand(
     // ======================================================================
 
     case 'captureSnapshot':
-      if (bridge.captureRenderLog) await bridge.captureRenderLog();
+      if (!bridge.renderLog) return noRenderLog('no snapshot was captured');
+      await bridge.renderLog.captureSnapshot();
       return { captured: true, timestamp: Date.now() };
 
     // ======================================================================
@@ -6782,26 +6790,17 @@ export async function executeCommand(
     // ======================================================================
 
     case 'getRenderLog': {
-      const entries = g.renderLog?.getEntries?.() ?? bridge?.getRenderLogEntries?.() ?? [];
-      const resolvedEntries = entries instanceof Promise ? await entries : entries;
-      const {
-        type: filterType,
-        since,
-        limit,
-      } = payload as { type?: string; since?: number; limit?: number };
-      let results = [...(resolvedEntries as Array<{ type?: string; timestamp: number }>)];
-      if (filterType) results = results.filter((e) => e.type === filterType);
-      if (since) results = results.filter((e) => e.timestamp >= since);
-      if (limit) results = results.slice(-limit);
+      const typed = typedQuery(payload, RENDER_LOG_QUERY_TYPES);
+      if (!typed.ok) return queryValueFailure(typed);
+      const entries = await (bridge?.renderLog ?? g.renderLog)?.getEntries?.();
+      if (!entries) return noRenderLog();
+      const results = selectRenderLogEntries(entries, typed.query as RenderLogEntryQuery);
       return { count: results.length, entries: results };
     }
 
     case 'clearRenderLog': {
-      const clearFn = bridge?.clearRenderLog;
-      if (clearFn) {
-        const result = clearFn();
-        if (result instanceof Promise) await result;
-      }
+      if (!bridge?.renderLog) return noRenderLog('it had nothing to clear');
+      await bridge.renderLog.clear();
       return { success: true, timestamp: Date.now() };
     }
 

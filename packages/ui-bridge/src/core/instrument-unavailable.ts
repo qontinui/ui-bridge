@@ -1,6 +1,6 @@
 /**
  * The answer for a read whose instrument is not running (no browser capture,
- * no idle detector). A default such as `{ errors: [] }`, `{ events: [] }` or
+ * no idle detector, no render log). A default such as `{ errors: [] }`, `{ events: [] }` or
  * `{ healthy: true }` would report a measurement nobody made, so the read
  * answers UNKNOWN as the failure envelope callers already branch on.
  *
@@ -16,7 +16,10 @@
  * recognises it and answers `UB-OBS-PRODUCER-NOT-RUN`.
  */
 
-export type InstrumentUnavailableCode = 'CAPTURE_UNAVAILABLE' | 'IDLE_DETECTOR_UNAVAILABLE';
+export type InstrumentUnavailableCode =
+  | 'CAPTURE_UNAVAILABLE'
+  | 'IDLE_DETECTOR_UNAVAILABLE'
+  | 'RENDER_LOG_UNAVAILABLE';
 
 /** An inner failed result naming the instrument that never ran. */
 export interface InstrumentUnavailable {
@@ -84,4 +87,18 @@ export function noteUnavailable(message: string, cause: unknown): void {
   } catch {
     // A page without a usable console has nobody to tell.
   }
+}
+
+/**
+ * A render log command with no render log to serve it (the app has the
+ * `renderLog` feature off, or the handlers' registry supplies none).
+ * `consequence` says what is therefore unknown or was not done.
+ */
+export function noRenderLog(
+  consequence: string = 'its entries are UNKNOWN (not none)'
+): InstrumentUnavailable {
+  return createInstrumentUnavailable(
+    'RENDER_LOG_UNAVAILABLE',
+    `No render log is running in this page, so ${consequence}`
+  );
 }
