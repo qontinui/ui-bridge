@@ -48,9 +48,9 @@ export const { GET, POST, DELETE } = createNextRouteHandlers(handlers);
 ```
 
 With no handler set of your own, `createUIBridgeHandler()` builds the whole
-thing from server-safe stubs — reads return well-formed empty payloads, writes
-return an explicit error — which is enough to wire the route and see it
-respond:
+thing from server-safe stubs — reads return an empty payload, or a refusal
+where empty would claim something nobody measured, and writes return an explicit
+error — which is enough to wire the route and see it respond:
 
 ```typescript
 // app/api/ui-bridge/[...path]/route.ts
@@ -75,7 +75,8 @@ declares.
 `/health` and `/_routes` are served by the catch-all itself, so they work with
 no handler entry: `GET /api/ui-bridge/health` returns the same
 `{ status, timestamp }` the other two adapters serve at the server root, and
-`GET /api/ui-bridge/_routes` lists every route the adapter can dispatch.
+`GET /api/ui-bridge/_routes` lists the route table (a listed route with no
+handler of yours is still refused).
 
 ## Standalone
 

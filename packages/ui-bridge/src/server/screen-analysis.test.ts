@@ -4,12 +4,13 @@
  * page's relay command.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ScreenAnalysis } from '../ai';
 import { getGlobalRegistry, resetGlobalRegistry } from '../core/registry';
 import type { ControlSnapshot } from '../control';
 import { makeControlSnapshot } from '../control/__fixtures__/control-snapshot';
 import { executeCommand } from '../react/commandHandlers';
+import { __clearRelayTrafficForTest, registerRelayTrafficBase } from '../relay/relay-traffic';
 import { createAIHandlers, createHandlers, type CreateHandlersConfig } from './handlers';
 import { fakeRegistryLike, makeRegistryLike } from './__fixtures__/registry-like';
 import { makeActionExecutorLike } from './__fixtures__/server-handlers';
@@ -130,5 +131,44 @@ describe('a compact row', () => {
     });
     const res = await createHandlers(registry, makeActionExecutorLike(), QUIET).getScreenAnalysis();
     expect(res).toMatchObject({ success: false, error: 'boom', code: 'UB-UNKNOWN-ERROR' });
+  });
+});
+
+describe('loading.inFlightRequests', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    __clearRelayTrafficForTest();
+    delete (globalThis as { __UI_BRIDGE__?: unknown }).__UI_BRIDGE__;
+  });
+
+  it('createHandlers counts the requests its running tracker holds', async () => {
+    let settle: (response: Response) => void = () => {};
+    const network = vi.fn(() => new Promise<Response>((resolve) => (settle = resolve)));
+    vi.stubGlobal('fetch', network);
+    const handlers = createHandlers(makeRegistryLike(), makeActionExecutorLike(), {
+      ...QUIET,
+      networkMonitoring: {},
+    });
+    const pending = fetch('http://app.test/slow');
+    await vi.waitFor(() => expect(network).toHaveBeenCalled());
+
+    expect((await handlers.getScreenAnalysis()).data!.loading).toMatchObject({
+      isLoading: true,
+      inFlightRequests: 1,
+    });
+    settle(new Response('{}'));
+    await pending;
+    expect((await handlers.getScreenAnalysis()).data!.loading.inFlightRequests).toBe(0);
+  });
+
+  it("the relay command counts the page's requests, not the relay's own", async () => {
+    registerRelayTrafficBase('http://app.test/ui-bridge');
+    const inFlight = ['http://app.test/api/items', 'http://app.test/ui-bridge/commands'];
+    vi.stubGlobal('__UI_BRIDGE__', {
+      networkTracker: { getInFlight: () => inFlight.map((url) => ({ request: { url } })) },
+    });
+
+    const [, read] = DOORS.find(([name]) => name === 'the relay command')!;
+    expect((await read()).loading).toMatchObject({ isLoading: true, inFlightRequests: 1 });
   });
 });

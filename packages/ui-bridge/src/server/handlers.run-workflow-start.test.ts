@@ -152,6 +152,78 @@ describe('SDK server runWorkflow reads its start answer as a running run', () =>
     }
   });
 
+  it('sends every field the runner reads, and no routing key', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const handlers = handlersAnswering({ task_run_id: 'tr-1', status: 'running' });
+    let sent: unknown;
+    vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+      sent = JSON.parse(String(init.body));
+      return new Response('{"task_run_id":"tr-1","status":"running"}');
+    });
+    const request = {
+      overrides: { model: 'm' },
+      arguments: 'a b',
+      monitorIndex: 2,
+      tabId: 'tab-1',
+      __callerUserId: 'user-1',
+    };
+    await handlers.runWorkflow('wf-1', request as Parameters<typeof handlers.runWorkflow>[1]);
+
+    expect(sent).toEqual({
+      overrides: { model: 'm' },
+      arguments: 'a b',
+      monitor_index: 2,
+      force_fresh_start: false,
+    });
+  });
+
+  it('a runner that cannot be reached and one that answers an error are told apart', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const handlers = handlersAnswering({});
+    const both = async (fetchStub: () => Promise<Response>) => {
+      vi.stubGlobal('fetch', fetchStub);
+      return [await handlers.runWorkflow('wf-1'), await handlers.getWorkflowStatus('tr-1')];
+    };
+
+    for (const res of await both(async () => Promise.reject(new TypeError('fetch failed')))) {
+      expect(res).toMatchObject({ success: false, code: 'UB-OBS-APP-UNREACHABLE' });
+      expect(res.error).toContain('http://127.0.0.1:');
+    }
+    for (const res of await both(async () => new Response('Internal error', { status: 500 }))) {
+      expect(res).toMatchObject({
+        success: false,
+        code: 'UB-OBS-PRODUCER-FAILED',
+        error: 'Runner returned 500: Internal error',
+      });
+    }
+    for (const res of await both(async () => new Response('<html>', { status: 200 }))) {
+      expect(res).toMatchObject({ success: false, code: 'UB-OBS-PRODUCER-FAILED' });
+      expect(res.error).toContain('<html>');
+    }
+  });
+
+  it('an id the runner does not hold is not-found, not a runner fault', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const handlers = handlersAnswering({});
+    vi.stubGlobal(
+      'fetch',
+      async () =>
+        new Response('{"success":false,"error":"Unified workflow missing: wf-1"}', { status: 404 })
+    );
+    expect(await handlers.runWorkflow('wf-1')).toMatchObject({
+      success: false,
+      code: 'UB-ELEM-NOT-FOUND',
+      error: 'Runner returned 404: Unified workflow missing: wf-1',
+    });
+
+    // The runner's `/task-runs/:id` answers an unknown run with a 200 `null`.
+    vi.stubGlobal('fetch', async () => new Response('null', { status: 200 }));
+    expect(await handlers.getWorkflowStatus('tr-9')).toMatchObject({
+      success: false,
+      code: 'UB-ELEM-NOT-FOUND',
+    });
+  });
+
   it('a start answer with no run id gets none: no invented run-<time> id', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const handlers = handlersAnswering({ success: true, data: { status: 'running' } });

@@ -1,9 +1,11 @@
 /**
- * The answer to `GET <mount>/_routes`: every route the server knows, so an
- * agent can discover the API without reading the source.
+ * The answer to `GET <mount>/_routes`: the route table (`UI_BRIDGE_ROUTES`), so
+ * an agent can discover the API without reading the source. A listed route whose
+ * handler the host did not supply is still refused; the event streams, `/health`
+ * and the relay's own routes are not in the table.
  *
- * All three HTTP adapters serve it, after authentication and before route
- * matching. It reads no query and needs no handler, so it is not an entry of
+ * All three HTTP adapters serve it before route matching, and Express and
+ * Next.js after `authenticate` (the standalone server has no such check). It reads no query and needs no handler, so it is not an entry of
  * `UI_BRIDGE_ROUTES` and does not list itself.
  */
 

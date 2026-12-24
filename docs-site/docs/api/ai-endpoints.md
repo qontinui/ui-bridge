@@ -284,8 +284,9 @@ GET /ai/analyze
 Everything actionable about the current screen in one answer: a `summary`, the
 `elements` grouped by category as compact rows (`id`, `type`, `label`, `text`,
 `visible`, `enabled`, `actions`, `bounds: [x, y, width, height]`, and
-`visibilityReason` on a row that is not visible), plus `errors`, `modals`,
-`toasts`, `focus` and `loading`. `loading.inFlightRequests` counts requests only
+`visibilityReason` on a row that is not visible), plus `page`, `viewport`,
+`forms`, `errors`, `modals`, `toasts`, `loading`, `focusedElement`,
+`elementCounts` and `timestamp`. `loading.inFlightRequests` counts requests only
 while network monitoring is running; without it the count is `0`.
 
 ## Page summary

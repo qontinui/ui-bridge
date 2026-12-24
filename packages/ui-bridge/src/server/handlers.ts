@@ -70,6 +70,7 @@ import {
 import { isPageSentinelId, pageSentinelState, resolvePageSentinel } from '../core/page-sentinel';
 import { diagnoseSnapshotPageHealth } from './page-health';
 import {
+  type RunnerRunPayload,
   runnerRunStatus,
   runnerRunVerdict,
   startedRunVerdict,
@@ -420,6 +421,72 @@ function contributionsOf(registry: RegistryLike): {
 function workflowRunnerPort(): string {
   const configured = typeof process === 'undefined' ? undefined : process.env?.QONTINUI_PORT;
   return configured || '9876';
+}
+
+/** A run as the runner's workflow API reports it. */
+interface RunnerRun extends RunnerRunPayload {
+  task_run_id?: string;
+  execution_id?: string;
+  workflow_id?: string;
+  workflowId?: string;
+  steps?: WorkflowRunResponse['steps'];
+  total_steps?: number;
+  totalSteps?: number;
+  current_step?: number;
+  currentStep?: number;
+  created_at?: string;
+  completed_at?: string;
+  duration_ms?: number;
+  durationMs?: number;
+  error?: string;
+}
+
+/** The runner's JSON answer (a run, bare or under `data`), or why there is none. */
+type RunnerAnswer =
+  | { ok: true; body: RunnerRun & { data?: RunnerRun } }
+  | { ok: false; error: string; code: 'RUNNER_UNAVAILABLE' | 'RUNNER_ERROR' | 'NOT_FOUND' };
+
+/**
+ * Call the runner's workflow API. A runner that cannot be reached and one that
+ * answers a failure are different faults with different remedies, so each
+ * keeps its own code, and a body that is not JSON is quoted, never parsed into
+ * a syntax error. An id the runner does not hold is the caller's to fix, not a
+ * runner fault: `NOT_FOUND`, for a 404 and for the `null` its `/task-runs/:id`
+ * answers with a 200.
+ */
+async function callWorkflowRunner(path: string, init?: RequestInit): Promise<RunnerAnswer> {
+  const base = `http://127.0.0.1:${workflowRunnerPort()}`;
+  let response: Response;
+  let text: string;
+  try {
+    response = await fetch(`${base}${path}`, init);
+    text = await response.text();
+  } catch (err) {
+    return {
+      ok: false,
+      error: `Failed to reach runner at ${base}: ${(err as Error).message}`,
+      code: 'RUNNER_UNAVAILABLE',
+    };
+  }
+  let record: (RunnerRun & { data?: RunnerRun }) | undefined;
+  try {
+    const body = JSON.parse(text);
+    if (typeof body === 'object' && body !== null && !Array.isArray(body)) record = body;
+  } catch {
+    // Not JSON: `text` is quoted below.
+  }
+  if (response.ok && record) return { ok: true, body: record };
+  if (response.ok && text.trim() === 'null') {
+    return { ok: false, error: `Runner holds nothing at ${path}`, code: 'NOT_FOUND' };
+  }
+  const said = typeof record?.error === 'string' && record.error ? record.error : text;
+  return {
+    ok: false,
+    error: response.ok
+      ? `Runner answered ${response.status} with a body that is not a JSON object: ${said}`
+      : `Runner returned ${response.status}: ${said}`,
+    code: response.status === 404 ? 'NOT_FOUND' : 'RUNNER_ERROR',
+  };
 }
 
 /**
@@ -3184,31 +3251,34 @@ export function createHandlers(
           );
         }
 
-        // Proxy to runner's unified workflow execution engine
-        const runnerPort = workflowRunnerPort();
+        // Proxy to runner's unified workflow execution engine: every field its
+        // run route reads (`RunUnifiedWorkflowRequest`), and none of the
+        // adapters' routing keys (`tabId`, the caller's user id).
         const req = (request && typeof request === 'object' ? request : {}) as Record<
           string,
           unknown
         >;
-        const body = {
-          force_fresh_start: req.forceFreshStart ?? req.force_fresh_start ?? false,
-          task_run_id: req.taskRunId ?? req.task_run_id,
-          monitor_index: req.monitorIndex ?? req.monitor_index,
-        };
-
-        const response = await fetch(
-          `http://127.0.0.1:${runnerPort}/unified-workflows/${encodeURIComponent(id)}/run`,
+        const answer = await callWorkflowRunner(
+          `/unified-workflows/${encodeURIComponent(id)}/run`,
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(body),
+            body: JSON.stringify({
+              overrides: req.overrides,
+              arguments: req.arguments,
+              force_fresh_start: req.forceFreshStart ?? req.force_fresh_start ?? false,
+              task_run_id: req.taskRunId ?? req.task_run_id,
+              monitor_index: req.monitorIndex ?? req.monitor_index,
+            }),
           }
         );
-
-        const result = await response.json();
-
-        if (!response.ok || result.success === false) {
-          return error(result.error || `Runner returned ${response.status}`, 'WORKFLOW_ERROR');
+        if (!answer.ok) return error(answer.error, answer.code);
+        const result = answer.body;
+        if (result.success === false) {
+          return error(
+            result.error || `Runner answered success:false starting workflow ${id}`,
+            'WORKFLOW_ERROR'
+          );
         }
 
         const data = result.data || result;
@@ -3236,19 +3306,12 @@ export function createHandlers(
     getWorkflowStatus: async (runId: string) => {
       try {
         // Proxy to runner's task run status
-        const runnerPort = workflowRunnerPort();
-        const response = await fetch(
-          `http://127.0.0.1:${runnerPort}/task-runs/${encodeURIComponent(runId)}`
-        );
-
-        const result = await response.json();
-
-        if (!response.ok || result.success === false) {
+        const answer = await callWorkflowRunner(`/task-runs/${encodeURIComponent(runId)}`);
+        if (!answer.ok) return error(answer.error, answer.code);
+        const result = answer.body;
+        if (result.success === false) {
           return error(
-            result.error ||
-              (response.ok
-                ? `Runner answered success:false for run ${runId}`
-                : `Runner returned ${response.status}`),
+            result.error || `Runner answered success:false for run ${runId}`,
             'WORKFLOW_STATUS_ERROR'
           );
         }

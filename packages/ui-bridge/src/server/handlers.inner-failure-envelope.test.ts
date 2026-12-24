@@ -14,7 +14,7 @@
  * must not change the verdict.
  */
 
-import { describe, it, expect, beforeEach, afterEach, beforeAll } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, beforeAll, vi } from 'vitest';
 import { createHandlers, type ActionExecutorLike } from './handlers';
 import { UIBridgeRegistry } from '../core/registry';
 import { DefaultActionExecutor } from '../control/action-executor';
@@ -57,6 +57,29 @@ describe('direct executeElementAction · an executor failure is an OUTER failure
     const data = result.data as { success?: boolean; failureDetails?: { errorCode?: string } };
     expect(data.success).toBe(false);
     expect(data.failureDetails?.errorCode).toBeTruthy();
+  });
+
+  it.each([
+    ['Element is disabled', 'UB-ELEM-NOT-ENABLED'],
+    ['element is blocked by "div#modal"', 'UB-ELEM-BLOCKED'],
+  ])('derives details from the message %j when the executor sent none', async (message, code) => {
+    const host = document.createElement('button');
+    container.appendChild(host);
+    registry.registerElement('save', host, { type: 'button', actions: ['click'] });
+    vi.spyOn(executor, 'executeAction').mockResolvedValue({
+      success: false,
+      error: message,
+      durationMs: 0,
+      timestamp: 0,
+    });
+
+    const result = await handlers.executeElementAction!('save', { action: 'click' });
+
+    expect(result).toMatchObject({
+      success: false,
+      code,
+      data: { failureDetails: { errorCode: code } },
+    });
   });
 
   it('a body with no action is refused as an unknown action, not crashed on', async () => {

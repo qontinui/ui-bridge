@@ -88,8 +88,10 @@ only that package.
 
 ## Endpoints
 
-`GET /_routes`, under the mount path, lists every route the server answers. All
-server options provide the same HTTP API:
+`GET /_routes`, under the mount path, lists the route table. A listed route
+answers only when your handlers implement it; the event streams, `/health` and
+the relay's own routes are not listed. All server options provide the same HTTP
+API:
 
 | Endpoint                                  | Method | Description              |
 | ----------------------------------------- | ------ | ------------------------ |
