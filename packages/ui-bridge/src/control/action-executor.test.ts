@@ -961,6 +961,103 @@ describe('DefaultActionExecutor - waitOptions precondition', () => {
     expect(result.waitDurationMs).toBeUndefined();
   });
 
+  /**
+   * `id` between the two halves of a remount: still registered with a node
+   * that left the page, beside a new node that carries its `data-testid`.
+   */
+  function midRemount(id: string, verb: string, options: { reveals?: string[] } = {}) {
+    const ran: string[] = [];
+    const old = document.createElement('button');
+    registry.registerElement(id, old, {
+      type: 'button',
+      reveals: options.reveals,
+      customActions: { [verb]: { id: verb, label: verb, handler: () => ran.push('old') } },
+    });
+    const el = document.createElement('button');
+    el.setAttribute('data-testid', id);
+    container.appendChild(el);
+    stubRect(el, { x: 50, y: 50, width: 120, height: 32 });
+    el.addEventListener('click', () => ran.push('dom click'));
+    return { el, ran };
+  }
+
+  describe.each([
+    ['without waitOptions', undefined],
+    ['with waitOptions', { visible: true, timeout: 1000 }],
+  ])('a request that arrives while its element remounts, %s', (_name, waitOptions) => {
+    it.each([
+      ['a custom verb', 'pick'],
+      ['a custom verb that shadows a built-in one', 'click'],
+    ])('refuses %s as stale instead of running the unmounted handler', async (_case, verb) => {
+      const { el, ran } = midRemount('mid', verb);
+      // Disabled, so a wait on it would time out: the refusal comes before one.
+      el.disabled = true;
+      const result = await executor.executeAction('mid', { action: verb, waitOptions });
+      expect(result.success).toBe(false);
+      expect(result.failureDetails?.errorCode).toBe('UB-STALE-ELEMENT');
+      expect(result.failureDetails?.staleReason).toBe('rerendered');
+      expect(result.error).toContain('is remounting');
+      expect(result.waitDurationMs).toBeUndefined();
+      expect(ran).toEqual([]);
+    });
+
+    it('still runs a built-in verb on the new node', async () => {
+      const { ran } = midRemount('mid', 'pick');
+      const result = await executor.executeAction('mid', { action: 'click', waitOptions });
+      expect(result.error, `unexpected error: ${result.error}`).toBeUndefined();
+      expect(result.success).toBe(true);
+      expect(ran).toEqual(['dom click']);
+    });
+
+    it('runs the handler of the registration that owns the new node', async () => {
+      for (const oldVerb of ['pick', 'other']) {
+        const id = `mid-${oldVerb}`;
+        const { el, ran } = midRemount(id, oldVerb);
+        registry.registerElement(`${id}-owner`, el, {
+          type: 'button',
+          customActions: { pick: { id: 'pick', label: 'Pick', handler: () => ran.push('new') } },
+        });
+        const result = await executor.executeAction(id, { action: 'pick', waitOptions });
+        expect(result.error, `unexpected error: ${result.error}`).toBeUndefined();
+        expect(ran).toEqual(['new']);
+      }
+    });
+
+    it("predicts from the new node's registration, never from the unmounted one", async () => {
+      const { el } = midRemount('mid', 'pick', { reveals: ['old-menu'] });
+      const request = { action: 'click', verifyEffect: true, waitOptions };
+      const unowned = await executor.executeAction('mid', request);
+      expect(unowned.success).toBe(true);
+      expect(unowned.effectVerification).toBeUndefined();
+
+      registry.registerElement('mid-owner', el, { type: 'button', reveals: ['new-menu'] });
+      const owned = await executor.executeAction('mid', request);
+      expect(owned.success).toBe(true);
+      expect(owned.effectVerification?.predicted.elementsAppear).toEqual([{ id: 'new-menu' }]);
+    });
+  });
+
+  it('refuses a verb as stale when the wait ends while the element remounts', async () => {
+    const first = document.createElement('button');
+    first.setAttribute('data-testid', 'mid-late');
+    first.disabled = true;
+    container.appendChild(first);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    const run = track(
+      executor.executeAction('mid-late', { action: 'click', waitOptions: { timeout: 1000 } })
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(run.state, run.why).toBe('pending');
+    first.remove();
+    const { ran } = midRemount('mid-late', 'click');
+    await vi.advanceTimersByTimeAsync(100);
+    expect(run.state, run.why).toBe('fulfilled');
+    const result = await run.result;
+    expect(result.failureDetails?.errorCode).toBe('UB-STALE-ELEMENT');
+    expect(result.waitDurationMs).toBe(100);
+    expect(ran).toEqual([]);
+  });
+
   it('waits for the remounted node to be registered, whatever its data-testid', async () => {
     // A hook registers after the node is in the page, so for a while the new
     // node answers an identifier lookup with nobody's handlers behind it.
