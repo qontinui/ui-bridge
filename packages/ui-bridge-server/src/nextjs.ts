@@ -306,6 +306,10 @@ function extractParams(path: string, route: RouteDefinition): Record<string, str
   return params;
 }
 
+const RENDER_LOG_ROUTE = UI_BRIDGE_ROUTES.find(
+  (route) => route.method === 'GET' && route.path === '/render-log'
+)!;
+
 /**
  * Individual route handler creators for more granular control
  */
@@ -314,17 +318,10 @@ export function createRenderLogHandlers(handlers: UIBridgeServerHandlers) {
     async GET(request: NextRequest): Promise<Response> {
       const read = readQueryOf(request);
       if (!read.ok) return jsonResponse(wrapError(read.message, 'INVALID_REQUEST'), 400);
-      const intOf = (key: string): number | undefined => {
-        const value = queryValue(read.query, key);
-        return value ? parseInt(value) : undefined;
-      };
-      const query: RenderLogQuery = {
-        type: queryValue(read.query, 'type') as RenderLogQuery['type'],
-        since: intOf('since'),
-        until: intOf('until'),
-        limit: intOf('limit'),
-      };
-      const result = await handlers.getRenderLog(query);
+      // The catch-all's reading: numbers typed by the route, anything else refused.
+      const typed = typedRouteQuery<RenderLogQuery>(RENDER_LOG_ROUTE, read.query as RenderLogQuery);
+      if (!typed.ok) return jsonResponse(wrapError(typed.message, 'INVALID_REQUEST'), 400);
+      const result = await handlers.getRenderLog(typed.query);
       return jsonResponse(result);
     },
     async DELETE(): Promise<Response> {

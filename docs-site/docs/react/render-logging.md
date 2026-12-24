@@ -40,12 +40,12 @@ Two `config` options belong to it:
 
 ## When an Entry Is Written
 
-| Entry type                       | Written                                                                                                            |
-| -------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `snapshot`                       | When the log starts, after each navigation, and whenever you capture one                                           |
-| `navigation`                     | When the address changes through `pushState`, `replaceState`, or back and forward                                  |
-| `change`                         | Just before the next snapshot: one entry with the changes since the last one (the newest 1000 on a very busy page) |
-| `interaction`, `error`, `custom` | Only when your app calls `logInteraction()`, `logError()` or `logCustom()`                                         |
+| Entry type                       | Written                                                                                                                                 |
+| -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `snapshot`                       | When the log starts, after each navigation, and whenever you capture one                                                                |
+| `navigation`                     | When the address changes through `pushState`, `replaceState`, or back and forward                                                       |
+| `change`                         | Just before the next snapshot: one entry with the changes since the last one (past 2000 waiting changes, only the newest 1000 are kept) |
+| `interaction`, `error`, `custom` | Only when your app calls `logInteraction()`, `logError()` or `logCustom()`                                                              |
 
 A change is therefore not in the log until something captures a snapshot. To see the changes that an action
 made, capture a snapshot after it.

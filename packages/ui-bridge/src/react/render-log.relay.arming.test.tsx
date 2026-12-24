@@ -106,3 +106,11 @@ it('turned off after it ran, the tab refuses instead of answering the stopped lo
   expect(answer.success).toBe(false);
   expect(answer.error).toContain('RENDER_LOG_UNAVAILABLE');
 });
+
+it('a tab with no log at all refuses instead of answering an empty list', async () => {
+  const readRenderLog = openRelay();
+  render(<RelayTab />);
+  const answer = await readRenderLog();
+  expect(answer.success).toBe(false);
+  expect(answer.error).toContain('RENDER_LOG_UNAVAILABLE');
+});

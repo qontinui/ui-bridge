@@ -127,6 +127,19 @@ page(
   fence(["useBridge().run('a');", 'handleSubmit();', 'const p = <Panel title={label} />;'])
 );
 page('unknown-owner.md', fence(['const f = (v: unknown) => { const { a } = v; };']));
+page(
+  'hidden-members.md',
+  fence(['const p = <PanelRenamed titel="a">x</PanelRenamed>;']),
+  fence(["usePageRenamed({ name: 'a', route: '/a' });"]),
+  fence(['const [items] = useListRenamed();', 'items.nope;']),
+  fence(['const { a } = useBridgeRenamed() ?? {};']),
+  fence(['const { a } = useBridgeRenamed() || {};'])
+);
+page(
+  'nothing-hidden.md',
+  fence(['const p = <Wrapper><button onClick={handleClick} /></Wrapper>;']),
+  fence(['const [value, setValue] = useValue();', 'setValue(value);'])
+);
 // What React's hooks hold when a fragment leaves out the type argument.
 const hooks = "import { useRef, useState } from 'react';";
 page(
@@ -151,6 +164,12 @@ page('wrong-import.md', fence(["import { Brigde } from '@qontinui/ui-bridge';"])
 page('ts-ignore.md', fence(['// @ts-ignore', 'useBridge().renderLog;']));
 page('vite.md', fence(['const on = import.meta.env.DEV && import.meta.nope;']));
 page('js.md', fence(['const o = {};', 'o.added = 1;', 'useBridge().nope;'], 'js'));
+page(
+  'js-own-object.md',
+  fence(['const o = { x: 1 };', 'o.y = 2;', "o['z'] = 3;", 'o.y; o.nope;'], 'js'),
+  fence(['const b = useBridge();', 'b.y = 2;', "b['z'] = 3;"], 'js'),
+  fence(['const o = { x: 1 };', 'o.y = 2;'], 'ts')
+);
 page('vue.md', fence(['<template/>', '<script>', 'useBridge().nope;', '</script>'], 'vue'));
 page('other-language.md', fence(['useBridge().nope;'], 'python'));
 
@@ -260,6 +279,11 @@ test('members of a name declared nowhere count as not judged, never as a pass', 
   assert.deepEqual(statuses('renamed.md'), ['not-judged']);
 });
 
+test('a name declared nowhere hides props, keys, fallbacks and array elements too', () => {
+  assert.deepEqual(statuses('hidden-members.md'), Array(5).fill('not-judged'));
+  assert.deepEqual(statuses('nothing-hidden.md'), Array(2).fill('nothing-to-judge'));
+});
+
 test('a helper a fragment only calls or passes on hides nothing', () => {
   assert.deepEqual(statuses('helper.md'), ['judged']);
 });
@@ -297,6 +321,10 @@ test('import.meta.env is known, and only that', () => {
 
 test('a js fence may add members to its own object, and is judged', () => {
   assert.deepEqual(found('js.md'), ['4: nope']);
+});
+
+test('a js fence may extend its own object, never one of ours; a ts fence neither', () => {
+  assert.deepEqual(found('js-own-object.md'), ['5: nope', '10: y', '11: z', '16: y']);
 });
 
 test('the script of a vue fence is judged on its own line, another language is not', () => {

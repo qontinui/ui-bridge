@@ -52,7 +52,7 @@ message that names the parameter.
 ```
 
 `GET /render-log?type=change&limit=1`. One `change` entry holds the changes since the last one was written. On a very busy page
-it keeps the newest 1000 of them:
+it drops the oldest: past 2000 waiting changes, only the newest 1000 are kept.
 
 ```json
 {

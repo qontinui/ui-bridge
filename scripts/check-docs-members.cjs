@@ -46,9 +46,10 @@
 // (`Crypto` there is some library's, not the DOM's).
 //
 // So does a name that nobody provides, or that the page declares out of reach, but
-// only where the example uses members of what the name stands for (see
-// hidesMembers). Fragments call helpers like `handleSubmit()` all the time, and
-// nothing that could be judged is lost there.
+// only where the example uses members of what the name stands for, or gives it
+// props or an object whose keys would be judged (see hidesMembers). Fragments call
+// helpers like `handleSubmit()` all the time, and nothing that could be judged is
+// lost there.
 //
 // THE BLIND SPOT, PRINTED
 //
@@ -453,33 +454,60 @@ function isReference(node) {
 }
 
 /**
- * Does the example use members of what `node`, a name without a declaration,
- * stands for? It does in `x.a`, `x().a`, `const { a } = x()`, `const v = x()` and
- * with `x` as a type. It does not in `x(1);`, `[a, b] = x()` or `onPress={x}`,
- * where nothing that could be judged is lost.
+ * Would this gate judge a member here if `node`, a name without a declaration, had
+ * a type? It would in
+ *
+ *   x.a   x().a   const { a } = x()   const { a } = x() ?? {}   const v = x()
+ *   const [v] = x()   where the example then uses a member of `v`
+ *   x({ a: 1 })   <x a={1} />   and with `x` as a type.
+ *
+ * It would not in `x(1);`, `<x>…</x>` or `onPress={x}`, where nothing is lost.
  */
-function hidesMembers(node) {
+function hidesMembers(node, sf, seen = new Set()) {
   if (ts.isTypeReferenceNode(node.parent) || ts.isQualifiedName(node.parent)) return true;
+  if (ts.isJsxOpeningElement(node.parent) || ts.isJsxSelfClosingElement(node.parent)) {
+    return node.parent.attributes.properties.length > 0;
+  }
+  const isKeyed = (a) => ts.isObjectLiteralExpression(a) && a.properties.length > 0;
   let value = node;
-  while (
-    ts.isAwaitExpression(value.parent) ||
-    ts.isParenthesizedExpression(value.parent) ||
-    ts.isNonNullExpression(value.parent) ||
-    ((ts.isCallExpression(value.parent) || ts.isNewExpression(value.parent)) &&
-      value.parent.expression === value)
-  ) {
-    value = value.parent;
+  for (;;) {
+    const { parent } = value;
+    if (
+      (ts.isCallExpression(parent) || ts.isNewExpression(parent)) &&
+      parent.expression === value
+    ) {
+      if (parent.arguments?.some(isKeyed)) return true;
+    } else if (
+      !ts.isAwaitExpression(parent) &&
+      !ts.isParenthesizedExpression(parent) &&
+      !ts.isNonNullExpression(parent) &&
+      !(ts.isBinaryExpression(parent) && FALLBACK_OPERATORS.has(parent.operatorToken.kind))
+    ) {
+      break;
+    }
+    value = parent;
   }
   const { parent } = value;
   if (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) {
     return parent.expression === value;
   }
-  return (
-    ts.isVariableDeclaration(parent) &&
-    parent.initializer === value &&
-    !ts.isArrayBindingPattern(parent.name)
-  );
+  if (!ts.isVariableDeclaration(parent) || parent.initializer !== value) return false;
+  if (!ts.isArrayBindingPattern(parent.name)) return true;
+  if (parent.name.elements.some((e) => e.name && ts.isObjectBindingPattern(e.name))) return true;
+  const names = new Set(bindingNames(parent.name).filter((name) => !seen.has(name)));
+  for (const name of names) seen.add(name);
+  const usesMember = (n) =>
+    (ts.isIdentifier(n) && names.has(n.text) && isReference(n) && hidesMembers(n, sf, seen)) ||
+    ts.forEachChild(n, usesMember) ||
+    false;
+  return usesMember(sf);
 }
+
+/** `x() ?? {}` and `x() || {}` are what `x()` is. */
+const FALLBACK_OPERATORS = new Set([
+  ts.SyntaxKind.QuestionQuestionToken,
+  ts.SyntaxKind.BarBarToken,
+]);
 
 /** The names one example uses and does not provide, and what they resolve to today. */
 function missingNames(program, sf) {
@@ -496,7 +524,7 @@ function missingNames(program, sf) {
   const hiding = new Set();
   const visit = (node) => {
     if (ts.isIdentifier(node) && isReference(node)) {
-      if (hidesMembers(node)) hiding.add(node.text);
+      if (hidesMembers(node, sf)) hiding.add(node.text);
     }
     if (ts.isIdentifier(node) && isReference(node) && !unresolved.has(node.text)) {
       const symbol = ts.isShorthandPropertyAssignment(node.parent)
@@ -554,6 +582,49 @@ function memberError(diagnostic) {
   if (EXPORT_ERRORS.has(code) && !/\.\s*$/.test(file.text.slice(0, start))) return null;
   const text = chain.find((link) => MEMBER_ERRORS.has(link.code))?.text;
   return text && !ON_NO_MEMBERS.test(text) ? text : null;
+}
+
+/**
+ * Where a js example uses a member it gave its own object: `const o = { x: 1 };
+ * o.y = 2;` is how JavaScript adds `y`, and TypeScript allows it only on an empty
+ * `{}`. Returns the positions of such uses. An object of any other type, ours
+ * included, is not the example's to extend.
+ */
+function addedMembers(program, sf) {
+  const checker = program.getTypeChecker();
+  const uses = [];
+  const added = new Map();
+  const record = (owner, name, at, isAssigned) => {
+    const literal = checker.getTypeAtLocation(owner).symbol?.declarations?.[0];
+    if (!literal || !ts.isObjectLiteralExpression(literal) || literal.getSourceFile() !== sf)
+      return;
+    uses.push({ literal, name, start: at.getStart(sf) });
+    if (!isAssigned) return;
+    if (!added.has(literal)) added.set(literal, new Set());
+    added.get(literal).add(name);
+  };
+  const visit = (node) => {
+    const isAssigned =
+      ts.isBinaryExpression(node.parent ?? node) &&
+      node.parent?.left === node &&
+      node.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken;
+    if (ts.isPropertyAccessExpression(node)) {
+      record(node.expression, node.name.text, node.name, isAssigned);
+    } else if (
+      ts.isElementAccessExpression(node) &&
+      ts.isStringLiteralLike(node.argumentExpression)
+    ) {
+      record(node.expression, node.argumentExpression.text, node, isAssigned);
+    } else if (ts.isObjectBindingPattern(node)) {
+      for (const e of node.elements) {
+        const key = e.propertyName ?? e.name;
+        if (ts.isIdentifier(key)) record(node, key.text, key, false);
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  return new Set(uses.filter((u) => added.get(u.literal)?.has(u.name)).map((u) => u.start));
 }
 
 /**
@@ -727,10 +798,11 @@ function checkMembers(documents, packages) {
   for (const page of pages) {
     for (const example of page.examples) {
       const sf = program.getSourceFile(example.file);
+      const ownMembers = example.js ? addedMembers(program, sf) : new Set();
       let found = 0;
       for (const d of program.getSemanticDiagnostics(sf)) {
         const message = memberError(d);
-        if (!message) continue;
+        if (!message || ownMembers.has(d.start)) continue;
         const { line } = sf.getLineAndCharacterOfPosition(d.start);
         result.findings.push({ file: page.file, line: example.line + line, message });
         found += 1;
