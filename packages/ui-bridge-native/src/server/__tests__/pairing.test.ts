@@ -571,7 +571,9 @@ describe('the signature', () => {
 
   it('keeps refusing a replay after the bounded cache has evicted its nonce', async () => {
     const now = Date.now();
-    vi.useFakeTimers({ now, toFake: ['Date'] });
+    // Both clocks: with only the wall clock frozen, a loop that takes over 5 s on a
+    // loaded machine reads as the clock stepping back, which re-bases the floor.
+    fakeClocks(now);
     try {
       const { http } = await started({ pairingStore: memoryStore(TOKEN) });
       const first = signed(TOKEN, { ts: now + 1 });
@@ -584,7 +586,7 @@ describe('the signature', () => {
     } finally {
       vi.useRealTimers();
     }
-  });
+  }, 30_000);
 
   it('keeps refusing a nonce the expiry sweep forgot, on a runtime that cannot see a step', async () => {
     const now = Date.now();
@@ -607,7 +609,7 @@ describe('the signature', () => {
       vi.unstubAllGlobals();
       vi.useRealTimers();
     }
-  });
+  }, 30_000);
 
   it.each([
     ['another method', { method: 'POST' }],

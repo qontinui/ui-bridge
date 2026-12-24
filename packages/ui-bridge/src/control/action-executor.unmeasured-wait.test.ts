@@ -6,7 +6,7 @@
  * timeout, and it never meets a wait for hidden.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { UIBridgeRegistry } from '../core/registry';
 import type { GeometryReading } from '../core/types';
 import { makeSceneHost, reading } from '../core/__fixtures__/geometry-scene';
@@ -24,8 +24,18 @@ describe('waits on an unmeasured visibility', () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     document.body.innerHTML = '';
   });
+
+  // Fake timers: on real ones a loaded machine can end the wait before the removal.
+  async function unregisterDuring<T>(wait: () => Promise<T>): Promise<T> {
+    vi.useFakeTimers();
+    setTimeout(() => registry.unregisterElement('ship'), 30);
+    const pending = wait();
+    await vi.advanceTimersByTimeAsync(300);
+    return pending;
+  }
 
   function register(value: GeometryReading | null) {
     registry.registerElement('ship', makeSceneHost(), {
@@ -86,25 +96,21 @@ describe('waits on an unmeasured visibility', () => {
 
   it('an entity unregistered during a wait for hidden meets it', async () => {
     register(null);
-    setTimeout(() => registry.unregisterElement('ship'), 30);
-    const result = await waitForHidden();
+    const result = await unregisterDuring(waitForHidden);
     expect(result.met).toBe(true);
   });
 
   it('a click that waited for an entity unregistered meanwhile times out', async () => {
     register(null);
-    setTimeout(() => registry.unregisterElement('ship'), 30);
-    const response = await clickWhenVisible();
+    const response = await unregisterDuring(clickWhenVisible);
     expect(response.failureDetails?.errorCode).toBe('UB-ACTION-TIMEOUT');
   });
 
   it('so does one that waited, by default, on a hidden entity', async () => {
     register(HIDDEN);
-    setTimeout(() => registry.unregisterElement('ship'), 30);
-    const response = await executor.executeAction('ship', {
-      action: 'click',
-      waitOptions: { timeout: 150 },
-    });
+    const response = await unregisterDuring(() =>
+      executor.executeAction('ship', { action: 'click', waitOptions: { timeout: 150 } })
+    );
     expect(response.failureDetails?.errorCode).toBe('UB-ACTION-TIMEOUT');
   });
 });
