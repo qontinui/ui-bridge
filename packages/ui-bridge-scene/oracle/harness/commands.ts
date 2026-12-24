@@ -224,6 +224,7 @@ async function replay(req: CliRequest): Promise<CliResult> {
       lines.push(`  ${c.family}/${c.id}: ${last!.outcome} ${v?.check} ${v?.class ?? v?.reason}`);
     }
   }
+  if (!lines.length) lines.push('replay: the report names no case that did not pass');
   return { text: lines.join('\n'), exit: allPassed ? 0 : 1 };
 }
 
