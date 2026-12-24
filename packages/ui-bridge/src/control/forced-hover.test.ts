@@ -698,6 +698,15 @@ describe('forcePseudoState — the discovery rescan (Phase 5a, jsdom)', () => {
     document.body.appendChild(root);
   }
 
+  /**
+   * Freeze the clock each rescan is judged against {@link RESCAN_TIMEOUT_MS} by,
+   * for a test whose subject is not the budget: on a loaded machine a rescan can
+   * overrun it, and `rescan-timeout` then replaces the outcome under test.
+   */
+  const freezeRescanClock = (): void => {
+    vi.useFakeTimers({ toFake: ['performance'] });
+  };
+
   const el = (id: string): HTMLElement => document.getElementById(id)!;
   const draws = (e: Element): boolean => {
     const cs = getComputedStyle(e);
@@ -799,6 +808,7 @@ describe('forcePseudoState — the discovery rescan (Phase 5a, jsdom)', () => {
   });
 
   it('an element the post-settle rescan registers is revealed with appeared: true; a non-drawing one is dropped', async () => {
+    freezeRescanClock();
     setup();
     const registered = new Map<string, Element>([['header', el('header')]]);
     let calls = 0;
@@ -921,6 +931,7 @@ describe('forcePseudoState — the discovery rescan (Phase 5a, jsdom)', () => {
   });
 
   it('a rejecting rescan, or one that fails only after the settle, is rescan-threw too', async () => {
+    freezeRescanClock();
     setup();
     const rejecting = await forcePseudoState(el('header'), 'hover', {
       registry: {
@@ -1032,6 +1043,7 @@ describe('forcePseudoState — the discovery rescan (Phase 5a, jsdom)', () => {
   });
 
   it('a baseline that ran no rescanner is never a complete reveal, even when the post-settle call ran one', async () => {
+    freezeRescanClock();
     setup();
     const d = discovery(['rest', 'late']);
     let calls = 0;
@@ -1084,6 +1096,7 @@ describe('forcePseudoState — the discovery rescan (Phase 5a, jsdom)', () => {
   });
 
   it('rescanners: 0 is reported as is, and never as a complete reveal', async () => {
+    freezeRescanClock();
     setup();
     const none = await forcePseudoState(el('header'), 'hover', {
       registry: { getAllElements: () => [], rescan: () => ({ rescanners: 0 }) },
