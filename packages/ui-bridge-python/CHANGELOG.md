@@ -1,5 +1,26 @@
 <!-- Written by scripts/release.mjs from .changeset fragments; do not edit by hand. -->
 
+## 0.9.1
+
+- The diagnostics catalog's recovery suggestions no longer carry a command that would change the page: `click close button`, `check page status` and `check health` are gone, and the advice they came with stays. (4f6117c6360b)
+- Detectors and reports treat an element whose visibility was not measured (`state.visibilityReason: 'unmeasured'`) as unknown. (2d76a2a9694f)
+
+  - Effect verification: a `visible` change with an unmeasured side is listed in the new, always-present `unobservable`. It satisfies no prediction and is no surprise. When it leaves a predicted fact unread, or nothing predicts, permits or scopes it out, it lowers `coverage` and the cycle reads `Partial`. A composed workflow then reads `unknown` with `hit_test_unmeasurable`.
+  - `ElementModification` gains `unmeasured`. `waitForChange`, the change category and trigger detection ignore such a change; diff summaries mark it `(visibility unmeasured)`.
+  - `POST /control/visibility` gains an always-present `unmeasured` list and the verdict `unknown_unmeasured`. A sweep that could not measure an element no longer reads `clear`.
+  - Page health counts such elements under `dimension: 'visibility'` with `hit_test_unmeasurable`. A page with nothing visible and something unmeasured answers `unknown` with that code instead of `input_missing`. So does a page that the measured elements leave nearly empty and the unmeasured ones could fill; it used to read `CRITICAL`.
+  - The state summary gains `visibilityUnmeasuredCount`, and compact elements gain `visibilityReason`. Error contexts, the inspector and the scene summary name the unmeasured elements.
+  - Python: `ElementState.visibility_reason` and `ElementModification.unmeasured`.
+- An element whose visibility was not measured (`state.visibilityReason: 'unmeasured'`, today a geometry-backed element whose reader returned nothing or said `unmeasured`) is read as unknown, not as hidden. `isVisibilityUnmeasured(state)` is exported for the same test. (b6e667d8cff6)
+
+  - `find` with `include_hidden: false`, `searchElements` and the AI search keep it. `find('hidden …')` and `find('visible …')` do not claim it, and a miss names it in `reason`.
+  - A `visible` or `hidden` assertion on it answers `outcome: 'unknown'` with `hit_test_unmeasurable`. A `hidden` assertion used to pass. `assert_element` results gain `outcome` and an always-present `unknown` list, and its predicate is no longer counted in `checked`.
+  - A wait for it to be absent or hidden is never met. A wait for `state: { visible: true }` that runs out on it answers `UB-OBS-HIT-TEST-UNMEASURABLE` instead of `UB-ACTION-TIMEOUT`, and `wait-for-element` and `wait-for-element-condition` answer `reason: 'unmeasured'`. An element `expect` that cannot be decided for that reason carries it too, beside `passed: false`.
+  - Semantic snapshots gain an always-present `visibilityUnmeasured` list of ids, and summaries say `visibility unmeasured`.
+  - A geometry row's top-level `visible` is now the bounding-box hint it is documented as. Its verdict is `state.visible`.
+
+  A natural-language action (`aiExecute`, in page) that fails inside the action executor now answers the executor's own code and that code's advice, instead of always `UB-ACTION-FAILED`. Over the relay the code is still in `failureDetails`, under `ACTION_REJECTED`. `wait for X to be hidden` (also `gone`, `disabled`, `enabled`, `focused` and similar) waits for that condition; it used to wait for visible. `wait until X is …` reads its condition too, and so do verbs such as `to appear`, `to disappear` and `to go away`. After `to be` or `is`, a condition it does not know answers `UB-PARSE-ERROR`.
+
 ## 0.9.0
 
 - Every action that was dispatched says how, and whether a user's own input could (57e0aad8ba39)

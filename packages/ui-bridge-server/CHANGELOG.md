@@ -1,5 +1,17 @@
 <!-- Written by scripts/release.mjs from .changeset fragments; do not edit by hand. -->
 
+## 0.13.2
+
+- Detectors and reports treat an element whose visibility was not measured (`state.visibilityReason: 'unmeasured'`) as unknown. (2d76a2a9694f)
+
+  - Effect verification: a `visible` change with an unmeasured side is listed in the new, always-present `unobservable`. It satisfies no prediction and is no surprise. When it leaves a predicted fact unread, or nothing predicts, permits or scopes it out, it lowers `coverage` and the cycle reads `Partial`. A composed workflow then reads `unknown` with `hit_test_unmeasurable`.
+  - `ElementModification` gains `unmeasured`. `waitForChange`, the change category and trigger detection ignore such a change; diff summaries mark it `(visibility unmeasured)`.
+  - `POST /control/visibility` gains an always-present `unmeasured` list and the verdict `unknown_unmeasured`. A sweep that could not measure an element no longer reads `clear`.
+  - Page health counts such elements under `dimension: 'visibility'` with `hit_test_unmeasurable`. A page with nothing visible and something unmeasured answers `unknown` with that code instead of `input_missing`. So does a page that the measured elements leave nearly empty and the unmeasured ones could fill; it used to read `CRITICAL`.
+  - The state summary gains `visibilityUnmeasuredCount`, and compact elements gain `visibilityReason`. Error contexts, the inspector and the scene summary name the unmeasured elements.
+  - Python: `ElementState.visibility_reason` and `ElementModification.unmeasured`.
+- `dependencies` `@qontinui/ui-bridge` is now `>=0.93.0 <1` (co-release).
+
 ## 0.13.1
 
 - The Next.js adapter serves ids that contain a `/`. Next decodes each catch-all segment before the handler sees it, so an element id such as `nav-/admin/coord/ci` was split into several path segments and `/control/element/:id` (and every other `:id` route) answered 404 or matched a different route. Each segment now stays one path segment, and the id reaches the handler exactly as registered. The `/tabs/:tabId/*` routes no longer decode an id twice, so a tab id holding a `%` is served too. (ff0b8d8e22b3)
