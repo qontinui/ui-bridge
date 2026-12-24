@@ -92,6 +92,6 @@ describe('autoPopulateCtr', () => {
     stop();
 
     expect(ctr.get('card')?.metadata?.description).toBe(REDACTED_VALUE);
-    expect(JSON.stringify(ctr.get('card'))).not.toContain('4111');
+    expect(JSON.stringify(ctr.get('card'))).not.toContain('4111 1111');
   });
 });

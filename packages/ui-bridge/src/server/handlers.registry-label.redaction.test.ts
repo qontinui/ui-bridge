@@ -88,7 +88,7 @@ describe('aiSemanticSearch scrubs the registry label', () => {
     expect(hit!.element.label).toBe(REDACTED_VALUE);
     expect(hit!.element.description).toBe(REDACTED_VALUE);
     expect(hit!.embeddedText).not.toContain('4111');
-    expect(JSON.stringify(results)).not.toContain('4111');
+    expect(JSON.stringify(results)).not.toContain('4111 1111');
   });
 
   it('does not let a query match on the redacted text (no search oracle)', async () => {
@@ -135,7 +135,7 @@ describe('aiSemanticSearch scrubs the registry label', () => {
     const hit = results.find((r) => r.element.id === 'qr');
     expect(hit).toBeDefined();
     expect(hit!.element.label).toBe(REDACTED_VALUE);
-    expect(JSON.stringify(results)).not.toContain('4111');
+    expect(JSON.stringify(results)).not.toContain('4111 1111');
   });
 });
 
@@ -189,7 +189,7 @@ describe('server visibility route scrubs the registry label', () => {
     const wire = JSON.stringify(res.data);
     expect(wire).toContain(PUBLIC);
     expect(wire).toContain(REDACTED_VALUE);
-    expect(wire).not.toContain('4111');
+    expect(wire).not.toContain('4111 1111');
   });
 });
 

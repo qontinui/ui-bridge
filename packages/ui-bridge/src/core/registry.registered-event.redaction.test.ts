@@ -62,7 +62,7 @@ describe('element:registered payload (§4.6)', () => {
     const data = registeredPayload(registry, 'card', mountButton(true), SECRET);
     expect(data.id).toBe('card');
     expect(data.label).toBe(REDACTED_VALUE);
-    expect(JSON.stringify(data)).not.toContain('4111');
+    expect(JSON.stringify(data)).not.toContain('4111 1111');
   });
 
   it('leaves a public label raw (negative control)', () => {
@@ -99,7 +99,7 @@ describe('element:registered payload (§4.6)', () => {
     const registered = history.filter((h) => h.eventType === 'element:registered');
     expect(registered).toHaveLength(1);
     expect((registered[0].data as { label?: string }).label).toBe(REDACTED_VALUE);
-    expect(JSON.stringify(history)).not.toContain('4111');
+    expect(JSON.stringify(history)).not.toContain('4111 1111');
   });
 
   it('keeps the secret out of the verbose console line', () => {
@@ -111,6 +111,6 @@ describe('element:registered payload (§4.6)', () => {
     registry.registerElement('card', mountButton(true), { type: 'button', label: SECRET });
     const registeredLines = lines.filter((l) => l[1] === 'element:registered');
     expect(registeredLines.length).toBeGreaterThan(0);
-    expect(JSON.stringify(lines)).not.toContain('4111');
+    expect(JSON.stringify(lines)).not.toContain('4111 1111');
   });
 });

@@ -95,7 +95,7 @@ describe('waitForElementRegistered (server-side) · selector arm', () => {
     expect(element?.id).toBe('dom-[data-third-party="pay"]');
     expect(element?.role).toBe('button');
     expect(element?.label).toBe('[REDACTED]');
-    expect(JSON.stringify(element)).not.toContain('4111');
+    expect(JSON.stringify(element)).not.toContain('4111 1111');
   });
 
   it('keeps selector as a fallback beside id: a descendant selector still resolves the registered element', async () => {

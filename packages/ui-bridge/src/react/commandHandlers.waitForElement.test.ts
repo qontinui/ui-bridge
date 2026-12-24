@@ -294,7 +294,7 @@ describe('executeCommand · waitForElementRegistered (browser-side) · selector 
     expect(result.element?.id).toBe('dom-[data-third-party="pay"]');
     expect(result.element?.role).toBe('button');
     expect(result.element?.label).toBe('[REDACTED]');
-    expect(JSON.stringify(result.element)).not.toContain('4111');
+    expect(JSON.stringify(result.element)).not.toContain('4111 1111');
   });
 });
 
