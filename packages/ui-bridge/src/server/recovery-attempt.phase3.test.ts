@@ -41,16 +41,16 @@ describe('Phase 3 — attemptRecovery consumes sync RecoverySuggestion[] (no NL 
   beforeEach(() => resetGlobalRegistry());
   afterEach(() => resetGlobalRegistry());
 
-  it('selects the highest-confidence retryable command from a sync-click failure first', async () => {
+  it('tries the highest-confidence retryable suggestion of a sync-click failure first', async () => {
     // Exactly the suggestions a sync hidden-element click produces.
     const suggestedActions = getRecoverySuggestions('UB-ELEM-NOT-VISIBLE', {
       elementId: 'hidden-cta',
     });
 
     // Sanity: the catalog top (priority 1 / confidence 0.9) is the
-    // scroll/reveal command, and it is retryable.
+    // scroll/reveal advice. It names no command and is retryable.
     const top = [...suggestedActions].sort((a, b) => (b.confidence ?? 0) - (a.confidence ?? 0))[0];
-    expect(top.command).toBe('scroll to element');
+    expect(top.command).toBeUndefined();
     expect(top.retryable).toBe(true);
 
     const failure: StructuredFailureInfo = {
@@ -76,11 +76,11 @@ describe('Phase 3 — attemptRecovery consumes sync RecoverySuggestion[] (no NL 
     const data = res.data!;
     expect(data.attemptSucceeded).toBe(false);
     // Empty registry -> nothing recovers, but the *first* strategy attempted
-    // must be the highest-confidence retryable command (the scroll/reveal
+    // must be the highest-confidence retryable suggestion (the scroll/reveal
     // one), proving sync suggestions drove selection with no NL synthesis.
     expect(data.strategiesAttempted.length).toBeGreaterThan(0);
     expect(data.strategiesAttempted[0]).toBe(top.suggestion);
-    // The chosen first suggestion is the rendered scroll command (carries
+    // The chosen first suggestion is the rendered scroll advice (carries
     // the element id, not the raw placeholder).
     expect(data.strategiesAttempted[0]).toContain('hidden-cta');
     expect(data.strategiesAttempted[0]).not.toContain('${elementId}');

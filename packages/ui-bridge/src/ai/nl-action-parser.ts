@@ -607,6 +607,23 @@ export const NL_PAGE_SCROLL_STEP = 300;
 /** Targets that name the page itself rather than an element in it. */
 const PAGE_SCROLL_TARGETS = new Set(['', 'page', 'window', 'document', 'body', 'screen']);
 
+const TIMED_WAIT_TARGET = /^(\d+(?:\.\d+)?)\s*(ms|milliseconds?|s|secs?|seconds?)$/i;
+
+/**
+ * How long a wait that names a duration and no element ("wait 2 seconds") lasts,
+ * in milliseconds; undefined for any other instruction.
+ */
+export function timedWaitMs(action: ParsedAction): number | undefined {
+  if (action.action !== 'wait' || action.waitCondition) return undefined;
+  const match = action.targetDescription
+    .trim()
+    .replace(/[.!?]+$/, '')
+    .match(TIMED_WAIT_TARGET);
+  if (!match) return undefined;
+  const unit = match[2].toLowerCase();
+  return Number(match[1]) * (unit === 'ms' || unit.startsWith('milli') ? 1 : 1000);
+}
+
 /**
  * A page-level scroll: a scroll instruction that names a direction and no
  * element ("scroll down"), or names the page itself ("scroll the page down").

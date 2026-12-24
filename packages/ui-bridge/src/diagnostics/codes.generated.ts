@@ -184,7 +184,7 @@ export const DIAGNOSTICS: Record<UiBridgeErrorCode, DiagnosticEntry> = {
     ],
     recoveryTemplate: [
       { suggestion: "Check if the element is interactable", confidence: 0.7, retryable: false, priority: 1 },
-      { suggestion: "Wait and retry the action", command: "wait 1 second then retry", confidence: 0.6, retryable: true, priority: 2 },
+      { suggestion: "Wait and retry the action", command: "wait 1 second", confidence: 0.6, retryable: true, priority: 2 },
     ],
     category: "action",
   },
@@ -249,7 +249,7 @@ export const DIAGNOSTICS: Record<UiBridgeErrorCode, DiagnosticEntry> = {
       "The selector/id is wrong",
     ],
     recoveryTemplate: [
-      { suggestion: "Verify the element id/selector and that it is rendered before asserting", command: "wait for element", confidence: 0.5, retryable: true, priority: 1 },
+      { suggestion: "Verify the element id/selector and that it is rendered before asserting", confidence: 0.5, retryable: true, priority: 1 },
     ],
     category: "assertion",
   },
@@ -297,7 +297,7 @@ export const DIAGNOSTICS: Record<UiBridgeErrorCode, DiagnosticEntry> = {
       "An overlay changed effective visibility",
     ],
     recoveryTemplate: [
-      { suggestion: "Wait for the element to reach the expected visibility and re-assert", command: "wait for element", confidence: 0.6, retryable: true, priority: 1 },
+      { suggestion: "Wait for the element to reach the expected visibility and re-assert", confidence: 0.6, retryable: true, priority: 1 },
     ],
     category: "assertion",
   },
@@ -338,7 +338,7 @@ export const DIAGNOSTICS: Record<UiBridgeErrorCode, DiagnosticEntry> = {
     recoveryTemplate: [
       { suggestion: "Fill in required fields first", confidence: 0.8, retryable: false, priority: 1 },
       { suggestion: "Complete prerequisite steps", confidence: 0.7, retryable: false, priority: 2 },
-      { suggestion: "Wait for '${elementId}' to become enabled", command: "wait for element to be enabled", confidence: 0.6, retryable: true, priority: 3 },
+      { suggestion: "Wait for '${elementId}' to become enabled", confidence: 0.6, retryable: true, priority: 3 },
     ],
     category: "element",
   },
@@ -352,7 +352,7 @@ export const DIAGNOSTICS: Record<UiBridgeErrorCode, DiagnosticEntry> = {
     recoveryTemplate: [
       { suggestion: "Fill in required fields first", confidence: 0.8, retryable: false, priority: 1 },
       { suggestion: "Complete prerequisite steps in the form", confidence: 0.7, retryable: false, priority: 2 },
-      { suggestion: "Wait for the element to become enabled", command: "wait for element to be enabled", confidence: 0.6, retryable: true, priority: 3 },
+      { suggestion: "Wait for the element to become enabled", confidence: 0.6, retryable: true, priority: 3 },
     ],
     category: "element",
   },
@@ -365,7 +365,7 @@ export const DIAGNOSTICS: Record<UiBridgeErrorCode, DiagnosticEntry> = {
       "The element is in a different route or tab than the active one",
     ],
     recoveryTemplate: [
-      { suggestion: "Wait for the page to fully load, then look for '${elementId}' again", command: "wait for page to load", confidence: 0.7, retryable: true, priority: 1 },
+      { suggestion: "Wait for the page to fully load, then look for '${elementId}' again", confidence: 0.7, retryable: true, priority: 1 },
       { suggestion: "Use a different description for the element '${elementId}'", confidence: 0.8, retryable: false, priority: 2 },
       { suggestion: "Scroll the page to reveal '${elementId}'", command: "scroll down", confidence: 0.6, retryable: true, priority: 3 },
     ],
@@ -379,7 +379,7 @@ export const DIAGNOSTICS: Record<UiBridgeErrorCode, DiagnosticEntry> = {
       "pointer-events:none is set on the element or an ancestor",
     ],
     recoveryTemplate: [
-      { suggestion: "Scroll the element into the viewport", command: "scroll to element", confidence: 0.8, retryable: true, priority: 1 },
+      { suggestion: "Scroll the element into the viewport", confidence: 0.8, retryable: true, priority: 1 },
       { suggestion: "Wait for animations to complete", confidence: 0.7, retryable: true, priority: 2 },
     ],
     category: "element",
@@ -393,9 +393,9 @@ export const DIAGNOSTICS: Record<UiBridgeErrorCode, DiagnosticEntry> = {
       "The element has zero size or no layout box",
     ],
     recoveryTemplate: [
-      { suggestion: "Scroll to make '${elementId}' visible", command: "scroll to element", confidence: 0.9, retryable: true, priority: 1 },
+      { suggestion: "Scroll to make '${elementId}' visible", confidence: 0.9, retryable: true, priority: 1 },
       { suggestion: "Close any blocking modals or popups", confidence: 0.8, retryable: true, priority: 2 },
-      { suggestion: "Wait for any loading overlays to disappear", command: "wait for loading", confidence: 0.7, retryable: true, priority: 3 },
+      { suggestion: "Wait for any loading overlays to disappear", confidence: 0.7, retryable: true, priority: 3 },
     ],
     category: "element",
   },
@@ -442,7 +442,7 @@ export const DIAGNOSTICS: Record<UiBridgeErrorCode, DiagnosticEntry> = {
       "An async region has not resolved",
     ],
     recoveryTemplate: [
-      { suggestion: "Wait for the loading indicator to clear and re-run the health check", command: "wait for loading", confidence: 0.6, retryable: true, priority: 1 },
+      { suggestion: "Wait for the loading indicator to clear and re-run the health check", confidence: 0.6, retryable: true, priority: 1 },
     ],
     category: "system",
   },
@@ -453,7 +453,7 @@ export const DIAGNOSTICS: Record<UiBridgeErrorCode, DiagnosticEntry> = {
       "The page is stuck in a loading state",
     ],
     recoveryTemplate: [
-      { suggestion: "Wait for loading to complete and re-run the health check", command: "wait for loading", confidence: 0.6, retryable: true, priority: 1 },
+      { suggestion: "Wait for loading to complete and re-run the health check", confidence: 0.6, retryable: true, priority: 1 },
     ],
     category: "system",
   },
@@ -476,7 +476,7 @@ export const DIAGNOSTICS: Record<UiBridgeErrorCode, DiagnosticEntry> = {
       "The main content failed to mount",
     ],
     recoveryTemplate: [
-      { suggestion: "Wait for the page to finish loading and re-run the health check", command: "wait for page to load", confidence: 0.6, retryable: true, priority: 1 },
+      { suggestion: "Wait for the page to finish loading and re-run the health check", confidence: 0.6, retryable: true, priority: 1 },
     ],
     category: "system",
   },
@@ -523,7 +523,7 @@ export const DIAGNOSTICS: Record<UiBridgeErrorCode, DiagnosticEntry> = {
       "The page is mid-load",
     ],
     recoveryTemplate: [
-      { suggestion: "Wait for content to finish loading and re-run the health check", command: "wait for loading", confidence: 0.5, retryable: true, priority: 1 },
+      { suggestion: "Wait for content to finish loading and re-run the health check", confidence: 0.5, retryable: true, priority: 1 },
     ],
     category: "system",
   },
@@ -666,7 +666,7 @@ export const DIAGNOSTICS: Record<UiBridgeErrorCode, DiagnosticEntry> = {
       "The device viewport is unknown",
     ],
     recoveryTemplate: [
-      { suggestion: "Re-take the snapshot once the page has settled, then observe again", command: "wait for page to load", confidence: 0.6, retryable: true, priority: 1 },
+      { suggestion: "Re-take the snapshot once the page has settled, then observe again", confidence: 0.6, retryable: true, priority: 1 },
       { suggestion: "Supply the missing input explicitly (e.g. a snapshot or viewport) if the route accepts it", confidence: 0.5, retryable: false, priority: 2 },
     ],
     category: "system",
@@ -839,7 +839,7 @@ export const DIAGNOSTICS: Record<UiBridgeErrorCode, DiagnosticEntry> = {
       "The wrong app/tab is connected",
     ],
     recoveryTemplate: [
-      { suggestion: "Wait for the page to finish loading and observe again", command: "wait for page to load", confidence: 0.7, retryable: true, priority: 1 },
+      { suggestion: "Wait for the page to finish loading and observe again", confidence: 0.7, retryable: true, priority: 1 },
       { suggestion: "Confirm the UI Bridge provider is mounted in the app", confidence: 0.5, retryable: false, priority: 2 },
     ],
     category: "system",
