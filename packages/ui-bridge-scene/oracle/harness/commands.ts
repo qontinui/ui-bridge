@@ -93,7 +93,9 @@ function table(sweeps: Map<string, Sweep>): string[] {
         `(${(100 * report.unknownRate).toFixed(2)}%), ${redrawnCases} cases redrawn for boundary ties (${redraws} redraws) -> ${report.verdict}`
     );
     const { count: tied, of } = report.tie_unjudged;
-    lines.push(`  tie_unjudged: ${tied} of ${of} occludedBy checks`);
+    lines.push(
+      `  tie_unjudged: ${tied} of ${of} occludedBy checks with a blocker, casesWithTie: ${report.casesWithTie}`
+    );
     for (const [k, n] of Object.entries(report.failClasses)) lines.push(`  FAIL ${k}: ${n}`);
     for (const [k, n] of Object.entries(report.unknownReasons)) lines.push(`  UNKNOWN ${k}: ${n}`);
   }

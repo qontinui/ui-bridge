@@ -39,7 +39,9 @@ refuses.
 - `PASS` and `FAIL` are judged against the served contract `domain_spec/scene-bridge`.
 - `UNKNOWN(contract_undefined:<item>)` means the contract leaves the answer open.
   `UNKNOWN(tie:<item>)` means the world sits on a boundary.
-- A case is `FAIL` if any check fails, else `UNKNOWN` if any check is unknown.
+- A case is `FAIL` if any check fails, else `UNKNOWN` if any check is unknown or
+  none passed. The exception is an unjudged `occludedBy` tie (below), which
+  leaves an ordinary case to its other checks.
 - One entry per clause: `families.json` maps each check to its criterion.
 - Bounds are compared per edge, in the units the bridge serves (CSS px, rounded
   to 0.01). A device pixel ratio moves no bound.
@@ -52,7 +54,9 @@ and not the pick. An answer outside the set is `FAIL`. An answer inside it is
 `UNKNOWN(contract_undefined:tie-break)` for that check, never `PASS`, and the
 other checks still judge the case. So a case can read `PASS` with `occludedBy`
 unjudged: every report counts this per family as `tie_unjudged` (`count` of `of`
-`occludedBy` checks). Read it beside the pass count. It is common in `district`.
+`occludedBy` checks whose truth names a blocker) and `casesWithTie` (cases
+holding at least one unjudged tie). Read both beside the pass count. Ties are
+common in `district`.
 A deliberately generated tie (the honesty canary) reads `UNKNOWN` as a case.
 
 ## Generator choices that shape the numbers

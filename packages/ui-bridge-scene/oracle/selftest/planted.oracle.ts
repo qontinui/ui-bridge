@@ -6,7 +6,8 @@
 import { describe, expect, it } from 'vitest';
 import { CHECKS, type CheckName, type OracleCase, type Step } from '../case/schema';
 import { ceilingBridge } from '../compare/ceiling';
-import { runCase, type Verdict } from '../compare/compare';
+import { outcomeOf, runCase, type Verdict } from '../compare/compare';
+import { familyReport, serialise, tally } from '../compare/report';
 import type {
   ActionReport,
   Bridge,
@@ -241,9 +242,9 @@ describe('a tie in occludedBy', () => {
   });
 
   it('is counted in the report', async () => {
-    const { tally } = await import('../compare/report');
     const t = tally([await runCase(tied(), ceilingBridge)]);
     expect(t.tie_unjudged).toEqual({ count: 1, of: 1 });
+    expect(t.casesWithTie).toBe(1);
   });
 
   it('on purpose (the canary) reads UNKNOWN as a case', async () => {
@@ -260,4 +261,53 @@ describe('case validation', () => {
     const { validateCase } = await import('../case/schema');
     expect(() => validateCase({ ...world(), ...change })).toThrow(message);
   });
+});
+
+describe('a case outcome', () => {
+  const verdict = (outcome: Verdict['outcome'], tieUnjudged?: boolean): Verdict => ({
+    step: 0,
+    check: 'occludedBy',
+    criterion: 'SB-C5',
+    outcome,
+    tieUnjudged,
+  });
+  const pass = verdict('PASS');
+  const open = verdict('UNKNOWN');
+  const tie = verdict('UNKNOWN', true);
+  const fail = verdict('FAIL');
+  const ordinary = halfPanel();
+  const deliberate = { ...halfPanel(), hazards: ['canary:name-tie'] };
+
+  it.each([
+    ['PASS with an ordinary UNKNOWN', ordinary, [pass, open], 'UNKNOWN'],
+    ['PASS with an unjudged tie', ordinary, [pass, tie], 'PASS'],
+    ['PASS with an ordinary UNKNOWN, canary', deliberate, [pass, open], 'UNKNOWN'],
+    ['PASS with an unjudged tie, canary', deliberate, [pass, tie], 'UNKNOWN'],
+    ['a tie and nothing judged', ordinary, [tie], 'UNKNOWN'],
+    ['FAIL beside an UNKNOWN', ordinary, [pass, open, fail], 'FAIL'],
+    ['FAIL beside a tie', ordinary, [pass, tie, fail], 'FAIL'],
+    ['FAIL beside a tie, canary', deliberate, [tie, fail], 'FAIL'],
+  ])('%s reads %s', (_name, c, verdicts, want) => {
+    expect(outcomeOf(c, verdicts)).toBe(want);
+  });
+});
+
+describe('report', () => {
+  it('counts only checks with a blocker against ties', async () => {
+    // Two entities are read; only `box` has something in front of it.
+    const r = await runCase(world(), ceilingBridge);
+    const by = r.verdicts.filter((v) => v.check === 'occludedBy');
+    expect(by.length).toBeGreaterThan(by.filter((v) => v.blocked).length);
+    expect(tally([r]).tie_unjudged).toEqual({ count: 0, of: by.filter((v) => v.blocked).length });
+  });
+
+  it.each([Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY])(
+    'serialises a FAIL on a %s answer',
+    async (value) => {
+      const bad = box((e) => ({ occludedPct: value, bounds: { ...e.bounds!, width: value } }));
+      const report = familyReport([await runCase(world(), planted(bad))]);
+      expect(report.verdict).toBe('FAIL');
+      expect(serialise(report)).toContain(`"${value}"`);
+    }
+  );
 });
