@@ -14,6 +14,7 @@
 import type { ElementIdentifier } from './types';
 import { childPosition, isUniqueAnchor, sameTagSlot } from './sibling-index';
 import { cssStringBody, xpathLiteral } from './selector-literals';
+import { isDomElement } from './dom-node';
 
 /**
  * Data attributes used for element identification (in priority order).
@@ -237,7 +238,7 @@ export function findElementByIdentifier(
         XPathResult.FIRST_ORDERED_NODE_TYPE,
         null
       );
-      if (result.singleNodeValue instanceof HTMLElement) {
+      if (isDomElement(result.singleNodeValue)) {
         return result.singleNodeValue;
       }
     } catch {
@@ -287,7 +288,7 @@ export function findElementByIdentifier(
         XPathResult.FIRST_ORDERED_NODE_TYPE,
         null
       );
-      if (result.singleNodeValue instanceof HTMLElement) {
+      if (isDomElement(result.singleNodeValue)) {
         return result.singleNodeValue;
       }
     } catch {
