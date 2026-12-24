@@ -11,7 +11,8 @@ import { observeLongTasks } from '../../perf';
 
 type Emit = (event: AnyCapturedEvent) => void;
 
-export function installLongTaskCapture(emit: Emit): () => void {
+/** `replay`: also capture the long tasks that the browser has buffered from before. */
+export function installLongTaskCapture(emit: Emit, replay = true): () => void {
   if (typeof window === 'undefined') {
     return () => {};
   }
@@ -27,7 +28,7 @@ export function installLongTaskCapture(emit: Emit): () => void {
         });
       }
     },
-    { buffered: true }
+    { buffered: replay }
   );
 
   return () => {

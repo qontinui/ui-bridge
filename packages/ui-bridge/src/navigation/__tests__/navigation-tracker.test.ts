@@ -100,6 +100,29 @@ describe('NavigationTracker', () => {
       history.replaceState({}, '', '/');
     });
 
+    it('can be installed again, and goes on from the page where it stopped', () => {
+      const { pushState } = history;
+      tracker.install();
+      tracker.uninstall();
+      expect(history.pushState).toBe(pushState);
+
+      tracker.install();
+      history.pushState({}, '', '/again');
+      tracker.uninstall();
+      history.pushState({}, '', '/unseen');
+      tracker.install();
+
+      const navs = tracker.getRecentNavigations();
+      expect(navs.map((n) => `${n.trigger} ${new URL(n.to).pathname}`)).toEqual([
+        'initial /',
+        'push /again',
+        'initial /unseen',
+      ]);
+
+      // Clean up
+      history.replaceState({}, '', '/');
+    });
+
     it('fires onNavigation callback', () => {
       const callback = vi.fn();
       tracker.install(callback);

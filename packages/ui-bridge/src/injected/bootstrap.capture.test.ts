@@ -25,6 +25,7 @@ import { setGlobalRegistry, UIBridgeRegistry } from '../core/registry';
 import type { BrowserEventCapture } from '../debug/browser-capture';
 import type { AnyCapturedEvent, BrowserCaptureConfig } from '../debug/browser-capture-types';
 import { bridgeGlobal, setBridgeGlobal } from '../core/__fixtures__/bridge-global';
+import { stopTrackers } from '../react/UIBridgeProviderInit';
 import { bootInjected, settleInjectedCase } from './injected-case-fence';
 
 /** A `__UI_BRIDGE__` slot as the page holds it (unknown until narrowed). */
@@ -175,11 +176,7 @@ type ProviderInternals = ReturnType<
 function teardownProvider(internals: ProviderInternals | undefined): void {
   if (!internals) return;
   internals.renderLog?.stop();
-  internals.browserCapture?.setOnEvent(null);
-  internals.browserCapture?.uninstall();
-  internals.navigationTracker.uninstall();
-  internals.shortcutTracker.uninstall();
-  internals.toastCapture.uninstall();
+  stopTrackers(internals);
   internals.changeObserver.destroy();
   internals.wsClient?.disconnect();
 }

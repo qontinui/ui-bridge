@@ -10,7 +10,8 @@ import type { AnyCapturedEvent, LoafScriptAttribution } from '../browser-capture
 
 type Emit = (event: AnyCapturedEvent) => void;
 
-export function installLoafCapture(emit: Emit): () => void {
+/** `replay`: also capture the frames that the browser has buffered from before. */
+export function installLoafCapture(emit: Emit, replay = true): () => void {
   if (typeof window === 'undefined' || typeof PerformanceObserver === 'undefined') {
     return () => {};
   }
@@ -44,7 +45,7 @@ export function installLoafCapture(emit: Emit): () => void {
       }
     });
 
-    observer.observe({ type: 'long-animation-frame' as string, buffered: true });
+    observer.observe({ type: 'long-animation-frame' as string, buffered: replay });
 
     return () => {
       observer.disconnect();

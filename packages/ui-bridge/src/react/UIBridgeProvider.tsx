@@ -48,7 +48,10 @@ import { UndoTracker } from '../undo';
 import {
   initializeUIBridge,
   exposeProviderOnWindow,
+  publishProviders,
   clearProvidersOnWindow,
+  startTrackers,
+  stopTrackers,
   type UIBridgeInternals,
 } from './UIBridgeProviderInit';
 
@@ -215,14 +218,6 @@ export function UIBridgeProvider({
     [registry, executor]
   );
 
-  // Render log lifecycle.
-  useEffect(() => {
-    if (features.renderLog && renderLog) {
-      renderLog.start();
-      return () => renderLog.stop();
-    }
-  }, [features.renderLog, renderLog]);
-
   // Metrics wiring.
   useEffect(() => {
     if (!metrics) return;
@@ -343,7 +338,39 @@ export function UIBridgeProvider({
     setGlobalRegistry(registry);
   }, [registry]);
 
-  // Unmount cleanup — tear down every tracker the init step installed.
+  // The trackers start in the first render, so that they miss nothing of the mount,
+  // and the render log starts right after it. They stop when this provider unmounts
+  // or an <Activity> hides it, and start again when the <Activity> shows it again.
+  // Stopping and starting wait one microtask:
+  // - In development, React's StrictMode cleans up the effects of what it has just
+  //   mounted and runs them again. Stopping in between would lose what the app had
+  //   already begun, such as a request in flight.
+  // - Where one provider is hidden as another is shown, the first one's patches
+  //   come off the page before the second one's go on.
+  // So what the app does in its own effects as it is shown again comes too early
+  // to be recorded.
+  const logRenders = Boolean(features.renderLog);
+  const mountedRef = useRef(false);
+  useEffect(() => {
+    const settle = () => {
+      if (mountedRef.current) startTrackers(internals, logRenders);
+      else stopTrackers(internals);
+    };
+    mountedRef.current = true;
+    queueMicrotask(settle);
+    return () => {
+      mountedRef.current = false;
+      queueMicrotask(settle);
+    };
+  }, [internals, logRenders]);
+
+  // The diagnostics list what is mounted.
+  useEffect(() => {
+    publishProviders(internals);
+    return clearProvidersOnWindow;
+  }, [internals]);
+
+  // Unmount cleanup — everything else the init step set up.
   // Note: we deliberately do NOT call resetGlobalRegistry() here. A nested or
   // sibling provider may still be mounted (or about to remount under React
   // StrictMode), and clearing the global mid-flight strands every consumer
@@ -354,25 +381,10 @@ export function UIBridgeProvider({
   // `resetGlobalRegistryIfOwnedBy`, which resets only a global it still owns.
   useEffect(() => {
     return () => {
-      renderLog?.stop();
-      browserCapture?.setOnEvent(null);
-      browserCapture?.uninstall();
-      navigationTracker.uninstall();
-      shortcutTracker.uninstall();
-      toastCapture.uninstall();
       changeObserver.destroy();
       wsClient?.disconnect();
-      clearProvidersOnWindow();
     };
-  }, [
-    renderLog,
-    browserCapture,
-    navigationTracker,
-    shortcutTracker,
-    toastCapture,
-    changeObserver,
-    wsClient,
-  ]);
+  }, [changeObserver, wsClient]);
 
   // ── WebSocket API ─────────────────────────────────────────────────────────
   const wsConnect = useCallback(async () => {

@@ -314,6 +314,7 @@ import {
   type InstrumentUnavailable,
 } from '../core/instrument-unavailable';
 import { replaceMethod } from '../core/replace-method';
+import { watchHistory } from '../core/watch-history';
 import {
   CONSOLE_ERRORS_QUERY_TYPES,
   ERROR_SNAPSHOTS_QUERY_TYPES,
@@ -5644,52 +5645,17 @@ export async function executeCommand(
           done({ from, to, elapsedMs: Date.now() - started });
         };
 
-        // Hook 1: popstate (covers back/forward + manually-dispatched
-        // popstate events that React Router v6 uses).
-        const popstateHandler = () => {
-          if (typeof window === 'undefined') return;
-          const current = window.location.pathname;
-          const from = lastFrom;
-          lastFrom = current;
-          checkAndFire(from, current);
-        };
-        if (typeof window !== 'undefined') {
-          window.addEventListener('popstate', popstateHandler);
-          cleanups.push(() => window.removeEventListener('popstate', popstateHandler));
-        }
-
-        // Hook 2: history.pushState / replaceState wrap. React Router and
-        // every other client-side router calls one of these to mutate
-        // location.pathname; the native methods don't dispatch events, so we
-        // wrap them with a synchronous tap that fires the matcher. Restores
-        // the originals on cleanup.
+        // This sees pushState, replaceState and popstate: back and forward, and
+        // the events that a page dispatches itself. A page that moves with the
+        // Navigation API is not seen.
         if (typeof window !== 'undefined' && window.history) {
-          const origPush = window.history.pushState.bind(window.history);
-          const origReplace = window.history.replaceState.bind(window.history);
-
-          window.history.pushState = (data: unknown, unused: string, url?: string | URL | null) => {
-            const from = window.location.pathname;
-            origPush(data, unused, url);
-            const to = window.location.pathname;
-            lastFrom = to;
-            checkAndFire(from, to);
-          };
-          window.history.replaceState = (
-            data: unknown,
-            unused: string,
-            url?: string | URL | null
-          ) => {
-            const from = window.location.pathname;
-            origReplace(data, unused, url);
-            const to = window.location.pathname;
-            lastFrom = to;
-            checkAndFire(from, to);
-          };
-
-          cleanups.push(() => {
-            window.history.pushState = origPush;
-            window.history.replaceState = origReplace;
-          });
+          cleanups.push(
+            watchHistory(() => {
+              const from = lastFrom;
+              lastFrom = window.location.pathname;
+              checkAndFire(from, lastFrom);
+            })
+          );
         }
 
         // Timeout. Mirror the server-side shape: `{reason: 'timeout',
