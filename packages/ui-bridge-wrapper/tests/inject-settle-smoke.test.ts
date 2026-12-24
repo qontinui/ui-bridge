@@ -42,17 +42,27 @@ const DEFERRED_HTML = `<!doctype html>
 </body>
 </html>`;
 
+// The same page with a form that never mounts: what a caller sees before the
+// deferred render, for as long as it cares to look.
+const FORM_NEVER_MOUNTS_HTML = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Sign in</title></head>
+<body><main><h1>Loading…</h1></main></body>
+</html>`;
+
 let server: Server;
 let baseUrl: string;
+let formNeverMountsUrl: string;
 
 beforeAll(async () => {
-  server = createServer((_req, res) => {
+  server = createServer((req, res) => {
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-    res.end(DEFERRED_HTML);
+    res.end(req.url === '/form-never-mounts' ? FORM_NEVER_MOUNTS_HTML : DEFERRED_HTML);
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const addr = server.address() as AddressInfo;
   baseUrl = `http://127.0.0.1:${addr.port}/login`;
+  formNeverMountsUrl = `http://127.0.0.1:${addr.port}/form-never-mounts`;
 });
 
 afterAll(async () => {
@@ -125,7 +135,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('inject settle smoke (deferred render)', 
     async () => {
       const transport = createTransport({
         kind: 'injected',
-        options: { targetUrl: baseUrl, readyTimeoutMs: 30_000, waitForSettle: false },
+        options: { targetUrl: formNeverMountsUrl, readyTimeoutMs: 30_000, waitForSettle: false },
       });
       transport.register('getControlSnapshot', (p: unknown, ctx: unknown) =>
         (ctx as InjectedContext).execute('getControlSnapshot', p)
@@ -137,9 +147,10 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('inject settle smoke (deferred render)', 
           elements?: Array<{ category?: string }>;
         };
         // Pre-fix behavior: the form isn't there yet at ready-only time. This
-        // documents WHY settle-gating is the default. (We assert nothing settle
-        // counts has registered rather than racing the 600ms timer for the form's
-        // absence. The skeleton's heading is a content row, which it does not.)
+        // documents WHY settle-gating is the default. The page never mounts the
+        // form, so a slow host cannot see it early; a gated ready() would throw
+        // here, as nothing settle counts ever registers. (The skeleton's heading
+        // is a content row, which settle does not count.)
         const counted = (snapshot.elements ?? []).filter((e) => e.category !== 'content');
         expect(counted).toEqual([]);
       } finally {
