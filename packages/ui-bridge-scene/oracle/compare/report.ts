@@ -18,6 +18,8 @@ export interface Tally {
   checks: Record<string, Record<Outcome, number>>;
   /** UNKNOWN verdict counts per reason. */
   unknownReasons: Record<string, number>;
+  /** `occludedBy` checks left unjudged by a tie, and how many there were. */
+  tie_unjudged: { count: number; of: number };
   /** FAIL verdict counts per `check:class`. */
   failClasses: Record<string, number>;
 }
@@ -32,6 +34,7 @@ export function tally(results: CaseResult[]): Tally {
     coverage: 0,
     checks: {},
     unknownReasons: {},
+    tie_unjudged: { count: 0, of: 0 },
     failClasses: {},
   };
   for (const r of results) {
@@ -39,6 +42,8 @@ export function tally(results: CaseResult[]): Tally {
     for (const v of r.verdicts) {
       const c = (t.checks[v.check] ??= { PASS: 0, FAIL: 0, UNKNOWN: 0 });
       c[v.outcome]++;
+      if (v.check === 'occludedBy') t.tie_unjudged.of++;
+      if (v.tieUnjudged) t.tie_unjudged.count++;
       if (v.outcome === 'UNKNOWN') {
         t.unknownReasons[v.reason!] = (t.unknownReasons[v.reason!] ?? 0) + 1;
       }

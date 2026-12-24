@@ -1,5 +1,5 @@
 /**
- * The ten degenerate bridges of D10: each breaks one thing on top of an honest
+ * The ten degenerate bridges of D10 and an effect-only eleventh: each breaks one thing on top of an honest
  * bridge. A family whose steps exercise the broken thing must fail it.
  */
 import type { OracleCase } from '../case/schema';
@@ -16,6 +16,7 @@ export const DEGENERATE_NAMES = [
   'bounds-shifted-1px',
   'occludedPct-50',
   'actions-do-nothing',
+  'effect-dropped',
 ] as const;
 export type DegenerateName = (typeof DEGENERATE_NAMES)[number];
 
@@ -133,7 +134,7 @@ function wrap(name: DegenerateName, s: BridgeSession, c: OracleCase): BridgeSess
         ),
         pick: async (x, y) => {
           const a = await s.pick(x, y);
-          return 'entityId' in a && a.entityId !== null
+          return 'entityId' in a && typeof a.entityId === 'string'
             ? { entityId: next.get(a.entityId) ?? a.entityId }
             : a;
         },
@@ -149,6 +150,12 @@ function wrap(name: DegenerateName, s: BridgeSession, c: OracleCase): BridgeSess
       return {
         ...s,
         entityAction: async () => ({ success: true, handlerCalls: 0, fabricatedPrediction: false }),
+      };
+    // Reports a clean dispatch; only the declared effect is missing.
+    case 'effect-dropped':
+      return {
+        ...s,
+        entityAction: async () => ({ success: true, handlerCalls: 1, fabricatedPrediction: false }),
       };
   }
 }

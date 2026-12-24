@@ -8,7 +8,8 @@ export const ORACLE_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
 export interface BankIndex {
   schema: 'scene-oracle/bank@1';
-  cases: { family: string; id: string }[];
+  /** `cluster` is the fingerprint a regression case was banked for. */
+  cases: { family: string; id: string; cluster?: string }[];
   closures: unknown[];
 }
 

@@ -37,7 +37,8 @@ export interface Observation {
   camera: ObservedCamera;
 }
 
-export type PickAnswer = { entityId: string | null } | { refused: string };
+/** `entityId` is `undefined` when the bridge answered with no such field. */
+export type PickAnswer = { entityId: string | null | undefined } | { refused: string };
 
 export interface FrameAnswer {
   bounds?: ObservedRect | null;

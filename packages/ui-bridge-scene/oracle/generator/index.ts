@@ -21,9 +21,11 @@ export const FAMILIES: Record<string, (r: Rng, seed: string) => OracleCase> = {
 export const MARGIN_DEVICE_PX = 0.01;
 
 /**
- * Whether any state the case passes through holds a tie: a grid sample within
- * the margin of an outline, coplanar surfaces, or two blockers with equal
- * counts. Items the contract leaves undefined are not ties and stay.
+ * Whether any state the case passes through sits on a geometric boundary: a
+ * grid sample within the margin of an outline, or two surfaces at one depth.
+ * Both are measure-zero placements that decide every check of an entity. Two
+ * blockers with equal counts are not one: that is a common world in which only
+ * `occludedBy` is open, so it is kept and counted as `tie_unjudged`.
  */
 export function hasTie(c: OracleCase): boolean {
   const model = new Model(c);
@@ -35,8 +37,7 @@ export function hasTie(c: OracleCase): boolean {
     if (sampleClearance(w) <= MARGIN_DEVICE_PX) return true;
     for (const t of truth(w).values()) {
       for (const e of [t.visibility, t.occludedPct, t.occludedBy]) {
-        if (!e.known && (e.reason.startsWith('tie:') || e.reason.endsWith(':tie-break')))
-          return true;
+        if (!e.known && e.reason.startsWith('tie:')) return true;
       }
     }
   }

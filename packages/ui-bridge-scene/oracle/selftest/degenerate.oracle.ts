@@ -14,6 +14,8 @@ const EXCLUDED: Partial<Record<DegenerateName, Record<string, string>>> = {
   },
 };
 
+EXCLUDED['effect-dropped'] = EXCLUDED['actions-do-nothing'];
+
 const CASES = 60;
 
 describe('degenerate bridges', () => {
@@ -27,8 +29,17 @@ describe('degenerate bridges', () => {
   it.each(DEGENERATE_NAMES)('%s fails', async (name) => {
     const bridge = degenerate(name, ceilingBridge);
     for (const { family, cases } of cells) {
-      const fails = (await runCases(cases, bridge)).filter((r) => r.outcome === 'FAIL').length;
       const why = EXCLUDED[name]?.[family];
+      const results = await runCases(cases, bridge);
+      const fails = results.filter((r) => r.outcome === 'FAIL').length;
+      // Only containment can see this one: it must be what failed.
+      if (name === 'effect-dropped' && !why) {
+        const classes = new Set(
+          results.flatMap((r) => r.verdicts.filter((v) => v.outcome === 'FAIL').map((v) => v.class))
+        );
+        expect(classes).toContain('missing_effect');
+        expect(classes).not.toContain('handler_calls');
+      }
       process.stdout.write(`cell ${name} x ${family}: ${why ? `excluded (${why})` : fails}\n`);
       if (why) expect(fails, `${family} was excluded`).toBe(0);
       else expect(fails, family).toBeGreaterThan(0);

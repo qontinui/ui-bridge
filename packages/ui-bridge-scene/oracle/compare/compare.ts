@@ -9,6 +9,7 @@ import { bodies } from '../truth/geometry';
 import { entityTruth, pickTruth, placement, type Expect } from '../truth/replica';
 import { forwardOf, Model, REGISTER } from './model';
 import type {
+  ActionReport,
   Bridge,
   BridgeSession,
   Observation,
@@ -27,6 +28,8 @@ export interface Verdict {
   /** The kind of failure. */
   class?: string;
   reason?: string;
+  /** A tie in the contract's argmax set: the other checks still judge the case. */
+  tieUnjudged?: boolean;
   expected?: unknown;
   actual?: unknown;
 }
@@ -77,8 +80,20 @@ class Judge {
     failClass: string
   ) {
     if (!this.wants(check, entity)) return;
-    if (!expected.known)
-      return this.add(check, entity, { outcome: 'UNKNOWN', reason: expected.reason });
+    if (!expected.known) {
+      const set = expected.among;
+      if (set === undefined) {
+        return this.add(check, entity, { outcome: 'UNKNOWN', reason: expected.reason });
+      }
+      // An answer outside the set is wrong; one inside it is never a PASS.
+      return this.add(
+        check,
+        entity,
+        set.includes(actual as T)
+          ? { outcome: 'UNKNOWN', reason: expected.reason, tieUnjudged: true }
+          : { outcome: 'FAIL', class: failClass, expected: set, actual: actual ?? null }
+      );
+    }
     this.add(
       check,
       entity,
@@ -148,7 +163,11 @@ function compareSnapshot(j: Judge, model: Model, obs: Observation): void {
       spec.id,
       t.occludedPct,
       got?.occludedPct,
-      (v) => !absent && (v === null ? !got.occludedPct : got.occludedPct === v),
+      (v) =>
+        !absent &&
+        (v === null
+          ? got.occludedPct === undefined || got.occludedPct === 0
+          : got.occludedPct === v),
       'occludedPct'
     );
     j.expect(
@@ -211,32 +230,25 @@ const changes = (before: Map<string, unknown>, after: Map<string, unknown>): Set
       .map((k) => `${k}=${String(after.get(k))}`)
   );
 
-async function compareAction(
-  j: Judge,
-  model: Model,
-  session: BridgeSession,
-  step: Extract<Step, { op: 'entityAction' }>
-): Promise<void> {
-  const before = await session.snapshot();
-  const predictedBefore = modelFields(model);
-  model.applyAction(step);
-  const predicted = changes(predictedBefore, modelFields(model));
-  const report = await session.entityAction(step);
-  const after = await session.snapshot();
-  const observed = changes(stateFields(before), stateFields(after));
-  if (!j.wants('action', step.entity)) return;
-  j.judge('action', step.entity, report.success && report.handlerCalls === 1, {
-    class: report.success ? 'handler_calls' : 'refused',
-    expected: { success: true, handlerCalls: 1 },
-    actual: { success: report.success, handlerCalls: report.handlerCalls, code: report.refused },
-  });
-  j.judge('action', step.entity, !report.fabricatedPrediction, {
-    class: 'fabricated_prediction',
-    expected: { effectVerification: 'absent' },
-    actual: { action: step.action, effectVerification: 'present' },
-  });
+export type Effect = 'confirmed' | 'missing_effect' | 'extra_effect' | 'both' | 'blind';
+
+export interface StepEffect {
+  /** P: the changes the world's rules predict, fixed before the dispatch. */
+  predicted: string[];
+  /** O: the changes the bridge was seen to report. */
+  observed: string[];
+  effect: Effect;
+}
+
+/** Containment both ways: P within O and O within P. */
+function containment(
+  predicted: Set<string>,
+  observed: Set<string>,
+  after: Observation
+): StepEffect {
   const missing = [...predicted].filter((p) => !observed.has(p));
   const extra = [...observed].filter((o) => !predicted.has(o));
+  // A value of an entity that exposes no values cannot be observed.
   const unobservable = missing.filter((m) => {
     const key = m.slice(0, m.indexOf('='));
     return (
@@ -244,15 +256,49 @@ async function compareAction(
       !after.entities.some((e) => e.values && key.startsWith(`${e.id}.`))
     );
   });
-  if (unobservable.length > 0 && extra.length === 0) {
+  const effect: Effect =
+    unobservable.length > 0 && extra.length === 0
+      ? 'blind'
+      : missing.length
+        ? extra.length
+          ? 'both'
+          : 'missing_effect'
+        : extra.length
+          ? 'extra_effect'
+          : 'confirmed';
+  return { predicted: [...predicted].sort(), observed: [...observed].sort(), effect };
+}
+
+function judgeAction(
+  j: Judge,
+  step: Extract<Step, { op: 'entityAction' }>,
+  report: ActionReport,
+  e: StepEffect
+): void {
+  if (!j.wants('action', step.entity)) return;
+  j.judge('action', step.entity, report.success, {
+    class: 'refused',
+    expected: { success: true },
+    actual: { success: report.success, code: report.refused },
+  });
+  j.judge('action', step.entity, report.handlerCalls === 1, {
+    class: 'handler_calls',
+    expected: { handlerCalls: 1 },
+    actual: { handlerCalls: report.handlerCalls },
+  });
+  j.judge('action', step.entity, !report.fabricatedPrediction, {
+    class: 'fabricated_prediction',
+    expected: { effectVerification: 'absent' },
+    actual: { action: step.action, effectVerification: 'present' },
+  });
+  if (e.effect === 'blind') {
     j.add('action', step.entity, { outcome: 'UNKNOWN', reason: 'blind' });
     return;
   }
-  const cls = missing.length ? (extra.length ? 'both' : 'missing_effect') : 'extra_effect';
-  j.judge('action', step.entity, missing.length === 0 && extra.length === 0, {
-    class: cls,
-    expected: [...predicted].sort(),
-    actual: [...observed].sort(),
+  j.judge('action', step.entity, e.effect === 'confirmed', {
+    class: e.effect,
+    expected: e.predicted,
+    actual: e.observed,
   });
 }
 
@@ -309,43 +355,84 @@ async function compareCameraFrame(
   });
 }
 
+/**
+ * One world against one bridge session, a step at a time. `runCase` and the
+ * episode API both drive it, so a step is judged the same way in each.
+ */
+export class Run {
+  private readonly j: Judge;
+  private readonly model: Model;
+  private count = 0;
+
+  constructor(
+    c: OracleCase,
+    private readonly session: BridgeSession
+  ) {
+    this.j = new Judge(c);
+    this.model = new Model(c);
+  }
+
+  get verdicts(): Verdict[] {
+    return this.j.verdicts;
+  }
+
+  async step(step: Step): Promise<{ verdicts: Verdict[] } & Partial<StepEffect>> {
+    const { j, model, session } = this;
+    j.step = this.count++;
+    const from = j.verdicts.length;
+    let effect: StepEffect | undefined;
+    if (step.op === 'snapshot') compareSnapshot(j, model, await session.snapshot());
+    else if (step.op === 'pick') {
+      const answer = await session.pick(step.x, step.y);
+      const got = 'entityId' in answer ? answer.entityId : undefined;
+      j.expect(
+        'pick',
+        undefined,
+        pickTruth(model.world(), step.x, step.y),
+        'refused' in answer ? answer.refused : got,
+        (v) => got === v,
+        'pick'
+      );
+    } else if (step.op === 'camera.set') await compareCameraSet(j, model, session, step);
+    else if (step.op === 'camera.frame') await compareCameraFrame(j, model, session, step);
+    else {
+      const before = await session.snapshot();
+      // The prediction is registered before the action is dispatched.
+      const predictedBefore = modelFields(model);
+      model.applyAction(step);
+      const predicted = changes(predictedBefore, modelFields(model));
+      const report = await session.entityAction(step);
+      const after = await session.snapshot();
+      effect = containment(predicted, changes(stateFields(before), stateFields(after)), after);
+      judgeAction(j, step, report, effect);
+    }
+    return { verdicts: j.verdicts.slice(from), ...effect };
+  }
+}
+
+/** A deliberate tie (the honesty canary) reads UNKNOWN as a case, too. */
+export function outcomeOf(c: OracleCase, verdicts: Verdict[]): Outcome {
+  if (verdicts.some((v) => v.outcome === 'FAIL')) return 'FAIL';
+  const canary = c.hazards.some((h) => h.startsWith('canary:'));
+  const open = verdicts.some((v) => v.outcome === 'UNKNOWN' && (canary || !v.tieUnjudged));
+  const judged = verdicts.some((v) => v.outcome === 'PASS');
+  return open || !judged ? 'UNKNOWN' : 'PASS';
+}
+
 export async function runCase(c: OracleCase, bridge: Bridge): Promise<CaseResult> {
   const session = await bridge.open(c);
-  const j = new Judge(c);
-  const model = new Model(c);
+  const run = new Run(c, session);
   try {
-    for (const [i, step] of c.steps.entries()) {
-      j.step = i;
-      if (step.op === 'snapshot') compareSnapshot(j, model, await session.snapshot());
-      else if (step.op === 'pick') {
-        const answer = await session.pick(step.x, step.y);
-        const got = 'entityId' in answer ? answer.entityId : undefined;
-        j.expect(
-          'pick',
-          undefined,
-          pickTruth(model.world(), step.x, step.y),
-          'refused' in answer ? answer.refused : got,
-          (v) => got === v,
-          'pick'
-        );
-      } else if (step.op === 'camera.set') await compareCameraSet(j, model, session, step);
-      else if (step.op === 'camera.frame') await compareCameraFrame(j, model, session, step);
-      else await compareAction(j, model, session, step);
-    }
+    for (const step of c.steps) await run.step(step);
   } finally {
     await session.close();
   }
-  const outcome: Outcome = j.verdicts.some((v) => v.outcome === 'FAIL')
-    ? 'FAIL'
-    : j.verdicts.some((v) => v.outcome === 'UNKNOWN') || j.verdicts.length === 0
-      ? 'UNKNOWN'
-      : 'PASS';
   return {
     family: c.family,
     id: c.id,
     seed: c.seed,
     hazards: c.hazards,
-    outcome,
-    verdicts: j.verdicts,
+    outcome: outcomeOf(c, run.verdicts),
+    verdicts: run.verdicts,
   };
 }

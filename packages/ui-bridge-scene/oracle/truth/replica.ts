@@ -20,7 +20,8 @@ import {
   type Body,
 } from './geometry';
 
-export type Expect<T> = { known: true; value: T } | { known: false; reason: string };
+/** `among` is set where the contract fixes a set of answers but not which one. */
+export type Expect<T> = { known: true; value: T } | { known: false; reason: string; among?: T[] };
 export const known = <T>(value: T): Expect<T> => ({ known: true, value });
 export const unknown = <T = never>(reason: string): Expect<T> => ({ known: false, reason });
 const undefinedItem = <T>(item: string): Expect<T> => unknown(`contract_undefined:${item}`);
@@ -180,8 +181,11 @@ function fromTally(t: Tally): Omit<EntityTruth, 'bounds'> {
   return {
     visibility: known(o.visibility),
     occludedPct: known(o.occludedPct),
+    // SB-C5 compares the argmax set; which of a tie is served is open.
     occludedBy:
-      top.length > 1 ? undefinedItem('tie-break') : known(t.blocked === 0 ? null : top[0]),
+      top.length > 1
+        ? { known: false, reason: 'contract_undefined:tie-break', among: top.sort() }
+        : known(t.blocked === 0 ? null : top[0]),
   };
 }
 
