@@ -33,6 +33,14 @@ vi.mock('./pointer-input', async (importOriginal) => {
 
 const ATTR = 'data-ui-bridge-pseudo-hover';
 
+/**
+ * The default wait conditions with no time to wait: `waitForState` always polls
+ * once and `timeout: 0` ends it there, so an action that succeeds under these
+ * was met on the first poll. An upper bound on `waitDurationMs` would say the
+ * same by the clock, and one slow poll on a loaded host breaks it.
+ */
+const FIRST_POLL_ONLY = { timeout: 0 };
+
 const CSS = `
   .tool { pointer-events: none; }
   .group:hover .tool { pointer-events: auto; }
@@ -307,11 +315,11 @@ describe('DefaultActionExecutor — forced hover', () => {
     expect(pointerEvents(f.tool)).toBe('none');
     const res = await executor.executeAction('tool', {
       action: 'hoverClick',
-      waitOptions: { timeout: 1000, interval: 500 },
+      waitOptions: FIRST_POLL_ONLY,
     });
     expect(res.success, res.error).toBe(true);
-    // Met on the first poll: one poll interval would read 500.
-    expect(res.waitDurationMs).toBeLessThan(500);
+    // Above 0: the wait ran (it reads 0 or absent when none did). `success`: its first poll met it.
+    expect(res.waitDurationMs).toBeGreaterThan(0);
     expect(f.clicks()).toBe(1);
   });
 
@@ -323,10 +331,10 @@ describe('DefaultActionExecutor — forced hover', () => {
     expect(pointerEvents(f.tool)).toBe('none');
     const res = await executor.executeAction('tool', {
       action: 'hoverClick',
-      waitOptions: { timeout: 1000, interval: 500 },
+      waitOptions: FIRST_POLL_ONLY,
     });
     expect(res.success, res.error).toBe(true);
-    expect(res.waitDurationMs).toBeLessThan(500);
+    expect(res.waitDurationMs).toBeGreaterThan(0);
     expect(f.clicks()).toBe(1);
   });
 
@@ -339,10 +347,10 @@ describe('DefaultActionExecutor — forced hover', () => {
     const res = await executor.executeAction('field', {
       action: 'type',
       params: { text: 'hi' },
-      waitOptions: { timeout: 1000, interval: 500 },
+      waitOptions: FIRST_POLL_ONLY,
     });
     expect(res.success, res.error).toBe(true);
-    expect(res.waitDurationMs).toBeLessThan(500);
+    expect(res.waitDurationMs).toBeGreaterThan(0);
     expect(f.input.value).toBe('hi');
   });
   it('unhover under the default wait acts at once on a covered target: it does not wait on occlusion', async () => {
@@ -350,10 +358,10 @@ describe('DefaultActionExecutor — forced hover', () => {
     expect(pointerEvents(f.input)).toBe('auto');
     const res = await executor.executeAction('field', {
       action: 'unhover',
-      waitOptions: { timeout: 1000, interval: 500 },
+      waitOptions: FIRST_POLL_ONLY,
     });
     expect(res.success, res.error).toBe(true);
-    expect(res.waitDurationMs).toBeLessThan(500);
+    expect(res.waitDurationMs).toBeGreaterThan(0);
   });
   it.each([
     ['<body>', () => document.body],
@@ -560,10 +568,10 @@ describe('relay executeElementAction — forced hover and auto-release', () => {
     expect(pointerEvents(f.tool)).toBe('none');
     const res = await relay('tool', {
       action: 'hoverClick',
-      waitOptions: { timeout: 1000, interval: 500 },
+      waitOptions: FIRST_POLL_ONLY,
     });
     expect(readField(res, 'success'), String(readField(res, 'error'))).toBe(true);
-    expect(readField(res, 'waitDurationMs')).toBeLessThan(500);
+    expect(readField(res, 'waitDurationMs')).toBeGreaterThan(0);
     expect(f.clicks()).toBe(1);
   });
 
@@ -575,10 +583,10 @@ describe('relay executeElementAction — forced hover and auto-release', () => {
     expect(pointerEvents(f.tool)).toBe('none');
     const res = await relay('tool', {
       action: 'hoverClick',
-      waitOptions: { timeout: 1000, interval: 500 },
+      waitOptions: FIRST_POLL_ONLY,
     });
     expect(readField(res, 'success'), String(readField(res, 'error'))).toBe(true);
-    expect(readField(res, 'waitDurationMs')).toBeLessThan(500);
+    expect(readField(res, 'waitDurationMs')).toBeGreaterThan(0);
     expect(f.clicks()).toBe(1);
   });
 
@@ -591,10 +599,10 @@ describe('relay executeElementAction — forced hover and auto-release', () => {
     const res = await relay('field', {
       action: 'type',
       text: 'hi',
-      waitOptions: { timeout: 1000, interval: 500 },
+      waitOptions: FIRST_POLL_ONLY,
     });
     expect(readField(res, 'success'), String(readField(res, 'error'))).toBe(true);
-    expect(readField(res, 'waitDurationMs')).toBeLessThan(500);
+    expect(readField(res, 'waitDurationMs')).toBeGreaterThan(0);
     expect(f.input.value).toBe('hi');
   });
   it.each([
