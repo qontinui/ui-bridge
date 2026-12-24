@@ -23,7 +23,12 @@ import {
   waitForActionTarget,
 } from './action-wait';
 import { isGeometryElement, type GeometryRegisteredElement } from '../core/geometry-element';
-import type { ElementState, ActionBrowserEvent, ActionErrorDiff } from '../core/types';
+import type {
+  ElementState,
+  ActionBrowserEvent,
+  ActionErrorDiff,
+  RegisteredElement,
+} from '../core/types';
 import type { CapturedError, AnyCapturedEvent } from '../debug/browser-capture-types';
 import { classifyEvent, filterBySeverity } from '../debug/error-severity';
 import { computeFingerprint, extractSourceLocation } from '../debug/error-fingerprint';
@@ -109,6 +114,41 @@ function resolveUnregisteredNode(
   if (byIdentifier) return byIdentifier;
   const cached = ctx.discoveryIds.get(elementId);
   return cached?.isConnected ? cached : undefined;
+}
+
+/**
+ * The registration that owns `node`: the id's own when it holds the node, else
+ * the one that does. While an element remounts, its id is still registered
+ * with the node that left the page, and the node resolved for the id is a new
+ * one: the old registration's handlers and `reveals` are not that node's.
+ */
+function registrationOf(
+  ctx: ExecutorContext,
+  elementId: string,
+  node: HTMLElement | SVGElement
+): RegisteredElement | undefined {
+  const byId = ctx.registry.getElement(elementId);
+  return byId?.element === node && !isGeometryElement(byId)
+    ? byId
+    : ctx.registry.findByDOMElement(node);
+}
+
+/**
+ * Whether `action` is a custom action only the unmounted node's registration
+ * declares: the id is registered with a node other than `node`, and nothing
+ * has registered `node` yet. Its handler belongs to the component that went
+ * away, and a built-in verb of the same name is not what was asked for.
+ */
+function handlerIsUnmounted(
+  ctx: ExecutorContext,
+  elementId: string,
+  node: HTMLElement | SVGElement,
+  action: string
+): boolean {
+  return (
+    registrationOf(ctx, elementId, node) === undefined &&
+    ctx.registry.getElement(elementId)?.customActions?.[action] !== undefined
+  );
 }
 
 /**
@@ -374,11 +414,13 @@ export async function executeAction(
     // `discover()` scanned (the discovery cache) or one the DOM resolves —
     // and that node may itself be registered under ANOTHER id. Its own
     // registration decides, as it does once `performAction` resolves it:
-    // its declared verbs and custom actions, not a re-inference.
+    // its declared verbs and custom actions, not a re-inference. The same
+    // holds for an id still registered with a node that left the page.
+    const holdsLiveNode = isGeometryElement(registered) || registered?.element?.isConnected;
     const scanned =
-      registered || ctrPassesThrough ? undefined : resolveUnregisteredNode(ctx, elementId);
+      holdsLiveNode || ctrPassesThrough ? undefined : resolveUnregisteredNode(ctx, elementId);
     const scannedOwner = scanned ? ctx.registry.findByDOMElement(scanned) : undefined;
-    const owner = registered ?? scannedOwner;
+    const owner = scannedOwner ?? registered;
     if (!owner?.customActions?.[actionName] && !ctrPassesThrough) {
       // The refusal lists THAT node's verbs — its registration's, else as its
       // scanned row advertised them — not the global list, which suggested
@@ -466,10 +508,8 @@ export async function executeAction(
     // calibrated probabilities.
     const wantAlternates = request.includeResolutionAlternates === true;
     const hits: ElementResolutionCandidate[] = [];
-    // The registration (connected or not) still feeds the action itself and
-    // the effect signature below. A wait that follows the element to a new
-    // node replaces it with what the id is registered as by then.
-    let registered = ctx.registry.getElement(elementId);
+    // What the id is registered as, connected or not.
+    const byId = ctx.registry.getElement(elementId);
     // Set when the id resolved as a page sentinel ("document" / "body" /
     // "window" → `<html>`): a `scroll` on it is exempt from the dispatch
     // gate in `performAction`. That arm runs only when nothing else
@@ -480,7 +520,7 @@ export async function executeAction(
     // `resolveActionTarget` answers no node for one, so the registry-id hit
     // below is its only resolution. Its state comes from its reading and
     // only its custom actions dispatch (`performGeometryAction`).
-    const geometry = isGeometryElement(registered) ? registered : undefined;
+    const geometry = isGeometryElement(byId) ? byId : undefined;
     const element = resolveActionTarget(ctx, elementId, {
       wantAlternates,
       action: request.action,
@@ -543,6 +583,34 @@ export async function executeAction(
       };
     }
 
+    // The registration that feeds the action, its wait and the effect
+    // signature: the one that owns the node acted on. A wait that follows the
+    // element to a new node replaces it with that node's.
+    let registered: RegisteredElement | undefined =
+      geometry ?? (element ? registrationOf(ctx, elementId, element) : undefined);
+    // The node on the page has no handlers yet, and the ones the id is
+    // registered with are the unmounted component's: stale, as on the relay.
+    const refuseUnmountedHandler = (waitedMs?: number): ControlActionResponse => {
+      const message = `Element not found: ${elementId}. Element '${elementId}' is remounting: the node on the page is not the one it is registered with, and is not registered itself yet, so its '${request.action}' action cannot run. Try again once that node is registered.`;
+      return {
+        success: false,
+        error: message,
+        failureDetails: buildActionFailureDetails('UB-STALE-ELEMENT', message, {
+          elementId,
+          staleReason: 'rerendered',
+          durationMs: performance.now() - startTime,
+        }),
+        snapshotFreshness,
+        durationMs: performance.now() - startTime,
+        timestamp: Date.now(),
+        requestId,
+        ...(waitedMs !== undefined ? { waitDurationMs: waitedMs } : {}),
+      };
+    };
+    if (element && handlerIsUnmounted(ctx, elementId, element, request.action)) {
+      return refuseUnmountedHandler();
+    }
+
     // Wait for conditions if specified. A page sentinel names the page, not
     // an element with a state to wait on, so it never waits (as on the relay).
     // What the action is dispatched to: the target resolved above, or the node
@@ -559,7 +627,7 @@ export async function executeAction(
       // `data-testid` before its hook registers it, and that id may also match
       // another element: the identifier lookup would hand the action a node
       // whose handlers are not known yet, or one that is not this element.
-      const byRegistration = registered !== undefined && registered.element === element;
+      const byRegistration = byId !== undefined && byId.element === element;
       const waitResult = await waitForActionTarget(
         resolved,
         waitOptions,
@@ -583,7 +651,7 @@ export async function executeAction(
             node = probeActionTarget(ctx, elementId);
           }
           // With no node, the wait keeps the one it has and its registration.
-          if (node) registered = now;
+          if (node) registered = registrationOf(ctx, elementId, node);
           return node;
         }
       );
@@ -598,8 +666,16 @@ export async function executeAction(
           requestId
         );
       }
-      if (waitResult.target !== resolved) {
-        target = waitResult.target;
+      // The element can be mid-remount when the wait ends, too.
+      const settled = waitResult.target;
+      if (
+        !isGeometryTarget(settled) &&
+        handlerIsUnmounted(ctx, elementId, settled, request.action)
+      ) {
+        return refuseUnmountedHandler(waitDurationMs);
+      }
+      if (settled !== resolved) {
+        target = settled;
         // The reported resolution describes the node acted on.
         hits.length = 0;
         resolveActionTarget(ctx, elementId, {

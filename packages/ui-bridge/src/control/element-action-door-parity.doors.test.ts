@@ -838,6 +838,31 @@ describe('one check order on both doors: params, then request fields, then waitO
   });
 });
 
+// Plan `2026-12-08-ui-bridge-action-waits-left-four-gaps-after-the-relay-wait-fix`, Phase 5.
+describe('a custom action requested while its element remounts', () => {
+  it.each(['pick', 'click'])('%s: both doors answer it stale and run nothing', async (verb) => {
+    const ran: string[] = [];
+    getGlobalRegistry().registerElement('mid', document.createElement('button'), {
+      type: 'button',
+      customActions: { [verb]: { id: verb, label: verb, handler: () => ran.push('old') } },
+    });
+    const el = visible(document.createElement('button'));
+    el.setAttribute('data-testid', 'mid');
+    el.addEventListener('click', () => ran.push('dom click'));
+
+    const outcomes = await onBothDoors(async (door) => {
+      const result = await DOORS[door]('mid', { action: verb });
+      return { success: result.success, errorCode: codesOf(result).errorCode };
+    });
+
+    // `staleReason` differs on purpose: the relay resolves by registration only,
+    // so it reads `unmounted`; the executor sees the new node (`rerendered`).
+    const stale = { success: false, errorCode: 'UB-STALE-ELEMENT' };
+    expect(outcomes).toEqual({ executor: stale, relay: stale });
+    expect(ran).toEqual([]);
+  });
+});
+
 describe('item 6 (42afbe50): the server relay refuses a type without text with the shared message', () => {
   it.each([
     ['a string value in its place', { value: 'hi' }, 'WRONG_TYPE_PARAM'],
