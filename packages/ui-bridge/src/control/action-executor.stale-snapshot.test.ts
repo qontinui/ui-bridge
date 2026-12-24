@@ -155,6 +155,8 @@ describe('DefaultActionExecutor — stale-snapshot rejection', () => {
     // the re-snapshot suggestion has to come first.
     expect(suggestions[0].suggestion).toMatch(/fresh snapshot/i);
     expect(suggestions[0].retryable).toBe(true);
+    // A command is run as an instruction, and `snapshot` is not one.
+    expect(suggestions[0].command).toBeUndefined();
   });
 
   it('refuses BEFORE the action runs', async () => {
