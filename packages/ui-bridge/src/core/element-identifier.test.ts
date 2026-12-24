@@ -326,6 +326,8 @@ describe('generateXPath outside the light HTML tree', () => {
     expect(findElementByIdentifier(xpath, elsewhere)).toBeNull();
     expect(findElementByIdentifier({ xpath, selector: '' }, elsewhere)).toBeNull();
     expect(findElementByIdentifier(xpath, li.parentElement!)).toBe(li);
+    elsewhere.innerHTML = '<li></li>';
+    expect(findElementByIdentifier('//li', elsewhere)).toBe(elsewhere.firstElementChild);
   });
 
   it('resolves an SVG element through the xpath fallback', () => {
