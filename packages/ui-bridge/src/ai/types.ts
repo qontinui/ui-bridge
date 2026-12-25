@@ -287,7 +287,7 @@ export interface FormFieldAnalysis {
 export interface NLActionRequest {
   /** Natural language instruction: "click the Start Extraction button" */
   instruction: string;
-  /** Optional context to help disambiguate */
+  /** Accepted, but not yet used: element matching ignores it. */
   context?: string;
   /** Timeout for the operation */
   timeout?: number;

@@ -231,7 +231,7 @@ class AsyncAIClient:
 
         Args:
             instruction: Natural language instruction (e.g., "click the Submit button")
-            context: Optional context to help disambiguate
+            context: Accepted, but not yet used: element matching ignores it
             timeout: Action timeout in milliseconds
             confidence_threshold: Minimum confidence for element matching (0-1).
                 Values below the server's search threshold (0.7 by default)
@@ -810,7 +810,7 @@ class AsyncAIClient:
 
         Args:
             instruction: Natural language instruction
-            context: Optional context to help disambiguate
+            context: Accepted, but not yet used: element matching ignores it
             timeout: Action timeout in milliseconds
             confidence_threshold: Minimum confidence for element matching (0-1).
                 Values below the server's search threshold (0.7 by default)
