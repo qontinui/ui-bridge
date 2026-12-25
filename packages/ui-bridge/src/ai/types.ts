@@ -1371,7 +1371,12 @@ export interface ChangePredicate {
   elementAppeared?: string | { text?: string; type?: string };
   /** Wait for a specific element to disappear (by ID) */
   elementDisappeared?: string;
-  /** Wait for an element's property to change to a value */
+  /**
+   * Wait for an element's property to change to a value. `visible` with an
+   * `expectedValue` is also met when the element started unmeasured
+   * (`visibilityReason: 'unmeasured'`) and is then measured at that value; the
+   * returned diff need not list a change, since none was measured.
+   */
   propertyChanged?: {
     elementId: string;
     property: string;

@@ -45,6 +45,7 @@ import {
   disappearedCount,
   hasSignificantChanges,
 } from './semantic-diff';
+import { isVisibilityUnmeasured } from '../core/element-state';
 import { truncateCodePoints } from '../core/text';
 import { answersToNamedType } from '../core/element-kind';
 import type { SemanticDiffConfig } from './semantic-diff';
@@ -601,8 +602,11 @@ export class ChangeTracker {
         );
         changeReceived = false;
 
-        const diff = this.snapshotAndDiff(baselineSnapshot, options);
-        if (this.matchesPredicate(diff, predicate)) {
+        const { diff, current } = this.snapshotAndDiff(baselineSnapshot, options);
+        if (
+          this.matchesPredicate(diff, predicate) ||
+          this.reachedVisible(baselineSnapshot, current, predicate, options?.scope)
+        ) {
           this.lastDiff = diff;
           if (this.bufferEnabled) {
             this.appendToBuffer(diff, this.categorizeChanges(diff).category);
@@ -632,8 +636,11 @@ export class ChangeTracker {
     while (performance.now() - startTime < timeout) {
       await sleep(interval);
 
-      const diff = this.snapshotAndDiff(baselineSnapshot, options);
-      if (this.matchesPredicate(diff, predicate)) {
+      const { diff, current } = this.snapshotAndDiff(baselineSnapshot, options);
+      if (
+        this.matchesPredicate(diff, predicate) ||
+        this.reachedVisible(baselineSnapshot, current, predicate, options?.scope)
+      ) {
         this.lastDiff = diff;
         if (this.bufferEnabled) {
           this.appendToBuffer(diff, this.categorizeChanges(diff).category);
@@ -649,15 +656,40 @@ export class ChangeTracker {
   private snapshotAndDiff(
     baselineSnapshot: SemanticSnapshot,
     options?: WaitForChangeOptions
-  ): SemanticDiff {
+  ): { diff: SemanticDiff; current: SemanticSnapshot } {
     this.deps.refreshElements?.();
     const currentControl = this.deps.createControlSnapshot();
-    const currentSnapshot = this.deps.snapshotManager.createSnapshot(currentControl);
+    const current = this.deps.snapshotManager.createSnapshot(currentControl);
 
-    if (options?.scope) {
-      return this.scopedDiff(baselineSnapshot, currentSnapshot, options.scope);
-    }
-    return computeDiff(baselineSnapshot, currentSnapshot, this.matchingDiffConfig());
+    const diff = options?.scope
+      ? this.scopedDiff(baselineSnapshot, current, options.scope)
+      : computeDiff(baselineSnapshot, current, this.matchingDiffConfig());
+    return { diff, current };
+  }
+
+  /**
+   * Has an element whose visibility the baseline did not measure since been
+   * measured at the `expectedValue` a `visible` wait names? The caller asked for
+   * a value and it was measured, so the wait is met whatever the start was. The
+   * diff cannot say so: an unmeasured row carries `visible: false`, so reaching
+   * hidden from it is no modification at all.
+   */
+  private reachedVisible(
+    baseline: SemanticSnapshot,
+    current: SemanticSnapshot,
+    predicate: ChangePredicate,
+    scope: string | undefined
+  ): boolean {
+    const { elementId, property, expectedValue } = predicate.propertyChanged ?? {};
+    if (property !== 'visible' || expectedValue === undefined) return false;
+    const before = baseline.elements.find((el) => el.id === elementId);
+    if (before === undefined || !isVisibilityUnmeasured(before.state)) return false;
+    return this.elementsInScope(current.elements, scope).some(
+      (el) =>
+        el.id === elementId &&
+        !isVisibilityUnmeasured(el.state) &&
+        String(el.state.visible) === expectedValue
+    );
   }
 
   /** Handle timeout: capture final diff and throw. */
@@ -666,7 +698,7 @@ export class ChangeTracker {
     options: WaitForChangeOptions | undefined,
     timeout: number
   ): never {
-    const finalDiff = this.snapshotAndDiff(baselineSnapshot, options);
+    const { diff: finalDiff } = this.snapshotAndDiff(baselineSnapshot, options);
     this.lastDiff = finalDiff;
     throw new Error(
       `waitForChange timed out after ${timeout}ms. ` +
@@ -727,6 +759,7 @@ export class ChangeTracker {
         if (m.elementId !== elementId) return false;
         if (m.property !== property) return false;
         // A `visible` change with an unmeasured side is not proven to have happened.
+        // One that reached a measured `expectedValue` is met by `reachedVisible`.
         if (m.unmeasured !== undefined) return false;
         if (expectedValue !== undefined && m.to !== expectedValue) return false;
         return true;
@@ -882,6 +915,11 @@ export class ChangeTracker {
     expect: { stateIds: string[]; withinMs: number } | null
   ): Promise<ChangeTimeline> {
     let lastSnapshot = beforeSnapshot;
+    // What each element's visibility last MEASURED, carried over unmeasured ticks.
+    let lastMeasured = measuredVisibility(
+      this.elementsInScope(beforeSnapshot.elements, scope),
+      new Map()
+    );
     let stableMs = 0;
     let settled = false;
     const timelineStart = performance.now();
@@ -900,7 +938,27 @@ export class ChangeTracker {
         ? this.scopedDiff(lastSnapshot, currentSnapshot, scope)
         : computeDiff(lastSnapshot, currentSnapshot, this.matchingDiffConfig());
 
-      if (hasSignificantChanges(incrementalDiff, ELEMENTS_ONLY)) {
+      // A change that passed through an unmeasured tick can have an unmeasured
+      // side in every incremental diff. Compare what was last measured with what
+      // this tick measured instead, less what the diff already lists as measured.
+      const previouslyMeasured = lastMeasured;
+      lastMeasured = measuredVisibility(
+        this.elementsInScope(currentSnapshot.elements, scope),
+        previouslyMeasured
+      );
+      const inDiff = new Set(
+        incrementalDiff.changes.modified
+          .filter((m) => m.property === 'visible' && m.unmeasured === undefined)
+          .map((m) => m.elementId)
+      );
+      const throughUnmeasured = [...lastMeasured]
+        .filter(([id, visible]) => {
+          const previous = previouslyMeasured.get(id);
+          return previous !== undefined && previous !== visible && !inDiff.has(id);
+        })
+        .map(([id]) => id);
+
+      if (throughUnmeasured.length > 0 || hasSignificantChanges(incrementalDiff, ELEMENTS_ONLY)) {
         stableMs = 0;
         const { appeared, disappeared, modified } = incrementalDiff.changes;
 
@@ -926,14 +984,19 @@ export class ChangeTracker {
 
         // An unmeasured `visible` change restarts the settle timer above, since
         // it may have happened, but it is not recorded as one that did.
-        const significantMods = modified.filter((m) => m.significant && m.unmeasured === undefined);
-        if (significantMods.length > 0) {
+        const modifiedIds = [
+          ...modified
+            .filter((m) => m.significant && m.unmeasured === undefined)
+            .map((m) => m.elementId),
+          ...throughUnmeasured,
+        ];
+        if (modifiedIds.length > 0) {
           recorder.record({
             offsetMs,
             type: 'elements-modified',
-            summary: `${significantMods.length} element(s) modified`,
-            elementIds: significantMods.map((m) => m.elementId),
-            count: significantMods.length,
+            summary: `${modifiedIds.length} element(s) modified`,
+            elementIds: modifiedIds,
+            count: modifiedIds.length,
           });
         }
 
@@ -1343,47 +1406,54 @@ export class ChangeTracker {
     return this.answer(this.scopedDiff(fromSnapshot, toSnapshot, scope));
   }
 
+  /** The elements a scope holds; every element when there is no scope. */
+  private elementsInScope(
+    elements: SemanticSnapshot['elements'],
+    scope: string | undefined
+  ): SemanticSnapshot['elements'] {
+    return scope ? this.scopeFilter(scope)(elements) : elements;
+  }
+
+  /** Resolve `scope` once, into a filter over snapshot elements. */
+  private scopeFilter(
+    scope: string
+  ): (elements: SemanticSnapshot['elements']) => SemanticSnapshot['elements'] {
+    // Try DOM containment first
+    const domScopedIds = this.deps.resolveScope?.(scope) ?? null;
+    if (domScopedIds) {
+      // DOM containment: only include elements whose ID is in the resolved set
+      return (elements) => elements.filter((el) => domScopedIds.has(el.id));
+    }
+
+    // Fallback: string-based matching
+    const scopeLower = scope.toLowerCase();
+    return (elements) =>
+      elements.filter(
+        (el) =>
+          el.parentContext?.toLowerCase().includes(scopeLower) ||
+          el.id.toLowerCase().startsWith(scopeLower) ||
+          el.description.toLowerCase().includes(scopeLower)
+      );
+  }
+
   /** {@link computeScopedDiff} uncapped, for matching and categorizing. */
   private scopedDiff(
     fromSnapshot: SemanticSnapshot,
     toSnapshot: SemanticSnapshot,
     scope: string
   ): SemanticDiff {
-    // Try DOM containment first
-    const domScopedIds = this.deps.resolveScope?.(scope) ?? null;
-
-    const filterElements = (elements: SemanticSnapshot['elements']) => {
-      if (domScopedIds) {
-        // DOM containment: only include elements whose ID is in the resolved set
-        return elements.filter((el) => domScopedIds.has(el.id));
-      }
-
-      // Fallback: string-based matching
-      const scopeLower = scope.toLowerCase();
-      return elements.filter((el) => {
-        if (el.parentContext && el.parentContext.toLowerCase().includes(scopeLower)) {
-          return true;
-        }
-        if (el.id.toLowerCase().startsWith(scopeLower)) {
-          return true;
-        }
-        if (el.description.toLowerCase().includes(scopeLower)) {
-          return true;
-        }
-        return false;
-      });
-    };
+    const inScope = this.scopeFilter(scope);
 
     const scopedFrom: SemanticSnapshot = {
       ...fromSnapshot,
       snapshotId: `${fromSnapshot.snapshotId}:scoped(${scope})`,
-      elements: filterElements(fromSnapshot.elements),
+      elements: inScope(fromSnapshot.elements),
     };
 
     const scopedTo: SemanticSnapshot = {
       ...toSnapshot,
       snapshotId: `${toSnapshot.snapshotId}:scoped(${scope})`,
-      elements: filterElements(toSnapshot.elements),
+      elements: inScope(toSnapshot.elements),
     };
 
     return computeDiff(scopedFrom, scopedTo, this.matchingDiffConfig());
@@ -2261,4 +2331,20 @@ async function loadTauriEventModule(specifier: string): Promise<unknown> {
 function withoutUnobservable(diff: SemanticDiff): SemanticDiff {
   const modified = diff.changes.modified.filter((m) => m.unmeasured === undefined);
   return { ...diff, changes: { ...diff.changes, modified } };
+}
+
+/**
+ * Each element's last measured `visible`: this tick's where it measured one,
+ * else the one carried in `previous`. An element that left the page is dropped.
+ */
+function measuredVisibility(
+  elements: SemanticSnapshot['elements'],
+  previous: ReadonlyMap<string, boolean>
+): Map<string, boolean> {
+  const measured = new Map<string, boolean>();
+  for (const { id, state } of elements) {
+    const visible = isVisibilityUnmeasured(state) ? previous.get(id) : state.visible;
+    if (visible !== undefined) measured.set(id, visible);
+  }
+  return measured;
 }
