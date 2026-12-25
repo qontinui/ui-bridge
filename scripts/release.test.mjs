@@ -63,6 +63,7 @@ const CASES = [
   '9',
   '9b',
   '9c',
+  '9d',
   '10',
   '11',
   '11b',
@@ -941,6 +942,54 @@ test(
     assert.match(gone.stdout, /would tag {2}ui-bridge-v0.85.0 /);
   }
 );
+
+test('9d', 'tag: a rerun waits for a dependency an earlier run tagged but npm lacks', () => {
+  // The stub answers every version except STUB_ABSENT.
+  const view = path.join(TMP, 'absent-view.mjs');
+  writeFileSync(
+    view,
+    [
+      'const [spec, field] = process.argv.slice(2);',
+      "if (field === 'name') process.exit(0);",
+      'if (spec === process.env.STUB_ABSENT) process.exit(1);',
+      "console.log(spec.slice(spec.lastIndexOf('@') + 1));",
+      '',
+    ].join('\n')
+  );
+  const fx = tagFixture('case9d');
+  const env = {
+    ...fx.env,
+    RELEASE_NPM_VIEW: `node ${view}`,
+    RELEASE_WAIT_SECS: '0',
+    STUB_ABSENT: '@qontinui/ui-bridge@0.85.0',
+  };
+  // The first run tags ui-bridge and times out on it; so does the rerun, which
+  // did not push that tag itself. Neither may push the dependent.
+  for (const run of ['first', 'rerun']) {
+    const r = release(fx.root, ['tag'], env);
+    assert.equal(r.status, 5, `${run}: exit ${r.status}: ${r.stderr}${r.stdout}`);
+    assert.match(r.stderr, /timed out: @qontinui\/ui-bridge@0\.85\.0 was not answered/);
+    const tags = remoteTags(fx.remote);
+    assert.equal(tags.get('ui-bridge-v0.85.0'), fx.landed, `${run}: ui-bridge is not tagged`);
+    assert.equal(tags.has('ui-bridge-server-v0.10.1'), false, `${run}: the dependent was tagged`);
+  }
+
+  // 0.85.0 never publishes. A newer ui-bridge still goes out, although the
+  // dependent of 0.85.0 sorts before it; the next rerun then takes the newer
+  // version, and does not need 0.85.0.
+  fragment(fx.root, 'fix.md', ['"@qontinui/ui-bridge": patch']);
+  apply(fx.root);
+  const fix = commitAll(fx.root, 'chore(release): fix');
+  sh(fx.root, 'git', ['push', '-q', 'origin', 'main']);
+  const forward = release(fx.root, ['tag'], env);
+  assert.equal(forward.status, 5, `forward: exit ${forward.status}: ${forward.stderr}`);
+  assert.equal(remoteTags(fx.remote).get('ui-bridge-v0.85.1'), fix, 'the fix was not tagged');
+  assert.equal(remoteTags(fx.remote).has('ui-bridge-server-v0.10.1'), false);
+
+  const after = release(fx.root, ['tag'], env);
+  assert.equal(after.status, 0, `after: exit ${after.status}: ${after.stderr}${after.stdout}`);
+  assert.equal(remoteTags(fx.remote).get('ui-bridge-server-v0.10.1'), fx.landed);
+});
 
 // ---------------------------------------------------------------- check (Phase 3)
 
