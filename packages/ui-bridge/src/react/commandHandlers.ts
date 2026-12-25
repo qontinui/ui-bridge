@@ -328,11 +328,20 @@ import {
 import { replaceMethod } from '../core/replace-method';
 import { watchHistory } from '../core/watch-history';
 import { answerActionHistory, answerMetrics } from '../debug/metrics-source';
+import {
+  pageEndErrorSession,
+  pageErrorReport,
+  pageErrorSessions,
+  pageErrorSnapshots,
+  pageHealthReport,
+  pageStartErrorSession,
+} from '../debug/page-error-reads';
 import type { RenderLogEntryQuery } from '../render-log/select-entries';
 import { readRenderLog, type ReadableRenderLog, type RenderLogSource } from '../render-log/source';
 import {
   CONSOLE_ERRORS_QUERY_TYPES,
   ERROR_SNAPSHOTS_QUERY_TYPES,
+  HEALTH_QUERY_TYPES,
   EVENT_WINDOW_QUERY_TYPES,
   RENDER_LOG_QUERY_TYPES,
   queryValueFailure,
@@ -1930,27 +1939,6 @@ function enableChangeTracking() {
 // handlers keep, so both transports answer the baseline routes with one model.
 let qualityBaseline: SnapshotBaseline | null = null;
 
-// Error sessions
-interface ErrorSession {
-  id: string;
-  label?: string;
-  startTime: number;
-  endTime?: number;
-  errors: unknown[];
-}
-let currentErrorSession: ErrorSession | null = null;
-const errorSessions: ErrorSession[] = [];
-// The capture the open session started on, and its stop count then.
-let errorSessionFeed: { capture: object; stops: number | undefined } | null = null;
-// Stopped now, or at any time since the open session started: what was raised
-// then is not in the capture.
-function errorSessionIsPartial(cap: BrowserCapture): boolean {
-  return (
-    !isRecording(cap) ||
-    errorSessionFeed?.capture !== cap ||
-    errorSessionFeed.stops !== cap.stopCount
-  );
-}
 const errorBaselines = new Map<string, { label: string; timestamp: number; errors: unknown[] }>();
 
 // Style guide
@@ -6859,20 +6847,9 @@ export async function executeCommand(
     }
 
     case 'getHealthReport': {
-      const cap = g.browserCapture;
-      const subject = 'its health is UNKNOWN (not healthy)';
-      if (!cap) return noCapture(subject);
-      const errors = cap.getConsoleRecent(50);
-      const memTrend = cap.getMemoryTrend?.() ?? null;
-      const overlays = cap.getFrameworkOverlays?.() ?? null;
-      return fromCapture(cap, subject, errors, {
-        healthy: errors.length === 0,
-        errorCount: errors.length,
-        recentErrors: errors.slice(0, 10),
-        memoryTrend: memTrend,
-        frameworkOverlays: overlays,
-        timestamp: Date.now(),
-      });
+      const typed = typedQuery(payload, HEALTH_QUERY_TYPES);
+      if (!typed.ok) return queryValueFailure(typed);
+      return pageHealthReport(g.browserCapture, typed.query.windowMs as number | undefined);
     }
 
     // ======================================================================
@@ -7232,69 +7209,14 @@ export async function executeCommand(
     // Error Sessions
     // ======================================================================
 
-    case 'startErrorSession': {
-      const { label } = payload as { label?: string };
-      // Refused, not started: a session whose baseline is an unmeasured `[]`
-      // would report every later error as new.
-      const cap = g.browserCapture;
-      if (!cap || !isRecording(cap)) {
-        return noCapture(
-          'its starting errors are UNKNOWN, and an error session cannot be started',
-          cap && CAPTURE_STOPPED
-        );
-      }
-      errorSessionFeed = { capture: cap, stops: cap.stopCount };
-      currentErrorSession = {
-        id: `session-${Date.now()}`,
-        label,
-        startTime: Date.now(),
-        // Capture current errors as starting point
-        errors: [...cap.getConsoleRecent(100)] as unknown[],
-      };
-      return {
-        sessionId: currentErrorSession.id,
-        startTime: currentErrorSession.startTime,
-        timestamp: Date.now(),
-      };
-    }
+    case 'startErrorSession':
+      return pageStartErrorSession(g.browserCapture, payload.label as string | undefined);
 
-    case 'endErrorSession': {
-      if (!currentErrorSession) return { success: false, error: 'No active error session' };
-      const cap = g.browserCapture;
-      // Refused before the session is touched: its new errors are unmeasured.
-      const subject = "the error session's new errors are UNKNOWN (not none)";
-      if (!cap) return noCapture(subject);
-      const currentErrors = cap.getConsoleSince(currentErrorSession.startTime);
-      const partial = errorSessionIsPartial(cap);
-      if (partial && currentErrors.length === 0) {
-        // A recording capture can never make up what was missed, so end it.
-        if (isRecording(cap)) currentErrorSession = null;
-        return noCapture(subject, CAPTURE_STOPPED);
-      }
-      currentErrorSession.endTime = Date.now();
-      const session = {
-        ...currentErrorSession,
-        newErrors: currentErrors,
-        duration: currentErrorSession.endTime - currentErrorSession.startTime,
-        ...(partial ? { recording: false as const } : {}),
-      };
-      errorSessions.push(session);
-      currentErrorSession = null;
-      return {
-        session,
-        timestamp: Date.now(),
-        ...(partial ? { recording: false as const } : {}),
-      };
-    }
+    case 'endErrorSession':
+      return pageEndErrorSession(g.browserCapture);
 
-    case 'getErrorSessions': {
-      const cap = g.browserCapture;
-      const active =
-        currentErrorSession && (!cap || errorSessionIsPartial(cap))
-          ? { ...currentErrorSession, recording: false as const }
-          : currentErrorSession;
-      return { sessions: errorSessions, activeSession: active, timestamp: Date.now() };
-    }
+    case 'getErrorSessions':
+      return pageErrorSessions(g.browserCapture);
 
     case 'captureErrorBaseline': {
       const { label } = payload as { label: string };
@@ -7330,43 +7252,11 @@ export async function executeCommand(
     case 'getErrorSnapshots': {
       const typed = typedQuery(payload, ERROR_SNAPSHOTS_QUERY_TYPES);
       if (!typed.ok) return queryValueFailure(typed);
-      const { limit = 10 } = typed.query as { limit?: number };
-      const cap = g.browserCapture;
-      const subject = 'its error snapshots are UNKNOWN (not none)';
-      if (!cap) return noCapture(subject);
-      const errors = cap.getConsoleRecent(limit);
-      return fromCapture(cap, subject, errors, { snapshots: errors, timestamp: Date.now() });
+      return pageErrorSnapshots(g.browserCapture, typed.query.limit as number | undefined);
     }
 
-    case 'getErrorReport': {
-      // Refused as a WHOLE read (not per half), as the direct transport does.
-      const cap = g.browserCapture;
-      const subject = 'its error report is UNKNOWN (not healthy)';
-      if (!cap) return noCapture(subject);
-      const errors = cap.getConsoleRecent(50);
-      const overlays = cap.getFrameworkOverlays?.() ?? null;
-      // A cut-off open session is marked, and one that shows nothing for its
-      // trouble makes the report UNKNOWN: it would read as "no errors".
-      const partial = currentErrorSession !== null && errorSessionIsPartial(cap);
-      if (partial && cap.getConsoleSince(currentErrorSession!.startTime).length === 0) {
-        return noCapture(subject, CAPTURE_STOPPED);
-      }
-      return fromCapture(cap, subject, errors, {
-        healthy: errors.length === 0,
-        recentErrors: errors.slice(0, 20),
-        frameworkOverlays: overlays,
-        activeSession: currentErrorSession
-          ? {
-              id: currentErrorSession.id,
-              label: currentErrorSession.label,
-              startTime: currentErrorSession.startTime,
-              ...(partial ? { recording: false as const } : {}),
-            }
-          : null,
-        sessionCount: errorSessions.length,
-        timestamp: Date.now(),
-      });
-    }
+    case 'getErrorReport':
+      return pageErrorReport(g.browserCapture);
 
     // ======================================================================
     // Design Review

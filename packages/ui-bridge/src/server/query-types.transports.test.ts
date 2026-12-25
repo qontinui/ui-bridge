@@ -31,6 +31,7 @@ import { makeServerHandlers } from './__fixtures__/server-handlers';
 import { makeNextRequest } from './__fixtures__/next-request';
 import { executeCommand, type BridgeAccess } from '../react/commandHandlers';
 import { BrowserEventCapture } from '../debug/browser-capture';
+import { attachErrorSnapshots } from '../debug/error-state';
 import { setBridgeGlobal } from '../core/__fixtures__/bridge-global';
 
 const BASE = '/ui-bridge';
@@ -68,6 +69,10 @@ describe('relay · GET /control/console-errors through the Next.js catch-all', (
   beforeAll(() => {
     console.error = () => undefined;
     cap = new BrowserEventCapture();
+    attachErrorSnapshots(cap, {
+      getRegistry: () => ({ getAllElements: () => [] }),
+      getRecentActions: () => undefined,
+    });
     cap.install();
     setBridgeGlobal({ browserCapture: cap });
     for (let i = 0; i < 8; i++) console.error(`relay query-types error ${i}`);

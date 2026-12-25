@@ -127,6 +127,22 @@ export {
   type ErrorSnapshotConfig,
 } from './error-snapshot';
 
+// The error reads both transports answer, and the page's state on its capture
+export {
+  attachErrorSnapshots,
+  errorStateOf,
+  errorPageState,
+  computePageHealth,
+  healthAnswer,
+  snapshotsAnswer,
+  errorReportAnswer,
+  TrackedErrorSessions,
+  type AttachErrorSnapshotsOptions,
+  type CaptureErrorState,
+  type ErrorReadCapture,
+  type ErrorReport,
+} from './error-state';
+
 // WebSocket Real-Time Streaming (transport-agnostic)
 export {
   BrowserEventStream,

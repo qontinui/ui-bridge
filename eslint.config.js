@@ -361,6 +361,8 @@ export default tseslint.config(
         files: [
           'packages/ui-bridge/src/server/handlers.ts',
           'packages/ui-bridge/src/server/dom-fallback.ts',
+          // The error snapshot's page sweep, moved out of `server/handlers.ts`.
+          'packages/ui-bridge/src/debug/error-state.ts',
           'packages/ui-bridge/src/server/page-primitives.ts',
           'packages/ui-bridge/src/core/element-projection.ts',
           // The ONE ElementState reader (registry, executor, render-log and

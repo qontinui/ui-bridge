@@ -33,6 +33,7 @@
     "packages/ui-bridge/src/core/element-state.ts",
     "packages/ui-bridge/src/core/find-filter.ts",
     "packages/ui-bridge/src/debug/captures/framework-overlays.ts",
+    "packages/ui-bridge/src/debug/error-state.ts",
     "packages/ui-bridge/src/drag-drop/drag-drop-detector.ts",
     "packages/ui-bridge/src/react/commandHandlers.ts",
     "packages/ui-bridge/src/react/media-capture.ts",
@@ -49,7 +50,9 @@
     "packages/ui-bridge/src/density/**/*.ts",
     "packages/ui-bridge/src/density/__tests__/**"
   ],
-  "globallyIgnoredSources": ["packages/ui-bridge/src/diagnostics/codes.generated.ts"],
+  "globallyIgnoredSources": [
+    "packages/ui-bridge/src/diagnostics/codes.generated.ts"
+  ],
   "layer1Selectors": [
     "BinaryExpression[operator='in'][left.value='disabled']",
     "CallExpression > MemberExpression[property.name=/^(split|toLowerCase|toUpperCase|trim|indexOf|includes|replace|replaceAll|match|startsWith|endsWith|substring|slice|charAt)$/] > MemberExpression[property.name='className']",

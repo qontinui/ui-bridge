@@ -40,6 +40,7 @@ import { enableDevControls } from '../core/dev-controls';
 import { executeCommand } from '../react/commandHandlers';
 import { BrowserEventCapture } from '../debug/browser-capture';
 import { publishInjectedCapture, retireInjectedCapture } from '../debug/injected-capture';
+import { attachErrorSnapshots, errorStateOf } from '../debug/error-state';
 import { startRelayClient, type RelayClientHandle } from '../relay/relay-client';
 import { isRelayOwnTraffic, registerRelayTrafficBase } from '../relay/relay-traffic';
 import { observeAndSeed, type SeedObserver } from './seed-registry';
@@ -118,12 +119,17 @@ function isSdkDiagnostic(args: unknown[]): boolean {
     // A capture that fails to install (it rolls back its own patches) must not
     // stop the runtime reaching ready: the page then simply has no instrument,
     // and console reads answer UNKNOWN as on a page with nothing installed.
+    const detach = attachErrorSnapshots(capture, {
+      getRegistry: () => registry,
+      getRecentActions: () => undefined,
+    });
     let installed = false;
     try {
       capture.install();
       installed = true;
     } catch {
       /* no instrument on this page */
+      detach();
     }
     if (installed) {
       ownCapture = capture;
@@ -181,6 +187,7 @@ function isSdkDiagnostic(args: unknown[]): boolean {
     if (ownCapture) {
       const capture = ownCapture;
       ownCapture = null;
+      errorStateOf(capture)?.detach();
       if (realm.injectedBrowserCapture === capture) {
         // Uninstalls it and clears every slot (the `consoleCapture` alias
         // included) that still names it.

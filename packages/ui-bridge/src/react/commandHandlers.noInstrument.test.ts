@@ -20,6 +20,7 @@
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
 import { executeCommand, __resetRelayForTest, type BridgeAccess } from './commandHandlers';
 import { BrowserEventCapture } from '../debug/browser-capture';
+import { attachErrorSnapshots } from '../debug/error-state';
 import { setBridgeGlobal } from '../core/__fixtures__/bridge-global';
 
 const idle = vi.hoisted(() => ({
@@ -240,6 +241,11 @@ async function withCapture<T>(fn: (cap: BrowserEventCapture) => Promise<T>): Pro
   const realError = console.error;
   console.error = () => undefined;
   const cap = new BrowserEventCapture();
+  // As both install sites do: the page's error reads answer from this state.
+  attachErrorSnapshots(cap, {
+    getRegistry: () => ({ getAllElements: () => [] }),
+    getRecentActions: () => undefined,
+  });
   cap.install();
   setRealm({ browserCapture: cap });
   try {
@@ -259,10 +265,10 @@ describe('capture reads with no capture in the realm answer CAPTURE_UNAVAILABLE'
     ['getBrowserEvents', {}, 'events'],
     ['getBrowserEvents', { type: 'console' }, 'events'],
     ['getTimeline', {}, 'events'],
-    ['getHealthReport', {}, 'healthy'],
+    ['getHealthReport', {}, 'status'],
     ['getNetworkChains', {}, 'chains'],
     ['getErrorSnapshots', {}, 'snapshots'],
-    ['getErrorReport', {}, 'healthy'],
+    ['getErrorReport', {}, 'health'],
     ['captureErrorBaseline', { label: 'no-capture-baseline' }, 'errorCount'],
   ] as const)('%s %j — no `%s` default', async (action, payload, replaced) => {
     const r = await executeCommand(action, payload, emptyBridge);
@@ -315,34 +321,37 @@ describe('capture reads with no capture in the realm answer CAPTURE_UNAVAILABLE'
     const r = await executeCommand('startErrorSession', { label: 'no-capture' }, emptyBridge);
     expectUnavailable(r, 'CAPTURE_UNAVAILABLE');
     expect(r).not.toHaveProperty('sessionId');
-    const sessions = (await executeCommand('getErrorSessions', {}, emptyBridge)) as {
-      activeSession: unknown;
-    };
-    expect(sessions.activeSession).toBeNull();
+    expect(await withCapture(() => executeCommand('getErrorSessions', {}, emptyBridge))).toEqual(
+      []
+    );
   });
 
   it('endErrorSession refuses and leaves the active session open', async () => {
-    const started = (await withCapture(() =>
-      executeCommand('startErrorSession', { label: 'end-without-capture' }, emptyBridge)
-    )) as { sessionId: string };
-    expect(typeof started.sessionId).toBe('string');
+    await withCapture(async (cap) => {
+      const started = (await executeCommand(
+        'startErrorSession',
+        { label: 'end-without-capture' },
+        emptyBridge
+      )) as { sessionId: string };
+      expect(typeof started.sessionId).toBe('string');
 
-    const r = await executeCommand('endErrorSession', {}, emptyBridge);
-    expectUnavailable(r, 'CAPTURE_UNAVAILABLE');
-    expect(r).not.toHaveProperty('session');
-    const sessions = (await executeCommand('getErrorSessions', {}, emptyBridge)) as {
-      activeSession: { id: string } | null;
-    };
-    expect(sessions.activeSession?.id).toBe(started.sessionId);
+      setRealm({});
+      const r = await executeCommand('endErrorSession', {}, emptyBridge);
+      expectUnavailable(r, 'CAPTURE_UNAVAILABLE');
+      expect(r).not.toHaveProperty('totalEventCount');
+      setRealm({ browserCapture: cap });
+      expect(await executeCommand('getErrorReport', {}, emptyBridge)).toMatchObject({
+        activeSession: { id: started.sessionId },
+      });
 
-    // Another capture never saw the session's time, so it cannot answer for it
-    // either; it does end it, so none leaks into another test.
-    expectUnavailable(
-      await withCapture(() => executeCommand('endErrorSession', {}, emptyBridge)),
-      'CAPTURE_UNAVAILABLE'
-    );
-    expect(await executeCommand('getErrorSessions', {}, emptyBridge)).toMatchObject({
-      activeSession: null,
+      // Another capture never saw the session's time, so it cannot answer for it
+      // either; it does end it, so none leaks into another test.
+      expectUnavailable(
+        await withCapture(() => executeCommand('endErrorSession', {}, emptyBridge)),
+        'CAPTURE_UNAVAILABLE'
+      );
+      setRealm({ browserCapture: cap });
+      expect(await executeCommand('endErrorSession', {}, emptyBridge)).toBeNull();
     });
   });
 });
@@ -374,7 +383,7 @@ describe('capture reads over a capture that has stopped', () => {
   const READS = [
     ['getBrowserEvents', {}, 'events'],
     ['getTimeline', {}, 'events'],
-    ['getHealthReport', {}, 'recentErrors'],
+    ['getHealthReport', {}, 'breakdown'],
     ['getConsoleErrors', {}, 'errors'],
     ['getConsoleErrors', { group: true }, 'groups'],
     ['getNetworkChains', {}, 'chains'],
@@ -398,12 +407,19 @@ describe('capture reads over a capture that has stopped', () => {
       const r = await afterStop(
         async () => {
           await logAnError();
+          // Enough distinct errors that the health is not `healthy`, which a
+          // stopped capture's health and report are never served as.
+          console.error('the second error');
+          console.error('the third error');
           await window.fetch('/api/orders');
         },
         () => executeCommand(action, payload, emptyBridge)
       );
       expect(r).toMatchObject({
-        [field]: expect.arrayContaining([expect.anything()]),
+        [field]:
+          field === 'breakdown'
+            ? expect.objectContaining({ errors: expect.any(Number) })
+            : expect.arrayContaining([expect.anything()]),
         recording: false,
       });
     }
@@ -434,21 +450,26 @@ describe('capture reads over a capture that has stopped', () => {
   });
 
   it('an error session ends on the errors it recorded, and stays open where it recorded none', async () => {
-    const started = await afterStop(
-      () => executeCommand('startErrorSession', {}, emptyBridge),
-      () => executeCommand('endErrorSession', {}, emptyBridge)
-    );
-    expectUnavailable(started, 'CAPTURE_UNAVAILABLE');
-    expect(await executeCommand('getErrorSessions', {}, emptyBridge)).toMatchObject({
-      activeSession: { id: expect.any(String) },
-    });
+    await withCapture(async (cap) => {
+      await executeCommand('startErrorSession', {}, emptyBridge);
+      cap.uninstall();
+      expectUnavailable(
+        await executeCommand('endErrorSession', {}, emptyBridge),
+        'CAPTURE_UNAVAILABLE'
+      );
+      expectUnavailable(
+        await executeCommand('getErrorSessions', {}, emptyBridge),
+        'CAPTURE_UNAVAILABLE'
+      );
 
-    const ended = await afterStop(logAnError, () =>
-      executeCommand('endErrorSession', {}, emptyBridge)
-    );
-    expect(ended).toMatchObject({
-      session: { newErrors: [{ message: 'before it stopped' }] },
-      recording: false,
+      // Still open: it takes what the restarted capture records, and ends on it.
+      cap.install();
+      await logAnError();
+      cap.uninstall();
+      expect(await executeCommand('endErrorSession', {}, emptyBridge)).toMatchObject({
+        totalEventCount: 1,
+        recording: false,
+      });
     });
   });
 
@@ -461,9 +482,10 @@ describe('capture reads over a capture that has stopped', () => {
         await executeCommand('getErrorReport', {}, emptyBridge),
         'CAPTURE_UNAVAILABLE'
       );
-      expect(await executeCommand('getErrorSessions', {}, emptyBridge)).toMatchObject({
-        activeSession: { recording: false },
-      });
+      expectUnavailable(
+        await executeCommand('getErrorSessions', {}, emptyBridge),
+        'CAPTURE_UNAVAILABLE'
+      );
       expectUnavailable(
         await executeCommand('endErrorSession', {}, emptyBridge),
         'CAPTURE_UNAVAILABLE'
@@ -474,7 +496,7 @@ describe('capture reads over a capture that has stopped', () => {
       cap.uninstall();
       cap.install();
       expect(await executeCommand('endErrorSession', {}, emptyBridge)).toMatchObject({
-        session: { recording: false },
+        totalEventCount: 1,
         recording: false,
       });
     });
@@ -497,7 +519,7 @@ describe('capture reads over a capture that has stopped', () => {
       const older = Object.create(cap, { isInstalled: { value: undefined } });
       setRealm({ browserCapture: older });
       expect(await executeCommand('getHealthReport', {}, emptyBridge)).toMatchObject({
-        healthy: true,
+        status: 'healthy',
       });
     });
   });
@@ -507,10 +529,10 @@ describe('capture reads with a capture present (controls)', () => {
   it.each([
     ['getBrowserEvents', {}, 'events'],
     ['getTimeline', {}, 'events'],
-    ['getHealthReport', {}, 'healthy'],
+    ['getHealthReport', {}, 'status'],
     ['getNetworkChains', {}, 'chains'],
     ['getErrorSnapshots', {}, 'snapshots'],
-    ['getErrorReport', {}, 'healthy'],
+    ['getErrorReport', {}, 'health'],
   ] as const)('%s answers its read', async (action, payload, field) => {
     const r = await withCapture(() => executeCommand(action, payload, emptyBridge));
     expect(r).toHaveProperty(field);
@@ -521,9 +543,9 @@ describe('capture reads with a capture present (controls)', () => {
     const r = (await withCapture(async () => {
       console.error('phase 4 control error');
       return executeCommand('getHealthReport', {}, emptyBridge);
-    })) as { healthy: boolean; errorCount: number };
-    expect(r.healthy).toBe(false);
-    expect(r.errorCount).toBeGreaterThan(0);
+    })) as { score: number; breakdown: { errors: number } };
+    expect(r.score).toBeLessThan(100);
+    expect(r.breakdown.errors).toBeGreaterThan(0);
   });
 
   it('captureErrorBaseline / compareErrorBaseline measure', async () => {
@@ -545,7 +567,7 @@ describe('capture reads with a capture present (controls)', () => {
       };
       expect(typeof started.sessionId).toBe('string');
       return executeCommand('endErrorSession', {}, emptyBridge);
-    })) as { session: { newErrors: unknown[] } };
-    expect(Array.isArray(ended.session.newErrors)).toBe(true);
+    })) as { totalEventCount: number };
+    expect(ended.totalEventCount).toBe(0);
   });
 });

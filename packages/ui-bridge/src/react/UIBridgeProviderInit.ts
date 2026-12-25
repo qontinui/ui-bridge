@@ -17,6 +17,8 @@ import { createMetricsCollector, MetricsCollector } from '../debug/metrics';
 import { ElementEventLog } from '../debug/element-event-log';
 import { BrowserEventCapture } from '../debug/browser-capture';
 import { hasInjectedCapture, retireInjectedCapture } from '../debug/injected-capture';
+import { attachErrorSnapshots, type AttachErrorSnapshotsOptions } from '../debug/error-state';
+import { recentActionsOf } from '../debug/metrics-source';
 import type { BrowserCaptureConfig } from '../debug/browser-capture-types';
 import { NavigationTracker } from '../navigation';
 import type { NavigationEventData } from '../navigation';
@@ -83,7 +85,10 @@ export interface InitializeUIBridgeArgs {
  * after a trial has shown that this one can install: otherwise the page would
  * lose the capture it had and get none.
  */
-function installBrowserCapture(config?: BrowserCaptureConfig): BrowserEventCapture | null {
+function installBrowserCapture(
+  config: BrowserCaptureConfig | undefined,
+  errorReads: AttachErrorSnapshotsOptions
+): BrowserEventCapture | null {
   try {
     if (hasInjectedCapture()) {
       const trial = new BrowserEventCapture(config);
@@ -92,6 +97,8 @@ function installBrowserCapture(config?: BrowserCaptureConfig): BrowserEventCaptu
       retireInjectedCapture();
     }
     const capture = new BrowserEventCapture(config);
+    // Attached before it installs, so a snapshot is taken of what installing finds.
+    attachErrorSnapshots(capture, errorReads);
     capture.install();
     return capture;
   } catch (error) {
@@ -182,7 +189,10 @@ export function initializeUIBridge({
   if (features.devControls === true) enableDevControls('provider-feature');
 
   // Always-on capture — lightweight and needed for action responses.
-  const browserCapture = installBrowserCapture(browserCaptureConfig);
+  const browserCapture = installBrowserCapture(browserCaptureConfig, {
+    getRegistry: () => registry,
+    getRecentActions: () => recentActionsOf(metrics?.getHistory()),
+  });
 
   const navigationTracker = new NavigationTracker();
   const shortcutTracker = new ShortcutTracker();

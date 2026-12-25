@@ -18,6 +18,8 @@
  * (`captures/console.ts`, `captures/network.ts`).
  */
 
+import { errorStateOf } from './error-state';
+
 /** What the hand-off needs of a capture. */
 export interface RetirableCapture {
   uninstall(): void;
@@ -56,6 +58,8 @@ export function retireInjectedCapture(): void {
   const capture = root?.[INJECTED_CAPTURE_SLOT] as RetirableCapture | undefined;
   if (!root || !capture) return;
   delete root[INJECTED_CAPTURE_SLOT];
+  // The instance is discarded, so its error state stops feeding.
+  errorStateOf(capture)?.detach();
   try {
     capture.uninstall();
   } catch {

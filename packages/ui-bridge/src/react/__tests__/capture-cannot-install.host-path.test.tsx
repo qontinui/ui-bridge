@@ -226,9 +226,12 @@ it('after a crash took the app and its provider away, what led there can still b
   await expect(act(async () => crash())).rejects.toThrow('the orders list is not an array');
   expect(container.innerHTML).toBe('');
 
-  expect(await relayed('getHealthReport')).toMatchObject({
-    healthy: false,
-    recentErrors: [{ message: 'GET /orders answered an object' }],
+  expect(await relayed('getErrorSnapshots')).toMatchObject({
+    snapshots: expect.arrayContaining([
+      expect.objectContaining({
+        error: expect.objectContaining({ message: 'GET /orders answered an object' }),
+      }),
+    ]),
     recording: false,
   });
 });
@@ -240,7 +243,10 @@ it('control: where window.fetch can be replaced, the capture is installed and re
 
   expect(window.fetch).not.toBe(pageFetch);
   expect(info).not.toHaveBeenCalled();
-  expect(await relayed('getHealthReport')).toMatchObject({ healthy: true, errorCount: 0 });
+  expect(await relayed('getHealthReport')).toMatchObject({
+    status: 'healthy',
+    breakdown: { crashes: 0, errors: 0 },
+  });
 
   clicked.mockImplementation(() => console.error('the click failed'));
   const result = await act(async () => bridge?.executeAction('save', { action: 'click' }));
