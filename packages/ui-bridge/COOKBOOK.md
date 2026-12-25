@@ -439,9 +439,8 @@ The step array is `actions` (alias `steps`); the stop flag is
 same body is served by the page (relay, `ui-bridge-inject --exec`) and
 in-process, through one implementation (`src/control/control-batch.ts`). The
 runner's own `/ui-bridge/control/batch-execute` is a separate implementation of
-the same grammar, and no released runner serves the `componentAction` step yet:
-its twin of the step ships in a separate qontinui-runner change of the same
-plan, and a runner without it fails that step with `Unknown step type:
+the same grammar. qontinui-runner 1.0.13 and older do not serve the
+`componentAction` step there, and fail it with `Unknown step type:
 componentAction`.
 
 Supported step types, each with an optional string `label` echoed on its
@@ -528,7 +527,7 @@ if any step failed.
 Component actions batch with the reads around them. This freezes a scene,
 moves its camera, advances it three frames and reads it back, in one request.
 On the runner's own route it needs a runner that serves the `componentAction`
-step, which no released runner does yet; a runner without it fails the first
+step, which qontinui-runner 1.0.13 and older do not; they fail the first
 step with `Unknown step type: componentAction` and, by default, stops there.
 
 ```bash

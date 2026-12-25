@@ -1083,7 +1083,7 @@ function recoveryPayloadProblem(request: unknown): string | null {
  * strips ECMAScript white space and line terminators (U+0085 and the zero-width
  * space U+200B are not stripped, so they are content: a command of only those
  * is sent as written). The payload check only requires `command` to be a
- * string, so a blank one reaches the handler, and a blank string is truthy.
+ * string, so a blank one reaches the handler, and a whitespace-only one is truthy.
  * It is no command: the suggestion then reads exactly as a commandless one,
  * running the original instruction (at most once) and sorting with the advice
  * that has nothing to execute. The instruction choice and the strategy order

@@ -27,10 +27,9 @@
  * Request grammar — the spellings the runner's own `/control/batch-execute`
  * accepts (`resolve_batch_steps`, `batch_stop_on_error` in qontinui-runner
  * `src-tauri/src/mcp/ui_bridge/capabilities.rs`), so one body works on either
- * surface, except for the `componentAction` step: no released runner serves it
- * yet. Its twin on the runner's own `/ui-bridge/control/batch-execute` ships in
- * a separate qontinui-runner change of the same plan, and a runner without it
- * fails that step with `Unknown step type: componentAction`:
+ * surface, except for the `componentAction` step: qontinui-runner 1.0.13 and
+ * older do not serve it on the runner's own `/ui-bridge/control/batch-execute`,
+ * and fail it with `Unknown step type: componentAction`:
  *
  *   - the step array is `actions`, or its alias `steps` (`actions` wins when
  *     both are present). Neither → refused. A key that is present but not an
