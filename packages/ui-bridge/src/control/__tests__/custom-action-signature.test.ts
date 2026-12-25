@@ -277,17 +277,20 @@ describe('workflow composition', () => {
     expect(res.compositionVerification).toBeUndefined();
   });
 
-  it('a component action contributes the signature it declares', async () => {
+  it('a component action contributes the signature its registry declares', async () => {
+    registerPanel([]);
     const declared: EffectSignature = {
       predicts: (): PredictedDelta => ({ elementsAppear: [{ id: 'confirm-dialog' }] }),
       scope: { elementIds: ['confirm-dialog'] },
       reversibility: 'reversible',
     };
-    registry.registerComponent('panel', {
-      name: 'Panel',
-      actions: [{ id: 'navigate', handler: () => undefined, signature: declared }],
-    });
-    const res = await run([componentStep]);
+    const res = await run(
+      [componentStep],
+      createDefaultSignatureRegistry({
+        declaredComponentSignature: (component, action) =>
+          component === 'panel' && action === 'navigate' ? declared : undefined,
+      })
+    );
     expect(res.compositionVerification?.predicted.elementsAppear).toEqual([
       { id: 'confirm-dialog' },
     ]);
