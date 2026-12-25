@@ -1,5 +1,131 @@
 <!-- Written by scripts/release.mjs from .changeset fragments; do not edit by hand. -->
 
+## 0.93.0
+
+- Recovery suggestions no longer carry a command that would change the page. `attemptRecovery` runs a suggestion's command as an instruction, so `click close button` could press any control that matched those words, `check page status` and `check health` could tick an unrelated checkbox, and the React relay's `hoverClick` was read as a click on "hover". The advice stays and the command is gone, in `createErrorContext`'s visible-blocker advice, the diagnostics catalog and the relay. The low-confidence "Did you mean" suggestion still names the element but carries no command either: it offered a click on a match below the confidence threshold, and for the generated `"Name" type` description the command usually found nothing and used up a retry. Without a command, such advice ranks after retryable suggestions that have one, and runs the original instruction only if that has not run yet and the retry budget remains. (d33d03790350)
+- The diagnostics catalog and the React relay no longer put a command on recovery advice that could never run: `refresh` and `refresh page` did not parse, and `wait for element`, `wait for page to load`, `wait for loading` and `scroll to element` searched for elements of those names. Each failed and spent a retry; with `maxRetries: 1` the original instruction was never replayed. The advice stays. (8e39f36fb93a)
+- The control API that a page builds with `createHandlers` now says when it cannot watch the page's requests, or when its browser capture has stopped. (cf10e18d0b96)
+
+  - On a page whose `fetch` or `XMLHttpRequest` cannot be replaced, `createHandlers` no longer throws. Reads of the page's requests and network chains answer `CAPTURE_UNAVAILABLE`, and the idle routes answer `IDLE_DETECTOR_UNAVAILABLE`.
+  - A read of a browser capture that has stopped no longer answers "no errors" or "healthy". The reads of console errors, browser events, the timeline and error snapshots serve what was recorded, marked `recording: false`, and answer `CAPTURE_UNAVAILABLE` where they hold nothing of what was asked for.
+  - The health report and the error report answer `CAPTURE_UNAVAILABLE` wherever the health would read `healthy`, although the capture may still hold errors. Read those through the browser events.
+  - The control snapshot carries no `errorSummary` then, the list of error sessions leaves out one that the stop cut off, and a new error session or baseline is refused.
+  - An error session the capture was stopped during, even if it records again since, is not counted as complete, in the relay and the control API alike: what is served of it is marked `recording: false`, and where it shows nothing it is UNKNOWN. `BrowserEventCapture` gains `stopCount`.
+- A `drag` refused because its drop target selector is not valid CSS now says so. (00d39774b7f4)
+- On an injected page, `find` and `discover` now list an element that appeared just before the call. The runtime registers new elements 100 ms after the page last changed, so a `waitForSelector` followed at once by `discover` could answer without the element it had waited for. (11f3a2b79511)
+- A custom action requested while its element is remounting no longer runs the unmounted component's handler. Between a React remount putting the new node on the page and its hook registering it, the HTTP executor resolved the new node but kept the old registration, ran the old handler and answered `success: true`. It now answers `UB-STALE-ELEMENT` with `staleReason: 'rerendered'`, with or without `waitOptions`; the relay already refused this request with that code. A custom action that shares a built-in verb's name is refused too, not run as the built-in. A built-in verb still acts on the new node. When another registration already holds the new node, its handlers and its `reveals` are the ones used, and a custom action it does not declare is still refused as stale. That also holds for an id that is not registered itself: with `verifyEffect`, a `click` on it is now verified against the `reveals` of the registration that holds its node. An unknown verb sent while an element remounts is answered with the verbs of the node on the page, and a refusal because an element is disabled, hidden or covered reports the state of that node, not of the one that left the page; an id only the target registry resolves now gets that state too. (9e7ed19656cf)
+- The natural-language executor runs a timed wait ("wait 2 seconds", "wait 500 ms") by waiting, instead of searching for an element of that name. A wait longer than the action timeout is refused. (961ff4cbc953)
+- An element id, `data-testid` or field name containing a quote or backslash no longer makes a lookup throw or miss, or a generated selector or XPath invalid. Density analysis reads the single-quoted XPath form. (0b406e2b51dd)
+
+  `generateXPath` now writes paths that resolve: an attribute anchor is written as `//tag[@...]` and only when one element carries that value; otherwise the path is positional.
+  SVG steps are written as `*[local-name(.)="..."]`, a shadow-root element never gets a `//` path, and element serialization loops share one sibling-index pass.
+- `UIBridgeProvider` no longer takes the host app down on a page whose `window.fetch` cannot be replaced, for example because another script made it read-only. The provider installs its browser capture in its first render, and the capture's failure was thrown out of that render. The app now renders, with a note in the console, and element actions work there, in the page and over the relay. (96daf4ea71e7)
+
+  What such a page cannot measure, it says:
+
+  - A read of its browser events, console errors or health answers `CAPTURE_UNAVAILABLE`. A relay caller gets `UB-OBS-PRODUCER-NOT-RUN`, with `CAPTURE_UNAVAILABLE` in `data.failureDetails.errorCode`. `clearConsoleErrors` now answers `cleared`, which is `false` there, as the HTTP route does.
+  - The response of an action run in the page carries the new `browserEventsMeasured: false`: `consoleErrors`, `browserEvents`, `errorDiff` and `errorImpact` are then absent because nobody watched. An executor that was given no capture answers it on every page.
+  - An action diff that asked for `timeline: false` carries the new `settleMeasured: false`: it waited a fixed time, because there was no idle detector to settle on.
+  - Over the relay, a read of the page's requests and `registerNetworkStub` answer `CAPTURE_UNAVAILABLE`. Before, the first such call failed and later ones answered that there were no requests, or that the stub was registered. `waitForIdle` answers `IDLE_DETECTOR_UNAVAILABLE`, and an action with `waitAfter` is refused.
+
+  Over the relay, a capture that has stopped, as when its provider unmounted, still answers with what it recorded, now marked `recording: false`. Where it holds nothing of what was asked for, the answer is `CAPTURE_UNAVAILABLE`; it used to say that there were no errors.
+
+  A capture that still records, the injected runtime's or another provider's, now stays in use when a new provider cannot install its own. `NetworkRequestTracker.install()` and `NetworkChainTracker.install()` throw with nothing patched where `fetch` or `XMLHttpRequest` cannot be replaced. The first used to count as installed after such a failure.
+
+  Not covered: a page that refuses to have `history.pushState` or `history.replaceState` replaced still loses the app, because the provider's navigation tracker replaces them in the same render. Where the page ignores the new method instead, the app stays and its navigations are missed.
+- What `UIBridgeProvider` watches the page with keeps running in React's `StrictMode`, and starts again when an `<Activity>` shows the app again. In development, `StrictMode` cleans up the effects of what React has just mounted and runs them again. The provider stopped its browser capture, navigation tracker, shortcut tracker and toast capture in that clean-up and never started them again. The bridge then answered that there were no errors, no toasts and no navigations, whatever happened. This hit apps that start with `createRoot`, and a provider that mounts only after the hydration. It did not hit a provider in the server's HTML, because React 19 does not run the effects of hydrated components again. An `<Activity>` did the same in production once it had hidden the app. (3f310512e33f)
+
+  - The trackers now stop one microtask after the provider unmounts or is hidden. A request that was in flight during the `StrictMode` clean-up is still recorded. They start again one microtask after the provider is shown, so what the app does in its own effects at that moment is not recorded.
+  - When they stop, in whatever order, the page gets its own `history.pushState` and `history.replaceState` back, unless something else has wrapped them since. The navigation tracker and the render log used to leave their patches there, and the render log then logged each navigation once per start.
+  - `NavigationTracker` can be installed again after `uninstall()`. After a second install, `history.pushState` used to call itself until the stack overflowed.
+  - A capture that is installed again does not record the browser's buffered long tasks and long animation frames a second time, nor an error overlay that is still on the page. It hears the dev server again over the connection that it was listening to.
+  - `waitForRouteChange` over the relay no longer removes a wrapper that the page has put on `history` while it waited.
+- `UIBridgeProvider`, `UIBridgeNativeProvider`, `UIBridgeComponentScope` and `UIBridgeWindowProvider` now work in React 18. Both packages allow React 18, but they rendered their contexts as `<Context value>` and read them with `use()`, which only React 19 has. An app on React 18 that rendered a provider failed with `render is not a function` (`d is not a function` in React's production build) and lost its page. (5cbb4d8ee886)
+- The React relay's `aiExecute` now sends `confidence`, `elementUsed` and `elementState` on every answer that reaches the instruction, as `NLActionResponse` requires, so the Python client can parse it. (e897c4c9f3e8)
+- The React relay's `aiExecute` runs a timed wait ("wait 2 seconds"), with and without `withDiff`, instead of searching for an element of that name. A wait longer than the action timeout is refused; on the relay a `timeout` can shorten that limit but not raise it past 5 seconds, so the wait itself fits inside the relay command and with `withDiff` the default settle after a long wait is shortened to match (a `settleTimeout` you name is used as is). `withDiff` now passes the request's `timeout` to the instruction, on the relay and on the server. The refusal of other waits and of assertions no longer says to send `withDiff: true`, which the relay could not run either. (bff334aef129)
+- The render log routes say when there is no render log. `GET /render-log`, `DELETE /render-log` and `POST /render-log/snapshot` used to answer an empty list or a success when the page runs none (the `renderLog` feature is off, or the registry given to `createHandlers` supplies no render log). They now answer `success: false` with `code: UB-OBS-PRODUCER-NOT-RUN` and `data.failureDetails.errorCode: RENDER_LOG_UNAVAILABLE`, in process and over the relay. A client that read the empty list as "no entries" gets a refusal instead. (cd0b92fca5c8)
+
+  A read over the relay now honours `until`, and an in-process read with `limit` keeps the newest entries instead of the oldest. `@qontinui/ui-bridge/render-log` exports the selection both use, `selectRenderLogEntries`.
+
+  `GET /render-log` refuses a `limit`, `since` or `until` that is not a number (or a `limit` below 1) with HTTP 400, naming the parameter. It used to ignore the value or answer the wrong entries.
+
+  A render log that is switched on but could not start refuses too, instead of answering an empty list. Entries it recorded before it stopped are still answered. `RenderLogManager` has a read-only `isRunning`.
+- Export `isSdkDispatching()` from the package root and `./core`, so a host need not read the SDK's counter off `globalThis` by name. Use it together with `event.isTrusted`: the SDK's own synthetic events are untrusted, and this check marks the trusted events the browser fires synchronously because of an SDK click, form submit or `execCommand`. A person's event is `event.isTrusted && !isSdkDispatching()`. Other trusted events can still read as a person's, including those from the SDK's other native calls (moving focus, resetting a form, scrolling, opening or closing a dialog or details), a trusted event page code fires later in response, and input injected from outside the page. `sdkDispatch`, which opens the scope, stays internal. (bfbf7847e693)
+- The stale-snapshot recovery suggestion no longer carries the command `snapshot`. It does not parse as an instruction, so running it only used up a retry. The advice is unchanged. (19836e5c52a6)
+- The XPath fallback of `findElementByIdentifier` returns SVG elements instead of dropping them, and no longer returns an element outside the given root. (3a42a1d1b3ec)
+- `@qontinui/ui-bridge-server` is now a re-export of `@qontinui/ui-bridge/server`. (dcc64b0bfbe5)
+  It carried its own copy of the handlers and adapters, which had drifted: its
+  element-action route forwarded `waitOptions` unread, so a `timeout` past 29000 ms
+  was not refused. It now answers `UB-VALIDATION-ERROR` like every other door.
+
+  New in `@qontinui/ui-bridge/server`, moved from that package: `GET /ai/analyze`
+  (`getScreenAnalysis`), `GET /diagnostics/catalog`, `GET /diagnostics/:code`, and
+  `GET /_routes` on all three adapters. The Next.js adapter answers `GET /health`
+  and `GET /status` without a relay. The workflow handlers call the runner on
+  `QONTINUI_PORT` when it is set and pass on `overrides` and `arguments`, which
+  they dropped. A runner they cannot reach answers `UB-OBS-APP-UNREACHABLE`, one
+  that answers an error `UB-OBS-PRODUCER-FAILED`, and an id it does not hold
+  `UB-ELEM-NOT-FOUND`.
+
+  **Breaking in this release** of `@qontinui/ui-bridge-server`:
+
+  - `POST /control/page-health` answers the `@qontinui/ui-bridge` report: `value`
+    holds `summary` (`OK` / `WARNING` / `CRITICAL`) and one finding per check. The
+    `healthy` / `degraded` / `unhealthy` roll-up and its triggered-only findings
+    are gone. `provenance.producer.id` is `sdk/page-health`, and the
+    `SERVER_PAGE_HEALTH_PRODUCER_ID` export is removed.
+  - `GET /control/components` answers `{ components: [...] }` under `data`, not the
+    bare array.
+  - `ActionExecutorLike` has no `find`. A host whose executor resolved elements
+    itself must serve them from the registry: `findElements` or `getAllElements`
+    for `/control/find` and `/control/discover`, `createSnapshot` for
+    `/control/page-health`.
+  - Without a source to read, `GET /control/browser-events` answers
+    `UB-OBS-PRODUCER-NOT-RUN`, and `GET /debug/element-history/:id` and
+    `GET /control/page/routes` answer `UB-CAPABILITY-UNAVAILABLE`. All three
+    answered an empty success.
+  - `createAIHandlers` no longer returns `getPerformanceEntries`,
+    `clearPerformanceEntries` or `getBrowserEvents`. Take them from
+    `createHandlers`.
+  - `POST /control/query` and `POST /control/waitForElement` are removed. Use
+    `POST /control/find` and `POST /ai/wait-for-element-condition`.
+  - Responses no longer carry an `X-Response-Time` header or a top-level
+    `durationMs`.
+  - `runWorkflow` answers a run as `{ runId, workflowId, status, outcome, ... }`,
+    not the runner's own payload with `task_run_id`. A start the runner answers
+    with `success: false` is an error, not a run whose `outcome` is `failed`. The
+    runner is called at `/unified-workflows/:id/run` and `/task-runs/:id`, without
+    the `/api` prefix. `getWorkflowStatus` answers the same fixed fields, not every
+    field of the runner's run.
+  - `getActionHistory` takes `{ limit }`, not a number.
+  - An adapter passes a handler the body or query only when its route declares
+    one, and always passes a `HandlerContext` last. A custom handler that read a
+    body or query from an undeclared position must follow the route table in
+    `UI_BRIDGE_ROUTES`.
+- Detectors and reports treat an element whose visibility was not measured (`state.visibilityReason: 'unmeasured'`) as unknown. (2d76a2a9694f)
+
+  - Effect verification: a `visible` change with an unmeasured side is listed in the new, always-present `unobservable`. It satisfies no prediction and is no surprise. When it leaves a predicted fact unread, or nothing predicts, permits or scopes it out, it lowers `coverage` and the cycle reads `Partial`. A composed workflow then reads `unknown` with `hit_test_unmeasurable`.
+  - `ElementModification` gains `unmeasured`. `waitForChange`, the change category and trigger detection ignore such a change; diff summaries mark it `(visibility unmeasured)`.
+  - `POST /control/visibility` gains an always-present `unmeasured` list and the verdict `unknown_unmeasured`. A sweep that could not measure an element no longer reads `clear`.
+  - Page health counts such elements under `dimension: 'visibility'` with `hit_test_unmeasurable`. A page with nothing visible and something unmeasured answers `unknown` with that code instead of `input_missing`. So does a page that the measured elements leave nearly empty and the unmeasured ones could fill; it used to read `CRITICAL`.
+  - The state summary gains `visibilityUnmeasuredCount`, and compact elements gain `visibilityReason`. Error contexts, the inspector and the scene summary name the unmeasured elements.
+  - Python: `ElementState.visibility_reason` and `ElementModification.unmeasured`.
+- `waitForChange` on `visible` with an `expectedValue` no longer times out when the element's visibility was not measured at the start: it is met once the element is measured at that value, shown or hidden. An action's timeline now records a hide that passed through a tick on which visibility was not measured, and a show when something else changed on that tick. A workflow whose composition check reads `Partial` names `hit_test_unmeasurable` only when an unmeasured visibility left something unread, not when one was merely permitted. (49ecf1c01bbc)
+- An element whose visibility was not measured (`state.visibilityReason: 'unmeasured'`, today a geometry-backed element whose reader returned nothing or said `unmeasured`) is read as unknown, not as hidden. `isVisibilityUnmeasured(state)` is exported for the same test. (b6e667d8cff6)
+
+  - `find` with `include_hidden: false`, `searchElements` and the AI search keep it. `find('hidden …')` and `find('visible …')` do not claim it, and a miss names it in `reason`.
+  - A `visible` or `hidden` assertion on it answers `outcome: 'unknown'` with `hit_test_unmeasurable`. A `hidden` assertion used to pass. `assert_element` results gain `outcome` and an always-present `unknown` list, and its predicate is no longer counted in `checked`.
+  - A wait for it to be absent or hidden is never met. A wait for `state: { visible: true }` that runs out on it answers `UB-OBS-HIT-TEST-UNMEASURABLE` instead of `UB-ACTION-TIMEOUT`, and `wait-for-element` and `wait-for-element-condition` answer `reason: 'unmeasured'`. An element `expect` that cannot be decided for that reason carries it too, beside `passed: false`.
+  - Semantic snapshots gain an always-present `visibilityUnmeasured` list of ids, and summaries say `visibility unmeasured`.
+  - A geometry row's top-level `visible` is now the bounding-box hint it is documented as. Its verdict is `state.visible`.
+
+  A natural-language action (`aiExecute`, in page) that fails inside the action executor now answers the executor's own code and that code's advice, instead of always `UB-ACTION-FAILED`. Over the relay the code is still in `failureDetails`, under `ACTION_REJECTED`. `wait for X to be hidden` (also `gone`, `disabled`, `enabled`, `focused` and similar) waits for that condition; it used to wait for visible. `wait until X is …` reads its condition too, and so do verbs such as `to appear`, `to disappear` and `to go away`. After `to be` or `is`, a condition it does not know answers `UB-PARSE-ERROR`.
+- A custom `unhover` handler of a component that has left the page no longer runs. Both doors exempt `unhover` from their stale-element checks so that the built-in can always release a forced hover, and that exemption also covered a registered `unhover` handler. The relay now answers `UB-STALE-ELEMENT` for one whose node is gone, and on both doors one whose node leaves during a wait ends in `UB-ACTION-TIMEOUT`. The built-in `unhover` still releases the hold from any element, and the HTTP executor now releases it for a registered element whose node is gone, as the relay already did; it used to answer `UB-STALE-ELEMENT` and keep the hold. (4a4674b1c3b8)
+- An element action's `waitOptions` wait follows an element that remounts. When a React remount replaces the node under an id during the wait, both the HTTP executor and the relay go on with the new node, up to the deadline the wait started with, and act on it with the handlers registered for it. They used to poll the old node until `UB-ACTION-TIMEOUT`. While the element is off the page no condition is met (except for `unhover`), and a wait that runs out there says that the element left the page. `executor.waitFor` follows a remount too. (161f2a0bd193)
+
+  `executor.waitFor` now refuses malformed options at once, as an action's `waitOptions` already are: it answers `met: false`, `waitedMs: 0` and names the field. A `timeout` of `Infinity` or `NaN` and an `interval` of 0 or less used to fall back to the defaults (10000 ms and 100 ms) without saying so. A negative `timeout`, a flag that is not a boolean and a `state` that is not an object are refused as well.
+- `peerDependencies` `@qontinui/ui-bridge-headless` is now `>=0.9.1 <1` (co-release).
+
 ## 0.92.0
 
 - Every action that was dispatched says how, and whether a user's own input could (57e0aad8ba39)
