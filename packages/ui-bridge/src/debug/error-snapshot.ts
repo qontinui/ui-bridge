@@ -227,6 +227,20 @@ export class ErrorSnapshotBuffer {
     return results;
   }
 
+  /**
+   * Take snapshots another buffer captured, oldest first, under this buffer's
+   * cap and fingerprint rules.
+   */
+  adopt(snapshots: readonly ErrorSnapshot[]): void {
+    for (const snapshot of snapshots) {
+      const { fingerprint } = snapshot.error;
+      if (this.deduplicate && this.seenFingerprints.has(fingerprint)) continue;
+      this.snapshots.push(snapshot);
+      this.seenFingerprints.add(fingerprint);
+    }
+    this.trimBuffer();
+  }
+
   /** Get all captured snapshots */
   getAll(): ErrorSnapshot[] {
     return [...this.snapshots];

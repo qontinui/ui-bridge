@@ -19,6 +19,7 @@
  */
 
 import { errorStateOf } from './error-state';
+import type { ErrorSnapshot } from './error-snapshot';
 
 /** What the hand-off needs of a capture. */
 export interface RetirableCapture {
@@ -51,15 +52,18 @@ export function hasInjectedCapture(): boolean {
 /**
  * Uninstall the injected runtime's capture, if one is installed, and clear
  * every realm slot that still names it. Idempotent; a no-op on a page the
- * injected runtime never reached.
+ * injected runtime never reached. Returns the error snapshots it had taken, for
+ * a successor to carry; its event buffer goes with it.
  */
-export function retireInjectedCapture(): void {
+export function retireInjectedCapture(): ErrorSnapshot[] {
   const root = realm();
   const capture = root?.[INJECTED_CAPTURE_SLOT] as RetirableCapture | undefined;
-  if (!root || !capture) return;
+  if (!root || !capture) return [];
   delete root[INJECTED_CAPTURE_SLOT];
   // The instance is discarded, so its error state stops feeding.
-  errorStateOf(capture)?.detach();
+  const state = errorStateOf(capture);
+  const snapshots = state?.snapshots.getAll() ?? [];
+  state?.detach();
   try {
     capture.uninstall();
   } catch {
@@ -67,4 +71,5 @@ export function retireInjectedCapture(): void {
   }
   if (root.browserCapture === capture) delete root.browserCapture;
   if (root.consoleCapture === capture) delete root.consoleCapture;
+  return snapshots;
 }
