@@ -111,3 +111,7 @@ Only lane `L0` exists.
 
 `tolerances.json` carries the register's values; `digest` is the sha256 of the
 canonical JSON of its `register` object.
+
+`vis.fidelity_median` and `vis.fidelity_p99` bound a family's |served
+`occludedPct` - exact area|, in points, over a run's fresh cases. They are
+statistics: no single case is held to them, and nothing gates on them yet.

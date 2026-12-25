@@ -1,6 +1,6 @@
 {
   "schema": "scene-oracle/tolerances@1",
-  "digest": "7989c9be0ee2985ff9ca662ff14c2ecd321a35bae348b3acf9cee8b26c68ecd7",
+  "digest": "99f45f85efb9557e64329bd9dde6faa5c83b8622af3ff97b5937230a368baef3",
   "register": {
     "bounds.edge": 0.011,
     "bounds.rounding_tie_band": 0.002,
@@ -15,8 +15,8 @@
     "family.unknown_rate_promotion_max": 0.02,
     "family.coverage_floor": 0.9,
     "repro.iterations": 30,
-    "vis.fidelity_median": "provisional",
-    "vis.fidelity_p99": "provisional",
+    "vis.fidelity_median": 2,
+    "vis.fidelity_p99": 18,
     "drawn.idpass_vs_exact": "provisional"
   }
 }
