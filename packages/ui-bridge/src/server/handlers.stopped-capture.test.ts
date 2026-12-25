@@ -171,3 +171,22 @@ it('does not count a session as complete when the capture stopped and started du
   const listed = (await handlers.getErrorSessions!()) as Envelope;
   expect(listed.data?.failureDetails?.errorCode).toBe('CAPTURE_UNAVAILABLE');
 });
+
+it('marks what it serves of a session that a stop cut off', async () => {
+  capture.clear();
+  capture.install();
+  const handlers = createHandlers(fakeRegistryLike(), makeActionExecutorLike(), {
+    networkMonitoring: false,
+    idleDetection: false,
+    consoleCapture: capture,
+  });
+  await handlers.startErrorSession!({});
+  console.error('seen');
+  capture.uninstall();
+  console.error('missed');
+  capture.install();
+  const report = await handlers.getErrorReport!();
+  expect(report.data?.activeSession).toMatchObject({ totalEventCount: 1, recording: false });
+  const ended = await handlers.endErrorSession!();
+  expect(ended.data).toMatchObject({ totalEventCount: 1, recording: false });
+});

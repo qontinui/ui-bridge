@@ -5681,8 +5681,7 @@ export function createHandlers(
         if (active) endStopCount(active.id);
         const summary = errorSessionManager.endSession();
         if (!summary || !partial) return success(summary);
-        const marked = { ...success(summary), recording: false };
-        return marked;
+        return success({ ...summary, recording: false as const });
       } catch (err) {
         return error((err as Error).message, 'SESSION_ERROR');
       }
@@ -5850,7 +5849,18 @@ export function createHandlers(
         );
 
         // Active session summary
-        const activeSession = errorSessionManager.getActive()?.getSummary() ?? null;
+        // One that a stop cut off is marked, and one that shows nothing for its
+        // trouble makes the report UNKNOWN: it would read as "no errors".
+        let activeSession: (ErrorSessionSummary & { recording?: false }) | null =
+          errorSessionManager.getActive()?.getSummary() ?? null;
+        if (activeSession && cutOff(activeSession.id)) {
+          if (activeSession.totalEventCount === 0) {
+            return liftInnerFailure(
+              noCapture('its error report is UNKNOWN (not healthy)', CAPTURE_STOPPED)
+            );
+          }
+          activeSession = { ...activeSession, recording: false };
+        }
 
         // Recent error snapshots
         const snapshots = errorSnapshotBuffer.getRecent(5);

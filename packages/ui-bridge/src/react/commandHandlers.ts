@@ -493,6 +493,8 @@ interface UIBridgeGlobal {
 interface BrowserCapture {
   /** `false` once it was uninstalled; an older SDK's capture does not say. */
   readonly isInstalled?: boolean;
+  /** How often it has been stopped; an older SDK's capture does not say. */
+  readonly stopCount?: number;
   getSince: (ts: number) => unknown[];
   getRecent: (n: number) => unknown[];
   getByType: (type: string) => unknown[];
@@ -1874,6 +1876,8 @@ interface ErrorSession {
 }
 let currentErrorSession: ErrorSession | null = null;
 const errorSessions: ErrorSession[] = [];
+// The capture the open session started on, and its stop count then.
+let errorSessionFeed: { capture: object; stops: number | undefined } | null = null;
 const errorBaselines = new Map<string, { label: string; timestamp: number; errors: unknown[] }>();
 
 // Style guide
@@ -7138,6 +7142,7 @@ export async function executeCommand(
           cap && CAPTURE_STOPPED
         );
       }
+      errorSessionFeed = { capture: cap, stops: cap.stopCount };
       currentErrorSession = {
         id: `session-${Date.now()}`,
         label,
@@ -7159,7 +7164,15 @@ export async function executeCommand(
       const subject = "the error session's new errors are UNKNOWN (not none)";
       if (!cap) return noCapture(subject);
       const currentErrors = cap.getConsoleSince(currentErrorSession.startTime);
-      if (currentErrors.length === 0 && !isRecording(cap)) {
+      // Stopped now, or at any time since the start: what was raised then is
+      // not in the capture.
+      const partial =
+        !isRecording(cap) ||
+        errorSessionFeed?.capture !== cap ||
+        errorSessionFeed.stops !== cap.stopCount;
+      if (partial && currentErrors.length === 0) {
+        // A recording capture can never make up what was missed, so end it.
+        if (isRecording(cap)) currentErrorSession = null;
         return noCapture(subject, CAPTURE_STOPPED);
       }
       currentErrorSession.endTime = Date.now();
@@ -7167,10 +7180,15 @@ export async function executeCommand(
         ...currentErrorSession,
         newErrors: currentErrors,
         duration: currentErrorSession.endTime - currentErrorSession.startTime,
+        ...(partial ? { recording: false as const } : {}),
       };
       errorSessions.push(session);
       currentErrorSession = null;
-      return fromCapture(cap, subject, currentErrors, { session, timestamp: Date.now() });
+      return {
+        session,
+        timestamp: Date.now(),
+        ...(partial ? { recording: false as const } : {}),
+      };
     }
 
     case 'getErrorSessions':
