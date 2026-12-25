@@ -121,13 +121,13 @@ export async function openReal(c: OracleCase): Promise<BridgeSession> {
     },
     async entityAction(step) {
       store.calls = 0;
-      let answer: Envelope | undefined;
+      let answer: Awaited<ReturnType<typeof handlers.executeElementAction>> | undefined;
       await act(async () => {
-        answer = (await handlers.executeElementAction(`scene:${c.sceneId}:${step.entity}`, {
+        answer = await handlers.executeElementAction(`scene:${c.sceneId}:${step.entity}`, {
           action: step.action,
           params: step.params,
           verifyEffect: true,
-        })) as unknown as Envelope;
+        });
       });
       const data = asRecord(answer!.data);
       const success = answer!.success && data.success !== false;
