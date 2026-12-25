@@ -19,8 +19,8 @@ const REGISTER = {
   'family.unknown_rate_promotion_max': 0.02,
   'family.coverage_floor': 0.9,
   'repro.iterations': 30,
-  'vis.fidelity_median': 'provisional',
-  'vis.fidelity_p99': 'provisional',
+  'vis.fidelity_median': 2,
+  'vis.fidelity_p99': 18,
   'drawn.idpass_vs_exact': 'provisional',
 };
 
