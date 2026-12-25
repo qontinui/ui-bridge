@@ -18,6 +18,6 @@ Breaking in this release:
 - `ErrorSnapshot.recentActions` is `ErrorSnapshotAction[] | null`, no longer `string[]`.
 - `ErrorSnapshotConfig.getRecentActions` answers `ErrorSnapshotAction[] | undefined`, no longer `string[]`.
 - `RegistryLike.getActionHistory` answers `ActionHistoryEntry[] | undefined`, no longer `unknown[] | undefined`.
-- Relay handlers no longer answer `GET /debug/metrics` with the server's `uptime`, `memory` and `pendingCommands`. The relay's `GET /health` has the pending count as `pendingCommandCount`; nothing replaces the other two.
+- Relay handlers no longer answer `GET /debug/metrics` with the server's `uptime`, `memory` and `pendingCommands`. `relay.getTransportDiagnostics()` has the pending count as `pendingCommandCount`, and so does the Next.js adapter's `GET /health` when you give it the relay; nothing replaces the other two.
 - An `action:*` event can carry `componentId` and no `elementId`. If your app feeds a collector from these events and also calls `recordComponentAction` for the same action, drop the call, or the action counts twice.
 - A WebSocket client that set only `componentIds` no longer receives element events. A WebSocket or SSE client that named only elements receives no component events. A WebSocket client's ids now also narrow the `element:registered`, `element:unregistered`, `component:registered` and `component:unregistered` events.

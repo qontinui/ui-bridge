@@ -527,8 +527,8 @@ if any step failed.
 Component actions batch with the reads around them. This freezes a scene,
 moves its camera, advances it three frames and reads it back, in one request.
 On the runner's own route it needs a runner that serves the `componentAction`
-step, which qontinui-runner 1.0.13 and older do not; they fail the first
-step with `Unknown step type: componentAction` and, by default, stops there.
+step, which qontinui-runner 1.0.13 and older do not: they fail the first step
+with `Unknown step type: componentAction`, and by default the batch stops there.
 
 ```bash
 curl -s -X POST "$BASE/control/batch-execute" \
