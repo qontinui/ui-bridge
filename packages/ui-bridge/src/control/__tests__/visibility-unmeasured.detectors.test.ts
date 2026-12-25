@@ -339,7 +339,7 @@ describe('change tracking', () => {
     expect(modified?.[0]).toMatchObject({ elementIds: ['X'], count: 1 });
     expect(await modifiedOver(states, 'x')).toHaveLength(1);
     expect(await modifiedOver(states, 'elsewhere')).toHaveLength(0);
-    // X is first measured on a tick, not at the start, and then changes: still out of scope.
+    // Hidden on one tick, visible on a later one: a change between ticks, still out of scope.
     const later = [...states, VISIBLE];
     expect(await modifiedOver(later, 'elsewhere')).toHaveLength(0);
   });
