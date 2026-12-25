@@ -5,7 +5,7 @@
 
 An element's custom action named like a built-in verb (`fill`, `navigate`,
 `type`, `click`, ...) no longer gets that verb's effect prediction, in
-`verifyEffect` or in workflow composition. A signature lookup is told so by the
+`verifyEffect`, or in workflow composition when the step targets a registered id. A signature lookup is told so by the
 new `customAction` field of `SignatureLookupElement`. Built-in verbs keep their
 predictions.
 

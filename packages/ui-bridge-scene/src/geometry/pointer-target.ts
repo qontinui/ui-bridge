@@ -330,7 +330,7 @@ export function pointerTargetFor(
     }
     return refuse(
       'entity_unclickable',
-      `no point on entity "${entityId}" shows its own surface at every pixel a click there is read at, and nothing was found covering it`,
+      `no point on entity "${entityId}" shows its own surface to React Three Fiber's raycast at every pixel a click there is read at, and nothing was found covering it`,
       pageUnmeasured ? { ...base, dom: 'not-measured' } : base
     );
   }

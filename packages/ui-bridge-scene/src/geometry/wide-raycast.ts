@@ -12,7 +12,7 @@
  * `castWide` walks the scene as `Raycaster.intersectObject` does, but enlarges
  * those spheres to that bound around the call, and restores them before it
  * returns. Only the early-out widens: three's own box and triangle tests still
- * decide, so nothing is hit that has no surface there. The swap is on the object
+ * decide, so nothing is hit that has no surface there. The change is on the object
  * itself, not on a copy, so a subclass's private fields still work. The raycast
  * is synchronous, so no other reader (frustum culling, say) sees it.
  *
@@ -52,35 +52,50 @@ const BUILT_IN = {
 /** The most one matrix can stretch a sphere beyond its longest column. */
 const SHEAR = Math.sqrt(3);
 
-/** The cosine between two columns above which a matrix counts as sheared. */
-const ORTHOGONAL = 1e-9;
+/** The squared cosine between two columns above which a matrix counts as sheared. */
+const ORTHOGONAL_SQ = 1e-18;
 
+/** Run for every mesh a ray walks, before three's own cull, so it takes no square root. */
 function isSheared({ elements: e }: Matrix4): boolean {
-  const skew = (i: number, j: number) => {
-    const dot = e[i]! * e[j]! + e[i + 1]! * e[j + 1]! + e[i + 2]! * e[j + 2]!;
-    const lengths =
-      Math.hypot(e[i]!, e[i + 1]!, e[i + 2]!) * Math.hypot(e[j]!, e[j + 1]!, e[j + 2]!);
-    return Math.abs(dot) > ORTHOGONAL * lengths;
-  };
-  return skew(0, 4) || skew(0, 8) || skew(4, 8);
+  const ax = e[0]!,
+    ay = e[1]!,
+    az = e[2]!;
+  const bx = e[4]!,
+    by = e[5]!,
+    bz = e[6]!;
+  const cx = e[8]!,
+    cy = e[9]!,
+    cz = e[10]!;
+  const a = ax * ax + ay * ay + az * az;
+  const b = bx * bx + by * by + bz * bz;
+  const c = cx * cx + cy * cy + cz * cz;
+  const ab = ax * bx + ay * by + az * bz;
+  const ac = ax * cx + ay * cy + az * cz;
+  const bc = bx * cx + by * cy + bz * cz;
+  return (
+    ab * ab > ORTHOGONAL_SQ * a * b ||
+    ac * ac > ORTHOGONAL_SQ * a * c ||
+    bc * bc > ORTHOGONAL_SQ * b * c
+  );
 }
 
 /**
  * Enlarge `holder`'s bounding sphere by `factor`, computing a missing one first
- * as three would. Returns the undo.
+ * as three would. Returns the undo. The radius is changed on the sphere itself,
+ * so a frozen holder, or one whose setter copies, is widened and put back too. A
+ * frozen sphere is left as it is, for three's own cast.
  */
 function widen(
   holder: { boundingSphere: Sphere | null; computeBoundingSphere(): void },
   factor: number
 ): () => void {
   if (holder.boundingSphere === null) holder.computeBoundingSphere();
-  const own = holder.boundingSphere;
-  if (!own) return () => {};
-  const wide = own.clone();
-  wide.radius *= factor;
-  holder.boundingSphere = wide;
+  const sphere = holder.boundingSphere;
+  if (!sphere || Object.isFrozen(sphere)) return () => {};
+  const { radius } = sphere;
+  sphere.radius = radius * factor;
   return () => {
-    holder.boundingSphere = own;
+    sphere.radius = radius;
   };
 }
 
@@ -135,6 +150,8 @@ function raycastWide(object: Object3D, raycaster: Raycaster, intersects: Interse
 /** Enlarge the spheres a batched mesh answers for its geometries. Returns the undo. */
 function widenBatched(mesh: BatchedMesh): () => void {
   const before = Object.getOwnPropertyDescriptor(mesh, 'getBoundingSphereAt');
+  // A frozen one takes no override, and is left for three's own cast.
+  if (before ? !before.configurable : !Object.isExtensible(mesh)) return () => {};
   const original = mesh.getBoundingSphereAt;
   Object.defineProperty(mesh, 'getBoundingSphereAt', {
     configurable: true,
