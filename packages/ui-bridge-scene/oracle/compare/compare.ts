@@ -6,7 +6,7 @@
 import type { CheckName, OracleCase, Step, Vec3 } from '../case/schema';
 import families from '../families.json';
 import { bodies } from '../truth/geometry';
-import { entityTruth, pickTruth, placement, type Expect } from '../truth/replica';
+import { entityTruth, known, pickTruth, placement, type Expect } from '../truth/replica';
 import { forwardOf, Model, REGISTER } from './model';
 import type {
   ActionReport,
@@ -16,6 +16,7 @@ import type {
   ObservedEntity,
   ObservedRect,
 } from './observation';
+import { CrossCheck, DISPUTED, sameRect, type Dispute, type Twin } from './twin';
 
 export type Outcome = 'PASS' | 'FAIL' | 'UNKNOWN';
 
@@ -43,6 +44,8 @@ export interface CaseResult {
   hazards: string[];
   outcome: Outcome;
   verdicts: Verdict[];
+  /** Set when the twin checked this case: outputs compared, and each dispute. */
+  cross?: { compared: number; ties: number; disputes: (Dispute & { step: number })[] };
 }
 
 /** A bridge may answer NaN or Infinity; a report holds no non-finite number. */
@@ -144,7 +147,12 @@ export function rectMatches(want: ObservedRect | null, got: ObservedRect | null)
   );
 }
 
-function compareSnapshot(j: Judge, model: Model, obs: Observation): void {
+async function compareSnapshot(
+  j: Judge,
+  model: Model,
+  obs: Observation,
+  cross: CrossCheck | undefined
+): Promise<void> {
   const want = model.c.entities;
   const ids = obs.entities.map((e) => e.id).sort();
   const elementsOk = obs.entities.every((e) => {
@@ -164,10 +172,12 @@ function compareSnapshot(j: Judge, model: Model, obs: Observation): void {
   });
 
   const w = model.world();
+  const second = await cross?.twin.ask(model.c);
   for (const spec of want) {
     const body = w.bodies.find((b) => b.entity === spec.id)!;
     const got: ObservedEntity | undefined = obs.entities.find((e) => e.id === spec.id);
-    const t = entityTruth(w, body);
+    const replica = entityTruth(w, body);
+    const t = second ? cross!.entity(spec.id, replica, second.entities[spec.id]) : replica;
     const absent = got === undefined;
     j.expect(
       'bounds',
@@ -357,7 +367,8 @@ async function compareCameraFrame(
   j: Judge,
   model: Model,
   session: BridgeSession,
-  step: Extract<Step, { op: 'camera.frame' }>
+  step: Extract<Step, { op: 'camera.frame' }>,
+  cross: CrossCheck | undefined
 ): Promise<void> {
   const answer = await session.cameraFrame(step.entity);
   if (!answer.camera) {
@@ -367,6 +378,16 @@ async function compareCameraFrame(
   model.adoptCamera(answer.camera);
   const w = model.world();
   const where = placement(w, w.bodies.find((b) => b.entity === step.entity)!);
+  if (cross && where.kind === 'in') {
+    const reply = await cross.twin.ask(model.c, [], [step.entity]);
+    const second = reply.entities[step.entity].bounds;
+    if (!cross.settle('bounds', step.entity, known(where.clipped), second, sameRect).known) {
+      if (j.wants('camera.frame')) {
+        j.add('camera.frame', step.entity, { outcome: 'UNKNOWN', reason: DISPUTED });
+      }
+      return;
+    }
+  }
   const slack = REGISTER['camera.frame_slack'];
   const { left, top, width, height } = model.c.canvas;
   const inside = (r: ObservedRect) =>
@@ -389,14 +410,23 @@ async function compareCameraFrame(
 export class Run {
   private readonly j: Judge;
   private readonly model: Model;
+  private readonly cross: CrossCheck | undefined;
+  private readonly disputes: (Dispute & { step: number })[] = [];
   private count = 0;
 
   constructor(
     c: OracleCase,
-    private readonly session: BridgeSession
+    private readonly session: BridgeSession,
+    twin?: Twin
   ) {
     this.j = new Judge(c);
     this.model = new Model(c);
+    this.cross = twin && new CrossCheck(twin);
+  }
+
+  get crossed(): CaseResult['cross'] {
+    const { cross, disputes } = this;
+    return cross && { compared: cross.compared, ties: cross.ties, disputes };
   }
 
   get verdicts(): Verdict[] {
@@ -404,24 +434,31 @@ export class Run {
   }
 
   async step(step: Step): Promise<{ verdicts: Verdict[] } & Partial<StepEffect>> {
-    const { j, model, session } = this;
+    const { j, model, session, cross } = this;
+    const disputedBefore = cross?.disputes.length ?? 0;
     j.step = this.count++;
     const from = j.verdicts.length;
     let effect: StepEffect | undefined;
-    if (step.op === 'snapshot') compareSnapshot(j, model, await session.snapshot());
-    else if (step.op === 'pick') {
+    if (step.op === 'snapshot') {
+      await compareSnapshot(j, model, await session.snapshot(), cross);
+    } else if (step.op === 'pick') {
       const answer = await session.pick(step.x, step.y);
       const got = 'entityId' in answer ? answer.entityId : undefined;
+      let truth = pickTruth(model.world(), step.x, step.y);
+      if (cross) {
+        const { picks } = await cross.twin.ask(model.c, [[step.x, step.y]], []);
+        truth = cross.settle('pick', undefined, truth, picks[0]);
+      }
       j.expect(
         'pick',
         undefined,
-        pickTruth(model.world(), step.x, step.y),
+        truth,
         'refused' in answer ? answer.refused : got,
         (v) => got === v,
         'pick'
       );
     } else if (step.op === 'camera.set') await compareCameraSet(j, model, session, step);
-    else if (step.op === 'camera.frame') await compareCameraFrame(j, model, session, step);
+    else if (step.op === 'camera.frame') await compareCameraFrame(j, model, session, step, cross);
     else {
       const before = await session.snapshot();
       // The prediction is registered before the action is dispatched.
@@ -432,6 +469,9 @@ export class Run {
       const after = await session.snapshot();
       effect = containment(predicted, changes(stateFields(before), stateFields(after)), after);
       judgeAction(j, step, report, effect);
+    }
+    for (const d of cross?.disputes.slice(disputedBefore) ?? []) {
+      this.disputes.push({ step: j.step, ...d });
     }
     return { verdicts: j.verdicts.slice(from), ...effect };
   }
@@ -446,9 +486,10 @@ export function outcomeOf(c: OracleCase, verdicts: Verdict[]): Outcome {
   return open || !judged ? 'UNKNOWN' : 'PASS';
 }
 
-export async function runCase(c: OracleCase, bridge: Bridge): Promise<CaseResult> {
+/** Runs a case. With a `twin`, every output the replica judges is cross-checked. */
+export async function runCase(c: OracleCase, bridge: Bridge, twin?: Twin): Promise<CaseResult> {
   const session = await bridge.open(c);
-  const run = new Run(c, session);
+  const run = new Run(c, session, twin);
   try {
     for (const step of c.steps) await run.step(step);
   } finally {
@@ -461,5 +502,6 @@ export async function runCase(c: OracleCase, bridge: Bridge): Promise<CaseResult
     hazards: c.hazards,
     outcome: outcomeOf(c, run.verdicts),
     verdicts: run.verdicts,
+    ...(twin ? { cross: run.crossed } : {}),
   };
 }

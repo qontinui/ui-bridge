@@ -11,10 +11,11 @@
  * required file to fail, the verdict would count exactly its kills.
  */
 import { execFile } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { MUTANTS } from '../scripts/mutants.mjs';
+import { MUTANTS, type Mutant } from '../scripts/mutants.mjs';
 import { mutationVerdict } from '../scripts/mutation-verdict.mjs';
 
 const PKG = '/work/packages/ui-bridge-scene';
@@ -22,6 +23,10 @@ const VISIBILITY = 'src/geometry/visibility.test.tsx';
 const SMOKE = 'src/readback.smoke.test.ts';
 const OCCLUDER = MUTANTS['occluder-filter'];
 const STABILITY = MUTANTS['readback-stability'];
+/** The scene oracle's own mutants, which scripts/mutation-check.mjs also runs by name. */
+const ORACLE_MUTANTS = JSON.parse(
+  readFileSync(new URL('../oracle/mutants.json', import.meta.url), 'utf8')
+) as Record<string, Mutant>;
 
 type Result = [file: string, name: string, status: 'passed' | 'failed' | 'skipped'];
 
@@ -157,6 +162,27 @@ describe('mutation verdict', () => {
     expect(mutationVerdict(unnamed, PKG, OCCLUDER).code).toBe(3);
   });
 
+  it('oracle suite: a named oracle test that failed kills its mutant', () => {
+    const mutant = ORACLE_MUTANTS['oracle-pick-offset'];
+    const [kill] = mutant.kills;
+    const v = mutationVerdict(report([[mutant.requiredFile, kill, 'failed']]), PKG, mutant);
+    expect([v.code, v.counted]).toEqual([0, [`${mutant.requiredFile} > ${kill}`]]);
+  });
+
+  it('oracle suite: a mutant none of its named tests fails on survives', () => {
+    const mutant = ORACLE_MUTANTS['oracle-pick-distance'];
+    expect(mutant.survives).toMatch(/SB-C6/);
+    const v = mutationVerdict(
+      report([
+        ...mutant.kills.map((kill): Result => [mutant.requiredFile, kill, 'passed']),
+        ['oracle/selftest/time.bridge.oracle.ts', 'another oracle test', 'failed'],
+      ]),
+      PKG,
+      mutant
+    );
+    expect([v.code, v.counted, v.other.length]).toEqual([1, [], 1]);
+  });
+
   it('answers UNKNOWN for a report with no counter', () => {
     expect(mutationVerdict({ testResults: [] }, PKG, OCCLUDER).code).toBe(3);
   });
@@ -164,7 +190,12 @@ describe('mutation verdict', () => {
 
 const PACKAGE_DIR = fileURLToPath(new URL('..', import.meta.url));
 /** Each suite's config: the one that collects a mutant's required file. */
-const CONFIGS = { unit: 'vitest.config.ts', smoke: 'vitest.smoke.config.ts' } as const;
+const CONFIGS = {
+  unit: 'vitest.config.ts',
+  smoke: 'vitest.smoke.config.ts',
+  oracle: 'vitest.oracle.config.ts',
+} as const;
+const ALL_MUTANTS: Record<string, Mutant> = { ...MUTANTS, ...ORACLE_MUTANTS };
 
 /**
  * The full name of every test `file` declares, as vitest collects it under
@@ -188,7 +219,7 @@ async function declaredNames(suite: keyof typeof CONFIGS, file: string): Promise
 describe("each mutant's kills, against the names its suite declares", () => {
   const declared = new Map<string, string[]>();
   beforeAll(async () => {
-    const files = new Map(Object.values(MUTANTS).map((m) => [m.requiredFile, m.suite]));
+    const files = new Map(Object.values(ALL_MUTANTS).map((m) => [m.requiredFile, m.suite]));
     await Promise.all(
       [...files].map(async ([file, suite]) => {
         declared.set(file, await declaredNames(suite, file));
@@ -196,10 +227,10 @@ describe("each mutant's kills, against the names its suite declares", () => {
     );
   }, 300_000);
 
-  it.each(Object.keys(MUTANTS) as Array<keyof typeof MUTANTS>)(
+  it.each(Object.keys(ALL_MUTANTS))(
     '%s: were every declared test to fail, the verdict would count exactly its kills',
     (name) => {
-      const mutant = MUTANTS[name];
+      const mutant = ALL_MUTANTS[name];
       const names = declared.get(mutant.requiredFile) ?? [];
       expect(names.length).toBeGreaterThan(0);
       const allFailed = mutationVerdict(

@@ -54,9 +54,9 @@ export function sceneToken(input: SceneTokenInput): string {
     JSON.stringify([
       input.sceneId,
       input.frame,
-      input.worldTick,
+      input.worldTick, // MUTATION-SITE: oracle-token-tick
       c.type,
-      c.position,
+      c.position, // MUTATION-SITE: oracle-token-camera
       c.quaternion,
       c.fov ?? null,
       c.near,
@@ -118,7 +118,7 @@ export function withFreshness(
             param: 'ifToken',
           });
         }
-        const current = currentToken();
+        const current = currentToken(); // MUTATION-SITE: oracle-stale-token
         if (ifToken !== current) {
           // The claim anchor of plan 2026-12-06 Phase 5.
           throw new SceneActionRefusal(

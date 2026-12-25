@@ -24,7 +24,14 @@ export interface Tally {
   casesWithTie: number;
   /** FAIL verdict counts per `check:class`. */
   failClasses: Record<string, number>;
+  /** The replica held to the twin: cases and outputs compared, and every dispute. */
+  cross: { cases: number; compared: number; ties: number; disputes: ListedDispute[] };
 }
+
+export type ListedDispute = NonNullable<CaseResult['cross']>['disputes'][number] & {
+  case: string;
+  seed?: string;
+};
 
 export function tally(results: CaseResult[]): Tally {
   const t: Tally = {
@@ -39,9 +46,16 @@ export function tally(results: CaseResult[]): Tally {
     tie_unjudged: { count: 0, of: 0 },
     casesWithTie: 0,
     failClasses: {},
+    cross: { cases: 0, compared: 0, ties: 0, disputes: [] },
   };
   for (const r of results) {
     t[r.outcome === 'PASS' ? 'pass' : r.outcome === 'FAIL' ? 'fail' : 'unknown']++;
+    if (r.cross) {
+      t.cross.cases++;
+      t.cross.compared += r.cross.compared;
+      t.cross.ties += r.cross.ties;
+      for (const d of r.cross.disputes) t.cross.disputes.push({ case: r.id, seed: r.seed, ...d });
+    }
     if (r.verdicts.some((v) => v.tieUnjudged)) t.casesWithTie++;
     for (const v of r.verdicts) {
       const c = (t.checks[v.check] ??= { PASS: 0, FAIL: 0, UNKNOWN: 0 });

@@ -2,7 +2,8 @@
 /**
  * The mutation checks: each proves that a suite can FAIL when the code it
  * guards is broken. `node scripts/mutation-check.mjs [mutant]`, where the
- * mutant is one of scripts/mutants.mjs's and defaults to `occluder-filter`:
+ * mutant is one of scripts/mutants.mjs's or oracle/mutants.json's and defaults
+ * to `occluder-filter`:
  *
  * - `occluder-filter` (Scene Bridge `unit`): a nearer hit by another object no
  *   longer blocks the point. Must fail src/geometry/visibility.test.tsx's six
@@ -32,6 +33,11 @@
  *   render instead of right after it, so all three read the one target's last
  *   render. Must fail the same cases as `readback-ablation`, on every leg.
  *
+ * Any other name is looked up in oracle/mutants.json, the scene oracle's bridge
+ * mutants (`oracle-…`), each run against the oracle's own tests
+ * (vitest.oracle.config.ts). A mutant there may declare in `survives` why no
+ * oracle test can fail on it: this script still answers 1 for it.
+ *
  * Each mutant's must-fail tests are listed by full name in scripts/mutants.mjs
  * (`kills`), exactly the tests it was measured to fail.
  *
@@ -45,7 +51,8 @@
  *   3. Run the mutant's suite with `--reporter=json`, writing its report to
  *      that directory: the unit suite, or the real-Chromium smokes
  *      (vitest.smoke.config.ts) under `UI_BRIDGE_REQUIRE_CHROMIUM=1`, so a
- *      missing browser fails, never skips. A run still going after
+ *      missing browser fails, never skips, or the scene oracle's tests
+ *      (vitest.oracle.config.ts). A run still going after
  *      {@link RUN_TIMEOUT_MS} is ended (ENDING THE SUITE, below).
  *   4. Once the suite is over, in a `finally` block, check that every file
  *      the run wrote still holds its mutant. One that does not was changed
@@ -205,7 +212,16 @@ const SUITES = {
     args: ['--config=vitest.smoke.config.ts', 'smoke'],
     env: { UI_BRIDGE_REQUIRE_CHROMIUM: '1' },
   },
+  // Under UI_BRIDGE_SCENE_MUTANT_RUN the config collects only the tests that
+  // mount the real bridge: no bridge mutant can fail the others.
+  oracle: {
+    args: ['--config=vitest.oracle.config.ts'],
+    env: { UI_BRIDGE_SCENE_MUTANT_RUN: '1' },
+  },
 };
+
+/** The scene oracle's bridge mutants, shaped as scripts/mutants.mjs's are. */
+const ORACLE_MUTANTS = 'oracle/mutants.json';
 
 const SCENE = {
   dir: 'packages/ui-bridge-scene',
@@ -442,11 +458,27 @@ function shapeProblem(mutant) {
   return null;
 }
 
-const name = process.argv[2] ?? 'occluder-filter';
-if (!Object.hasOwn(MUTANTS, name)) {
-  fail(2, `no mutant "${name}"; one of: ${Object.keys(MUTANTS).join(', ')}`);
+/** `name` in {@link ORACLE_MUTANTS}, read only when scripts/mutants.mjs has no such mutant. */
+function oracleMutant(name) {
+  const missing = `no mutant "${name}"; one of: ${Object.keys(MUTANTS).join(', ')}`;
+  let mutants;
+  try {
+    mutants = JSON.parse(readFileSync(join(PACKAGE_DIR, ORACLE_MUTANTS), 'utf8'));
+  } catch (error) {
+    fail(2, `${missing} (and ${ORACLE_MUTANTS} cannot be read: ${reason(error)})`);
+  }
+  if (typeof mutants !== 'object' || mutants === null || Array.isArray(mutants)) {
+    const held = Array.isArray(mutants) ? 'a list' : kindOf(mutants);
+    fail(2, `${ORACLE_MUTANTS} holds ${held}, not an object, so nothing was mutated`);
+  }
+  if (!Object.hasOwn(mutants, name)) {
+    fail(2, [missing, ...Object.keys(mutants)].join(', '));
+  }
+  return mutants[name];
 }
-const mutant = MUTANTS[name];
+
+const name = process.argv[2] ?? 'occluder-filter';
+const mutant = Object.hasOwn(MUTANTS, name) ? MUTANTS[name] : oracleMutant(name);
 const problem = shapeProblem(mutant);
 if (problem !== null) {
   fail(
@@ -747,7 +779,8 @@ try {
 /** @type {ReturnType<typeof mutationVerdict>} */
 let verdict;
 try {
-  verdict = mutationVerdict(report, PACKAGE_DIR, mutant);
+  // vitest names each file with forward slashes, on Windows too.
+  verdict = mutationVerdict(report, PACKAGE_DIR.replaceAll('\\', '/'), mutant);
 } catch (error) {
   finish(3, `UNKNOWN: the report is not shaped as vitest writes one (${reason(error)})`);
 }

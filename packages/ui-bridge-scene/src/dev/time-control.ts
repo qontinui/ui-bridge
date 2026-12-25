@@ -167,7 +167,7 @@ function timeActions(
       },
       handler: (params) =>
         exclusive('time.step', async () => {
-          const n = finiteParam(params, 'n');
+          const n = finiteParam(params, 'n'); // MUTATION-SITE: oracle-step-count
           if (!Number.isInteger(n) || n < 1 || n > MAX_STEP_FRAMES) {
             throw new SceneActionRefusal(
               'invalid_params',
@@ -176,7 +176,7 @@ function timeActions(
             );
           }
           if (!runtime.frozen) {
-            throw new SceneActionRefusal('time_not_frozen', 'freeze the scene before stepping it');
+            throw new SceneActionRefusal('time_not_frozen', 'freeze the scene before stepping it'); // MUTATION-SITE: oracle-step-unfrozen
           }
           let framesRun = 0;
           await runtime.runFrames(n, async () => {
@@ -207,7 +207,7 @@ function timeActions(
       handler: (params) =>
         exclusive('time.setWorldTime', async () => {
           const t = finiteParam(params, 't');
-          await clock.setTime(t);
+          await clock.setTime(t); // MUTATION-SITE: oracle-set-world-time
           ensureAttached('time.setWorldTime');
           // Awaited: the answer comes after the frame has rendered.
           await runtime.runFrames(1, () => undefined);
