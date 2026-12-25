@@ -20,7 +20,7 @@ type H = ReturnType<typeof createHandlers>;
 const capture = new BrowserEventCapture();
 afterEach(() => capture.uninstall());
 
-function stopped(recorded?: string): H {
+function stopped(recorded?: string, times = 1): H {
   capture.clear();
   capture.install();
   const handlers = createHandlers(fakeRegistryLike(), makeActionExecutorLike(), {
@@ -28,7 +28,7 @@ function stopped(recorded?: string): H {
     idleDetection: false,
     consoleCapture: capture,
   });
-  if (recorded) console.error(recorded);
+  if (recorded) for (let i = 0; i < times; i++) console.error(recorded);
   capture.uninstall();
   return handlers;
 }
@@ -68,8 +68,63 @@ describe('a stopped capture that holds nothing', () => {
 
 describe('a stopped capture that holds an error', () => {
   it.each(READS)('%s serves it, marked `recording: false`', async (_name, read) => {
-    const res = (await read(stopped('boom'))) as Envelope;
+    // Ten, so that the health reads them as worse than `healthy`.
+    const res = (await read(stopped('boom', 10))) as Envelope;
     expect(res.success).toBe(true);
     expect(res.data?.recording).toBe(false);
   });
+});
+
+describe('a stopped capture and the present', () => {
+  it.each(['getHealthReport', 'getErrorReport'] as const)(
+    '%s is UNKNOWN where what it holds would still read `healthy`',
+    async (read) => {
+      const res = (await stopped('boom')[read]!()) as Envelope;
+      expect(res.data?.failureDetails?.errorCode).toBe('CAPTURE_UNAVAILABLE');
+    }
+  );
+
+  it.each(['getHealthReport', 'getErrorReport'] as const)(
+    '%s is UNKNOWN once the held error is older than the window',
+    async (read) => {
+      vi.useFakeTimers();
+      try {
+        const handlers = stopped('boom');
+        vi.advanceTimersByTime(10 * 60_000);
+        const res = (await handlers[read]!()) as Envelope;
+        expect(res.data?.failureDetails?.errorCode).toBe('CAPTURE_UNAVAILABLE');
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+  );
+
+  it('gives the control snapshot no error summary', async () => {
+    const res = await stopped('boom').getControlSnapshot!();
+    expect(res.success).toBe(true);
+    expect((res.data as { errorSummary?: unknown }).errorSummary).toBeUndefined();
+  });
+
+  it('leaves `hasErrors` unmeasured in the state summary when it holds nothing', async () => {
+    const res = await stopped().getStateSummary!();
+    expect(res.data?.hasErrors).toBeNull();
+    expect(res.data?.hasErrorsUnmeasuredReason).toContain('CAPTURE_UNAVAILABLE');
+  });
+
+  it.each(['endErrorSession', 'getErrorSessions'] as const)(
+    '%s is UNKNOWN for a session that saw nothing before the stop',
+    async (read) => {
+      capture.clear();
+      capture.install();
+      const handlers = createHandlers(fakeRegistryLike(), makeActionExecutorLike(), {
+        networkMonitoring: false,
+        idleDetection: false,
+        consoleCapture: capture,
+      });
+      await handlers.startErrorSession!({});
+      capture.uninstall();
+      const res = (await handlers[read]!()) as Envelope;
+      expect(res.data?.failureDetails?.errorCode).toBe('CAPTURE_UNAVAILABLE');
+    }
+  );
 });

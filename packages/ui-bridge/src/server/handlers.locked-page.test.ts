@@ -67,3 +67,18 @@ describe.each(['ignores', 'refuses'] as const)('on a page that %s a new fetch', 
     expectUnknown(await build().getIdleStatus!(), 'IDLE_DETECTOR_UNAVAILABLE');
   });
 });
+
+it('comes up where only XMLHttpRequest cannot be replaced', async () => {
+  vi.spyOn(console, 'info').mockImplementation(() => {});
+  const send = Object.getOwnPropertyDescriptor(XMLHttpRequest.prototype, 'send')!;
+  Object.defineProperty(XMLHttpRequest.prototype, 'send', { ...send, writable: false });
+  try {
+    expectUnknown(await build().getNetworkRequests!({}), 'CAPTURE_UNAVAILABLE');
+  } finally {
+    Object.defineProperty(XMLHttpRequest.prototype, 'send', send);
+  }
+});
+
+it('still throws for an idle config that is wrong on any page', () => {
+  expect(() => build({ idleDetection: { network: { ignorePatterns: ['['] } } })).toThrow();
+});

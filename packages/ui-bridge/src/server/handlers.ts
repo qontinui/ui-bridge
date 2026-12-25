@@ -1738,6 +1738,16 @@ export function createHandlers(
   // subscribes to events instead of independently patching fetch/XHR.
   // There is none where the page's requests cannot be watched: a detector without
   // its network signal would call a busy page idle.
+  const pageCanWatchRequests = (): boolean => {
+    try {
+      const probe = new NetworkRequestTracker();
+      probe.install();
+      probe.destroy();
+      return true;
+    } catch {
+      return false;
+    }
+  };
   const createIdleDetector = (): CompositeIdleDetector | null => {
     if (!pageRuntime || config.idleDetection === false || requestsUnwatchable) return null;
     const idleConfig = typeof config.idleDetection === 'object' ? { ...config.idleDetection } : {};
@@ -1748,7 +1758,9 @@ export function createHandlers(
       return CompositeIdleDetector.create(idleConfig);
     } catch (cause) {
       // With `networkMonitoring: false` the detector's own network signal is the
-      // first to find the page locked.
+      // first to find the page locked. Any other failure (an ignore pattern that
+      // is no regular expression, say) is thrown as before.
+      if (pageCanWatchRequests()) throw cause;
       cannotWatchRequests(cause);
       return null;
     }
@@ -1758,8 +1770,16 @@ export function createHandlers(
   // settles as any other does.
   let domSettle: DOMSettlingDetector | null = null;
   if (requestsUnwatchable && config.idleDetection !== false) {
-    domSettle = new DOMSettlingDetector();
-    domSettle.install();
+    const dom = typeof config.idleDetection === 'object' ? config.idleDetection.dom : undefined;
+    if (dom?.enabled !== false) {
+      try {
+        domSettle = new DOMSettlingDetector({ settleMs: dom?.settleMs, root: dom?.root });
+        domSettle.install();
+      } catch (cause) {
+        domSettle = null;
+        noteUnavailable('the control API cannot watch this page settle:', cause);
+      }
+    }
   }
 
   // Signals a producer registered on the registry (a 3D scene's frame and
@@ -3221,7 +3241,8 @@ export function createHandlers(
         }
 
         // Enrich snapshot with error summary if capture is available
-        if (consoleCapture) {
+        // Not from a capture that has stopped: this summary is of the present.
+        if (consoleCapture && isRecording(consoleCapture)) {
           const thirtySecondsAgo = Date.now() - 30_000;
           const recentErrors = consoleCapture.getConsoleSince(thirtySecondsAgo);
           const errorCount = recentErrors.filter(
@@ -3240,29 +3261,25 @@ export function createHandlers(
             : [];
           const hasVisibleOverlay = errorOverlays.length > 0;
 
-          // A capture that has stopped and holds nothing has no health to report.
-          const measured = isRecording(consoleCapture) || recentErrors.length > 0;
-
-          if (measured)
-            snapshot.errorSummary = {
-              errorCount,
-              warningCount,
-              mostRecentError: criticalError
-                ? {
-                    message: criticalError.message,
-                    timestamp: criticalError.timestamp,
-                    sourceLocation: extractSourceLocation(criticalError.stack),
-                  }
-                : undefined,
-              health: hasVisibleOverlay
-                ? 'broken'
-                : errorCount === 0
-                  ? 'healthy'
-                  : errorCount <= 2 && !recentErrors.some((e) => e.level === 'unhandledrejection')
-                    ? 'degraded'
-                    : 'broken',
-              errorOverlays: hasVisibleOverlay ? errorOverlays : undefined,
-            };
+          snapshot.errorSummary = {
+            errorCount,
+            warningCount,
+            mostRecentError: criticalError
+              ? {
+                  message: criticalError.message,
+                  timestamp: criticalError.timestamp,
+                  sourceLocation: extractSourceLocation(criticalError.stack),
+                }
+              : undefined,
+            health: hasVisibleOverlay
+              ? 'broken'
+              : errorCount === 0
+                ? 'healthy'
+                : errorCount <= 2 && !recentErrors.some((e) => e.level === 'unhandledrejection')
+                  ? 'degraded'
+                  : 'broken',
+            errorOverlays: hasVisibleOverlay ? errorOverlays : undefined,
+          };
         }
 
         // Snapshot enrichment for the seven canonical tracker fields
@@ -5527,12 +5544,11 @@ export function createHandlers(
           }
         }
 
-        // A stopped capture's health rests on the errors it holds: with none,
-        // `healthy` would be a verdict on a page that nobody watches.
+        // Never `healthy` from a capture that has stopped: nobody watches the page.
         return answerFromCapture(
           consoleCapture,
           'its health is UNKNOWN (not healthy)',
-          consoleCapture.getConsoleRecent(1),
+          report.status === 'healthy' ? [] : [report],
           report
         );
       } catch (err) {
@@ -5651,6 +5667,13 @@ export function createHandlers(
         if (!feedLive && captureFeedsErrorState) {
           return liftInnerFailure(
             noCapture("its error sessions' counts are UNKNOWN (not final)", feedMissing())
+          );
+        }
+        // An open session that holds nothing was not counted over a stopped capture.
+        const open = errorSessionManager.getActive()?.getSummary();
+        if (open && !isRecording(consoleCapture) && open.totalEventCount === 0) {
+          return liftInnerFailure(
+            noCapture("its error sessions' counts are UNKNOWN (not final)", CAPTURE_STOPPED)
           );
         }
         return success(errorSessionManager.getSessions());
@@ -5794,7 +5817,7 @@ export function createHandlers(
         return answerFromCapture(
           consoleCapture,
           'its error report is UNKNOWN (not healthy)',
-          consoleCapture.getConsoleRecent(1),
+          health.status === 'healthy' ? [] : [health],
           { health, recentErrors, activeSession, snapshots }
         );
       } catch (err) {
