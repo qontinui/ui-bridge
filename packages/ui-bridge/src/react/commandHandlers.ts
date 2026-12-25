@@ -317,7 +317,6 @@ import {
 import { evaluateVisionAssertions } from '../vision/dom-assertions';
 import { VisionAssertRequestError } from '../vision/assertion-request';
 import {
-  CAPTURE_STOPPED,
   createInstrumentUnavailable,
   fromCapture,
   isRecording,
