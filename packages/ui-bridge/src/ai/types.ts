@@ -291,7 +291,11 @@ export interface NLActionRequest {
   context?: string;
   /** Timeout for the operation */
   timeout?: number;
-  /** Confidence threshold for element matching */
+  /**
+   * Lowest element-match confidence the instruction may act on (0-1). It can
+   * only make matching stricter: the search already drops matches below its
+   * own threshold (0.7 by default).
+   */
   confidenceThreshold?: number;
 }
 
@@ -1007,7 +1011,11 @@ export interface ActionWithDiffRequest {
   instruction?: string;
   /** Action timeout for the instruction (ms); a timed wait may not exceed it. */
   timeout?: number;
-  /** Lowest element-match confidence the instruction may act on (0-1). */
+  /**
+   * Lowest element-match confidence the instruction may act on (0-1). It can
+   * only make matching stricter: the search already drops matches below its
+   * own threshold (0.7 by default).
+   */
   confidenceThreshold?: number;
   /** Direct element action (mutually exclusive with instruction) */
   elementAction?: {
