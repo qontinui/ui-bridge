@@ -150,3 +150,24 @@ it('lists the ended error sessions beside an open one that the stop cut off', as
   expect((await handlers.endErrorSession!()).success).toBe(true);
   expect(await listed()).toEqual(['one']);
 });
+
+it('does not count a session as complete when the capture stopped and started during it', async () => {
+  capture.clear();
+  capture.install();
+  const handlers = createHandlers(fakeRegistryLike(), makeActionExecutorLike(), {
+    networkMonitoring: false,
+    idleDetection: false,
+    consoleCapture: capture,
+  });
+  await handlers.captureErrorBaseline!({ label: 'a' });
+  await handlers.startErrorSession!({ label: 'gap' });
+  capture.uninstall();
+  console.error('missed');
+  capture.install();
+  const compared = (await handlers.compareErrorBaseline!({ label: 'a' })) as Envelope;
+  expect(compared.data?.failureDetails?.errorCode).toBe('CAPTURE_UNAVAILABLE');
+  const ended = (await handlers.endErrorSession!()) as Envelope;
+  expect(ended.data?.failureDetails?.errorCode).toBe('CAPTURE_UNAVAILABLE');
+  const listed = (await handlers.getErrorSessions!()) as Envelope;
+  expect(listed.data?.failureDetails?.errorCode).toBe('CAPTURE_UNAVAILABLE');
+});

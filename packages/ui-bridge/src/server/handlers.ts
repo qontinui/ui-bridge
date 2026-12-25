@@ -1524,7 +1524,22 @@ export function createHandlers(
   // Error session manager
   const errorSessionManager = new ErrorSessionManager();
   /** The sessions ended over a stopped capture: their counts stopped with it. */
-  const cutOffSessions = new Set<string>();
+  // The capture's stop count at each error session's start, and at its end.
+  const sessionStops = new Map<string, { from: number; to?: number }>();
+  const captureStops = (): number => (consoleCapture as { stopCount?: number })?.stopCount ?? 0;
+  const endStopCount = (id: string): void => {
+    const span = sessionStops.get(id);
+    if (!span) return;
+    // A capture that is stopped now, and does not count its stops, still marks
+    // the session: -1 equals no count.
+    span.to = isRecording(consoleCapture) ? captureStops() : -1;
+  };
+  // Whether the capture stopped at any time during the session, so that its
+  // counts do not cover all of it, even where it has been installed again.
+  const cutOff = (id: string): boolean => {
+    const span = sessionStops.get(id);
+    return span !== undefined && (span.to ?? captureStops()) !== span.from;
+  };
 
   // Network request monitoring — create early so idle detector and chain tracker
   // can subscribe to events instead of independently patching fetch/XHR.
@@ -5632,7 +5647,10 @@ export function createHandlers(
             )
           );
         }
+        const previous = errorSessionManager.getActive();
+        if (previous) endStopCount(previous.id);
         const session = errorSessionManager.startSession(request?.label);
+        sessionStops.set(session.id, { from: captureStops() });
         return success({ sessionId: session.id });
       } catch (err) {
         return error((err as Error).message, 'SESSION_ERROR');
@@ -5648,15 +5666,23 @@ export function createHandlers(
           );
         }
         const active = errorSessionManager.getActive()?.getSummary();
-        // Refused before the session is touched, as the relay transport does.
         const subject = "the error session's errors are UNKNOWN (not none)";
-        if (active && !isRecording(consoleCapture) && active.totalEventCount === 0) {
+        const partial = active !== undefined && (cutOff(active.id) || !isRecording(consoleCapture));
+        if (partial && active.totalEventCount === 0) {
+          // Refused before a stopped capture's session is touched, as the relay
+          // transport does. One that is recording again can never make up what
+          // it missed, so it is ended.
+          if (isRecording(consoleCapture)) {
+            endStopCount(active.id);
+            errorSessionManager.endSession();
+          }
           return liftInnerFailure(noCapture(subject, CAPTURE_STOPPED));
         }
+        if (active) endStopCount(active.id);
         const summary = errorSessionManager.endSession();
-        if (!summary || !consoleCapture) return success(summary);
-        if (!isRecording(consoleCapture)) cutOffSessions.add(summary.id);
-        return answerFromCapture(consoleCapture, subject, [summary], summary);
+        if (!summary || !partial) return success(summary);
+        const marked = { ...success(summary), recording: false };
+        return marked;
       } catch (err) {
         return error((err as Error).message, 'SESSION_ERROR');
       }
@@ -5673,18 +5699,19 @@ export function createHandlers(
           );
         }
         const sessions = errorSessionManager.getSessions();
-        if (!consoleCapture || isRecording(consoleCapture)) return success(sessions);
-        // A session that the stop cut off, open or ended since, did not count all
-        // of its time and is left out. Where nothing is left to list, it is UNKNOWN.
-        const ended = sessions.filter(
-          (session) => session.endedAt !== undefined && !cutOffSessions.has(session.id)
+        // A session that a stop cut off did not count all of its time and is left
+        // out, as is one still open on a capture that is stopped now. Where
+        // nothing is left to list, it is UNKNOWN.
+        const stoppedNow = consoleCapture !== undefined && !isRecording(consoleCapture);
+        const counted = sessions.filter(
+          (session) => !cutOff(session.id) && !(stoppedNow && session.endedAt === undefined)
         );
-        if (ended.length === 0 && sessions.length > 0) {
+        if (counted.length === 0 && sessions.length > 0) {
           return liftInnerFailure(
             noCapture("its error sessions' counts are UNKNOWN (not final)", CAPTURE_STOPPED)
           );
         }
-        return success(ended);
+        return success(counted);
       } catch (err) {
         return error((err as Error).message, 'SESSION_ERROR');
       }
@@ -5729,6 +5756,12 @@ export function createHandlers(
         if (consoleCapture && !isRecording(consoleCapture)) {
           return liftInnerFailure(
             noCapture('its current errors are UNKNOWN (not zero)', CAPTURE_STOPPED)
+          );
+        }
+        const active = errorSessionManager.getActive();
+        if (active && cutOff(active.id)) {
+          return liftInnerFailure(
+            noCapture("the error session's errors are UNKNOWN (not zero)", CAPTURE_STOPPED)
           );
         }
         const comparison = errorSessionManager.compareToBaseline(
