@@ -48,6 +48,8 @@ let started: TrackedErrorSessions | null = null;
  * history outlives a provider that replaces the capture.
  */
 const history = new Set<TrackedErrorSessions>();
+/** How many captures' sessions are kept; each holds on to its capture. */
+const MAX_HISTORY = 50;
 
 /** The sessions holding an open session, if it is not on `state`'s capture. */
 function openElsewhere(state: CaptureErrorState): TrackedErrorSessions | null {
@@ -122,6 +124,7 @@ export function pageStartErrorSession(capture: object | undefined, label?: strin
   openElsewhere(source.state)?.end(true);
   started = source.state.sessions;
   history.add(started);
+  if (history.size > MAX_HISTORY) history.delete(history.values().next().value!);
   return { sessionId: started.start(label).id };
 }
 
@@ -137,5 +140,6 @@ export function pageErrorSessions(capture: object | undefined) {
   const subject = "its error sessions' counts are UNKNOWN (not final)";
   const source = feeding(capture, subject);
   if ('refused' in source) return source.refused;
-  return listErrorSessions(history);
+  // The capture's own store too: the other bundle may have started one on it.
+  return listErrorSessions(new Set([...history, source.state.sessions]));
 }
