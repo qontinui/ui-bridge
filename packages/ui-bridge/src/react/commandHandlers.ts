@@ -1878,6 +1878,15 @@ let currentErrorSession: ErrorSession | null = null;
 const errorSessions: ErrorSession[] = [];
 // The capture the open session started on, and its stop count then.
 let errorSessionFeed: { capture: object; stops: number | undefined } | null = null;
+// Stopped now, or at any time since the open session started: what was raised
+// then is not in the capture.
+function errorSessionIsPartial(cap: BrowserCapture): boolean {
+  return (
+    !isRecording(cap) ||
+    errorSessionFeed?.capture !== cap ||
+    errorSessionFeed.stops !== cap.stopCount
+  );
+}
 const errorBaselines = new Map<string, { label: string; timestamp: number; errors: unknown[] }>();
 
 // Style guide
@@ -7165,12 +7174,7 @@ export async function executeCommand(
       const subject = "the error session's new errors are UNKNOWN (not none)";
       if (!cap) return noCapture(subject);
       const currentErrors = cap.getConsoleSince(currentErrorSession.startTime);
-      // Stopped now, or at any time since the start: what was raised then is
-      // not in the capture.
-      const partial =
-        !isRecording(cap) ||
-        errorSessionFeed?.capture !== cap ||
-        errorSessionFeed.stops !== cap.stopCount;
+      const partial = errorSessionIsPartial(cap);
       if (partial && currentErrors.length === 0) {
         // A recording capture can never make up what was missed, so end it.
         if (isRecording(cap)) currentErrorSession = null;
@@ -7192,8 +7196,14 @@ export async function executeCommand(
       };
     }
 
-    case 'getErrorSessions':
-      return { sessions: errorSessions, activeSession: currentErrorSession, timestamp: Date.now() };
+    case 'getErrorSessions': {
+      const cap = g.browserCapture;
+      const active =
+        currentErrorSession && (!cap || errorSessionIsPartial(cap))
+          ? { ...currentErrorSession, recording: false as const }
+          : currentErrorSession;
+      return { sessions: errorSessions, activeSession: active, timestamp: Date.now() };
+    }
 
     case 'captureErrorBaseline': {
       const { label } = payload as { label: string };
