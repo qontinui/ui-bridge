@@ -9,12 +9,17 @@
  * sqrt(3) times the longest column (spectral norm <= Frobenius norm), so the
  * sphere can be too small and a ray that meets a triangle is dropped.
  *
- * `castWide` walks the scene as `Raycaster.intersectObject` does, but calls the
- * raycast of such an object on a stand-in whose spheres are enlarged to that
- * bound. Only the early-out widens: three's own box and triangle tests still
- * decide, so nothing is hit that has no surface there. The stand-in inherits
- * everything else from the object, and neither the object nor its geometry is
- * changed (an app's frustum culling reads the same spheres).
+ * `castWide` walks the scene as `Raycaster.intersectObject` does, but enlarges
+ * those spheres to that bound around the call, and restores them before it
+ * returns. Only the early-out widens: three's own box and triangle tests still
+ * decide, so nothing is hit that has no surface there. The swap is on the object
+ * itself, not on a copy, so a subclass's private fields still work. The raycast
+ * is synchronous, so no other reader (frustum culling, say) sees it.
+ *
+ * A plain or skinned mesh is widened only when its world matrix is sheared. An
+ * instanced or batched mesh always is, since any instance's matrix may shear
+ * and finding out would mean reading them all, so a ray that passes just
+ * outside one tests its instances where three would not.
  *
  * Only three's own raycasts are treated so. Any other `raycast` (R3F's
  * `raycast` prop, a patched prototype, a second copy of three) is called on the
@@ -29,7 +34,6 @@ import {
   InstancedMesh,
   Mesh,
   SkinnedMesh,
-  type BufferGeometry,
   type Intersection,
   type Matrix4,
   type Object3D,
@@ -61,64 +65,35 @@ function isSheared({ elements: e }: Matrix4): boolean {
   return skew(0, 4) || skew(0, 8) || skew(4, 8);
 }
 
-/** `object` with `overrides` in front of its own properties, the object untouched. */
-function standIn<T extends object>(object: T, overrides: Partial<T>): T {
-  const descriptors: PropertyDescriptorMap = {};
-  for (const [key, value] of Object.entries(overrides)) {
-    descriptors[key] = { value, writable: true };
-  }
-  return Object.create(object, descriptors) as T;
+/**
+ * Enlarge `holder`'s bounding sphere by `factor`, computing a missing one first
+ * as three would. Returns the undo.
+ */
+function widen(
+  holder: { boundingSphere: Sphere | null; computeBoundingSphere(): void },
+  factor: number
+): () => void {
+  if (holder.boundingSphere === null) holder.computeBoundingSphere();
+  const own = holder.boundingSphere;
+  if (!own) return () => {};
+  const wide = own.clone();
+  wide.radius *= factor;
+  holder.boundingSphere = wide;
+  return () => {
+    holder.boundingSphere = own;
+  };
 }
 
-function enlarged(sphere: Sphere, factor: number): Sphere {
-  const copy = sphere.clone();
-  copy.radius *= factor;
-  return copy;
-}
-
-/** `geometry` behind an enlarged sphere. A missing sphere is computed on it first, as three would. */
-function wideGeometry(geometry: BufferGeometry): BufferGeometry {
-  if (geometry.boundingSphere === null) geometry.computeBoundingSphere();
-  return standIn(geometry, { boundingSphere: enlarged(geometry.boundingSphere!, SHEAR) });
-}
-
-/** What three casts against for `object` in its place, or `null` when its own raycast is exact. */
-function wideStandIn(object: Object3D): Object3D | null {
+/** Which of three's raycasts on `object` can drop a hit under shear, or `null` when its own cast is exact. */
+function widerKind(object: Object3D): keyof typeof BUILT_IN | null {
   const { raycast } = object;
-  if (raycast === BUILT_IN.mesh) {
-    const mesh = object as Mesh;
-    return isSheared(mesh.matrixWorld)
-      ? standIn(mesh, { geometry: wideGeometry(mesh.geometry) })
-      : null;
-  }
-  if (raycast === BUILT_IN.skinned) {
-    const mesh = object as SkinnedMesh;
-    if (!isSheared(mesh.matrixWorld)) return null;
-    if (mesh.boundingSphere === null) mesh.computeBoundingSphere();
-    return standIn(mesh, { boundingSphere: enlarged(mesh.boundingSphere!, SHEAR) });
-  }
+  if (raycast === BUILT_IN.mesh) return isSheared(object.matrixWorld) ? 'mesh' : null;
+  if (raycast === BUILT_IN.skinned) return isSheared(object.matrixWorld) ? 'skinned' : null;
   // These two cast each instance through `Mesh.prototype.raycast`, whatever it
   // is by now, and any instance's matrix may shear.
   if (Mesh.prototype.raycast !== BUILT_IN.mesh) return null;
-  if (raycast === BUILT_IN.instanced) {
-    const mesh = object as InstancedMesh;
-    if (mesh.boundingSphere === null) mesh.computeBoundingSphere();
-    return standIn(mesh, {
-      geometry: wideGeometry(mesh.geometry),
-      // Sized by each instance's matrix, then carried by the world's.
-      boundingSphere: enlarged(mesh.boundingSphere!, SHEAR * SHEAR),
-    });
-  }
-  if (raycast === BUILT_IN.batched) {
-    const mesh = object as BatchedMesh;
-    return standIn(mesh, {
-      getBoundingSphereAt(geometryId: number, target: Sphere) {
-        const sphere = mesh.getBoundingSphereAt(geometryId, target);
-        if (sphere) sphere.radius *= SHEAR;
-        return sphere;
-      },
-    });
-  }
+  if (raycast === BUILT_IN.instanced) return 'instanced';
+  if (raycast === BUILT_IN.batched) return 'batched';
   return null;
 }
 
@@ -127,18 +102,59 @@ function wideStandIn(object: Object3D): Object3D | null {
  * other object the two casts agree.
  */
 export function isCastWider(object: Object3D): boolean {
-  return wideStandIn(object) !== null;
+  return widerKind(object) !== null;
+}
+
+/** Call `object`'s raycast with its spheres enlarged, and put them back. */
+function raycastWide(object: Object3D, raycaster: Raycaster, intersects: Intersection[]): unknown {
+  const kind = widerKind(object);
+  // With no material three answers nothing, before it reads the geometry.
+  if (kind === null || (object as Mesh).material === undefined) {
+    return object.raycast(raycaster, intersects);
+  }
+  const undo: Array<() => void> = [];
+  try {
+    if (kind === 'mesh') {
+      undo.push(widen((object as Mesh).geometry, SHEAR));
+    } else if (kind === 'skinned') {
+      undo.push(widen(object as SkinnedMesh, SHEAR));
+    } else if (kind === 'instanced') {
+      const mesh = object as InstancedMesh;
+      // Its own sphere is sized by each instance's matrix, then carried by the world's.
+      undo.push(widen(mesh, isSheared(mesh.matrixWorld) ? SHEAR * SHEAR : SHEAR));
+      undo.push(widen(mesh.geometry, SHEAR));
+    } else {
+      undo.push(widenBatched(object as BatchedMesh));
+    }
+    return object.raycast(raycaster, intersects);
+  } finally {
+    for (const restore of undo.reverse()) restore();
+  }
+}
+
+/** Enlarge the spheres a batched mesh answers for its geometries. Returns the undo. */
+function widenBatched(mesh: BatchedMesh): () => void {
+  const before = Object.getOwnPropertyDescriptor(mesh, 'getBoundingSphereAt');
+  const original = mesh.getBoundingSphereAt;
+  Object.defineProperty(mesh, 'getBoundingSphereAt', {
+    configurable: true,
+    writable: true,
+    value: (geometryId: number, target: Sphere) => {
+      const sphere = original.call(mesh, geometryId, target);
+      if (sphere) sphere.radius *= SHEAR;
+      return sphere;
+    },
+  });
+  return () => {
+    if (before) Object.defineProperty(mesh, 'getBoundingSphereAt', before);
+    else Reflect.deleteProperty(mesh, 'getBoundingSphereAt');
+  };
 }
 
 function walk(object: Object3D, raycaster: Raycaster, intersects: Intersection[]): void {
   if (object.layers.test(raycaster.layers)) {
-    const wide = wideStandIn(object);
-    const first = intersects.length;
     // `false` stops the walk to the children; three's types say `void`.
-    const answer: unknown = (wide ?? object).raycast(raycaster, intersects);
-    if (wide) {
-      for (let i = first; i < intersects.length; i++) intersects[i]!.object = object;
-    }
+    const answer = raycastWide(object, raycaster, intersects);
     if (answer === false) return;
   }
   for (const child of object.children) walk(child, raycaster, intersects);

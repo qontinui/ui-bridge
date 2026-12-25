@@ -175,7 +175,8 @@ at a point the bridge chose for that entity:
 - The entity's own surface must be met there by three.js's own raycast, the one
   R3F delivers events by. That raycast misses part of a mesh under shear (a
   rotated child of a parent scaled unevenly), while the snapshot and `pick`
-  measure every triangle of it. So a sheared entity can read `visible` and still
+  measure all of it (unless it
+  has a `raycast` of its own, which is called as it is). So a sheared entity can read `visible` and still
   be refused `entity_unclickable` where no point of it can receive a click.
 - R3F must also hand the verb's events to the entity first there. R3F's own
   raycast meets what the visibility rule passes through (a

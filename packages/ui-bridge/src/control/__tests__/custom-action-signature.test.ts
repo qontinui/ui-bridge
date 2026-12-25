@@ -190,6 +190,11 @@ describe('the registries, told the action is custom', () => {
     expect(lookup.resolve('click', el)).toBeUndefined();
   });
 
+  it('does not use the aggregate for a name that is no built-in verb', () => {
+    const lookup = createInferredSignatureRegistry(tableOf([entry('publish', 'fp-other')]));
+    expect(lookup.resolve('publish', el)).toBeUndefined();
+  });
+
   it('does not use an entry recorded with no target', () => {
     const lookup = createInferredSignatureRegistry(tableOf([entry('click', null)]));
     expect(lookup.resolve('click', { id: 'el' })?.provenance).toBe('inferred');
