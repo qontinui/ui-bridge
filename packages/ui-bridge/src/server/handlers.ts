@@ -1523,6 +1523,8 @@ export function createHandlers(
 
   // Error session manager
   const errorSessionManager = new ErrorSessionManager();
+  /** The sessions ended over a stopped capture: their counts stopped with it. */
+  const cutOffSessions = new Set<string>();
 
   // Network request monitoring — create early so idle detector and chain tracker
   // can subscribe to events instead of independently patching fetch/XHR.
@@ -5653,6 +5655,7 @@ export function createHandlers(
         }
         const summary = errorSessionManager.endSession();
         if (!summary || !consoleCapture) return success(summary);
+        if (!isRecording(consoleCapture)) cutOffSessions.add(summary.id);
         return answerFromCapture(consoleCapture, subject, [summary], summary);
       } catch (err) {
         return error((err as Error).message, 'SESSION_ERROR');
@@ -5671,9 +5674,11 @@ export function createHandlers(
         }
         const sessions = errorSessionManager.getSessions();
         if (!consoleCapture || isRecording(consoleCapture)) return success(sessions);
-        // An open session stopped counting with the capture, so only the ended
-        // ones are listed. Where that leaves nothing to list, it is UNKNOWN.
-        const ended = sessions.filter((session) => session.endedAt !== undefined);
+        // A session that the stop cut off, open or ended since, did not count all
+        // of its time and is left out. Where nothing is left to list, it is UNKNOWN.
+        const ended = sessions.filter(
+          (session) => session.endedAt !== undefined && !cutOffSessions.has(session.id)
+        );
         if (ended.length === 0 && sessions.length > 0) {
           return liftInnerFailure(
             noCapture("its error sessions' counts are UNKNOWN (not final)", CAPTURE_STOPPED)
