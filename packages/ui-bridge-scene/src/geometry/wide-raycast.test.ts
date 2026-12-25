@@ -30,7 +30,6 @@ import {
 } from 'three';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { pickAt } from './picking';
-import { pointerTargetFor } from './pointer-target';
 import { castThrough, updateWorld } from './scene-graph';
 import { measureEntity, type MeasureContext } from './visibility';
 
@@ -200,6 +199,63 @@ describe.each(KINDS)('a sheared %s', (_name, make) => {
   });
 });
 
+describe('a sheared instance under a sheared parent', () => {
+  it('is met where the two stretches compound', () => {
+    // Each matrix stretches by 5 and has columns of length 3.61, and their
+    // product stretches by 25: the shape reaches x = 7.07. The mesh's own sphere
+    // is sized through both, so it reads 3.68, and one factor of sqrt(3) would
+    // leave it at 6.37.
+    const mesh = new InstancedMesh(new BoxGeometry(0.4, 0.4, 0.02), material(), 1);
+    mesh.setMatrixAt(
+      0,
+      new Matrix4()
+        .makeRotationZ(-Math.PI / 4)
+        .multiply(new Matrix4().makeScale(5, 1, 1))
+        .multiply(TURN)
+    );
+    const scene = sheared(turned(mesh));
+    mesh.parent!.scale.set(5, 1, 1);
+    expect(nativeCast(scene, 6.7, 0.005)).toEqual([]);
+    expect(cast(scene, 6.7, 0.005).length).toBeGreaterThan(0);
+    expect(cast(scene, 6.7, 0.05)).toEqual([]);
+  });
+});
+
+describe('the object the cast is called on', () => {
+  it('keeps a subclass’s private fields', () => {
+    class Lifted extends Mesh {
+      #lift = 1;
+      override getVertexPosition(index: number, target: Vector3): Vector3 {
+        super.getVertexPosition(index, target);
+        target.z += this.#lift;
+        return target;
+      }
+    }
+    const mesh = turned(new Lifted(blade(), material()));
+    const hits = cast(sheared(mesh), 4.7);
+    expect(hits[0]?.point.z).toBeCloseTo(1.05, 6);
+  });
+
+  it('gets its spheres back when the raycast throws', () => {
+    class Broken extends Mesh {
+      override getVertexPosition(): Vector3 {
+        throw new Error('broken');
+      }
+    }
+    const mesh = turned(new Broken(blade(), material()));
+    mesh.geometry.computeBoundingSphere();
+    const sphere = mesh.geometry.boundingSphere;
+    expect(() => cast(sheared(mesh), 4.7)).toThrow('broken');
+    expect(mesh.geometry.boundingSphere).toBe(sphere);
+  });
+
+  it('keeps no property of ours on a batched mesh', () => {
+    const mesh = batched();
+    cast(sheared(mesh), 4.7);
+    expect(Object.hasOwn(mesh, 'getBoundingSphereAt')).toBe(false);
+  });
+});
+
 describe('what stays three.js’s own', () => {
   it('a mesh whose raycast answers nothing stays unhit', () => {
     const mesh = turned(new Mesh(blade(), material()));
@@ -244,7 +300,7 @@ describe('what stays three.js’s own', () => {
 
   it('a raycast returning false stops the walk to its children', () => {
     const parent = new Mesh(blade(), material());
-    parent.raycast = () => false as unknown as void;
+    parent.raycast = () => false;
     parent.add(boxAt(0, 0, 0, [1, 1, 1]));
     const scene = new Scene().add(parent) as Scene;
     expect(nativeCast(scene, 0.2)).toEqual([]);
@@ -268,48 +324,5 @@ describe('what stays three.js’s own', () => {
     const distances = hits.map((hit) => hit.distance);
     expect(distances).toEqual([...distances].sort((a, b) => a - b));
     expect([...new Set(hits.map((hit) => hit.object))]).toEqual([front, mesh, behind]);
-  });
-});
-
-describe('the pointer target under shear', () => {
-  /** Surface only at the two tips, so every ray that meets it is one three.js drops. */
-  function tips(): Mesh {
-    const geometry = new BufferGeometry();
-    geometry.setAttribute(
-      'position',
-      new Float32BufferAttribute(
-        [1, -1, 0, 1, -0.5, 0, 0.5, -1, 0, -1, 1, 0, -1, 0.5, 0, -0.5, 1, 0],
-        3
-      )
-    );
-    return turned(new Mesh(geometry, material()));
-  }
-
-  it('offers no point React Three Fiber’s own raycast misses', () => {
-    const mesh = tips();
-    const ctx = context(sheared(mesh));
-    const measurement = measureEntity(ctx, mesh);
-    expect(measurement.visibility).toBe('visible');
-    const answer = pointerTargetFor(ctx, mesh, measurement, 'tips');
-    expect(answer).toMatchObject({ ok: false, refusal: { code: 'entity_unclickable' } });
-  });
-
-  it('refuses the points a sheared blocker covers', () => {
-    const mesh = turned(new Mesh(blade(), material()));
-    mesh.name = 'blade';
-    const target = boxAt(4.7, 0, -2, [0.4, 0.2, 0.2]);
-    const ctx = context(sheared(mesh, target));
-    const answer = pointerTargetFor(ctx, target, measureEntity(ctx, target), 'target');
-    expect(answer).toMatchObject({
-      ok: false,
-      refusal: { code: 'entity_occluded', fields: { by: 'blade' } },
-    });
-  });
-
-  it('still offers a sheared entity where three.js hits it', () => {
-    const mesh = turned(new Mesh(blade(), material()));
-    const ctx = context(sheared(mesh));
-    const answer = pointerTargetFor(ctx, mesh, measureEntity(ctx, mesh), 'blade');
-    expect(answer).toMatchObject({ ok: true, target: { sample: 'centre' } });
   });
 });

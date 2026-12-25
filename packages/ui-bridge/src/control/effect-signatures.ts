@@ -480,7 +480,8 @@ class InferredSignatureRegistry implements SignatureLookup {
     const fingerprint = this.options?.fingerprintOf?.(element?.id ?? '') ?? null;
     // A custom action keeps only what was recorded for this very element. With
     // no fingerprint the key below names an entry recorded with no target, and
-    // step 3 any element's: both answer for the verb, not for this handler.
+    // step 3 any element's: both answer for the name, not for this handler,
+    // whether or not the name is also a built-in verb's.
     if (element?.customAction && fingerprint === null) return undefined;
     const perTargetKey = this.table.keyFor(action, fingerprint);
     const perTarget = this.table.bySignatureKey.get(perTargetKey);
