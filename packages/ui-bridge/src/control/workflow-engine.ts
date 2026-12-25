@@ -282,14 +282,7 @@ export class DefaultWorkflowEngine implements WorkflowEngine {
     options: WorkflowEngineOptions = {}
   ) {
     this.effectCompositionEnabled = options.enableEffectComposition ?? false;
-    this.signatureRegistry =
-      options.signatureRegistry ??
-      createDefaultSignatureRegistry({
-        // The same source the executor's default registry reads.
-        declaredComponentSignature: (componentId, actionId) =>
-          this.registry.getComponent(componentId)?.actions.find((a) => a.id === actionId)
-            ?.signature,
-      });
+    this.signatureRegistry = options.signatureRegistry ?? createDefaultSignatureRegistry();
   }
 
   /**
