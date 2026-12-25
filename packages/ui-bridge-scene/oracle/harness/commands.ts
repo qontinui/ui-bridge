@@ -4,18 +4,19 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { resolve } from 'node:path';
 import { canonicalJson } from '../case/canonical';
 import type { OracleCase } from '../case/schema';
-import { runCase, type CaseResult } from '../compare/compare';
+import { confirm, runCase, type CaseResult } from '../compare/compare';
+import type { Bridge } from '../compare/observation';
 import { familyReport, serialise, REPORT_SCHEMA, type FamilyReport } from '../compare/report';
 import { bound, type Bound } from '../compare/detection';
 import registry from '../families.json';
 import { sentinels } from '../compare/sentinels';
-import { failureOf, fingerprint, shrink } from '../compare/shrink';
+import { failureOf, fingerprint, shrinkHeld } from '../compare/shrink';
 import { withTwin, type Twin } from '../compare/twin';
 import { FAMILIES, generate, generateWithRedraws, seedList } from '../generator/index';
 import { bankCases, bankIndex, bankPath, loadCaseFile, ORACLE_DIR } from './bank';
 import { heldoutFamily, type KnownFailure } from './heldout';
 import { explain } from './explain';
-import { failing, fidelityTable } from './measure';
+import { failing, fidelityTable, inputsDigest } from './measure';
 import { realBridge } from './real-bridge';
 
 export interface CliRequest {
@@ -34,6 +35,15 @@ export interface CliResult {
 const DEFAULT_SEEDS = registry.freshSeeds;
 const SHRINKS_PER_RUN = 5;
 
+/** A count option: a positive integer, or an error that names it. */
+function countOf(req: CliRequest, name: string, fallback: number): number {
+  const given = req.options[name];
+  if (given === undefined) return fallback;
+  if (!/^[1-9]\d*$/.test(given))
+    throw new Error(`--${name} needs a positive integer, got ${given}`);
+  return Number(given);
+}
+
 const sha = (req: CliRequest): string => String(req.header.sha ?? 'unknown');
 
 function familiesOf(req: CliRequest): string[] {
@@ -51,11 +61,17 @@ interface Sweep {
   redrawnCases: number;
 }
 
-/** One fresh case in ten is cross-checked by the twin, unless `--cross-every` says otherwise. */
+/** The twin answers one fresh case in ten (`--cross-every`), and every one that fails. */
 const CROSS_EVERY = 10;
 
-async function sweep(req: CliRequest, family: string, count: number, twin: Twin): Promise<Sweep> {
-  const every = Number(req.options['cross-every'] ?? CROSS_EVERY);
+export async function sweep(
+  req: CliRequest,
+  family: string,
+  count: number,
+  twin: Twin,
+  bridge: Bridge = realBridge
+): Promise<Sweep> {
+  const every = countOf(req, 'cross-every', CROSS_EVERY);
   const seeds = seedList(
     'scene-oracle',
     sha(req),
@@ -71,12 +87,16 @@ async function sweep(req: CliRequest, family: string, count: number, twin: Twin)
     const g = generateWithRedraws(family, seed);
     redraws += g.redraws;
     if (g.redraws) redrawnCases++;
-    results.push(await runCase(g.case, realBridge, i % every === 0 ? twin : undefined));
+    const crossed = i % every === 0;
+    const result = await runCase(g.case, bridge, crossed ? twin : undefined);
+    // No bridge failure stands on the replica's word alone.
+    const alone = result.outcome === 'FAIL' && !crossed;
+    results.push(alone ? await confirm(result, g.case, bridge, twin) : result);
   }
   return { report: familyReport(results), results, seeds, redraws, redrawnCases };
 }
 
-async function shrinkSome(sweeps: Map<string, Sweep>) {
+async function shrinkSome(sweeps: Map<string, Sweep>, twin: Twin) {
   const out: unknown[] = [];
   const seen = new Set<string>();
   for (const [family, s] of sweeps) {
@@ -87,7 +107,7 @@ async function shrinkSome(sweeps: Map<string, Sweep>) {
       const key = `${family}|${failure.check}|${failure.class}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      const small = await shrink(generate(family, r.seed!), failure, realBridge);
+      const small = await shrinkHeld(generate(family, r.seed!), failure, realBridge, twin);
       out.push({ family, failure, seed: r.seed, ...small });
     }
   }
@@ -122,6 +142,9 @@ function table(sweeps: Map<string, Sweep>): string[] {
     lines.push(
       `  twin: ${cases} cases, ${compared} outputs compared, ${ties} in a tie band, ${disputes.length} disputed`
     );
+    if (report.unreproduced) {
+      lines.push(`  ${report.unreproduced} failing cases did not fail again when run again`);
+    }
     for (const d of disputes) lines.push(`  DISPUTED ${JSON.stringify(d)}`);
     for (const [k, n] of Object.entries(report.failClasses)) lines.push(`  FAIL ${k}: ${n}`);
     for (const [k, n] of Object.entries(report.unknownReasons)) lines.push(`  UNKNOWN ${k}: ${n}`);
@@ -131,13 +154,17 @@ function table(sweeps: Map<string, Sweep>): string[] {
 
 const run = (req: CliRequest): Promise<CliResult> => withTwin((twin) => runWith(req, twin));
 const ci = (req: CliRequest): Promise<CliResult> => withTwin((twin) => ciWith(req, twin));
+const replay = (req: CliRequest): Promise<CliResult> => withTwin((twin) => replayWith(req, twin));
+const shrinkCase = (req: CliRequest): Promise<CliResult> =>
+  withTwin((twin) => shrinkWith(req, twin));
+const heldout = (req: CliRequest): Promise<CliResult> => withTwin((twin) => heldoutWith(req, twin));
 
 async function runWith(req: CliRequest, twin: Twin): Promise<CliResult> {
-  const count = Number(req.options.seeds ?? DEFAULT_SEEDS);
+  const count = countOf(req, 'seeds', DEFAULT_SEEDS);
   const planted = await sentinels();
   const sweeps = new Map<string, Sweep>();
   for (const family of familiesOf(req)) sweeps.set(family, await sweep(req, family, count, twin));
-  const shrunk = await shrinkSome(sweeps);
+  const shrunk = await shrinkSome(sweeps, twin);
   const lines = [...table(sweeps), detectionLine(sweeps)];
   for (const s of shrunk as { family: string; fingerprint: string; seed: string }[]) {
     lines.push(`shrunk ${s.family} seed ${s.seed} -> cluster ${s.fingerprint}`);
@@ -181,7 +208,7 @@ async function ciWith(req: CliRequest, twin: Twin): Promise<CliResult> {
   }
   const sweeps = new Map<string, Sweep>();
   if (mode === 'main') {
-    const count = Number(req.options.seeds ?? DEFAULT_SEEDS);
+    const count = countOf(req, 'seeds', DEFAULT_SEEDS);
     for (const family of familiesOf(req)) sweeps.set(family, await sweep(req, family, count, twin));
   }
   const out = req.options.out ?? 'scene-oracle-report';
@@ -194,7 +221,7 @@ async function ciWith(req: CliRequest, twin: Twin): Promise<CliResult> {
     bank: { total: bankIndex().cases.length, executed: bank.length, cases: bank },
     families: Object.fromEntries([...sweeps].map(([f, s]) => [f, s.report])),
     detection: sweeps.size ? detectionOf(sweeps) : undefined,
-    shrunk: await shrinkSome(sweeps),
+    shrunk: await shrinkSome(sweeps, twin),
   });
   const failed = bank.filter((b) => b.outcome === 'FAIL').length;
   return {
@@ -246,15 +273,16 @@ function selectCases(req: CliRequest): OracleCase[] {
 
 const REPLAYS = 30;
 
-async function replay(req: CliRequest): Promise<CliResult> {
+async function replayWith(req: CliRequest, twin: Twin): Promise<CliResult> {
   const lines: string[] = [];
   let allPassed = true;
   for (const c of selectCases(req)) {
     let passed = 0;
     let last: CaseResult | undefined;
     for (let i = 0; i < REPLAYS; i++) {
-      last = await runCase(c, realBridge);
-      if (last.outcome === 'PASS') passed++;
+      const r = await runCase(c, realBridge, twin);
+      if (r.outcome === 'PASS') passed++;
+      else last = r;
     }
     lines.push(`replay ${passed}/${REPLAYS} on ${sha(req).slice(0, 12)}`);
     if (passed < REPLAYS) {
@@ -274,11 +302,11 @@ async function explainCommand(req: CliRequest): Promise<CliResult> {
   return { text: out.text, exit: 0 };
 }
 
-async function shrinkCommand(req: CliRequest): Promise<CliResult> {
+async function shrinkWith(req: CliRequest, twin: Twin): Promise<CliResult> {
   const [c] = selectCases(req);
-  const failure = failureOf((await runCase(c, realBridge)).verdicts);
+  const failure = failureOf((await runCase(c, realBridge, twin)).verdicts);
   if (!failure) return { text: 'nothing to shrink: the case does not fail', exit: 1 };
-  const small = await shrink(c, failure, realBridge);
+  const small = await shrinkHeld(c, failure, realBridge, twin);
   if (req.options.out) writeFileSync(req.options.out, `${canonicalJson(small.case)}\n`);
   return {
     text: `${failure.check}:${failure.class} shrunk in ${small.evaluations} evaluations to ${small.case.entities.length} entities\nfingerprint ${small.fingerprint}`,
@@ -287,7 +315,7 @@ async function shrinkCommand(req: CliRequest): Promise<CliResult> {
 }
 
 /** D12: 40 seeds drawn from the land sha for one cluster. */
-async function heldout(req: CliRequest): Promise<CliResult> {
+async function heldoutWith(req: CliRequest, twin: Twin): Promise<CliResult> {
   const { land, cluster } = req.options;
   if (!land || !/^[0-9a-f]{40}$/.test(land)) throw new Error('heldout needs --land <full sha>');
   if (!cluster) throw new Error('heldout needs --cluster <fingerprint>');
@@ -301,7 +329,8 @@ async function heldout(req: CliRequest): Promise<CliResult> {
   );
   const failing: string[] = [];
   for (const seed of seeds) {
-    if ((await runCase(generate(family, seed), realBridge)).outcome !== 'PASS') failing.push(seed);
+    if ((await runCase(generate(family, seed), realBridge, twin)).outcome !== 'PASS')
+      failing.push(seed);
   }
   return {
     text: `heldout ${40 - failing.length}/40 from ${land} failing: ${failing.join(',')}`,
@@ -311,12 +340,17 @@ async function heldout(req: CliRequest): Promise<CliResult> {
 
 /** One mutant's failing cases, as JSON; `scene-oracle.mjs detect` runs it once per mutant. */
 async function detect(req: CliRequest): Promise<CliResult> {
-  const seeds = Number(req.options.seeds);
-  return { text: JSON.stringify({ seeds, failing: await failing(sha(req), seeds) }), exit: 0 };
+  const seeds = countOf(req, 'seeds', DEFAULT_SEEDS);
+  const measured = {
+    seeds,
+    inputs: inputsDigest(process.env.SCENE_ORACLE_BRIDGE_MUTANT),
+    failing: await failing(sha(req), seeds),
+  };
+  return { text: JSON.stringify(measured), exit: 0 };
 }
 
 async function fidelity(req: CliRequest): Promise<CliResult> {
-  const lines = await fidelityTable(sha(req), Number(req.options.seeds ?? DEFAULT_SEEDS));
+  const lines = await fidelityTable(sha(req), countOf(req, 'seeds', DEFAULT_SEEDS));
   return { text: lines.join('\n'), exit: 0 };
 }
 
@@ -326,7 +360,7 @@ export async function main(req: CliRequest): Promise<CliResult> {
     ci,
     replay,
     explain: explainCommand,
-    shrink: shrinkCommand,
+    shrink: shrinkCase,
     heldout,
     detect,
     fidelity,
