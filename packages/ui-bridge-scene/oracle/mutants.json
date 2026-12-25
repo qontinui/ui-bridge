@@ -1,0 +1,280 @@
+{
+  "oracle-near-clip": {
+    "suite": "oracle",
+    "sites": [
+      {
+        "file": "src/geometry/projection.ts",
+        "site": "oracle-near-clip",
+        "original": "v.z <= limit",
+        "mutant": "true /* MUTANT: oracle-near-clip */"
+      }
+    ],
+    "requiredFile": "oracle/selftest/sweep.bridge.oracle.ts",
+    "kills": [
+      "the real bridge on adversarial-geometry bounds: judged, and never FAIL",
+      "the real bridge on adversarial-geometry visibility: judged, and never FAIL"
+    ],
+    "survives": "SB-C2 leaves the bounds of a box behind the camera or straddling the near plane undefined, and such a box is `offscreen` or undefined before its rect is read, so no judged answer depends on this clip."
+  },
+  "oracle-y-flip": {
+    "suite": "oracle",
+    "sites": [
+      {
+        "file": "src/geometry/projection.ts",
+        "site": "oracle-y-flip",
+        "original": "1 - ndc.y",
+        "mutant": "1 + ndc.y /* MUTANT: oracle-y-flip */"
+      }
+    ],
+    "requiredFile": "oracle/selftest/sweep.bridge.oracle.ts",
+    "kills": [
+      "the real bridge on basic bounds: judged, and never FAIL",
+      "the real bridge on basic visibility: judged, and never FAIL",
+      "the real bridge on basic occludedPct: judged, and never FAIL",
+      "the real bridge on basic occludedBy: judged, and never FAIL",
+      "the real bridge on district bounds: judged, and never FAIL",
+      "the real bridge on district visibility: judged, and never FAIL",
+      "the real bridge on district occludedPct: judged, and never FAIL",
+      "the real bridge on district occludedBy: judged, and never FAIL",
+      "the real bridge on adversarial-geometry bounds: judged, and never FAIL",
+      "the real bridge on adversarial-geometry visibility: judged, and never FAIL",
+      "the real bridge on adversarial-geometry occludedPct: judged, and never FAIL",
+      "the real bridge on adversarial-geometry occludedBy: judged, and never FAIL",
+      "the real bridge on entities-actions bounds: judged, and never FAIL"
+    ],
+    "detection": {
+      "seeds": 300,
+      "failing": {
+        "basic": 300,
+        "district": 300,
+        "adversarial-geometry": 297,
+        "entities-actions": 300
+      }
+    }
+  },
+  "oracle-canvas-clip": {
+    "suite": "oracle",
+    "sites": [
+      {
+        "file": "src/geometry/projection.ts",
+        "site": "oracle-canvas-clip",
+        "original": "Math.min(maxX, frame.width)",
+        "mutant": "maxX /* MUTANT: oracle-canvas-clip */"
+      }
+    ],
+    "requiredFile": "oracle/selftest/sweep.bridge.oracle.ts",
+    "kills": [
+      "the real bridge on basic bounds: judged, and never FAIL",
+      "the real bridge on adversarial-geometry bounds: judged, and never FAIL",
+      "the real bridge on adversarial-geometry occludedPct: judged, and never FAIL",
+      "the real bridge on entities-actions bounds: judged, and never FAIL"
+    ],
+    "detection": {
+      "seeds": 300,
+      "failing": {
+        "basic": 14,
+        "district": 0,
+        "adversarial-geometry": 23,
+        "entities-actions": 1
+      }
+    }
+  },
+  "oracle-viewport-offset": {
+    "suite": "oracle",
+    "sites": [
+      {
+        "file": "src/geometry/projection.ts",
+        "site": "oracle-viewport-offset",
+        "original": "rect.x + frame.left",
+        "mutant": "rect.x /* MUTANT: oracle-viewport-offset */"
+      }
+    ],
+    "requiredFile": "oracle/selftest/sweep.bridge.oracle.ts",
+    "kills": ["the real bridge on adversarial-geometry bounds: judged, and never FAIL"],
+    "detection": {
+      "seeds": 300,
+      "failing": {
+        "basic": 0,
+        "district": 0,
+        "adversarial-geometry": 13,
+        "entities-actions": 0
+      }
+    }
+  },
+  "oracle-bounds-rounding": {
+    "suite": "oracle",
+    "sites": [
+      {
+        "file": "src/geometry/projection.ts",
+        "site": "oracle-bounds-rounding",
+        "original": "round(rect.y + frame.top, 2)",
+        "mutant": "round(rect.y + frame.top, 1) /* MUTANT: oracle-bounds-rounding */"
+      }
+    ],
+    "requiredFile": "oracle/selftest/sweep.bridge.oracle.ts",
+    "kills": [
+      "the real bridge on basic bounds: judged, and never FAIL",
+      "the real bridge on district bounds: judged, and never FAIL",
+      "the real bridge on adversarial-geometry bounds: judged, and never FAIL",
+      "the real bridge on entities-actions bounds: judged, and never FAIL"
+    ],
+    "detection": {
+      "seeds": 300,
+      "failing": {
+        "basic": 293,
+        "district": 300,
+        "adversarial-geometry": 288,
+        "entities-actions": 299
+      }
+    }
+  },
+  "oracle-pick-offset": {
+    "suite": "oracle",
+    "sites": [
+      {
+        "file": "src/geometry/picking.ts",
+        "site": "oracle-pick-offset",
+        "original": "x - frame.left",
+        "mutant": "x /* MUTANT: oracle-pick-offset */"
+      }
+    ],
+    "requiredFile": "oracle/selftest/sweep.bridge.oracle.ts",
+    "kills": ["the real bridge on adversarial-geometry pick: judged, and never FAIL"],
+    "detection": {
+      "seeds": 300,
+      "failing": {
+        "basic": 0,
+        "district": 0,
+        "adversarial-geometry": 7,
+        "entities-actions": 0
+      }
+    }
+  },
+  "oracle-pick-nearest": {
+    "suite": "oracle",
+    "sites": [
+      {
+        "file": "src/geometry/picking.ts",
+        "site": "oracle-pick-nearest",
+        "original": "hits[0]",
+        "mutant": "hits[hits.length - 1] /* MUTANT: oracle-pick-nearest */"
+      }
+    ],
+    "requiredFile": "oracle/selftest/sweep.bridge.oracle.ts",
+    "kills": [
+      "the real bridge on basic pick: judged, and never FAIL",
+      "the real bridge on district pick: judged, and never FAIL",
+      "the real bridge on adversarial-geometry pick: judged, and never FAIL"
+    ],
+    "detection": {
+      "seeds": 300,
+      "failing": {
+        "basic": 16,
+        "district": 232,
+        "adversarial-geometry": 13,
+        "entities-actions": 0
+      }
+    }
+  },
+  "oracle-pick-distance": {
+    "suite": "oracle",
+    "sites": [
+      {
+        "file": "src/geometry/picking.ts",
+        "site": "oracle-pick-distance",
+        "original": "round(hit.distance, 4)",
+        "mutant": "round(hit.distance + 1, 4) /* MUTANT: oracle-pick-distance */"
+      }
+    ],
+    "requiredFile": "oracle/selftest/sweep.bridge.oracle.ts",
+    "kills": [
+      "the real bridge on basic pick: judged, and never FAIL",
+      "the real bridge on district pick: judged, and never FAIL",
+      "the real bridge on adversarial-geometry pick: judged, and never FAIL",
+      "the real bridge on entities-actions pick: judged, and never FAIL"
+    ],
+    "survives": "SB-C6 fixes which entity a pick answers, not the distance it reports, so the oracle judges no distance."
+  },
+  "oracle-token-tick": {
+    "suite": "oracle",
+    "sites": [
+      {
+        "file": "src/registry/scene-freshness.ts",
+        "site": "oracle-token-tick",
+        "original": "input.worldTick",
+        "mutant": "null /* MUTANT: oracle-token-tick */"
+      }
+    ],
+    "requiredFile": "oracle/selftest/time.bridge.oracle.ts",
+    "kills": ["SB-C10 freshness the token changes when only the world tick does"]
+  },
+  "oracle-token-camera": {
+    "suite": "oracle",
+    "sites": [
+      {
+        "file": "src/registry/scene-freshness.ts",
+        "site": "oracle-token-camera",
+        "original": "c.position",
+        "mutant": "null /* MUTANT: oracle-token-camera */"
+      }
+    ],
+    "requiredFile": "oracle/selftest/time.bridge.oracle.ts",
+    "kills": ["SB-C10 freshness the token changes when only the camera moves"]
+  },
+  "oracle-stale-token": {
+    "suite": "oracle",
+    "sites": [
+      {
+        "file": "src/registry/scene-freshness.ts",
+        "site": "oracle-stale-token",
+        "original": "currentToken()",
+        "mutant": "ifToken /* MUTANT: oracle-stale-token */"
+      }
+    ],
+    "requiredFile": "oracle/selftest/time.bridge.oracle.ts",
+    "kills": ["SB-C10 freshness a stale ifToken is refused before the action runs"]
+  },
+  "oracle-step-unfrozen": {
+    "suite": "oracle",
+    "sites": [
+      {
+        "file": "src/dev/time-control.ts",
+        "site": "oracle-step-unfrozen",
+        "original": "throw new",
+        "mutant": "void new /* MUTANT: oracle-step-unfrozen */"
+      }
+    ],
+    "requiredFile": "oracle/selftest/time.bridge.oracle.ts",
+    "kills": ["SB-C9 time a step of a running scene is refused and advances nothing"]
+  },
+  "oracle-step-count": {
+    "suite": "oracle",
+    "sites": [
+      {
+        "file": "src/dev/time-control.ts",
+        "site": "oracle-step-count",
+        "original": "finiteParam(params, 'n')",
+        "mutant": "finiteParam(params, 'n') + 1 /* MUTANT: oracle-step-count */"
+      }
+    ],
+    "requiredFile": "oracle/selftest/time.bridge.oracle.ts",
+    "kills": [
+      "SB-C9 time step{n: 1} advances exactly n frames and n ticks",
+      "SB-C9 time step{n: 3} advances exactly n frames and n ticks",
+      "SB-C9 time step{n: 7} advances exactly n frames and n ticks"
+    ]
+  },
+  "oracle-set-world-time": {
+    "suite": "oracle",
+    "sites": [
+      {
+        "file": "src/dev/time-control.ts",
+        "site": "oracle-set-world-time",
+        "original": "clock.setTime(t)",
+        "mutant": "clock.setTime(t + 1) /* MUTANT: oracle-set-world-time */"
+      }
+    ],
+    "requiredFile": "oracle/selftest/time.bridge.oracle.ts",
+    "kills": ["SB-C9 time setWorldTime sets the tick"]
+  }
+}

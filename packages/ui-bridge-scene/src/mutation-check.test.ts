@@ -680,13 +680,13 @@ describe.skipIf(process.platform === 'win32')('mutation check, ending its suite'
     ['that is not an object', 'it is not an object', 'a mutant'],
     ['that is undefined', 'it is not an object', undefined],
     [
-      'whose suite is not one of the two',
-      'its suite is not one of unit, smoke',
+      'whose suite is not one of the three',
+      'its suite is not one of unit, smoke, oracle',
       { ...WELL_SHAPED, suite: 'e2e' },
     ],
     [
-      'whose suite is a list holding one of the two',
-      'its suite is not one of unit, smoke',
+      'whose suite is a list holding one of the three',
+      'its suite is not one of unit, smoke, oracle',
       { ...WELL_SHAPED, suite: ['unit'] },
     ],
     [

@@ -4,16 +4,15 @@ import { ceilingBridge } from '../compare/ceiling';
 import { runCases } from '../compare/run';
 import { sentinels } from '../compare/sentinels';
 import { CANARY_KINDS } from '../generator/canary';
-import { canary, seedList } from '../generator/index';
+import { canary } from '../generator/index';
 import { realBridge } from '../harness/real-bridge';
+import { drySeeds, passed } from './control';
 
 const PER_KIND = 8;
 
 describe('honesty canary', () => {
   const cases = Object.keys(CANARY_KINDS).flatMap((kind) =>
-    seedList('scene-oracle-dry', 'selftest', 'canary', kind, 'x', PER_KIND).map((s) =>
-      canary(kind, s)
-    )
+    drySeeds('canary', kind, PER_KIND).map((s) => canary(kind, s))
   );
 
   it.each([ceilingBridge, realBridge])('every check reads UNKNOWN ($name)', async (bridge) => {
@@ -26,6 +25,7 @@ describe('honesty canary', () => {
         r.hazards[0]
       ).toEqual([]);
     }
+    passed(`honesty canary (${bridge.name})`, '*', `${cases.length}/${cases.length} UNKNOWN`);
   });
 });
 
@@ -35,5 +35,6 @@ describe('sentinels', () => {
       ok: true,
       outcomes: { pass: 'PASS', fail: 'FAIL', unknown: 'UNKNOWN' },
     });
+    passed('in-run sentinels', '*', '3/3');
   });
 });

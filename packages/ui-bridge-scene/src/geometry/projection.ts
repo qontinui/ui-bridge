@@ -97,7 +97,7 @@ export function projectBoxToCanvas(
     );
   }
   const limit = -near;
-  const front = (v: Vector3) => v.z <= limit;
+  const front = (v: Vector3) => v.z <= limit; // MUTATION-SITE: oracle-near-clip
   const points: Vector3[] = corners.filter(front);
   for (const [a, b] of EDGES) {
     const p = corners[a];
@@ -116,7 +116,7 @@ export function projectBoxToCanvas(
   for (const v of points) {
     const ndc = v.clone().applyMatrix4(camera.projectionMatrix);
     const sx = ((ndc.x + 1) / 2) * frame.width;
-    const sy = ((1 - ndc.y) / 2) * frame.height;
+    const sy = ((1 - ndc.y) / 2) * frame.height; // MUTATION-SITE: oracle-y-flip
     minX = Math.min(minX, sx);
     minY = Math.min(minY, sy);
     maxX = Math.max(maxX, sx);
@@ -124,7 +124,7 @@ export function projectBoxToCanvas(
   }
   minX = Math.max(minX, 0);
   minY = Math.max(minY, 0);
-  maxX = Math.min(maxX, frame.width);
+  maxX = Math.min(maxX, frame.width); // MUTATION-SITE: oracle-canvas-clip
   maxY = Math.min(maxY, frame.height);
   if (!(maxX > minX && maxY > minY)) return null;
   return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
@@ -132,8 +132,8 @@ export function projectBoxToCanvas(
 
 /** A canvas-relative rect in viewport CSS pixels, rounded to 0.01. */
 export function toViewport(rect: ScreenRect, frame: CanvasFrame): ScreenRect {
-  const x = round(rect.x + frame.left, 2);
-  const y = round(rect.y + frame.top, 2);
+  const x = round(rect.x + frame.left, 2); // MUTATION-SITE: oracle-viewport-offset
+  const y = round(rect.y + frame.top, 2); // MUTATION-SITE: oracle-bounds-rounding
   return {
     x,
     y,
