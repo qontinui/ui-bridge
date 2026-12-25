@@ -232,6 +232,17 @@ describe('recordingActionExecutor', () => {
     }
   );
 
+  it('records once on one sink however often it is wrapped, and on each sink it is wrapped for', async () => {
+    const first = recordingSink();
+    const second = recordingSink();
+    const wrapped = recordingActionExecutor(new Executor(), first.sink);
+    expect(recordingActionExecutor(wrapped, first.sink)).toBe(wrapped);
+    await recordingActionExecutor(wrapped, second.sink).executeAction('go', { action: 'click' });
+    const once = ['action:started', 'action:completed'];
+    expect(first.events.map((e) => e.type)).toEqual(once);
+    expect(second.events.map((e) => e.type)).toEqual(once);
+  });
+
   it('a method reading a #private field works through the wrapper', async () => {
     const { sink } = recordingSink();
     const wrapped = recordingActionExecutor(new Executor(), sink);

@@ -162,9 +162,29 @@ entries are then unknown, which is not the same as none:
 `GET /render-log` gives the same refusal when the feature is on but the log could not start, unless the log
 holds entries that match the query. It then answers those entries.
 
-Handlers that you build with `createHandlers` read the log from the registry you pass. `UIBridgeRegistry`
-supplies none, so they refuse unless your registry has `getRenderLog`, `clearRenderLog` and
-`captureSnapshot` methods.
+Handlers that you build with `createHandlers` run in the same process as the page, and refuse until you give
+them a render log. Create one, start it and pass it as `renderLog`:
+
+```typescript
+import {
+  createActionExecutor,
+  createRenderLogManager,
+  getGlobalRegistry,
+} from '@qontinui/ui-bridge';
+import { createHandlers } from '@qontinui/ui-bridge-server';
+
+const renderLog = createRenderLogManager();
+renderLog.start();
+
+const registry = getGlobalRegistry();
+const handlers = createHandlers(registry, createActionExecutor(registry), { renderLog });
+```
+
+`start()` observes the document, so it needs a DOM. Once you call `renderLog.stop()`, `GET /render-log` still
+answers the matching entries the log holds, and refuses when there are none.
+
+Without the `renderLog` option, the handlers use the `getRenderLog`, `clearRenderLog` and `captureSnapshot`
+methods of the registry you pass, if it has them. `UIBridgeRegistry` has none.
 
 ## Debug Endpoints
 
@@ -181,25 +201,31 @@ GET /debug/action-history?limit=10
   "success": true,
   "data": [
     {
-      "id": "action-123",
-      "timestamp": 1234567890,
-      "elementId": "submit-btn",
-      "action": "click",
-      "success": true,
-      "durationMs": 50
-    },
-    {
       "id": "action-122",
       "timestamp": 1234567889,
-      "elementId": "email-input",
+      "type": "element",
+      "target": "email-input",
       "action": "type",
-      "params": { "text": "user@example.com" },
       "success": true,
-      "durationMs": 150
+      "durationMs": 150,
+      "response": { "visible": true, "enabled": true, "focused": true }
+    },
+    {
+      "id": "action-123",
+      "timestamp": 1234567890,
+      "type": "element",
+      "target": "submit-btn",
+      "action": "click",
+      "success": true,
+      "durationMs": 50,
+      "response": { "visible": true, "enabled": true, "focused": true }
     }
   ]
 }
 ```
+
+Entries are oldest first. `response` holds the element's state after the action, without its content. A failed
+entry also has `error`.
 
 ### Get Metrics
 

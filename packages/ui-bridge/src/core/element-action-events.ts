@@ -15,7 +15,12 @@
  *   - in-process, the action executor itself, wrapped once by
  *     {@link recordingActionExecutor} when `createHandlers` / `createAIHandlers`
  *     build (`server/handlers.ts`) — so the route, batch steps, the change
- *     tracker's diff actions and the NL executor all record, and none twice.
+ *     tracker's diff actions and the NL executor all record, and none twice;
+ *   - in a React app, the provider's executor, wrapped the same way
+ *     (`react/UIBridgeProvider.tsx`), so `useUIBridge().executeAction`,
+ *     `useUIElement().trigger` and a workflow's element action steps record. An executor already
+ *     wrapped for a registry is not wrapped for it again, so that one can be
+ *     handed to `createHandlers`.
  *
  * What an event carries is deliberately narrow, because the log outlives the
  * call. It holds: the element id the caller named; the verb, only when it is a
@@ -313,18 +318,23 @@ function isNamedAction(action: unknown): action is string {
   return typeof action === 'string' && action.length > 0;
 }
 
+/** The sink each executor {@link recordingActionExecutor} answered records on. */
+const recordingSinks = new WeakMap<object, ElementActionEventSink>();
+
 /**
  * `executor`, with `executeAction` running between its events on `sink`.
  * Every other member reads through to `executor` (methods bound to it, so its
  * own internal calls — and its private state — are untouched and record
  * nothing). A request whose `action` is not a non-empty string names no action
  * an event could record, and runs without events, as the page records nothing
- * for a payload its grammar refuses.
+ * for a payload its grammar refuses. An executor that already records on `sink`
+ * is answered as it is, so no action is recorded twice.
  */
 export function recordingActionExecutor<E extends object>(
   executor: E,
   sink: ElementActionEventSink
 ): E {
+  if (recordingSinks.get(executor) === sink) return executor;
   const target = executor as unknown as ElementActionExecutor;
   // Every argument after the request is handed on as it came (the in-process
   // options, `waitAfterDeadline` among them): a wrapper that dropped one would
@@ -336,7 +346,7 @@ export function recordingActionExecutor<E extends object>(
       target.executeAction(elementId, request, ...rest)
     );
   };
-  return new Proxy(executor, {
+  const recording = new Proxy(executor, {
     get(obj, prop) {
       if (prop === 'executeAction') return executeAction;
       const value = Reflect.get(obj, prop, obj) as unknown;
@@ -345,4 +355,6 @@ export function recordingActionExecutor<E extends object>(
         : value;
     },
   });
+  recordingSinks.set(recording, sink);
+  return recording;
 }

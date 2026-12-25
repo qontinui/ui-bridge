@@ -98,6 +98,7 @@ import {
   noteUnavailable,
 } from '../core/instrument-unavailable';
 import { selectRenderLogEntries } from '../render-log/select-entries';
+import { readRenderLog, type RenderLogSource } from '../render-log/source';
 import {
   CONSOLE_ERRORS_QUERY_TYPES,
   ERROR_SNAPSHOTS_QUERY_TYPES,
@@ -755,6 +756,14 @@ interface RegistryElementView {
 export interface CreateHandlersConfig {
   /** Optional render log path */
   renderLogPath?: string;
+  /**
+   * The render log that `GET /render-log`, `DELETE /render-log` and
+   * `POST /render-log/snapshot` serve: a `RenderLogManager` you start and stop
+   * yourself. When it is given, the registry's `getRenderLog`,
+   * `clearRenderLog` and `captureSnapshot` are not used for these routes.
+   * With neither, they refuse with `RENDER_LOG_UNAVAILABLE`.
+   */
+  renderLog?: RenderLogSource;
   /** Verbose logging */
   verbose?: boolean;
   /** Optional annotation store (defaults to global singleton) */
@@ -2265,6 +2274,10 @@ export function createHandlers(
       try {
         const typed = typedQuery(query ?? {}, RENDER_LOG_QUERY_TYPES);
         if (!typed.ok) return error(typed.message, 'INVALID_REQUEST');
+        if (config.renderLog) {
+          const entries = await readRenderLog(config.renderLog, typed.query);
+          return entries ? success(entries) : liftInnerFailure(noRenderLog());
+        }
         if (!registry.getRenderLog) return liftInnerFailure(noRenderLog());
         return success(selectRenderLogEntries(registry.getRenderLog(), typed.query));
       } catch (err) {
@@ -2274,6 +2287,10 @@ export function createHandlers(
 
     clearRenderLog: async (): Promise<APIResponse<void>> => {
       try {
+        if (config.renderLog) {
+          await config.renderLog.clear();
+          return success(undefined);
+        }
         if (!registry.clearRenderLog) {
           return liftInnerFailure(noRenderLog('it had nothing to clear'));
         }
@@ -2286,6 +2303,10 @@ export function createHandlers(
 
     captureSnapshot: async (): Promise<APIResponse<unknown>> => {
       try {
+        if (config.renderLog) {
+          await config.renderLog.captureSnapshot();
+          return success({ captured: true, timestamp: Date.now() });
+        }
         if (!registry.captureSnapshot) {
           return liftInnerFailure(noRenderLog('no snapshot was captured'));
         }

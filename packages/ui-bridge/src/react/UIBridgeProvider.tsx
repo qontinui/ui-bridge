@@ -30,6 +30,7 @@ import type {
 import { UIBridgeRegistry, setGlobalRegistry } from '../core/registry';
 import { UIBridgeWSClient } from '../core/websocket-client';
 import { createActionExecutor } from '../control/action-executor';
+import { recordingActionExecutor } from '../core/element-action-events';
 import { createWorkflowEngine } from '../control/workflow-engine';
 import type { RenderLogManager } from '../render-log/snapshot';
 import type { MetricsCollector } from '../debug/metrics';
@@ -210,7 +211,13 @@ export function UIBridgeProvider({
   const prevWsStateRef = useRef<WSConnectionState>('disconnected');
 
   const executor = useMemo(
-    () => createActionExecutor(registry, browserCapture ?? undefined),
+    // Recording: `createActionExecutor` emits no `action:*` events of its own,
+    // and the metrics below count nothing else.
+    () =>
+      recordingActionExecutor(
+        createActionExecutor(registry, browserCapture ?? undefined),
+        registry
+      ),
     [registry, browserCapture]
   );
   const workflowEngine = useMemo(

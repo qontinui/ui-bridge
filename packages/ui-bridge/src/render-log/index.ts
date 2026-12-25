@@ -31,3 +31,4 @@ export {
   type RenderLogOptions,
 } from './snapshot';
 export { selectRenderLogEntries, type RenderLogEntryQuery } from './select-entries';
+export type { RenderLogSource } from './source';
