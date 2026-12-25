@@ -408,6 +408,15 @@ describe('a replaced capture', () => {
     expect(await labels()).not.toContain('across');
   });
 
+  it('lists a session on the capture’s store that this module did not start', async () => {
+    const { capture, relayed } = bothTransports(undefined);
+    // As the other bundle's commands would: straight onto the capture's state.
+    errorStateOf(capture)!.sessions.start('from the other bundle');
+
+    const listed = (await data(relayed.getErrorSessions!())) as Data[];
+    expect(listed.map((session) => session.label)).toContain('from the other bundle');
+  });
+
   it('carries the retired injected capture’s snapshots into the provider’s, once each', async () => {
     const injected = bothTransports(undefined).capture;
     publishInjectedCapture(injected);
