@@ -18,6 +18,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { CommandRelay } from './command-relay';
 import { createRelayHandlers } from './relay-handlers';
+import { relayIntoListener } from '../react/__tests__/relay-into-listener';
 import { createDebugHandlers, createNextRouteHandlers } from './nextjs';
 import { executeCommand, type BridgeAccess } from '../react/commandHandlers';
 import { setBridgeGlobal } from '../core/__fixtures__/bridge-global';
@@ -371,6 +372,13 @@ describe("the page's interaction metrics, relayed", () => {
     } finally {
       alone.destroy();
     }
+  });
+
+  // Builds its routes itself, so the arming record can see that it enters at one.
+  it('a request for the metrics of a page that collects none is refused', async () => {
+    const own = createNextRouteHandlers(relayIntoListener());
+    const answer = await (await call(own, 'GET', '/debug/metrics')).json();
+    expect(answer).toMatchObject({ success: false, code: 'UB-OBS-PRODUCER-NOT-RUN' });
   });
 
   it("createDebugHandlers' metrics.GET asks only the caller's own tab", async () => {
