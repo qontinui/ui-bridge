@@ -184,8 +184,8 @@ export interface RateLimitOptions {
 }
 
 /**
- * What a read of the browser capture answers with. Over the relay, a capture that has
- * stopped marks it `recording: false`: what it holds is not the present.
+ * What a read of the browser capture answers with. A capture that has stopped marks it
+ * `recording: false`: what it holds is not the present.
  */
 type FromCapture<T> = T & { recording?: false };
 

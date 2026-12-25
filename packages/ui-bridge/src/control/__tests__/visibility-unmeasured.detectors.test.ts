@@ -11,7 +11,7 @@
 import { createElement } from 'react';
 import { cleanup, render } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ChangeTracker } from '../../ai/change-tracker';
+import { ChangeTracker, type ChangeTrackerDeps } from '../../ai/change-tracker';
 import { createErrorContext } from '../../ai/error-context';
 import { createSnapshotManager } from '../../ai/semantic-snapshot';
 import { computeDiff, describeDiff } from '../../ai/semantic-diff';
@@ -255,6 +255,108 @@ describe('change tracking', () => {
       trackerOver(after).waitForChange(predicate, { timeout, interval: 10 });
     await expect(wait(UNMEASURED, 60)).rejects.toThrow('timed out');
     await expect(wait(OCCLUDED, 10_000)).resolves.toBeDefined();
+  });
+
+  /** A tracker whose reads of the page go through `states` in turn and stay on the last. */
+  function trackerThrough(
+    states: Array<Partial<ElementState>>,
+    subscribeChanges?: ChangeTrackerDeps['subscribeChanges']
+  ) {
+    let reads = 0;
+    return new ChangeTracker({
+      snapshotManager: createSnapshotManager(),
+      idleDetector: null,
+      createControlSnapshot: () => {
+        const state = states[Math.min(reads++, states.length - 1)];
+        return makeControlSnapshot({ elements: [snapshotRow('X', state)] });
+      },
+      executeNLAction: vi.fn().mockResolvedValue({ success: true }),
+      subscribeChanges,
+    });
+  }
+
+  it('23b: from an unmeasured start, a wait for an expected visibility is met by measuring it', async () => {
+    const wait = (end: Partial<ElementState>, timeout: number, expected?: string, scope?: string) =>
+      trackerThrough([UNMEASURED, end]).waitForChange(
+        { propertyChanged: { elementId: 'X', property: 'visible', expectedValue: expected } },
+        { timeout, interval: 10, scope }
+      );
+    for (const [expected, reached, other] of [
+      ['true', VISIBLE, OCCLUDED],
+      ['false', OCCLUDED, VISIBLE],
+    ] as const) {
+      await expect(wait(reached, 10_000, expected)).resolves.toBeDefined();
+      await expect(wait(reached, 10_000, expected, 'x')).resolves.toBeDefined();
+      // Out of scope, still unmeasured, the other value, or no value to reach.
+      await expect(wait(reached, 60, expected, 'elsewhere')).rejects.toThrow('timed out');
+      await expect(wait(UNMEASURED, 60, expected)).rejects.toThrow('timed out');
+      await expect(wait(other, 60, expected)).rejects.toThrow('timed out');
+      await expect(wait(reached, 60)).rejects.toThrow('timed out');
+    }
+  });
+
+  it.each([
+    ['true', VISIBLE],
+    ['false', OCCLUDED],
+  ])('23d: a pushed change meets a wait for visible=%s the same way', async (expected, end) => {
+    const wait = (scope?: string) =>
+      trackerThrough([UNMEASURED, end], (onChange) => {
+        onChange({ type: 'element:stateChanged', timestamp: 0 });
+        return () => {};
+      }).waitForChange(
+        { propertyChanged: { elementId: 'X', property: 'visible', expectedValue: expected } },
+        { timeout: scope ? 60 : 2_500, scope }
+      );
+    await expect(wait()).resolves.toBeDefined();
+    await expect(wait('elsewhere')).rejects.toThrow('timed out');
+  });
+
+  it('23c: an end nothing measured does not meet a wait for visible=false', async () => {
+    await expect(
+      trackerThrough([VISIBLE, UNMEASURED]).waitForChange(
+        { propertyChanged: { elementId: 'X', property: 'visible', expectedValue: 'false' } },
+        { timeout: 60, interval: 10 }
+      )
+    ).rejects.toThrow('timed out');
+  });
+
+  /** The `elements-modified` events of a timeline whose ticks read `states` in turn. */
+  async function modifiedOver(states: Array<Partial<ElementState>>, scope?: string) {
+    const { timeline } = await trackerThrough(states).executeWithDiff({
+      instruction: 'click X',
+      timelineInterval: 10,
+      settleTimeout: 2_000,
+      settleMinStable: 40,
+      scope,
+    });
+    return timeline?.events.filter((e) => e.type === 'elements-modified');
+  }
+
+  it('27: the timeline records a hide that passed through an unmeasured tick', async () => {
+    const states = [VISIBLE, UNMEASURED, OCCLUDED];
+    const modified = await modifiedOver(states);
+    expect(modified).toHaveLength(1);
+    expect(modified?.[0]).toMatchObject({ elementIds: ['X'], count: 1 });
+    expect(await modifiedOver(states, 'x')).toHaveLength(1);
+    expect(await modifiedOver(states, 'elsewhere')).toHaveLength(0);
+    // Hidden on one tick, visible on a later one: a change between ticks, still out of scope.
+    const later = [...states, VISIBLE];
+    expect(await modifiedOver(later, 'elsewhere')).toHaveLength(0);
+  });
+
+  it.each([
+    ['hidden, unmeasured, visible', [OCCLUDED, UNMEASURED, VISIBLE], 1],
+    ['visible, hidden', [VISIBLE, OCCLUDED], 1],
+    ['visible, unmeasured, hidden, visible', [VISIBLE, UNMEASURED, OCCLUDED, VISIBLE], 2],
+    ['visible, unmeasured, visible', [VISIBLE, UNMEASURED, VISIBLE], 0],
+    ['visible, unmeasured', [VISIBLE, UNMEASURED], 0],
+    ['unmeasured, hidden', [UNMEASURED, OCCLUDED], 0],
+  ])('27b: the timeline of %s records each measured change once', async (_name, states, count) => {
+    const modified = await modifiedOver(states);
+    expect(modified).toHaveLength(count);
+    for (const event of modified ?? []) {
+      expect(event).toMatchObject({ elementIds: ['X'], count: 1 });
+    }
   });
 
   it('24: it is no category, no trigger, and the summary says it was not measured', () => {

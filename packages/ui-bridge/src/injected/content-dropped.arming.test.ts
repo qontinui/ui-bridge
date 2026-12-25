@@ -19,6 +19,7 @@ import { getGlobalRegistry, resetGlobalRegistry, type UIBridgeRegistry } from '.
 import type { SnapshotRegistrationMetadata } from '../core/types';
 import { executeCommand, type BridgeAccess } from '../react/commandHandlers';
 import { observeAndSeed } from './seed-registry';
+import { waitForScan } from '../react/__tests__/scan-wait';
 
 let stop: (() => void) | undefined;
 
@@ -84,8 +85,6 @@ async function registrations(registry: UIBridgeRegistry): Promise<Registration[]
 
 const cells = (n: number, from = 0) =>
   Array.from({ length: n }, (_, i) => `<td id="c${from + i}">Cell ${from + i}</td>`).join('');
-
-const settle = () => new Promise((resolve) => setTimeout(resolve, 200));
 
 it('a page under the cap states that nothing was dropped, on every emitter', async () => {
   // Pending first, so a 0 below is a pass that measured, not an empty default.
@@ -159,9 +158,10 @@ it('a re-seed replaces its count, and a refused row that gets a row leaves it', 
   expect(registry.getContentDropped()).toBe(10);
 
   // A mutation that changes nothing registrable: the next pass counts the same
-  // ten again, which must replace the first pass's ten, not add to them.
+  // ten again. The count does not move, so wait for the pass's report.
+  const report = vi.spyOn(registry, 'reportContentDropped');
   document.body.setAttribute('class', 'rescan');
-  await settle();
+  await waitForScan(() => expect(report).toHaveBeenCalled());
   expect(registry.getContentDropped()).toBe(10);
 
   // Free four rows: four refused cells take them, and leave the count.
@@ -170,13 +170,14 @@ it('a re-seed replaces its count, and a refused row that gets a row leaves it', 
   );
   expect(refused).toHaveLength(10);
   for (const id of ['c0', 'c1', 'c2', 'c3']) document.getElementById(id)!.remove();
-  await settle();
+  await waitForScan(() => expect(registry.getContentDropped()).toBe(6));
   expect(contentRows(registry)).toHaveLength(500);
-  expect(registry.getContentDropped()).toBe(6);
   expect(refused.filter((el) => registry.findByDOMElement(el) !== undefined)).toHaveLength(4);
 
-  // A refused cell that leaves the page leaves the count too.
+  // A refused cell that leaves the page leaves the count too, and the next
+  // pass keeps it out. The count drops at once, so wait for that pass's report.
+  report.mockClear();
   refused.filter((el) => registry.findByDOMElement(el) === undefined)[0].remove();
-  await settle();
+  await waitForScan(() => expect(report).toHaveBeenCalled());
   expect(registry.getContentDropped()).toBe(5);
 });

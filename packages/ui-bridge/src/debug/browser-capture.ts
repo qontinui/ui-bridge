@@ -110,6 +110,7 @@ export class BrowserEventCapture {
   private maxEntries: number;
   private installed = false;
   private installedBefore = false;
+  private stops = 0;
   /** The error overlays recorded so far that are still there. */
   private readonly reportedOverlays = new Set<string>();
   /** The dev server connections it listened to when it stopped. */
@@ -188,6 +189,14 @@ export class BrowserEventCapture {
   /** Whether this capture is installed, and so recording. */
   get isInstalled(): boolean {
     return this.installed;
+  }
+
+  /**
+   * How many times this capture has been stopped. Two equal readings bound a
+   * time with no stop in it; unequal readings mean events were missed between.
+   */
+  get stopCount(): number {
+    return this.stops;
   }
 
   /**
@@ -287,6 +296,7 @@ export class BrowserEventCapture {
     if (!this.installed) return;
     this.runCleanups();
     this.installed = false;
+    this.stops++;
   }
 
   /**

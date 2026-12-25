@@ -21,7 +21,11 @@ import { buildActionFailureDetails } from '../diagnostics';
 import { SemanticSnapshotManager, createSnapshotManager } from '../ai/semantic-snapshot';
 import { computeDiff } from '../ai/semantic-diff';
 import type { SemanticSnapshot, ElementChange } from '../ai/types';
-import { computeVerification, predictsOutsideScope } from './effect-containment';
+import {
+  computeVerification,
+  predictsOutsideScope,
+  unmeasuredLeavesUnread,
+} from './effect-containment';
 import { composeSignatures } from './effect-composition';
 import type { CompositionStep } from './effect-composition';
 import type { SignatureLookup } from './effect-signatures';
@@ -560,6 +564,12 @@ export class DefaultWorkflowEngine implements WorkflowEngine {
     // `custom` step contributes none of it while it can change anything, so
     // narrowing to it would hide exactly the drift this check exists to catch.
     state.compositionScopeMiss = predictsOutsideScope(composed.predicted, composed.scope);
+    state.compositionUnmeasured = unmeasuredLeavesUnread(
+      composed.predicted,
+      observed,
+      preSnapshot,
+      post
+    );
     state.compositionVerification = computeVerification(
       composed.predicted,
       observed,
@@ -869,16 +879,16 @@ export class DefaultWorkflowEngine implements WorkflowEngine {
     // not explain what the run did (`Surprise`: unpredicted changes, or a
     // match the run cannot be credited with) makes the run `failed`; one that
     // could not read everything it had to (`Partial`) caps it at `unknown`:
-    // `hit_test_unmeasurable` when a visibility was not measured,
+    // `hit_test_unmeasurable` when an unmeasured visibility left something unread,
     // `input_missing` when part of the predicted scope was not captured.
     // `Confirmed` leaves the steps' fold alone.
     const composition = state.compositionVerification?.outcome;
     const compositionFailed =
       composition === 'Failure' || composition === 'Contradiction' || composition === 'Surprise';
     if (composition === 'Partial') {
-      const unread = (state.compositionVerification?.unobservable.length ?? 0) > 0;
-      if (unread) runLevel.push('hit_test_unmeasurable');
-      if (!unread || state.compositionScopeMiss) runLevel.push('input_missing');
+      const { compositionUnmeasured: unmeasured } = state;
+      if (unmeasured) runLevel.push('hit_test_unmeasurable');
+      if (!unmeasured || state.compositionScopeMiss) runLevel.push('input_missing');
     }
     if (runLevel.length > 0) {
       if (outcome !== 'failed') outcome = 'unknown';
@@ -937,6 +947,8 @@ interface WorkflowRunState {
   compositionVerification?: EffectVerification;
   /** Did the composed prediction name an element outside the composed scope? */
   compositionScopeMiss?: boolean;
+  /** Did an unmeasured visibility leave unread something the composition check must read? */
+  compositionUnmeasured?: boolean;
 }
 
 /**

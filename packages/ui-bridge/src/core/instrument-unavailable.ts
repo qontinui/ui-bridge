@@ -69,10 +69,8 @@ export const CAPTURE_STOPPED = "This page's browser capture has stopped recordin
  * capture that does not say (an older build's, or a duck-typed one) counts as
  * recording.
  */
-export function isRecording(
-  capture: { readonly isInstalled?: boolean } | null | undefined
-): boolean {
-  return capture != null && capture.isInstalled !== false;
+export function isRecording(capture: object | null | undefined): boolean {
+  return capture != null && (capture as { isInstalled?: unknown }).isInstalled !== false;
 }
 
 /**
@@ -101,4 +99,20 @@ export function noRenderLog(
     'RENDER_LOG_UNAVAILABLE',
     `No render log is running in this page, so ${consequence}`
   );
+}
+
+/**
+ * The answer of a read over a capture. One that has stopped still serves what it
+ * recorded (the errors that led to a crash, say, which unmounts the provider with
+ * the app), marked `recording: false`. Where it holds nothing of what was asked
+ * for, the answer is UNKNOWN. Both transports answer through this.
+ */
+export function fromCapture<T extends object>(
+  capture: object,
+  subject: string,
+  found: readonly unknown[],
+  answer: T
+): T | (T & { recording: false }) | InstrumentUnavailable {
+  if (isRecording(capture)) return answer;
+  return found.length > 0 ? { ...answer, recording: false } : noCapture(subject, CAPTURE_STOPPED);
 }

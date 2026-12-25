@@ -4,8 +4,8 @@
  * review round 3): the engine's own evidence that the WHOLE run did not do only
  * what its steps predicted outranks the steps' passes. `Failure`,
  * `Contradiction` and `Surprise` make the run `failed`; `Partial` caps it at
- * `unknown`, with `hit_test_unmeasurable` when a visibility was not measured and
- * `input_missing` otherwise; `Confirmed` leaves the fold alone.
+ * `unknown`, with `hit_test_unmeasurable` when an unmeasured visibility left
+ * something unread and `input_missing` otherwise; `Confirmed` leaves the fold alone.
  *
  * `computeVerification` is replaced so each composition outcome can be driven
  * directly; the end-to-end Surprise and Confirmed cases are in
@@ -16,7 +16,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 const composition = vi.hoisted(() => ({
   outcome: 'Confirmed',
-  unobservable: [] as Array<{ elementId: string; property: 'visible'; side: 'post' }>,
+  unmeasured: false,
   scopeMiss: false,
   /** Called while the composition check runs, i.e. before the run has finished. */
   during: undefined as (() => void) | undefined,
@@ -27,9 +27,10 @@ vi.mock('../effect-containment', async (importOriginal) => {
   return {
     ...original,
     predictsOutsideScope: () => composition.scopeMiss,
+    unmeasuredLeavesUnread: () => composition.unmeasured,
     computeVerification: () => {
       composition.during?.();
-      return { outcome: composition.outcome, unobservable: composition.unobservable };
+      return { outcome: composition.outcome, unobservable: [] };
     },
   };
 });
@@ -63,7 +64,7 @@ describe('composition caps the workflow run verdict', () => {
 
   afterEach(() => {
     composition.during = undefined;
-    composition.unobservable = [];
+    composition.unmeasured = false;
     composition.scopeMiss = false;
     document.body.removeChild(container);
     resetGlobalActionWindowRegistry();
@@ -123,14 +124,14 @@ describe('composition caps the workflow run verdict', () => {
   });
 
   it('Partial over an unmeasured visibility caps it at unknown(hit_test_unmeasurable)', async () => {
-    composition.unobservable = [{ elementId: 'panel', property: 'visible', side: 'post' }];
+    composition.unmeasured = true;
     const res = await runWith('Partial');
     expect(res.outcome).toBe('unknown');
     expect(res.unknownCodes).toEqual(['hit_test_unmeasurable']);
   });
 
   it('Partial over both an unmeasured visibility and a scope miss names both', async () => {
-    composition.unobservable = [{ elementId: 'panel', property: 'visible', side: 'post' }];
+    composition.unmeasured = true;
     composition.scopeMiss = true;
     const res = await runWith('Partial');
     expect(res.unknownCodes).toEqual(['hit_test_unmeasurable', 'input_missing']);

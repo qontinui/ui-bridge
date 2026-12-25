@@ -335,11 +335,15 @@ describe('capture reads with no capture in the realm answer CAPTURE_UNAVAILABLE'
     };
     expect(sessions.activeSession?.id).toBe(started.sessionId);
 
-    // Close it with a capture so no session leaks into another test.
-    const ended = (await withCapture(() => executeCommand('endErrorSession', {}, emptyBridge))) as {
-      session: { id: string };
-    };
-    expect(ended.session.id).toBe(started.sessionId);
+    // Another capture never saw the session's time, so it cannot answer for it
+    // either; it does end it, so none leaks into another test.
+    expectUnavailable(
+      await withCapture(() => executeCommand('endErrorSession', {}, emptyBridge)),
+      'CAPTURE_UNAVAILABLE'
+    );
+    expect(await executeCommand('getErrorSessions', {}, emptyBridge)).toMatchObject({
+      activeSession: null,
+    });
   });
 });
 
@@ -445,6 +449,34 @@ describe('capture reads over a capture that has stopped', () => {
     expect(ended).toMatchObject({
       session: { newErrors: [{ message: 'before it stopped' }] },
       recording: false,
+    });
+  });
+
+  it('an error session the capture was restarted during is not complete', async () => {
+    await withCapture(async (cap) => {
+      await executeCommand('startErrorSession', {}, emptyBridge);
+      cap.uninstall();
+      cap.install();
+      expectUnavailable(
+        await executeCommand('getErrorReport', {}, emptyBridge),
+        'CAPTURE_UNAVAILABLE'
+      );
+      expect(await executeCommand('getErrorSessions', {}, emptyBridge)).toMatchObject({
+        activeSession: { recording: false },
+      });
+      expectUnavailable(
+        await executeCommand('endErrorSession', {}, emptyBridge),
+        'CAPTURE_UNAVAILABLE'
+      );
+
+      await executeCommand('startErrorSession', {}, emptyBridge);
+      await logAnError();
+      cap.uninstall();
+      cap.install();
+      expect(await executeCommand('endErrorSession', {}, emptyBridge)).toMatchObject({
+        session: { recording: false },
+        recording: false,
+      });
     });
   });
 

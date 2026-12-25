@@ -319,11 +319,11 @@ import { VisionAssertRequestError } from '../vision/assertion-request';
 import {
   CAPTURE_STOPPED,
   createInstrumentUnavailable,
+  fromCapture,
   isRecording,
   noCapture,
   noRenderLog,
   noteUnavailable,
-  type InstrumentUnavailable,
 } from '../core/instrument-unavailable';
 import { replaceMethod } from '../core/replace-method';
 import { watchHistory } from '../core/watch-history';
@@ -505,6 +505,8 @@ interface UIBridgeGlobal {
 interface BrowserCapture {
   /** `false` once it was uninstalled; an older SDK's capture does not say. */
   readonly isInstalled?: boolean;
+  /** How often it has been stopped; an older SDK's capture does not say. */
+  readonly stopCount?: number;
   getSince: (ts: number) => unknown[];
   getRecent: (n: number) => unknown[];
   getByType: (type: string) => unknown[];
@@ -672,21 +674,6 @@ const noIdleDetector = () =>
   );
 /** What is missing on a page whose `fetch` cannot be replaced (`../core/replace-method.ts`). */
 const FETCH_NOT_REPLACEABLE = "This page's fetch cannot be replaced";
-/**
- * The answer of a read over the page's capture. A capture that has stopped still
- * serves what it recorded (the errors that led to a crash, say, which unmounts
- * the provider with the app), marked `recording: false`. Where it holds nothing
- * of what was asked for, the answer is UNKNOWN.
- */
-function fromCapture<T extends object>(
-  cap: BrowserCapture,
-  subject: string,
-  found: readonly unknown[],
-  answer: T
-): T | (T & { recording: false }) | InstrumentUnavailable {
-  if (isRecording(cap)) return answer;
-  return found.length > 0 ? { ...answer, recording: false } : noCapture(subject, CAPTURE_STOPPED);
-}
 /** A detector is present but lacks the method this action needs. */
 const idleDetectorLacks = (method: 'waitForSignal' | 'waitFor', subject: string) =>
   createInstrumentUnavailable(
@@ -1901,6 +1888,17 @@ interface ErrorSession {
 }
 let currentErrorSession: ErrorSession | null = null;
 const errorSessions: ErrorSession[] = [];
+// The capture the open session started on, and its stop count then.
+let errorSessionFeed: { capture: object; stops: number | undefined } | null = null;
+// Stopped now, or at any time since the open session started: what was raised
+// then is not in the capture.
+function errorSessionIsPartial(cap: BrowserCapture): boolean {
+  return (
+    !isRecording(cap) ||
+    errorSessionFeed?.capture !== cap ||
+    errorSessionFeed.stops !== cap.stopCount
+  );
+}
 const errorBaselines = new Map<string, { label: string; timestamp: number; errors: unknown[] }>();
 
 // Style guide
@@ -2275,10 +2273,10 @@ function createRelayChangeTracker(
     // The action runs through this dispatcher's own arms. `skipSettle`:
     // the tracker owns timing — a settle inside the action would be
     // recorded as action time and push every offset late.
-    executeNLAction: async (instruction) =>
+    executeNLAction: async (instruction, timeout) =>
       (await executeCommand(
         'aiExecute',
-        { instruction, skipSettle: true },
+        { instruction, skipSettle: true, ...(timeout !== undefined ? { timeout } : {}) },
         bridgeNow()
       )) as NLActionResponse,
     // The action goes to the `executeElementAction` arm in the documented
@@ -2508,8 +2506,23 @@ async function relayExecuteWithDiff(payload: P, bridge: BridgeAccess): Promise<A
   }
 }
 
+/**
+ * The settle budget for a `withDiff` timed wait whose caller named none: what
+ * the wait leaves of the relay's 8 s command budget, so a page that never goes
+ * idle is still answered. `undefined` (the tracker's default) otherwise.
+ */
+async function timedWaitSettleTimeout(
+  instruction: string | undefined
+): Promise<number | undefined> {
+  if (instruction === undefined) return undefined;
+  const { parseNLInstruction, timedWaitMs } = await import('../ai');
+  const parsed = parseNLInstruction(instruction);
+  const waitMs = parsed ? timedWaitMs(parsed) : undefined;
+  return waitMs === undefined ? undefined : Math.min(5000, Math.max(500, 6500 - waitMs));
+}
+
 /** The relay ChangeTracker's `executeWithDiff` over a relay request. */
-function runRelayExecuteWithDiff(
+async function runRelayExecuteWithDiff(
   tracker: import('../ai').ChangeTracker,
   req: Partial<ActionWithDiffRequest>,
   eId: string | undefined,
@@ -2518,11 +2531,12 @@ function runRelayExecuteWithDiff(
 ): Promise<ActionDiffResult> {
   return tracker.executeWithDiff({
     instruction: req.instruction,
+    timeout: req.timeout,
     elementAction:
       req.instruction === undefined && eId !== undefined && eAct !== undefined
         ? { elementId: eId, action: eAct, params: eParams }
         : undefined,
-    settleTimeout: req.settleTimeout,
+    settleTimeout: req.settleTimeout ?? (await timedWaitSettleTimeout(req.instruction)),
     settleMinStable: req.settleMinStable,
     scope: req.scope,
     categorize: req.categorize,
@@ -3449,11 +3463,12 @@ export async function executeCommand(
         // A registration whose node left the document is stale, not a state to
         // wait on: refused at once, with the executor's code and reason
         // (`UB-STALE-ELEMENT`, `staleReason: 'unmounted'`), before any wait.
-        // Not `unhover`: it releases the page's forced hover whichever element
-        // it names, an unmounted one included, as the gates below exempt it.
+        // Not the built-in `unhover`: it releases the page's forced hover
+        // whichever element it names, an unmounted one included. A registered
+        // `unhover` handler is the unmounted component's own, so it is refused.
         // Its details come from the shared catalog builder the executor uses, so
         // both doors give the same re-find advice and retry hint.
-        if (!foundNode.isConnected && request.action !== 'unhover') {
+        if (!foundNode.isConnected && (request.action !== 'unhover' || el.customActions?.unhover)) {
           const message = `Element not found: ${id}. Element '${id}' was registered but is no longer in the DOM (component may have unmounted). Try re-discovering with find() or navigate to the page containing this element.`;
           return {
             success: false,
@@ -4854,15 +4869,37 @@ export async function executeCommand(
         return mergeNLActionWithDiff(outcome.result);
       }
       const t0 = performance.now();
-      const { parseNLInstruction, createSearchEngine, isPageScroll, pageScrollDelta } =
-        await import('../ai');
-      const { instruction, confidenceThreshold = 0.7 } = payload as {
+      const {
+        parseNLInstruction,
+        createSearchEngine,
+        isPageScroll,
+        pageScrollDelta,
+        timedWaitMs,
+        placeholderElement,
+        DEFAULT_EXECUTOR_CONFIG,
+      } = await import('../ai');
+      const {
+        instruction,
+        confidenceThreshold = 0.7,
+        timeout,
+      } = payload as {
         instruction: string;
         confidenceThreshold?: number;
+        timeout?: number;
       };
+      // `NLActionResponse` requires `confidence`, `elementUsed` and
+      // `elementState` on every answer (the Python client validates them), so
+      // one that reached no element says so with a stand-in, as
+      // NLActionExecutor does.
+      const standIn = (id: string, description: string, visible: boolean) => {
+        const element = placeholderElement(id, description, visible);
+        return { confidence: 0, elementUsed: element, elementState: element.state };
+      };
+      const unmatched = () => standIn('not-found', 'Element not found', false);
       const parsed = parseNLInstruction(instruction);
       if (!parsed)
         return {
+          ...unmatched(),
           success: false,
           executedAction: instruction,
           error: `Could not parse: "${instruction}"`,
@@ -4887,6 +4924,7 @@ export async function executeCommand(
         )) as { success?: boolean; error?: string };
         if (scrolled?.success !== true)
           return {
+            ...standIn('page', 'The page (page scroll)', true),
             success: false,
             executedAction: instruction,
             error: `Action failed: ${scrolled?.error ?? 'unknown error'}`,
@@ -4895,10 +4933,42 @@ export async function executeCommand(
             timestamp: Date.now(),
           };
         return {
+          ...standIn('page', 'The page (page scroll)', true),
           success: true,
           executedAction: `pageScroll ${parsed.scrollDirection}`,
           confidence: 1,
           actuation,
+          durationMs: performance.now() - t0,
+          timestamp: Date.now(),
+        };
+      }
+      // A timed wait ("wait 2 seconds") names no element either: sit it out, as
+      // NLActionExecutor does. A caller's `timeout` can only shorten the limit:
+      // the relay gives up on a command after 8 s by default, so a longer wait
+      // would be reported as a relay failure while the page was still waiting.
+      const waitMs = timedWaitMs(parsed);
+      if (waitMs !== undefined) {
+        const { defaultTimeout } = DEFAULT_EXECUTOR_CONFIG;
+        const limitMs = Math.min(
+          Number.isFinite(timeout) ? (timeout as number) : defaultTimeout,
+          defaultTimeout
+        );
+        if (waitMs > limitMs)
+          return {
+            ...unmatched(),
+            success: false,
+            executedAction: instruction,
+            error: `A wait of ${waitMs}ms is longer than the ${limitMs}ms action timeout`,
+            errorCode: 'UB-VALIDATION-ERROR',
+            durationMs: performance.now() - t0,
+            timestamp: Date.now(),
+          };
+        await new Promise((resolve) => setTimeout(resolve, waitMs));
+        return {
+          ...standIn('page', 'The page (timed wait)', true),
+          success: true,
+          executedAction: instruction,
+          confidence: 1,
           durationMs: performance.now() - t0,
           timestamp: Date.now(),
         };
@@ -4908,6 +4978,7 @@ export async function executeCommand(
       const resp = engine.search({ text: parsed.targetDescription, fuzzy: true });
       if (!resp.results.length)
         return {
+          ...unmatched(),
           success: false,
           executedAction: instruction,
           error: `No element matching: "${parsed.targetDescription}"`,
@@ -4918,6 +4989,7 @@ export async function executeCommand(
       const best = resp.results[0];
       if (!best || best.confidence < confidenceThreshold)
         return {
+          ...unmatched(),
           success: false,
           executedAction: instruction,
           error: 'Best match confidence too low',
@@ -4927,11 +4999,19 @@ export async function executeCommand(
           timestamp: Date.now(),
         };
       const bestEntry = getElement(best.element.id);
+      // The element the search chose, with its state read when the answer is
+      // built: after the action, for one that ran.
+      const matched = () => ({
+        elementUsed: best.element,
+        elementState: bestEntry?.getState() ?? best.element.state,
+        confidence: best.confidence,
+      });
       // A geometry element takes no built-in verb: acting on its `element`
       // would act on the host canvas. Its custom actions go through
       // `executeElementAction`.
       if (isGeometryElement(bestEntry)) {
         return {
+          ...matched(),
           success: false,
           executedAction: instruction,
           error: `${parsed.action} is not supported on geometry element ${bestEntry.id} (a 3D entity drawn in a canvas): it has no DOM node; invoke one of its custom actions instead`,
@@ -4943,6 +5023,7 @@ export async function executeCommand(
       const dom = (bestEntry?.element ?? null) as HTMLElement | null;
       if (!dom)
         return {
+          ...matched(),
           success: false,
           executedAction: instruction,
           error: `DOM not found for ${best.element.id}`,
@@ -4959,13 +5040,15 @@ export async function executeCommand(
         switch (parsed.action) {
           case 'wait':
           case 'assert':
-            // No element-action verb exists for these; only the NLActionExecutor
-            // path (`withDiff: true`) implements them. Refuse rather than report
-            // a success for an action that never ran.
+            // No element-action verb exists for these, and this arm (which
+            // `withDiff: true` runs through too) implements only the timed wait
+            // above. Refuse rather than report a success for an action that
+            // never ran.
             return {
+              ...matched(),
               success: false,
               executedAction: instruction,
-              error: `"${parsed.action}" is not executable on this path; send withDiff: true`,
+              error: `"${parsed.action}" is not executable through the relay`,
               errorCode: 'ACTION_REJECTED',
               durationMs: performance.now() - t0,
               timestamp: Date.now(),
@@ -5018,23 +5101,21 @@ export async function executeCommand(
             };
             if (delegated?.success !== true) {
               return {
+                ...matched(),
                 success: false,
                 executedAction: instruction,
                 error: `Action failed: ${delegated?.error ?? 'unknown error'}`,
                 errorCode: 'ACTION_REJECTED',
                 ...(delegated?.failureDetails ? { failureDetails: delegated.failureDetails } : {}),
                 ...(delegated?.actuation ? { actuation: delegated.actuation } : {}),
-                elementUsed: best.element,
-                confidence: best.confidence,
                 durationMs: performance.now() - t0,
                 timestamp: Date.now(),
               };
             }
             return {
+              ...matched(),
               success: true,
               executedAction: `${elementAction} on ${best.element.id}`,
-              elementUsed: best.element,
-              confidence: best.confidence,
               ...(delegated.forcedHover ? { forcedHover: delegated.forcedHover } : {}),
               ...(delegated.actuation ? { actuation: delegated.actuation } : {}),
               durationMs: performance.now() - t0,
@@ -5044,6 +5125,7 @@ export async function executeCommand(
         }
       } catch (err) {
         return {
+          ...matched(),
           success: false,
           executedAction: instruction,
           error: `Action failed: ${(err as Error).message}`,
@@ -7160,6 +7242,7 @@ export async function executeCommand(
           cap && CAPTURE_STOPPED
         );
       }
+      errorSessionFeed = { capture: cap, stops: cap.stopCount };
       currentErrorSession = {
         id: `session-${Date.now()}`,
         label,
@@ -7181,7 +7264,10 @@ export async function executeCommand(
       const subject = "the error session's new errors are UNKNOWN (not none)";
       if (!cap) return noCapture(subject);
       const currentErrors = cap.getConsoleSince(currentErrorSession.startTime);
-      if (currentErrors.length === 0 && !isRecording(cap)) {
+      const partial = errorSessionIsPartial(cap);
+      if (partial && currentErrors.length === 0) {
+        // A recording capture can never make up what was missed, so end it.
+        if (isRecording(cap)) currentErrorSession = null;
         return noCapture(subject, CAPTURE_STOPPED);
       }
       currentErrorSession.endTime = Date.now();
@@ -7189,14 +7275,25 @@ export async function executeCommand(
         ...currentErrorSession,
         newErrors: currentErrors,
         duration: currentErrorSession.endTime - currentErrorSession.startTime,
+        ...(partial ? { recording: false as const } : {}),
       };
       errorSessions.push(session);
       currentErrorSession = null;
-      return fromCapture(cap, subject, currentErrors, { session, timestamp: Date.now() });
+      return {
+        session,
+        timestamp: Date.now(),
+        ...(partial ? { recording: false as const } : {}),
+      };
     }
 
-    case 'getErrorSessions':
-      return { sessions: errorSessions, activeSession: currentErrorSession, timestamp: Date.now() };
+    case 'getErrorSessions': {
+      const cap = g.browserCapture;
+      const active =
+        currentErrorSession && (!cap || errorSessionIsPartial(cap))
+          ? { ...currentErrorSession, recording: false as const }
+          : currentErrorSession;
+      return { sessions: errorSessions, activeSession: active, timestamp: Date.now() };
+    }
 
     case 'captureErrorBaseline': {
       const { label } = payload as { label: string };
@@ -7247,6 +7344,12 @@ export async function executeCommand(
       if (!cap) return noCapture(subject);
       const errors = cap.getConsoleRecent(50);
       const overlays = cap.getFrameworkOverlays?.() ?? null;
+      // A cut-off open session is marked, and one that shows nothing for its
+      // trouble makes the report UNKNOWN: it would read as "no errors".
+      const partial = currentErrorSession !== null && errorSessionIsPartial(cap);
+      if (partial && cap.getConsoleSince(currentErrorSession!.startTime).length === 0) {
+        return noCapture(subject, CAPTURE_STOPPED);
+      }
       return fromCapture(cap, subject, errors, {
         healthy: errors.length === 0,
         recentErrors: errors.slice(0, 20),
@@ -7256,6 +7359,7 @@ export async function executeCommand(
               id: currentErrorSession.id,
               label: currentErrorSession.label,
               startTime: currentErrorSession.startTime,
+              ...(partial ? { recording: false as const } : {}),
             }
           : null,
         sessionCount: errorSessions.length,

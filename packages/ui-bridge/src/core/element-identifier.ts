@@ -14,6 +14,7 @@
 import type { ElementIdentifier } from './types';
 import { childPosition, isUniqueAnchor, sameTagSlot } from './sibling-index';
 import { cssStringBody, xpathLiteral } from './selector-literals';
+import { isDomElement } from './dom-node';
 
 /**
  * Data attributes used for element identification (in priority order).
@@ -186,6 +187,20 @@ export function createElementIdentifier(element: HTMLElement | SVGElement): Elem
 }
 
 /**
+ * The first element under `root` that `xpath` matches. A `//` xpath searches the
+ * whole document, so matches outside `root` are skipped. Throws on an invalid
+ * xpath.
+ */
+function firstXPathElementWithin(xpath: string, root: ParentNode): HTMLElement | SVGElement | null {
+  const result = document.evaluate(xpath, root, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
+  for (let i = 0; i < result.snapshotLength; i++) {
+    const node = result.snapshotItem(i);
+    if (isDomElement(node) && root.contains(node)) return node;
+  }
+  return null;
+}
+
+/**
  * Find an element by its identifier
  *
  * Tries each identification method in priority order
@@ -230,16 +245,7 @@ export function findElementByIdentifier(
 
     // Try as XPath
     try {
-      const result = document.evaluate(
-        identifier,
-        root,
-        null,
-        XPathResult.FIRST_ORDERED_NODE_TYPE,
-        null
-      );
-      if (result.singleNodeValue instanceof HTMLElement) {
-        return result.singleNodeValue;
-      }
+      return firstXPathElementWithin(identifier, root);
     } catch {
       // Invalid XPath, ignore
     }
@@ -280,16 +286,7 @@ export function findElementByIdentifier(
   // Try XPath
   if (identifier.xpath) {
     try {
-      const result = document.evaluate(
-        identifier.xpath,
-        root,
-        null,
-        XPathResult.FIRST_ORDERED_NODE_TYPE,
-        null
-      );
-      if (result.singleNodeValue instanceof HTMLElement) {
-        return result.singleNodeValue;
-      }
+      return firstXPathElementWithin(identifier.xpath, root);
     } catch {
       // Invalid XPath
     }

@@ -249,12 +249,14 @@ export {
   isPageScroll,
   pageScrollDelta,
   NL_PAGE_SCROLL_STEP,
+  timedWaitMs,
 } from './nl-action-parser';
 
 // NL Action Executor
 export {
   NLActionExecutor,
   createNLActionExecutor,
+  placeholderElement,
   DEFAULT_EXECUTOR_CONFIG,
 } from './nl-action-executor';
 export type { NLActionExecutorConfig } from './nl-action-executor';

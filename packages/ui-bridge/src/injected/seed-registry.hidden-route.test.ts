@@ -12,6 +12,7 @@ import { it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { UIBridgeRegistry } from '../core/registry';
 import { observeAndSeed } from './seed-registry';
 import { registerContentInRegistry } from '../react/content-discovery';
+import { waitForScan } from '../react/__tests__/scan-wait';
 
 let stop: (() => void) | undefined;
 
@@ -29,6 +30,7 @@ afterEach(() => {
   document.body.innerHTML = '';
 });
 
+/** Stays put (scan-wait.ts): long enough for a pass at debounce 0. */
 const settle = () => new Promise((r) => setTimeout(r, 100));
 
 const route = (text: string) => {
@@ -50,9 +52,7 @@ it('T7c the live heading takes the base id from a hidden seeded one, and keeps i
   old.main.style.setProperty('display', 'none', 'important');
   const live = route('Recommendations queue');
   document.body.appendChild(live.main);
-  await settle();
-
-  expect(registry.getElement(id)?.element).toBe(live.h);
+  await waitForScan(() => expect(registry.getElement(id)?.element).toBe(live.h));
   expect(registry.getElement(`${id}-2`)).toBeUndefined();
 
   old.main.remove();
