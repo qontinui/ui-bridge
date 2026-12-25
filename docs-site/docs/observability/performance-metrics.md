@@ -229,6 +229,30 @@ print(metrics.success_rate, metrics.p95_duration_ms)
 history = client.get_action_history(limit=100)
 ```
 
+An action history is refused with `METRICS_UNAVAILABLE` where no collector runs (the `debug` feature is off,
+or an in-process server was given none). The history is then unknown, which is not the same as empty.
+
+## Serving Metrics In-Process
+
+Handlers that you build with `createHandlers` have no collector until you give them one. Create it, feed it the
+registry's action events and pass it as `metrics`:
+
+```typescript
+import {
+  createActionExecutor,
+  createMetricsCollector,
+  getGlobalRegistry,
+} from '@qontinui/ui-bridge';
+import { createHandlers } from '@qontinui/ui-bridge-server';
+
+const registry = getGlobalRegistry();
+const metrics = createMetricsCollector();
+registry.on('action:completed', (event) => metrics.recordEvent(event));
+registry.on('action:failed', (event) => metrics.recordEvent(event));
+
+const handlers = createHandlers(registry, createActionExecutor(registry), { metrics });
+```
+
 ## Reading Metrics From React
 
 `useUIBridge` exposes the provider's collector through two reads. Both return

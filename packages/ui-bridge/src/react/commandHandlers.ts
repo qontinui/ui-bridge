@@ -322,6 +322,7 @@ import {
   fromCapture,
   isRecording,
   noCapture,
+  noActionHistory,
   noRenderLog,
   noteUnavailable,
 } from '../core/instrument-unavailable';
@@ -407,7 +408,8 @@ export interface BridgeAccess {
    */
   renderLog?: RenderLogSource;
   getMetrics?: () => unknown;
-  getActionHistory?: () => unknown[];
+  /** `undefined` when no collector runs (the `debug` feature is off). */
+  getActionHistory?: () => unknown[] | undefined;
   find?: (options?: unknown) => Promise<unknown>;
   registry?: RegistryAccess;
 }
@@ -4781,7 +4783,7 @@ export async function executeCommand(
     // ======================================================================
 
     case 'getActionHistory':
-      return bridge.getActionHistory?.() ?? [];
+      return bridge.getActionHistory?.() ?? noActionHistory();
 
     case 'getMetrics':
       return bridge.getMetrics?.() ?? { timestamp: Date.now() };

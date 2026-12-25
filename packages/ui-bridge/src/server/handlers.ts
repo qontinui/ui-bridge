@@ -94,11 +94,13 @@ import {
   fromCapture,
   isRecording,
   noCapture,
+  noActionHistory,
   noRenderLog,
   noteUnavailable,
 } from '../core/instrument-unavailable';
 import { selectRenderLogEntries } from '../render-log/select-entries';
 import { readRenderLog, type RenderLogSource } from '../render-log/source';
+import type { MetricsCollector } from '../debug/metrics';
 import {
   CONSOLE_ERRORS_QUERY_TYPES,
   ERROR_SNAPSHOTS_QUERY_TYPES,
@@ -764,6 +766,15 @@ export interface CreateHandlersConfig {
    * With neither, they refuse with `RENDER_LOG_UNAVAILABLE`.
    */
   renderLog?: RenderLogSource;
+  /**
+   * The metrics collector that `GET /debug/action-history` and
+   * `GET /debug/metrics` serve: a `MetricsCollector` you feed from the
+   * registry's `action:completed` and `action:failed` events. When it is given,
+   * the registry's `getActionHistory` and `getMetrics` are not used. With no
+   * history from either, the action history refuses with
+   * `METRICS_UNAVAILABLE`.
+   */
+  metrics?: Pick<MetricsCollector, 'getHistory' | 'getMetrics'>;
   /** Verbose logging */
   verbose?: boolean;
   /** Optional annotation store (defaults to global singleton) */
@@ -1628,8 +1639,11 @@ export function createHandlers(
       };
     },
     getRecentActions: () => {
-      const history = registry.getActionHistory?.() as Array<{ description?: string }> | undefined;
-      return (history ?? []).slice(-5).map((a) => a.description ?? 'unknown action');
+      const history = (config.metrics?.getHistory() ?? registry.getActionHistory?.()) as
+        Array<{ description?: string; action?: string; target?: string }> | undefined;
+      return (history ?? [])
+        .slice(-5)
+        .map((a) => a.description ?? (a.action ? `${a.action} ${a.target}` : 'unknown action'));
     },
   });
 
@@ -1836,8 +1850,7 @@ export function createHandlers(
 
     // Per-signal transitions
     const networkSignal = idleDetector.getSignal('network') as
-      | import('../idle').NetworkIdleDetector
-      | undefined;
+      import('../idle').NetworkIdleDetector | undefined;
     if (networkSignal) {
       networkSignal.onTransition((idle, status) => {
         emit(mkEvent(idle ? 'network:idle' : 'network:busy', status));
@@ -3469,7 +3482,10 @@ export function createHandlers(
       limit?: string | number;
     }): Promise<APIResponse<unknown[]>> => {
       try {
-        const history = registry.getActionHistory?.() ?? [];
+        const history: unknown[] | undefined = config.metrics
+          ? config.metrics.getHistory()
+          : registry.getActionHistory?.();
+        if (!history) return liftInnerFailure(noActionHistory());
         const limit = Number(query?.limit) || 0;
         const limited = limit > 0 ? history.slice(-limit) : history;
         return success(limited);
@@ -3495,7 +3511,9 @@ export function createHandlers(
 
     getMetrics: async (): Promise<APIResponse<unknown>> => {
       try {
-        const metrics = registry.getMetrics?.() ?? {
+        const metrics = (config.metrics
+          ? config.metrics.getMetrics()
+          : registry.getMetrics?.()) ?? {
           elementCount: registry.getAllElements().length,
           componentCount: registry.getAllComponents().length,
         };
@@ -7546,8 +7564,7 @@ export function createHandlers(
               // never read, so `visible` and `text-matches` decide from the
               // row (its reading-backed `state`, its registered label).
               const rawEl = raw.find((r) => r.id === el.id) as
-                | { element?: HTMLElement }
-                | undefined;
+                { element?: HTMLElement } | undefined;
               const geometry = isGeometryElement(rawEl as RegisteredElement | undefined)
                 ? (rawEl as GeometryRegisteredElement)
                 : undefined;
@@ -7926,8 +7943,7 @@ export function createHandlers(
               >;
               for (const el of materialized) {
                 const rawEl = raw.find((r) => r.id === el.id) as
-                  | { element?: HTMLElement }
-                  | undefined;
+                  { element?: HTMLElement } | undefined;
                 const domEl: HTMLElement | null = isGeometryRow(rawEl)
                   ? null
                   : (rawEl?.element ?? null);

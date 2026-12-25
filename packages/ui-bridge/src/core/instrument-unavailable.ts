@@ -1,6 +1,7 @@
 /**
  * The answer for a read whose instrument is not running (no browser capture,
- * no idle detector, no render log). A default such as `{ errors: [] }`, `{ events: [] }` or
+ * no idle detector, no render log, no
+ * metrics collector). A default such as `{ errors: [] }`, `{ events: [] }` or
  * `{ healthy: true }` would report a measurement nobody made, so the read
  * answers UNKNOWN as the failure envelope callers already branch on.
  *
@@ -19,7 +20,8 @@
 export type InstrumentUnavailableCode =
   | 'CAPTURE_UNAVAILABLE'
   | 'IDLE_DETECTOR_UNAVAILABLE'
-  | 'RENDER_LOG_UNAVAILABLE';
+  | 'RENDER_LOG_UNAVAILABLE'
+  | 'METRICS_UNAVAILABLE';
 
 /** An inner failed result naming the instrument that never ran. */
 export interface InstrumentUnavailable {
@@ -115,4 +117,15 @@ export function fromCapture<T extends object>(
 ): T | (T & { recording: false }) | InstrumentUnavailable {
   if (isRecording(capture)) return answer;
   return found.length > 0 ? { ...answer, recording: false } : noCapture(subject, CAPTURE_STOPPED);
+}
+
+/**
+ * An action history read with no metrics collector to serve it (the app has the
+ * `debug` feature off, or the handlers were given none).
+ */
+export function noActionHistory(): InstrumentUnavailable {
+  return createInstrumentUnavailable(
+    'METRICS_UNAVAILABLE',
+    'No metrics collector is running in this page, so its action history is UNKNOWN (not none)'
+  );
 }
