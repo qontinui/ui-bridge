@@ -1,5 +1,76 @@
 <!-- Written by scripts/release.mjs from .changeset fragments; do not edit by hand. -->
 
+## 0.14.0
+
+- `createHandlers` takes a `renderLog` option: a `RenderLogManager` that `GET /render-log`, `DELETE /render-log` and `POST /render-log/snapshot` then serve. `UIBridgeRegistry` supplies no render log, so an in-process server had none to serve. Without the option nothing changes. (706b090a29df)
+
+  Element actions run through `UIBridgeProvider`'s executor (`useUIBridge().executeAction`, `useUIElement().trigger`, a workflow's element action steps) now emit `action:started` and `action:completed` or `action:failed`. They used to emit nothing, so `getActionHistory()` and `getMetrics()` (the `debug` feature) missed them. `getElementHistory()` holds them too when `config.elementLog` is enabled at level `info`; at its default level it holds only the failures. If you emit these events yourself around such a call, remove that, or each action is counted twice. If you call `createHandlers` with an executor of your own that calls the provider's, build it on `createActionExecutor` instead, for the same reason.
+- The render log routes say when there is no render log. `GET /render-log`, `DELETE /render-log` and `POST /render-log/snapshot` used to answer an empty list or a success when the page runs none (the `renderLog` feature is off, or the registry given to `createHandlers` supplies no render log). They now answer `success: false` with `code: UB-OBS-PRODUCER-NOT-RUN` and `data.failureDetails.errorCode: RENDER_LOG_UNAVAILABLE`, in process and over the relay. A client that read the empty list as "no entries" gets a refusal instead. (cd0b92fca5c8)
+
+  A read over the relay now honours `until`, and an in-process read with `limit` keeps the newest entries instead of the oldest. `@qontinui/ui-bridge/render-log` exports the selection both use, `selectRenderLogEntries`.
+
+  `GET /render-log` refuses a `limit`, `since` or `until` that is not a number (or a `limit` below 1) with HTTP 400, naming the parameter. It used to ignore the value or answer the wrong entries.
+
+  A render log that is switched on but could not start refuses too, instead of answering an empty list. Entries it recorded before it stopped are still answered. `RenderLogManager` has a read-only `isRunning`.
+- `@qontinui/ui-bridge-server` is now a re-export of `@qontinui/ui-bridge/server`. (dcc64b0bfbe5)
+  It carried its own copy of the handlers and adapters, which had drifted: its
+  element-action route forwarded `waitOptions` unread, so a `timeout` past 29000 ms
+  was not refused. It now answers `UB-VALIDATION-ERROR` like every other door.
+
+  New in `@qontinui/ui-bridge/server`, moved from that package: `GET /ai/analyze`
+  (`getScreenAnalysis`), `GET /diagnostics/catalog`, `GET /diagnostics/:code`, and
+  `GET /_routes` on all three adapters. The Next.js adapter answers `GET /health`
+  and `GET /status` without a relay. The workflow handlers call the runner on
+  `QONTINUI_PORT` when it is set and pass on `overrides` and `arguments`, which
+  they dropped. A runner they cannot reach answers `UB-OBS-APP-UNREACHABLE`, one
+  that answers an error `UB-OBS-PRODUCER-FAILED`, and an id it does not hold
+  `UB-ELEM-NOT-FOUND`.
+
+  **Breaking in this release** of `@qontinui/ui-bridge-server`:
+
+  - `POST /control/page-health` answers the `@qontinui/ui-bridge` report: `value`
+    holds `summary` (`OK` / `WARNING` / `CRITICAL`) and one finding per check. The
+    `healthy` / `degraded` / `unhealthy` roll-up and its triggered-only findings
+    are gone. `provenance.producer.id` is `sdk/page-health`, and the
+    `SERVER_PAGE_HEALTH_PRODUCER_ID` export is removed.
+  - `GET /control/components` answers `{ components: [...] }` under `data`, not the
+    bare array.
+  - `ActionExecutorLike` has no `find`. A host whose executor resolved elements
+    itself must serve them from the registry: `findElements` or `getAllElements`
+    for `/control/find` and `/control/discover`, `createSnapshot` for
+    `/control/page-health`.
+  - Without a source to read, `GET /control/browser-events` answers
+    `UB-OBS-PRODUCER-NOT-RUN`, and `GET /debug/element-history/:id` and
+    `GET /control/page/routes` answer `UB-CAPABILITY-UNAVAILABLE`. All three
+    answered an empty success.
+  - `createAIHandlers` no longer returns `getPerformanceEntries`,
+    `clearPerformanceEntries` or `getBrowserEvents`. Take them from
+    `createHandlers`.
+  - `POST /control/query` and `POST /control/waitForElement` are removed. Use
+    `POST /control/find` and `POST /ai/wait-for-element-condition`.
+  - Responses no longer carry an `X-Response-Time` header or a top-level
+    `durationMs`.
+  - `runWorkflow` answers a run as `{ runId, workflowId, status, outcome, ... }`,
+    not the runner's own payload with `task_run_id`. A start the runner answers
+    with `success: false` is an error, not a run whose `outcome` is `failed`. The
+    runner is called at `/unified-workflows/:id/run` and `/task-runs/:id`, without
+    the `/api` prefix. `getWorkflowStatus` answers the same fixed fields, not every
+    field of the runner's run.
+  - `getActionHistory` takes `{ limit }`, not a number.
+  - An adapter passes a handler the body or query only when its route declares
+    one, and always passes a `HandlerContext` last. A custom handler that read a
+    body or query from an undeclared position must follow the route table in
+    `UI_BRIDGE_ROUTES`.
+- Detectors and reports treat an element whose visibility was not measured (`state.visibilityReason: 'unmeasured'`) as unknown. (2d76a2a9694f)
+
+  - Effect verification: a `visible` change with an unmeasured side is listed in the new, always-present `unobservable`. It satisfies no prediction and is no surprise. When it leaves a predicted fact unread, or nothing predicts, permits or scopes it out, it lowers `coverage` and the cycle reads `Partial`. A composed workflow then reads `unknown` with `hit_test_unmeasurable`.
+  - `ElementModification` gains `unmeasured`. `waitForChange`, the change category and trigger detection ignore such a change; diff summaries mark it `(visibility unmeasured)`.
+  - `POST /control/visibility` gains an always-present `unmeasured` list and the verdict `unknown_unmeasured`. A sweep that could not measure an element no longer reads `clear`.
+  - Page health counts such elements under `dimension: 'visibility'` with `hit_test_unmeasurable`. A page with nothing visible and something unmeasured answers `unknown` with that code instead of `input_missing`. So does a page that the measured elements leave nearly empty and the unmeasured ones could fill; it used to read `CRITICAL`.
+  - The state summary gains `visibilityUnmeasuredCount`, and compact elements gain `visibilityReason`. Error contexts, the inspector and the scene summary name the unmeasured elements.
+  - Python: `ElementState.visibility_reason` and `ElementModification.unmeasured`.
+- `dependencies` `@qontinui/ui-bridge` is now `>=0.93.0 <1` (co-release).
+
 ## 0.13.1
 
 - The Next.js adapter serves ids that contain a `/`. Next decodes each catch-all segment before the handler sees it, so an element id such as `nav-/admin/coord/ci` was split into several path segments and `/control/element/:id` (and every other `:id` route) answered 404 or matched a different route. Each segment now stays one path segment, and the id reaches the handler exactly as registered. The `/tabs/:tabId/*` routes no longer decode an id twice, so a tab id holding a `%` is served too. (ff0b8d8e22b3)
