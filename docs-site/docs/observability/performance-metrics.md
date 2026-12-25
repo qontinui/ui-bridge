@@ -99,6 +99,12 @@ const response: ControlActionResponse = await executor.executeAction('login-btn'
 metrics.recordElementAction('login-btn', 'click', response);
 ```
 
+An executor from `createActionExecutor` emits no action events, which is why its
+answer is recorded by hand here. The one `UIBridgeProvider` and `createHandlers`
+use does emit them, for element and component actions alike. A collector fed
+from those events must not record the same action by hand too, or it counts it
+twice.
+
 The sibling recorders cover the other two action kinds:
 
 ```typescript
@@ -207,11 +213,11 @@ GET /debug/metrics
 ```
 
 The response is the `PerformanceMetrics` object above, wrapped in the standard
-API envelope. That holds for handlers built with `createHandlers`: pass them the
-collector as their `metrics` option. Without one the route refuses with
-`METRICS_UNAVAILABLE`, because the metrics are then unknown, not zero. Relay
-handlers answer this route with the server's own uptime, memory and pending
-commands instead. See
+API envelope. Handlers built with `createHandlers` read the collector you pass as
+their `metrics` option. Relay handlers ask the page, whose provider has one when
+its `debug` feature is on. Without a collector the route refuses with
+`METRICS_UNAVAILABLE`, because the metrics are then unknown, not zero. A page
+that runs the injected runtime never has one. See
 [No Metrics Collector](../api/render-log-endpoints#no-metrics-collector).
 
 The companion route serves the raw entries:
@@ -220,8 +226,8 @@ The companion route serves the raw entries:
 GET /debug/action-history?limit=100
 ```
 
-From the Python client (`get_metrics` needs handlers built with `createHandlers`; it cannot parse the figures that
-relay handlers answer):
+From the Python client, where both reads raise `UIBridgeError` when there is no
+collector:
 
 ```python
 from ui_bridge import UIBridgeClient

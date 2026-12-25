@@ -288,6 +288,10 @@ Its `renderLog` option takes the render log that the `/render-log` endpoints ser
 Its `metrics` option takes the metrics collector that `GET /debug/action-history` and `GET /debug/metrics` serve.
 Without one they refuse too. See [No Metrics Collector](../api/render-log-endpoints#no-metrics-collector).
 
+The error snapshots read the same history. A snapshot's `recentActions` lists the last five actions that finished before
+the error, oldest first, without their params or results. Without a collector it is `null`, and
+`recentActionsUnavailable` says why. An empty list means that there were none.
+
 ## Complete Example
 
 ```typescript title="scripts/ui-bridge-server.mjs"

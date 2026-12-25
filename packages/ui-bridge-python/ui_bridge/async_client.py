@@ -1216,12 +1216,9 @@ class AsyncUIBridgeClient:
         """Get performance metrics.
 
         Raises:
-            UIBridgeError: With code ``UB-OBS-PRODUCER-NOT-RUN`` when the server
-                runs handlers built with ``createHandlers`` and they have no
-                metrics collector.
-            pydantic.ValidationError: When the server runs relay handlers. They
-                answer with the server's own figures (uptime, memory, pending
-                commands), which are not a ``PerformanceMetrics``.
+            UIBridgeError: With code ``UB-OBS-PRODUCER-NOT-RUN`` when no metrics
+                collector is running, whether the server answers in process or
+                relays the read to the page: the metrics are unknown, not zero.
         """
         data = await self._request("GET", "/debug/metrics")
         return PerformanceMetrics.model_validate(data)

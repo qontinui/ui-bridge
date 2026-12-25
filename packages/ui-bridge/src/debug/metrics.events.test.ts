@@ -10,14 +10,12 @@ import {
   withElementActionEvents,
   type ElementActionEventSink,
 } from '../core/element-action-events';
-import type { BridgeEvent } from '../core/types';
 import { MetricsCollector } from './metrics';
 
 function collecting() {
   const metrics = new MetricsCollector();
   const sink: ElementActionEventSink = {
-    dispatchEvent: (type, data) =>
-      metrics.recordEvent({ type, data, timestamp: Date.now() } as BridgeEvent),
+    dispatchEvent: (type, data) => metrics.recordEvent({ type, data, timestamp: Date.now() }),
     getComponent: () => ({ actions: [{ id: 'submit' }] }),
   };
   return { metrics, sink };

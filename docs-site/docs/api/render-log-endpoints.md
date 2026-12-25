@@ -227,7 +227,9 @@ GET /debug/action-history?limit=10
 ```
 
 Entries are oldest first, and `limit` keeps the newest. `response` holds the element's state after the action,
-without its content. A failed entry also has `error`.
+without its content. A failed entry also has `error`. A component action is an entry of `type` `component`, whose
+`target` is the component's id. It has no `response`, because the action's result can hold page content. Its `action` is
+`unknown` when the component declares no such action.
 
 When no metrics collector is running in the page (the `debug` feature is off), the endpoint refuses. The history is
 then unknown, which is not the same as empty. See [No Metrics Collector](#no-metrics-collector).
@@ -268,14 +270,13 @@ GET /debug/metrics
 }
 ```
 
-Handlers that you build with `createHandlers` answer this from a metrics collector, and refuse without one. See
-[No Metrics Collector](#no-metrics-collector). Relay handlers answer with the server's own uptime, memory and pending
-commands instead, whether or not the page has a collector.
+Handlers that you build with `createHandlers` answer this from the collector you give them, and relay handlers ask the
+page for its own. Both refuse when there is none. See [No Metrics Collector](#no-metrics-collector).
 
 ### No Metrics Collector
 
-The refusal of `GET /debug/action-history`. `GET /debug/metrics` on handlers built with `createHandlers` gives the
-same one, ending in `so its interaction metrics are UNKNOWN (not zero)`:
+The refusal of `GET /debug/action-history`. `GET /debug/metrics` gives the same one, ending in
+`so its interaction metrics are UNKNOWN (not zero)`:
 
 ```json
 {
@@ -315,9 +316,11 @@ const handlers = createHandlers(registry, createActionExecutor(registry), { metr
 The collector that `UIBridgeProvider` creates is already connected. One that is not connected answers an empty list,
 because it cannot tell that nothing feeds it.
 
-The events carry the element actions that go through the handlers or through `UIBridgeProvider`'s executor, whose
-workflow steps are included. An executor from `createActionExecutor` that you call yourself emits none. A component
-action is in the history only if your code calls `metrics.recordComponentAction()`.
+The events carry the element and component actions that go through the handlers or through `UIBridgeProvider`'s
+executor, whose workflow steps are included. An executor from `createActionExecutor` that you call yourself emits none.
+
+A page that runs the [injected runtime](../advanced/cross-framework-support#injected-mode) has no metrics collector,
+and no setting turns one on. Both reads always refuse there.
 
 Without the `metrics` option, the handlers use the `getActionHistory` and `getMetrics` methods of the registry you
 pass, if it has them. `UIBridgeRegistry` has neither.
@@ -375,5 +378,5 @@ curl "http://localhost:3000/api/ui-bridge/render-log?type=snapshot&limit=1"
 ### Get Action Metrics
 
 ```bash
-curl http://localhost:9876/ui-bridge/debug/metrics
+curl http://localhost:3000/api/ui-bridge/debug/metrics
 ```

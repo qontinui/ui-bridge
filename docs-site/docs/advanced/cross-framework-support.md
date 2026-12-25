@@ -288,6 +288,10 @@ Injected mode is honest about what it cannot infer from a bare DOM:
 - **The structural `ElementQuery` language and DOM-inferred state machine are
   not wired in.** Ranked semantic `find` does not depend on them, so it is
   unaffected.
+- **No metrics are collected.** The runtime has no metrics collector and no
+  setting that turns one on, so `getActionHistory` and `getMetrics` always
+  refuse with `METRICS_UNAVAILABLE`. See
+  [No Metrics Collector](../api/render-log-endpoints#no-metrics-collector).
 
 ## Framework-Agnostic By Another Route
 

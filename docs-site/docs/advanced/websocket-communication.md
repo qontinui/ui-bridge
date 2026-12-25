@@ -137,6 +137,11 @@ detection (`app:busy`/`app:idle`, `network:*`, `dom:mutating`/`dom:settled`,
 `toast:dismissed`), captured browser events (`browser:error`,
 `browser:warning`, `browser:crash`), `render:snapshot` and `error`.
 
+An `action:*` event carries the `elementId` or the `componentId` it ran on, never
+both. A client that set `elementIds` or `componentIds` gets an event about an
+element or a component only if it named that one, so a client that set only
+`componentIds` gets no element events. Events about neither always arrive.
+
 ### Requests Over the Socket
 
 The client is not read-only — the same operations the HTTP API offers are

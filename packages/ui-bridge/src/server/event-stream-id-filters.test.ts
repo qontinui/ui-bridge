@@ -6,11 +6,10 @@
 import { describe, expect, it } from 'vitest';
 import type { BridgeEvent } from '../core/types';
 import { SSEManager } from './sse-handler';
-import type { UIBridgeServerHandlers } from './types';
 import { UIBridgeWSHandler, type WebSocketLike } from './websocket-handler';
 
 function event(data: Record<string, unknown>): BridgeEvent {
-  return { type: 'action:completed', timestamp: 1, data } as BridgeEvent;
+  return { type: 'action:completed', timestamp: 1, data };
 }
 const onElement = event({ elementId: 'a', action: 'click' });
 const onComponent = event({ componentId: 'form', action: 'submit' });
@@ -18,7 +17,7 @@ const onNeither = event({ note: 'x' });
 
 /** Which of `events` a WebSocket client subscribed with `ids` receives. */
 function overWebSocket(ids: { elementIds?: string[]; componentIds?: string[] }) {
-  const handler = new UIBridgeWSHandler({} as UIBridgeServerHandlers, { log: () => {} });
+  const handler = new UIBridgeWSHandler({}, { log: () => {} });
   const sent: string[] = [];
   const ws: WebSocketLike = {
     readyState: 1,
