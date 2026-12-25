@@ -59,7 +59,7 @@ export function pickAt(
     drawnElsewhere: (object: Object3D) => boolean;
   }
 ): PickResult {
-  const sx = x - frame.left;
+  const sx = x - frame.left; // MUTATION-SITE: oracle-pick-offset
   const sy = y - frame.top;
   if (!(sx >= 0 && sy >= 0 && sx < frame.width && sy < frame.height)) {
     throw new SceneActionRefusal(
@@ -71,7 +71,7 @@ export function pickAt(
   const hits = castThrough(scene, camera, frame, sx, sy, {
     drawnElsewhere: options.drawnElsewhere,
   });
-  let hit = hits[0];
+  let hit = hits[0]; // MUTATION-SITE: oracle-pick-nearest
   let entityId = hit ? entityOf(hit.object) : null;
   const aimed = options.aimed;
   const own = aimed ? hits.find((h) => aimed.owns(h.object)) : undefined;
@@ -102,7 +102,7 @@ export function pickAt(
   if (!hit) return { entityId: null };
   return {
     entityId,
-    distance: round(hit.distance, 4),
+    distance: round(hit.distance, 4), // MUTATION-SITE: oracle-pick-distance
     point: [round(hit.point.x, 4), round(hit.point.y, 4), round(hit.point.z, 4)],
   };
 }

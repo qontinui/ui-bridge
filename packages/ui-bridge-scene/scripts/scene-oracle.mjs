@@ -2,20 +2,32 @@
 /**
  * The scene oracle's command line.
  *
- *   run       [--family f] [--seeds n] [--run-id id] [--out dir]
+ *   run       [--family f] [--seeds n] [--run-id id] [--cross-every n] [--out dir]
  *   replay    --case <file|bank id> | --seed <s> --family <f> | --from-report <dir> | --from-run <id>
  *   explain   (a case, as for replay) [--entity id] [--svg file]
  *   shrink    (a case, as for replay) [--out file]
  *   heldout   --land <full sha> --cluster <fingerprint> [--family f]
  *   selftest  run the oracle's own test suite
+ *   selftest  --certify --dry-run: every D10 control for every L0 family, on fresh
+ *             cases, then every bridge mutant; the result goes to stdout alone
+ *   detect    [--seeds n] [--mutant name] [--write]  each bridge mutant's kill rate
+ *   fidelity  [--seeds n]  |served occludedPct - exact| per family
  *   ci        --mode main|pr [--seeds n] [--out dir]
  *   verdict   --artifact <dir> --sha <head sha> [--newest-sha <sha>] [--floor n]
  *   burn-in   [--limit n] [--branch main]
  *   version   [--commit ref]
  */
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { createRequire } from 'node:module';
 import { availableParallelism, release, tmpdir, totalmem, type } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -102,34 +114,204 @@ function header() {
 
 const vitestBin = () => join(dirname(require.resolve('vitest/package.json')), 'vitest.mjs');
 
+const VITEST_RUN = ['run', '--config', 'vitest.oracle.config.ts'];
+
+/** A child's status and everything it printed. */
+const capture = (args, env) =>
+  new Promise((done, reject) => {
+    const child = spawn(process.execPath, args, { cwd: PKG, env: { ...process.env, ...env } });
+    let output = '';
+    for (const stream of [child.stdout, child.stderr]) stream.on('data', (d) => (output += d));
+    child.on('error', reject);
+    child.on('close', (status) => done({ status, output }));
+  });
+
 /** Runs one command inside the oracle's own vitest environment. */
-function inHarness(command, options) {
+async function inHarness(command, options, env = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'scene-oracle-'));
   const out = join(dir, 'result.json');
   try {
-    const child = spawnSync(
-      process.execPath,
-      [vitestBin(), 'run', '--config', 'vitest.oracle.config.ts'],
-      {
-        cwd: PKG,
-        encoding: 'utf8',
-        maxBuffer: 1 << 28,
-        env: {
-          ...process.env,
-          SCENE_ORACLE_CLI: '1',
-          SCENE_ORACLE_REQUEST: JSON.stringify({ command, options, header: header() }),
-          SCENE_ORACLE_RESULT: out,
-        },
-      }
+    const child = await capture([vitestBin(), ...VITEST_RUN], {
+      ...env,
+      SCENE_ORACLE_CLI: '1',
+      SCENE_ORACLE_REQUEST: JSON.stringify({ command, options, header: header() }),
+      SCENE_ORACLE_RESULT: out,
+    });
+    if (existsSync(out)) return JSON.parse(readFileSync(out, 'utf8'));
+    return { text: `${child.output}\nscene-oracle: the harness produced no result`, exit: 2 };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const MUTANTS = join(PKG, 'oracle/mutants.json');
+const oracleMutants = () => JSON.parse(readFileSync(MUTANTS, 'utf8'));
+
+/** Families draw no world these mutants touch: fixed worlds kill them every time. */
+const FIXED_WORLDS = 'oracle/selftest/time.bridge.oracle.ts';
+
+/** D10's detection power. The mutants are applied in memory, so runs overlap safely. */
+async function detectCommand(options) {
+  const seeds = options.seeds ?? '300';
+  const all = oracleMutants();
+  const names = Object.keys(all).filter((name) =>
+    options.mutant
+      ? name === options.mutant
+      : !all[name].survives && all[name].requiredFile !== FIXED_WORLDS
+  );
+  if (!names.length) throw new Error(`no oracle mutant ${options.mutant}`);
+  // The unbroken bridge first: a case it fails would be counted for every mutant.
+  const queue = [null, ...names];
+  const results = new Map();
+  let broken = 0;
+  const worker = async () => {
+    while (queue.length) {
+      const name = queue.shift();
+      const env = name ? { SCENE_ORACLE_BRIDGE_MUTANT: name } : {};
+      const { text, exit } = await inHarness('detect', { seeds }, env);
+      process.stdout.write(`${name ?? '(no mutant)'}: ${text}\n`);
+      if (exit !== 0) broken++;
+      else results.set(name, JSON.parse(text));
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(4, availableParallelism()) }, worker));
+  if (broken) return 2;
+  if (Object.values(results.get(null).failing).some((n) => n > 0)) {
+    process.stderr.write(
+      'scene-oracle: the unbroken bridge fails cases, so no rate was recorded\n'
+    );
+    return 1;
+  }
+  if (options.write) {
+    for (const name of names) all[name].detection = results.get(name);
+    writeFileSync(MUTANTS, `${JSON.stringify(all, null, 2)}\n`);
+  }
+  return 0;
+}
+
+/** D10's controls that a self-test records, by the family each certifies. */
+const RELATIONS = ['rename-ids', 'permute-order', 'rigid-move', 'far-occluder', 'hide-entity'];
+const DEGENERATE = [
+  'empty',
+  'all-visible',
+  'all-hidden',
+  'full-canvas',
+  'at-origin',
+  'one-frame-stale',
+  'ids-shuffled',
+  'bounds-shifted-1px',
+  'occludedPct-50',
+  'actions-do-nothing',
+];
+const SELF_MUTANTS = [
+  'rounding-mode',
+  'y-flip-dropped',
+  'near-clip-skipped',
+  'nearest-hit-inverted',
+];
+const PER_FAMILY = [
+  'ceiling',
+  'twin agreement',
+  ...DEGENERATE.map((d) => `degenerate ${d}`),
+  ...RELATIONS.map((r) => `metamorphic ${r}`),
+  'peeking canary',
+  'determinism',
+];
+const MIN_KILLED = 8;
+
+/** The controls owed to the oracle as a whole, given the mutants it declares. */
+const wholeOracle = (mutants) => [
+  ...['pose-B plot-5', 'pose-B plot-6', 'half panel'].map((a) => `hand anchor ${a}`),
+  ...SELF_MUTANTS.map((m) => `self-mutant ${m}`),
+  'honesty canary (ceiling)',
+  'honesty canary (real)',
+  'in-run sentinels',
+  ...Object.entries(mutants).flatMap(([name, m]) =>
+    m.survives || m.requiredFile === FIXED_WORLDS ? [] : [`detection ${name}`]
+  ),
+];
+
+/**
+ * What a self-test run and the mutation runs certify: a line per control, and
+ * the families every control holds for. A control no test recorded is missing,
+ * and missing is not passing.
+ *
+ * @param {{ success: boolean, testResults: { assertionResults: { status: string, meta?: object }[] }[] }} suite
+ * @param {{ name: string, killed: boolean, declaredSurvivor: boolean, ok: boolean }[]} kills
+ */
+export function certification(suite, kills, { families, mutants }) {
+  const records = suite.testResults
+    .flatMap((f) => f.assertionResults)
+    .flatMap((t) => (t.status === 'passed' ? (t.meta?.oracle ?? []) : []));
+  const lines = [];
+  const holds = (control, family) => {
+    const record = records.find((r) => r.control === control && r.family === family);
+    lines.push(
+      `${record ? 'PASS' : 'NOT PASSED'} ${family} | ${control}${record ? ` | ${record.counts}` : ''}`
+    );
+    return record !== undefined;
+  };
+  const whole = wholeOracle(mutants).filter((control) => !holds(control, '*')).length === 0;
+  for (const k of kills) {
+    const what = k.killed ? 'killed' : k.declaredSurvivor ? 'survives, as declared' : 'not killed';
+    lines.push(`${k.ok ? 'PASS' : 'NOT PASSED'} * | bridge mutant ${k.name} | ${what}`);
+  }
+  const killed = kills.filter((k) => k.ok && k.killed).length;
+  const all = Object.keys(mutants).every((name) => kills.some((k) => k.name === name && k.ok));
+  const mutation = all && killed >= MIN_KILLED;
+  lines.push(
+    `${mutation ? 'PASS' : 'NOT PASSED'} * | bridge mutants | ${killed} killed (bar ${MIN_KILLED}), ` +
+      `${kills.length} of ${Object.keys(mutants).length} run`
+  );
+  if (!suite.success) lines.push('NOT PASSED * | the self-test suite has a failing test');
+  const certified = families.filter((family) => {
+    const own = PER_FAMILY.filter((control) => !holds(control, family)).length === 0;
+    return own && whole && mutation && suite.success;
+  });
+  for (const f of families) {
+    lines.push(`${f}: ${certified.includes(f) ? 'every control passed' : 'NOT certifiable'}`);
+  }
+  return { lines, ok: families.length > 0 && certified.length === families.length };
+}
+
+async function certifyDryRun() {
+  const dir = mkdtempSync(join(tmpdir(), 'scene-oracle-certify-'));
+  const out = join(dir, 'suite.json');
+  const { sha, oracleVersion } = versionOf();
+  const started = Date.now();
+  const minutes = () => ((Date.now() - started) / 60_000).toFixed(1);
+  const say = (line) => process.stdout.write(`${line}\n`);
+  try {
+    say(`certify dry run at ${sha}, oracle ${oracleVersion}, level 5% (n = 0)`);
+    const run = await capture(
+      [vitestBin(), ...VITEST_RUN, '--reporter=json', `--outputFile=${out}`],
+      { SCENE_ORACLE_DRY_SHA: sha }
     );
     if (!existsSync(out)) {
-      process.stderr.write(`${child.stdout ?? ''}${child.stderr ?? ''}`);
-      process.stderr.write('scene-oracle: the harness produced no result\n');
-      return 2;
+      process.stderr.write(run.output);
+      throw new Error('the self-test suite wrote no result');
     }
-    const result = JSON.parse(readFileSync(out, 'utf8'));
-    process.stdout.write(`${result.text}\n`);
-    return result.exit;
+    const suite = JSON.parse(readFileSync(out, 'utf8'));
+    for (const t of suite.testResults.flatMap((f) => f.assertionResults)) {
+      if (t.status === 'failed') say(`FAILED ${t.fullName}\n${t.failureMessages.join('\n')}`);
+    }
+    say(
+      `self-test suite: ${suite.numPassedTests} of ${suite.numTotalTests} passed, ${minutes()} min`
+    );
+    const mutants = oracleMutants();
+    const kills = [];
+    // One at a time: each rewrites the bridge's source, then restores it.
+    for (const [name, m] of Object.entries(mutants)) {
+      const { status, output } = await capture([join(PKG, 'scripts/mutation-check.mjs'), name], {});
+      const declaredSurvivor = m.survives !== undefined;
+      const ok = status === (declaredSurvivor ? 1 : 0);
+      kills.push({ name, declaredSurvivor, killed: status === 0, ok });
+      if (!ok) say(`${name}: exit ${status}\n${output.slice(-3000)}`);
+    }
+    const { lines, ok } = certification(suite, kills, { families: l0Families(), mutants });
+    for (const line of lines) say(line);
+    say(`dry run: ${ok ? 'every L0 family would certify' : 'NOT certifiable'}, ${minutes()} min`);
+    return ok ? 0 : 1;
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -322,7 +504,7 @@ export function parse(argv) {
 
 const PATHS = ['out', 'case', 'svg', 'from-report', 'artifact'];
 
-export function cli(argv) {
+export async function cli(argv) {
   const { command, options } = parse(argv);
   for (const key of PATHS) {
     // A bank id stays as written; a file path is made absolute.
@@ -341,21 +523,23 @@ export function cli(argv) {
   if (command === 'burn-in') return burnInCommand(options);
   if (command === 'selftest') {
     if (['certify', 'begin', 'dry-run', 'lane'].some((f) => f in options)) {
+      if (options.certify && options['dry-run'] && !options.begin && !options.lane) {
+        return certifyDryRun();
+      }
       process.stderr.write(
-        'scene-oracle: certification (--certify, --begin, --dry-run, --lane) is not built yet; nothing was certified\n'
+        'scene-oracle: only `selftest --certify --dry-run` is built; an attempt (--certify alone, --begin, --lane) is not, and nothing was certified\n'
       );
       return 2;
     }
     return (
-      spawnSync(process.execPath, [vitestBin(), 'run', '--config', 'vitest.oracle.config.ts'], {
-        cwd: PKG,
-        stdio: 'inherit',
-      }).status ?? 2
+      spawnSync(process.execPath, [vitestBin(), ...VITEST_RUN], { cwd: PKG, stdio: 'inherit' })
+        .status ?? 2
     );
   }
-  if (!['run', 'ci', 'replay', 'explain', 'shrink', 'heldout'].includes(command)) {
+  if (command === 'detect') return detectCommand(options);
+  if (!['run', 'ci', 'replay', 'explain', 'shrink', 'heldout', 'fidelity'].includes(command)) {
     process.stderr.write(
-      'usage: scene-oracle.mjs run|replay|explain|shrink|heldout|selftest|ci|verdict|burn-in|version\n'
+      'usage: scene-oracle.mjs run|replay|explain|shrink|heldout|selftest|detect|fidelity|ci|verdict|burn-in|version\n'
     );
     return 2;
   }
@@ -366,7 +550,9 @@ export function cli(argv) {
     options['from-report'] = downloaded;
   }
   try {
-    return inHarness(command, options);
+    const { text, exit } = await inHarness(command, options);
+    process.stdout.write(`${text}\n`);
+    return exit;
   } finally {
     if (downloaded) rmSync(downloaded, { recursive: true, force: true });
   }
@@ -374,7 +560,7 @@ export function cli(argv) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    process.exitCode = cli(process.argv.slice(2));
+    process.exitCode = await cli(process.argv.slice(2));
   } catch (error) {
     process.stderr.write(`scene-oracle: ${error.message}\n`);
     process.exitCode = 2;

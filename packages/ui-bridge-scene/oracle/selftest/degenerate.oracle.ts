@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { ceilingBridge } from '../compare/ceiling';
 import { degenerate, DEGENERATE_NAMES, type DegenerateName } from '../compare/degenerate';
 import { runCases } from '../compare/run';
-import { FAMILIES, generate, seedList } from '../generator/index';
+import { FAMILIES, generate } from '../generator/index';
+import { drySeeds, passed } from './control';
 
 /** Cells no step of the family can expose, with why. */
 const EXCLUDED: Partial<Record<DegenerateName, Record<string, string>>> = {
@@ -21,9 +22,7 @@ const CASES = 60;
 describe('degenerate bridges', () => {
   const cells = Object.keys(FAMILIES).map((family) => ({
     family,
-    cases: seedList('scene-oracle-dry', 'selftest', 'degenerate', family, 'x', CASES).map((s) =>
-      generate(family, s)
-    ),
+    cases: drySeeds('degenerate', family, CASES).map((s) => generate(family, s)),
   }));
 
   it.each(DEGENERATE_NAMES)('%s fails', async (name) => {
@@ -40,9 +39,9 @@ describe('degenerate bridges', () => {
         expect(classes).toContain('missing_effect');
         expect(classes).not.toContain('handler_calls');
       }
-      process.stdout.write(`cell ${name} x ${family}: ${why ? `excluded (${why})` : fails}\n`);
       if (why) expect(fails, `${family} was excluded`).toBe(0);
       else expect(fails, family).toBeGreaterThan(0);
+      passed(`degenerate ${name}`, family, why ? `excluded: ${why}` : `${fails}/${CASES} fail`);
     }
   });
 });

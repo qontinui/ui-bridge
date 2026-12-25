@@ -1,0 +1,22 @@
+{
+  "rounding-mode": {
+    "file": "oracle/truth/contract-grid.ts",
+    "original": "Math.floor((100 * blocked) / counted + 0.5)",
+    "mutant": "Math.ceil((100 * blocked) / counted - 0.5)"
+  },
+  "y-flip-dropped": {
+    "file": "oracle/truth/camera.ts",
+    "original": "((1 - ny) / 2) * height",
+    "mutant": "((1 + ny) / 2) * height"
+  },
+  "near-clip-skipped": {
+    "file": "oracle/truth/replica.ts",
+    "original": "const nearOut = view.filter((v) => v[2] < near).length;",
+    "mutant": "const nearOut = 0;"
+  },
+  "nearest-hit-inverted": {
+    "file": "oracle/truth/replica.ts",
+    "original": "else if (t < best) {",
+    "mutant": "else if (blocker ? t > best && t < own : t < best) {"
+  }
+}

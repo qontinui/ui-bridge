@@ -16,3 +16,22 @@ export function burnIn(runs: { createdAt: string; report: unknown }[]): {
   flipsAtConstantInputs: number;
   maxFamilyUnknownRate: number | null;
 };
+
+interface Kill {
+  name: string;
+  killed: boolean;
+  declaredSurvivor: boolean;
+  ok: boolean;
+}
+
+export function certification(
+  suite: {
+    success: boolean;
+    testResults: { assertionResults: { status: string; meta?: object }[] }[];
+  },
+  kills: Kill[],
+  context: {
+    families: string[];
+    mutants: Record<string, { survives?: string; requiredFile: string }>;
+  }
+): { lines: string[]; ok: boolean };
