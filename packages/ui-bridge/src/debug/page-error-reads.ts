@@ -16,6 +16,7 @@ import {
   errorReportAnswer,
   errorStateOf,
   healthAnswer,
+  listErrorSessions,
   NO_FEEDING_CAPTURE,
   snapshotsAnswer,
   type CaptureErrorState,
@@ -41,6 +42,12 @@ function fullCapture(capture: object | undefined): ErrorReadCapture | undefined 
  * replaces the capture leaves it open on the old one, which saw only part of it.
  */
 let started: TrackedErrorSessions | null = null;
+
+/**
+ * Every capture's sessions this page started one on. Like the baselines, the
+ * history outlives a provider that replaces the capture.
+ */
+const history = new Set<TrackedErrorSessions>();
 
 /** The sessions holding an open session, if it is not on `state`'s capture. */
 function openElsewhere(state: CaptureErrorState): TrackedErrorSessions | null {
@@ -114,6 +121,7 @@ export function pageStartErrorSession(capture: object | undefined, label?: strin
   if (!isRecording(source.capture)) return noCapture(subject, CAPTURE_STOPPED);
   openElsewhere(source.state)?.end(true);
   started = source.state.sessions;
+  history.add(started);
   return { sessionId: started.start(label).id };
 }
 
@@ -129,5 +137,5 @@ export function pageErrorSessions(capture: object | undefined) {
   const subject = "its error sessions' counts are UNKNOWN (not final)";
   const source = feeding(capture, subject);
   if ('refused' in source) return source.refused;
-  return (openElsewhere(source.state) ?? source.state.sessions).list();
+  return listErrorSessions(history);
 }

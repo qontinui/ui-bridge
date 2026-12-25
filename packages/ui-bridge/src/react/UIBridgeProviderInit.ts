@@ -90,15 +90,16 @@ function installBrowserCapture(
   errorReads: AttachErrorSnapshotsOptions
 ): BrowserEventCapture | null {
   try {
+    let carriedSnapshots;
     if (hasInjectedCapture()) {
       const trial = new BrowserEventCapture(config);
       trial.install();
       trial.uninstall();
-      retireInjectedCapture();
+      carriedSnapshots = retireInjectedCapture();
     }
     const capture = new BrowserEventCapture(config);
     // Attached before it installs, so a snapshot is taken of what installing finds.
-    attachErrorSnapshots(capture, errorReads);
+    attachErrorSnapshots(capture, { ...errorReads, carriedSnapshots });
     capture.install();
     return capture;
   } catch (error) {

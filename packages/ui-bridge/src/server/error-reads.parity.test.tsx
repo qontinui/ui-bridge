@@ -385,3 +385,54 @@ describe('a capture that has stopped', () => {
     }
   });
 });
+
+describe('a replaced capture', () => {
+  it('keeps the finished sessions, and leaves out the one ended across the replacement', async () => {
+    const first = bothTransports(undefined);
+    await data(first.relayed.startErrorSession!({ label: 'finished' }));
+    console.error('seen in the finished session');
+    await data(first.relayed.endErrorSession!());
+    await data(first.relayed.startErrorSession!({ label: 'across' }));
+    console.error('seen before the replacement');
+    first.capture.uninstall();
+
+    const { relayed } = bothTransports(undefined);
+    const labels = async () =>
+      ((await data(relayed.getErrorSessions!())) as Data[]).map((session) => session.label);
+    expect(await labels()).toContain('finished');
+    expect(await data(relayed.endErrorSession!())).toMatchObject({
+      label: 'across',
+      recording: false,
+    });
+    expect(await labels()).toContain('finished');
+    expect(await labels()).not.toContain('across');
+  });
+
+  it('carries the retired injected capture’s snapshots into the provider’s, once each', async () => {
+    const injected = bothTransports(undefined).capture;
+    publishInjectedCapture(injected);
+    console.error('only before the provider mounted');
+    console.error('on both sides of the mount');
+
+    render(
+      <UIBridgeProvider features={{ debug: true }}>
+        <div />
+      </UIBridgeProvider>
+    );
+    const own = published();
+    captures.push(own);
+    expect(own).not.toBe(injected);
+    console.error('on both sides of the mount');
+    console.error('after the provider mounted');
+
+    const answer = (await executeCommand('getErrorSnapshots', {}, emptyBridge)) as {
+      snapshots: Array<{ error: { message: string } }>;
+    };
+    expect(answer.snapshots.map((snapshot) => snapshot.error.message)).toEqual([
+      'only before the provider mounted',
+      'on both sides of the mount',
+      'after the provider mounted',
+    ]);
+    retireInjectedCapture();
+  });
+});

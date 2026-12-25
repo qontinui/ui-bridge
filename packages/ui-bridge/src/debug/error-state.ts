@@ -115,12 +115,12 @@ export class TrackedErrorSessions {
     return (this.capture as { stopCount?: number } | null)?.stopCount ?? 0;
   }
 
-  private seal(id: string): void {
+  private seal(id: string, cutOffElsewhere = false): void {
     const span = this.spans.get(id);
     if (!span) return;
-    // A capture that is stopped now, and does not count its stops, still marks
-    // the session: -1 equals no count.
-    span.to = isRecording(this.capture) ? this.stops() : -1;
+    // A capture that is stopped now, and does not count its stops, or is no
+    // longer the page's, still marks the session: -1 equals no count.
+    span.to = !cutOffElsewhere && isRecording(this.capture) ? this.stops() : -1;
   }
 
   cutOff(id: string): boolean {
@@ -153,33 +153,52 @@ export class TrackedErrorSessions {
       // Refused before a stopped capture's session is touched. One that is
       // recording again can never make up what it missed, so it is ended.
       if (cutOffElsewhere || isRecording(this.capture)) {
-        this.seal(active.id);
+        this.seal(active.id, cutOffElsewhere);
         this.manager.endSession();
       }
       return noCapture("the error session's errors are UNKNOWN (not none)", CAPTURE_STOPPED);
     }
-    if (active) this.seal(active.id);
+    if (active) this.seal(active.id, cutOffElsewhere);
     const summary = this.manager.endSession();
     if (!summary || !partial) return summary;
     return { ...summary, recording: false };
   }
 
-  /**
-   * The sessions whose counts cover all their time. A session that a stop cut
-   * off is left out, as is one still open on a capture that is stopped now.
-   * Where nothing is left to list, it is UNKNOWN.
-   */
+  /** As {@link listErrorSessions}, over this capture's sessions alone. */
   list(): ErrorSessionSummary[] | InstrumentUnavailable {
+    return listErrorSessions([this]);
+  }
+
+  /** Every session, and those of them whose counts cover all their time. */
+  tally(): { total: number; complete: ErrorSessionSummary[] } {
     const sessions = this.manager.getSessions();
     const stoppedNow = !isRecording(this.capture);
-    const counted = sessions.filter(
+    const complete = sessions.filter(
       (session) => !this.cutOff(session.id) && !(stoppedNow && session.endedAt === undefined)
     );
-    if (counted.length === 0 && sessions.length > 0) {
-      return noCapture("its error sessions' counts are UNKNOWN (not final)", CAPTURE_STOPPED);
-    }
-    return counted;
+    return { total: sessions.length, complete };
   }
+}
+
+/**
+ * The sessions of `holders` whose counts cover all their time. A session that a
+ * stop cut off is left out, as is one still open on a capture that is stopped
+ * now. Where nothing is left to list, it is UNKNOWN.
+ */
+export function listErrorSessions(
+  holders: Iterable<TrackedErrorSessions>
+): ErrorSessionSummary[] | InstrumentUnavailable {
+  let total = 0;
+  const complete: ErrorSessionSummary[] = [];
+  for (const holder of holders) {
+    const tally = holder.tally();
+    total += tally.total;
+    complete.push(...tally.complete);
+  }
+  if (complete.length === 0 && total > 0) {
+    return noCapture("its error sessions' counts are UNKNOWN (not final)", CAPTURE_STOPPED);
+  }
+  return complete;
 }
 
 // ---------------------------------------------------------------------------
@@ -365,6 +384,8 @@ export interface AttachErrorSnapshotsOptions {
   getRegistry: () => { getAllElements(): readonly unknown[] };
   /** As {@link ErrorSnapshotBuffer}: `undefined` when nothing records actions. */
   getRecentActions: () => ErrorSnapshotAction[] | undefined;
+  /** Snapshots a retired capture took, for this one's buffer to start with. */
+  carriedSnapshots?: readonly ErrorSnapshot[];
 }
 
 /**
@@ -376,7 +397,7 @@ export interface AttachErrorSnapshotsOptions {
  */
 export function attachErrorSnapshots(
   capture: object,
-  { getRegistry, getRecentActions }: AttachErrorSnapshotsOptions
+  { getRegistry, getRecentActions, carriedSnapshots }: AttachErrorSnapshotsOptions
 ): () => void {
   const existing = errorStateOf(capture);
   if (existing) return existing.detach;
@@ -387,6 +408,7 @@ export function attachErrorSnapshots(
     capturePageState: () => errorPageState(getRegistry()),
     getRecentActions,
   });
+  if (carriedSnapshots) snapshots.adopt(carriedSnapshots);
   const sessions = new TrackedErrorSessions(capture);
   const unsubscribe = feed.subscribe((event) => {
     sessions.manager.recordEvent(event);
