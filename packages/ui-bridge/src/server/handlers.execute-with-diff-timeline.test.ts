@@ -147,6 +147,24 @@ describe('direct executeWithDiff · timeline and declared states', () => {
       expect(readField(without.data, 'timeline')).toBeUndefined();
     }, 30_000);
 
+    it('a confidenceThreshold the match cannot meet refuses the click', async () => {
+      let clicks = 0;
+      button.addEventListener('click', () => clicks++);
+      const request = {
+        instruction: 'click Publish',
+        confidenceThreshold: 1.01,
+        settleMinStable: 10,
+      };
+
+      const viaExecute = await handlers.aiExecute!(
+        aiExecuteRequest({ ...request, withDiff: true })
+      );
+      const viaRoute = await handlers.executeWithDiff!(request);
+
+      expect([viaExecute.success, viaRoute.success]).toEqual([false, false]);
+      expect(clicks).toBe(0);
+    }, 30_000);
+
     it('a FAILED action is an outer failure, the merged diff result kept under data', async () => {
       const result = await handlers.aiExecute!(
         aiExecuteRequest({

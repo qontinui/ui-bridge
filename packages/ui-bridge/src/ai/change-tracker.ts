@@ -28,6 +28,7 @@ import type {
   BufferedNetworkEntry,
   BufferedTauriEvent,
   SnapshotBookmark,
+  NLActionRequest,
   NLActionResponse,
   NLActionWithDiffResponse,
   ChangeTimeline,
@@ -82,7 +83,10 @@ export interface ChangeTrackerDeps {
   /** Creates control snapshots from the current registry state */
   createControlSnapshot: () => ControlSnapshot;
   /** Executes a natural language action */
-  executeNLAction?: (instruction: string, timeout?: number) => Promise<NLActionResponse>;
+  executeNLAction?: (
+    instruction: string,
+    options?: Pick<NLActionRequest, 'timeout' | 'confidenceThreshold'>
+  ) => Promise<NLActionResponse>;
   /** Executes an element action */
   executeElementAction?: (
     elementId: string,
@@ -411,7 +415,10 @@ export class ChangeTracker {
     recorder?.markActionStart(performance.now());
 
     if (request.instruction && this.deps.executeNLAction) {
-      const nlResult = await this.deps.executeNLAction(request.instruction, request.timeout);
+      const nlResult = await this.deps.executeNLAction(request.instruction, {
+        timeout: request.timeout,
+        confidenceThreshold: request.confidenceThreshold,
+      });
       actionResult = nlResult;
       // Strict: only a literal `true` is success. An absent or non-boolean
       // verdict is not a success, and must not read as one downstream.

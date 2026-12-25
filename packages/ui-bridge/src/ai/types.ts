@@ -1007,6 +1007,8 @@ export interface ActionWithDiffRequest {
   instruction?: string;
   /** Action timeout for the instruction (ms); a timed wait may not exceed it. */
   timeout?: number;
+  /** Lowest element-match confidence the instruction may act on (0-1). */
+  confidenceThreshold?: number;
   /** Direct element action (mutually exclusive with instruction) */
   elementAction?: {
     elementId: string;
