@@ -33,7 +33,13 @@
  *                  release of that package supersedes; refused per package,
  *                  so other packages are still tagged, then the run exits 4)
  *                  · 5 read-back timed out (UNKNOWN: published or not), or npm
- *                  could not say whether it holds a package (nothing is pushed)
+ *                  could not say whether it holds a package (nothing is pushed).
+ *                  A tag whose dependency the registry did not answer is held
+ *                  back, with its dependents and its package's later versions;
+ *                  the other tags are pushed. Rerun to continue. If that
+ *                  dependency version will never publish and no later one is in
+ *                  range, push the held tag by hand: its publish fails at the
+ *                  gate, and the rerun goes on to the next version
  *                  · 6 nothing to tag
  *                  A package npm has never held is reported as
  *                  `first-publish-pending` and not tagged: OIDC publishing
@@ -52,7 +58,9 @@
  *                       the name, an E404 in the output that it never has
  *   RELEASE_PYPI_VIEW   a command run as `<cmd> <name> <version>` instead of the
  *                       PyPI JSON API; exit 0 means published
- *   RELEASE_WAIT_SECS   the bounded wait per dependency / read-back (default 1200)
+ *   RELEASE_WAIT_SECS   the bounded wait per dependency / read-back (default 3600:
+ *                       publish.yml's run plus npm's own processing of the
+ *                       upload can take over 20 minutes)
  *   RELEASE_POLL_SECS   the poll interval (default 15)
  *
  * `check` resolves its own base (see resolveBase); `--base <rev>` overrides it.
@@ -638,13 +646,16 @@ async function pypiAnswers(name, version) {
   }
 }
 
-async function waitPublished(entry, opts) {
+/** Wait until the registry answers any one of `versions` of `entry`'s package. */
+async function waitPublished(entry, opts, versions = [entry.version]) {
   const deadline = Date.now() + opts.waitSecs * 1000;
   for (;;) {
-    const ok = entry.python
-      ? await pypiAnswers(entry.name, entry.version)
-      : npmAnswers(entry.name, entry.version);
-    if (ok) return true;
+    for (const version of versions) {
+      const ok = entry.python
+        ? await pypiAnswers(entry.name, version)
+        : npmAnswers(entry.name, version);
+      if (ok) return true;
+    }
     if (Date.now() >= deadline) return false;
     sleep(Math.min(opts.pollSecs, Math.max(0, (deadline - Date.now()) / 1000)));
   }
@@ -978,26 +989,63 @@ export async function tagReleases(root, opts) {
     console.error(
       pushed.length ? `tags already pushed: ${pushed.join(', ')}` : 'no tag was pushed'
     );
+  // A wait that timed out once is asked again, but never waited on again.
+  const timedOut = new Set();
   // Any failure once tags may be out still names the ones that are.
-  const waitOrReport = async (e) => {
+  const waitOrReport = async (e, versions = [e.version]) => {
+    const what = `${e.name}@${versions.join(' or ')}`;
+    const keys = versions.map((v) => `${e.name}@${v}`);
+    const waitSecs = keys.every((k) => timedOut.has(k)) ? 0 : opts.waitSecs;
+    if (waitSecs > 0) console.log(`waiting for ${what} on the registry (up to ${waitSecs}s)`);
     try {
-      return await waitPublished(e, opts);
+      const ok = await waitPublished(e, { ...opts, waitSecs }, versions);
+      if (!ok) for (const k of keys) timedOut.add(k);
+      return ok;
     } catch (err) {
       reportPushed();
       throw err;
     }
   };
-  for (const e of ordered) {
-    for (const dep of depsOf(e)) {
+  // Entries not pushed because the registry did not answer a dependency. Only
+  // they, their dependents and later versions of the same package are held
+  // back: the rest still goes out, which is how a newer release of a
+  // dependency whose publish failed for good gets tagged.
+  const stalled = new Set();
+  const stall = (e, why) => {
+    stalled.add(e);
+    console.error(`${why}, so ${e.tag} was not pushed (UNKNOWN)`);
+  };
+  /** Why `e` cannot be pushed yet, or null once npm can satisfy its dependencies. */
+  const unmetDependency = async (e) => {
+    // Tagging a later version first would put this one below the highest tag.
+    const earlier = [...stalled].find((x) => x.dir === e.dir);
+    if (earlier) return `held: ${earlier.tag} was not pushed`;
+    for (const { dep, range } of runtimeDepsOf(e)) {
       const d = dependencyOf(e, dep);
-      if (!d) continue;
-      if (!(await waitOrReport(d))) {
-        console.error(
-          `timed out: ${d.name}@${d.version} was not answered by the registry within ${opts.waitSecs}s, so ${e.tag} was not pushed (UNKNOWN)`
-        );
-        reportPushed();
-        return 5;
+      if (d && stalled.has(d)) return `held: ${d.tag} was not pushed`;
+      // A dependency an earlier run tagged may still be unpublished (that run
+      // can have timed out waiting for it), and publish.yml's resolvability
+      // gate refuses a dependent whose range npm cannot satisfy. Any tagged
+      // version in the range will do: one of them may never have published.
+      const p = byPkgName.get(dep);
+      let versions = [];
+      if (d) versions = [d.version];
+      else if (p && semver.validRange(range) !== null)
+        versions = taggedVersions(p.dir)
+          .filter((v) => semver.satisfies(v, range))
+          .sort(semver.rcompare);
+      if (versions.length === 0) continue;
+      if (!(await waitOrReport(d ?? { name: dep, python: p.python }, versions))) {
+        return `timed out: ${dep}@${versions.join(' or ')} was not answered by the registry within ${opts.waitSecs}s (check its publish.yml run)`;
       }
+    }
+    return null;
+  };
+  for (const e of ordered) {
+    const why = await unmetDependency(e);
+    if (why) {
+      stall(e, why);
+      continue;
     }
     try {
       git(root, ['tag', '-f', e.tag, e.sha]);
@@ -1009,10 +1057,15 @@ export async function tagReleases(root, opts) {
     pushed.push(e.tag);
     console.log(`pushed  ${e.tag}  at ${e.sha.slice(0, 12)}`);
   }
+  if (stalled.size > 0) reportPushed();
 
   const summary = [];
-  let unknown = false;
+  let unknown = stalled.size > 0;
   for (const e of ordered) {
+    if (stalled.has(e)) {
+      summary.push(`${e.tag}: NOT PUSHED, held back (see above; rerun release:tag)`);
+      continue;
+    }
     const ok = await waitOrReport(e);
     const where = e.python ? 'PyPI' : 'npm';
     summary.push(
@@ -1359,7 +1412,7 @@ async function main(argv) {
     if (cmd === 'tag') {
       return await tagReleases(root, {
         dryRun: args.includes('--dry-run'),
-        waitSecs: numberFlag(args, '--wait-secs', 'RELEASE_WAIT_SECS', 1200),
+        waitSecs: numberFlag(args, '--wait-secs', 'RELEASE_WAIT_SECS', 3600),
         pollSecs: numberFlag(args, '--poll-secs', 'RELEASE_POLL_SECS', 15),
       });
     }
