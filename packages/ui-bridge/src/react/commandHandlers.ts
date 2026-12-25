@@ -329,6 +329,8 @@ import { replaceMethod } from '../core/replace-method';
 import { watchHistory } from '../core/watch-history';
 import { answerActionHistory, answerMetrics } from '../debug/metrics-source';
 import {
+  pageCaptureBaseline,
+  pageCompareBaseline,
   pageEndErrorSession,
   pageErrorReport,
   pageErrorSessions,
@@ -1941,8 +1943,6 @@ function enableChangeTracking() {
 // the shape `specs/quality-request.ts` diffs, the same shape the server
 // handlers keep, so both transports answer the baseline routes with one model.
 let qualityBaseline: SnapshotBaseline | null = null;
-
-const errorBaselines = new Map<string, { label: string; timestamp: number; errors: unknown[] }>();
 
 // Style guide
 let loadedStyleGuide: unknown = null;
@@ -7221,36 +7221,11 @@ export async function executeCommand(
     case 'getErrorSessions':
       return pageErrorSessions(g.browserCapture);
 
-    case 'captureErrorBaseline': {
-      const { label } = payload as { label: string };
-      const cap = g.browserCapture;
-      // No baseline is stored: an unmeasured `[]` would make every later error "new".
-      if (!cap || !isRecording(cap)) {
-        return noCapture('its baseline errors are UNKNOWN (not zero)', cap && CAPTURE_STOPPED);
-      }
-      const errors = cap.getConsoleRecent(200);
-      errorBaselines.set(label, { label, timestamp: Date.now(), errors: errors as unknown[] });
-      return { success: true, label, errorCount: errors.length, timestamp: Date.now() };
-    }
+    case 'captureErrorBaseline':
+      return pageCaptureBaseline(g.browserCapture, payload.label as string | undefined);
 
-    case 'compareErrorBaseline': {
-      const { label } = payload as { label: string };
-      if (!label)
-        return { success: false, error: 'Missing required "label" field in request body' };
-      const baseline = errorBaselines.get(label);
-      if (!baseline) return { success: false, error: `Baseline '${label}' not found` };
-      const cap = g.browserCapture;
-      // The answer is a count, and one that stopped growing is no current count.
-      if (!cap || !isRecording(cap)) {
-        return noCapture('its current errors are UNKNOWN (not zero)', cap && CAPTURE_STOPPED);
-      }
-      const current = cap.getConsoleRecent(200);
-      return {
-        baseline: { label, errorCount: baseline.errors.length, timestamp: baseline.timestamp },
-        current: { errorCount: current.length, timestamp: Date.now() },
-        newErrors: current.length - baseline.errors.length,
-      };
-    }
+    case 'compareErrorBaseline':
+      return pageCompareBaseline(g.browserCapture, payload.label as string | undefined);
 
     case 'getErrorSnapshots': {
       const typed = typedQuery(payload, ERROR_SNAPSHOTS_QUERY_TYPES);

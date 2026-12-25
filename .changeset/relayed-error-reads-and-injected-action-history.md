@@ -7,6 +7,10 @@ Relayed error reads answer the declared shapes, and the injected runtime records
 
 A relayed `getErrorSnapshots` answers `{ snapshots, count }` of real error snapshots, with `recentActions`, instead of raw console errors. `getHealthReport` answers a `HealthReport` and honours `windowMs`, and `getErrorReport` answers `{ health, recentErrors, activeSession, snapshots }`. `startErrorSession`, `endErrorSession` and `getErrorSessions` answer `{ sessionId }`, `ErrorSessionSummary | null` and `ErrorSessionSummary[]`. All six now come from the same code as the handlers `createHandlers` builds. A visible framework error overlay now makes the health `broken` in the error report too, not only in the health report. `GET /control/health` reads a `windowMs` query value as a number and refuses one that is not positive.
 
+A relayed `captureErrorBaseline` answers `{ label, capturedAt, fingerprintCount }` and `compareErrorBaseline` answers a `BaselineComparison`, from the same code as `createHandlers`. Both transports refuse a comparison with no capture as UNKNOWN.
+
+A stopped capture that holds errors is now served, marked `recording: false`, by the health report and the error report, on both transports. It used to be refused when the health still scored `healthy`. Such a served health is `degraded`, never `healthy`. A health read whose window holds no error is still UNKNOWN, and so is a report that holds nothing. A `healthy` summary with an error below the degraded threshold now counts it, instead of saying "no errors".
+
 The page keeps its error snapshots and sessions on the browser capture it installs, from the moment of each error. A capture without them (an older SDK's, or one the app supplied) is refused as `UB-OBS-PRODUCER-NOT-RUN`, never answered with an empty list. The new `debug` exports `attachErrorSnapshots` and `errorStateOf` attach that state to a capture.
 
 The injected runtime collects action history and metrics by default: the newest 1000 actions it ran, in page memory only, holding no params, result or error text. Turn it off with `metrics: false` in `window.__uiBridgeInjectedConfig`, the `injected` transport's `metrics` option, or `ui-bridge-inject --no-metrics`. `window.__uiBridgeInjected.execute` can be called with no payload.
@@ -17,4 +21,5 @@ Breaking in this release:
 - A relayed `getErrorSnapshots` no longer has `timestamp`, and its `snapshots` entries are error snapshots, not console errors.
 - A relayed `startErrorSession` no longer answers `startTime`; `endErrorSession` no longer answers `{ session, timestamp }`; `getErrorSessions` no longer answers `{ sessions, activeSession }`.
 - A relayed error session that a capture stop cut off is left out of `getErrorSessions`, or makes it UNKNOWN, as in process.
+- A relayed `captureErrorBaseline` no longer answers `success`, `errorCount` or `timestamp`, and `compareErrorBaseline` no longer answers `baseline` or `current`; its `newErrors` is a list of classified events, not a count.
 - `getActionHistory` and `getMetrics` on an injected page answer by default instead of refusing.

@@ -269,7 +269,7 @@ describe('capture reads with no capture in the realm answer CAPTURE_UNAVAILABLE'
     ['getNetworkChains', {}, 'chains'],
     ['getErrorSnapshots', {}, 'snapshots'],
     ['getErrorReport', {}, 'health'],
-    ['captureErrorBaseline', { label: 'no-capture-baseline' }, 'errorCount'],
+    ['captureErrorBaseline', { label: 'no-capture-baseline' }, 'fingerprintCount'],
   ] as const)('%s %j — no `%s` default', async (action, payload, replaced) => {
     const r = await executeCommand(action, payload, emptyBridge);
     expectUnavailable(r, 'CAPTURE_UNAVAILABLE');
@@ -407,10 +407,6 @@ describe('capture reads over a capture that has stopped', () => {
       const r = await afterStop(
         async () => {
           await logAnError();
-          // Enough distinct errors that the health is not `healthy`, which a
-          // stopped capture's health and report are never served as.
-          console.error('the second error');
-          console.error('the third error');
           await window.fetch('/api/orders');
         },
         () => executeCommand(action, payload, emptyBridge)
@@ -551,13 +547,13 @@ describe('capture reads with a capture present (controls)', () => {
   it('captureErrorBaseline / compareErrorBaseline measure', async () => {
     const label = uniqueLabel();
     const r = (await withCapture(async () => {
-      const base = (await executeCommand('captureErrorBaseline', { label }, emptyBridge)) as {
-        success: boolean;
-      };
-      expect(base.success).toBe(true);
+      expect(await executeCommand('captureErrorBaseline', { label }, emptyBridge)).toMatchObject({
+        label,
+        fingerprintCount: 0,
+      });
       return executeCommand('compareErrorBaseline', { label }, emptyBridge);
-    })) as { newErrors: number };
-    expect(typeof r.newErrors).toBe('number');
+    })) as { newErrors: unknown[] };
+    expect(r.newErrors).toEqual([]);
   });
 
   it('startErrorSession / endErrorSession run a session', async () => {

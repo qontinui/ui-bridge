@@ -226,14 +226,14 @@ it('after a crash took the app and its provider away, what led there can still b
   await expect(act(async () => crash())).rejects.toThrow('the orders list is not an array');
   expect(container.innerHTML).toBe('');
 
-  expect(await relayed('getErrorSnapshots')).toMatchObject({
-    snapshots: expect.arrayContaining([
-      expect.objectContaining({
-        error: expect.objectContaining({ message: 'GET /orders answered an object' }),
-      }),
-    ]),
+  const held = expect.arrayContaining([
+    expect.objectContaining({ message: 'GET /orders answered an object' }),
+  ]);
+  expect(await relayed('getHealthReport')).toMatchObject({
+    status: expect.not.stringMatching('healthy'),
     recording: false,
   });
+  expect(await relayed('getErrorReport')).toMatchObject({ recentErrors: held, recording: false });
 });
 
 it('control: where window.fetch can be replaced, the capture is installed and read', async () => {
