@@ -179,6 +179,7 @@ describe('planted wrong answers', () => {
     expect(failures(r.verdicts)).toContain(`${check}:${cls}`);
   });
 
+  // type-boundary: a null occludedPct is the malformed answer under test; the type forbids it
   it.each([Number.NaN, -0.5, null as unknown as number])(
     'occludedPct %s is not "no cover"',
     async (value) => {

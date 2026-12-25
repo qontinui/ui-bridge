@@ -80,11 +80,12 @@ export type Counts = Partial<Record<Category, number>>;
 
 /**
  * The roots of every workspace package: each `packages/<name>/` directory's
- * `src/`, `tests/` and root `__tests__/`, discovered from the directory listing
+ * `src/`, `tests/`, root `__tests__/` and `oracle/` (a known-answer oracle and its
+ * self-tests, never built into `dist`), discovered from the directory listing
  * rather than a hand list, so a new package is censused by default. Everything
- * under `tests/` and `__tests__/` is test code; under `src/`, `testFiles` decides.
+ * under a root other than `src/` is test code; under `src/`, `testFiles` decides.
  */
-export const TEST_ROOT_NAMES = ['src', 'tests', '__tests__'] as const;
+export const TEST_ROOT_NAMES = ['src', 'tests', '__tests__', 'oracle'] as const;
 export function discoverRoots(): string[] {
   const roots: string[] = [];
   for (const pkg of readdirSync(join(REPO_ROOT, 'packages'), { withFileTypes: true })) {
@@ -397,7 +398,7 @@ export function tsFilesUnder(dir: string): number {
  * Every test-only TypeScript file under `dir`, repo-relative with `/`: each
  * `*.test.ts(x)` / `*.test-d.ts`, every `.ts(x)` helper module inside a
  * `__tests__/`, `__fixtures__/`, `test-support/` or `fixtures/` directory (or
- * anywhere under a `tests/` / `__tests__/` root, which the caller marks), the
+ * anywhere under a root other than `src/`, which the caller marks), the
  * vitest setup file (`test-setup.ts`) and any `*-test-fixture.ts(x)` beside the
  * code (shared builders and seams are test code too, and an escape moved into
  * one is still an escape).

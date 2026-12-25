@@ -8,7 +8,7 @@
  * invisible. This file counts those escapes in every package's test code — each
  * `*.test.ts(x)` / `*.test-d.ts` file, every helper module under a
  * `__tests__/`, `__fixtures__/`, `test-support/` or `fixtures/` directory, and
- * everything under a package's `tests/` or root `__tests__/`. What counts as an
+ * everything under a package's `tests/`, root `__tests__/` or `oracle/`. What counts as an
  * escape (five categories), what marks one as a kept boundary, and which files
  * are test code are the shared rule in `__fixtures__/escape-census.ts`;
  * `production-escape-census.test.ts` walks the exact complement with the same
@@ -81,6 +81,7 @@ const ROOT_FLOORS: Record<string, { minFiles: number; helper?: string }> = {
   'packages/ui-bridge-headless/src': { minFiles: 15 },
   'packages/ui-bridge-native/src': { minFiles: 75 },
   'packages/ui-bridge-python/tests': { minFiles: 0 },
+  'packages/ui-bridge-scene/oracle': { minFiles: 45 },
   'packages/ui-bridge-scene/src': { minFiles: 35 },
   'packages/ui-bridge-server/src': { minFiles: 3 },
   'packages/ui-bridge-wrapper/src': { minFiles: 0 },
@@ -116,6 +117,7 @@ const BOUNDARY_PINS: Record<string, Counts> = {
   'packages/ui-bridge-native/src/server/__fixtures__/specs-modules.ts': { doubleCast: 1 },
   'packages/ui-bridge-native/src/server/__tests__/control-tap.test.ts': { partialCast: 1 },
   'packages/ui-bridge-native/src/server/__tests__/pairing.test.ts': { doubleCast: 3 },
+  'packages/ui-bridge-scene/oracle/selftest/planted.oracle.ts': { doubleCast: 1 },
   'packages/ui-bridge-scene/src/loaders/gltf-entities.test.tsx': { doubleCast: 2 },
   'packages/ui-bridge-scene/src/registry/scene-digest-transform.test.tsx': { doubleCast: 2 },
   'packages/ui-bridge-wrapper/tests/live-transport-screenshot.test.ts': { partialCast: 1 },

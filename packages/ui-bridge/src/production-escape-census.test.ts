@@ -30,7 +30,7 @@
  *   it a published package), so a new one is a reviewed edit there.
  *
  * Scope: "complement" means within each package's `src/`. Files at a package's
- * root (`tsup.config.ts`, `vitest.config.ts`) and its `tests/` / `__tests__/`
+ * root (`tsup.config.ts`, `vitest.config.ts`) and its `tests/` / `__tests__/` / `oracle/`
  * trees are build and test tooling, walked by neither census or (for the test
  * trees) by the test census alone.
  *
