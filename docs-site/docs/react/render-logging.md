@@ -4,513 +4,234 @@ sidebar_position: 5
 
 # Render Logging
 
-Render logging captures DOM snapshots and UI state changes automatically. This enables AI agents and test frameworks to verify what's displayed without parsing HTML or using visual screenshots.
+The render log is a list of what the page showed and when: snapshots of its visible elements, the DOM changes
+between them, and navigations. A test or an AI agent reads it to see what happened on the page.
 
-## Overview
+It reads the DOM, so it runs in a web page: a browser tab, or the webview of a Tauri app. For React Native,
+which has no DOM, the [Mobile guide](../guides/mobile) shows a log that you build in your app.
 
-Render logging provides:
+## Turn It On
 
-- **DOM Snapshots**: Structured capture of page content (headings, buttons, forms, etc.)
-- **Route Change Detection**: Automatic capture on navigation
-- **Mutation Tracking**: Capture when significant UI changes occur
-- **Structured Data**: JSON output for easy parsing and verification
-
-## How It Works
-
-```
-┌─────────────────────────────────────────────────────────┐
-│                   RenderLogManager                      │
-├─────────────────────────────────────────────────────────┤
-│  Capture Triggers:                                      │
-│  • On mount (initial render)                           │
-│  • On route/navigation change                          │
-│  • On significant DOM mutations (debounced)            │
-│  • Manual trigger via API                              │
-│                                                         │
-│  Captured Data:                                         │
-│  • Page info (title, URL, viewport)                    │
-│  • Text content (headings, buttons, labels)            │
-│  • Form state (inputs, values, validation)             │
-│  • Interactive elements (with visibility/bounds)       │
-│  • Error messages and loading indicators               │
-└─────────────────────────────────────────────────────────┘
-```
-
-## Quick Start
-
-### Web / Next.js
+The log is off until you turn the feature on:
 
 ```tsx
-// lib/ui-bridge/RenderLogWrapper.tsx
-'use client';
+import { UIBridgeProvider } from '@qontinui/ui-bridge/react';
 
-import { useEffect, useRef, useCallback, type ReactNode } from 'react';
-import { usePathname } from 'next/navigation';
+export function App({ children }: { children: React.ReactNode }) {
+  return (
+    <UIBridgeProvider
+      features={{ renderLog: true }}
+      config={{ maxLogEntries: 500, captureChanges: true }}
+    >
+      {children}
+    </UIBridgeProvider>
+  );
+}
+```
+
+The provider creates the log when it mounts, so turning the feature on later has no effect.
+
+Two `config` options belong to it:
+
+| Option           | Default | Description                                                                   |
+| ---------------- | ------- | ----------------------------------------------------------------------------- |
+| `maxLogEntries`  | `1000`  | Entries kept in memory. When the log is full, each new entry drops the oldest |
+| `captureChanges` | `true`  | Record DOM changes. Turn it off to use less memory                            |
+
+## When an Entry Is Written
+
+| Entry type                       | Written                                                                                                                                 |
+| -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `snapshot`                       | When the log starts, after each navigation, and whenever you capture one                                                                |
+| `navigation`                     | When the address changes through `pushState`, `replaceState`, or back and forward                                                       |
+| `change`                         | Just before the next snapshot: one entry with the changes since the last one (past 2000 waiting changes, only the newest 1000 are kept) |
+| `interaction`, `error`, `custom` | Only when your app calls `logInteraction()`, `logError()` or `logCustom()`                                                              |
+
+A change is therefore not in the log until something captures a snapshot. To see the changes that an action
+made, capture a snapshot after it.
+
+A snapshot that a navigation caused has `metadata: { trigger: 'navigation' }`.
+
+## Use It in a Component
+
+### The hook's three methods
+
+`useUIBridge()` has three methods for the log:
+
+```tsx
+import { useUIBridge } from '@qontinui/ui-bridge/react';
+
+export function RenderLogButtons() {
+  const { captureRenderLog, getRenderLogEntries, clearRenderLog } = useUIBridge();
+
+  return (
+    <>
+      <button onClick={() => captureRenderLog()}>Capture</button>
+      <button onClick={async () => console.log(await getRenderLogEntries())}>Print</button>
+      <button onClick={() => clearRenderLog()}>Clear</button>
+    </>
+  );
+}
+```
+
+They are safe to call when the feature is off: `getRenderLogEntries()` then resolves to an empty list, and the
+other two do nothing.
+
+### The manager
+
+For everything else, take the manager from the context. It is `undefined` when the feature is off:
+
+```tsx
 import { useUIBridgeOptional } from '@qontinui/ui-bridge/react';
 
-export function RenderLogWrapper({ children }: { children: ReactNode }) {
-  const pathname = usePathname();
-  const bridge = useUIBridgeOptional();
-  const lastPathRef = useRef<string | null>(null);
+export function SaveButton({ save }: { save: () => Promise<void> }) {
+  const renderLog = useUIBridgeOptional()?.renderLog;
 
-  // Capture on route change
-  useEffect(() => {
-    if (!bridge?.renderLog || lastPathRef.current === pathname) return;
-    lastPathRef.current = pathname;
-
-    setTimeout(() => {
-      bridge.renderLog.captureSnapshot({ trigger: 'route_change', pathname });
-    }, 100);
-  }, [pathname, bridge]);
-
-  return <>{children}</>;
-}
-```
-
-```tsx
-// app/layout.tsx
-import { UIBridgeProvider } from '@qontinui/ui-bridge/react';
-import { RenderLogWrapper } from '@/lib/ui-bridge/RenderLogWrapper';
-
-export default function RootLayout({ children }) {
-  return (
-    <UIBridgeProvider features={{ renderLog: true }}>
-      <RenderLogWrapper>{children}</RenderLogWrapper>
-    </UIBridgeProvider>
-  );
-}
-```
-
-### Tauri Desktop
-
-The Tauri implementation uses a custom storage backend that persists logs to the filesystem.
-
-```tsx
-// lib/ui-bridge/RenderLogWrapper.tsx
-import { useRenderLogManager } from './useRenderLogManager';
-
-export function RenderLogWrapper({
-  children,
-  activeTab,
-  taskRunId,
-}: {
-  children: ReactNode;
-  activeTab: string;
-  taskRunId?: number;
-}) {
-  useRenderLogManager({
-    enabled: import.meta.env.DEV,
-    activeTab,
-    taskRunId,
-    captureOnNavigation: true,
-    captureChanges: true,
-  });
-
-  return <>{children}</>;
-}
-```
-
-```tsx
-// App.tsx
-import { UIBridgeProvider } from '@qontinui/ui-bridge';
-import { RenderLogWrapper } from './lib/ui-bridge';
-
-function App() {
-  const [activeTab, setActiveTab] = useState('home');
-
-  return (
-    <UIBridgeProvider features={{ renderLog: true }}>
-      <RenderLogWrapper activeTab={activeTab}>
-        <YourApp />
-      </RenderLogWrapper>
-    </UIBridgeProvider>
-  );
-}
-```
-
-### React Native / Expo
-
-React Native doesn't have a DOM, so render logging captures screen changes and component state instead.
-
-```tsx
-// lib/render-log/RenderLogProvider.tsx
-import { createContext, useContext, useEffect, useState } from 'react';
-import { usePathname } from 'expo-router';
-
-const RenderLogContext = createContext(null);
-
-export function RenderLogProvider({ children }) {
-  const pathname = usePathname();
-  const [logs, setLogs] = useState([]);
-
-  // Capture screen changes
-  useEffect(() => {
-    setLogs((prev) => [
-      ...prev,
-      {
-        type: 'screen_change',
-        timestamp: Date.now(),
-        screen: pathname,
-      },
-    ]);
-  }, [pathname]);
-
-  return (
-    <RenderLogContext.Provider value={{ logs, logRender }}>{children}</RenderLogContext.Provider>
-  );
-}
-```
-
-```tsx
-// app/_layout.tsx
-import { RenderLogProvider } from '@/lib/render-log';
-
-export default function RootLayout() {
-  return (
-    <RenderLogProvider>
-      <AppContent />
-    </RenderLogProvider>
-  );
-}
-```
-
-## Captured Data
-
-### DOM Snapshot Structure
-
-```typescript
-interface DOMSnapshot {
-  id: string;
-  timestamp: number;
-  captureType: 'mount' | 'route_change' | 'mutation' | 'manual';
-
-  page: {
-    title: string;
-    url: string;
-    viewport: { width: number; height: number };
-    scroll: { x: number; y: number };
+  const onClick = async () => {
+    await save();
+    await renderLog?.captureSnapshot({ trigger: 'saved' });
+    const latest = await renderLog?.getLatestSnapshot();
+    console.log(latest?.data.elements.length);
   };
 
-  textContent: {
-    headings: Array<{ level: number; text: string }>;
-    buttons: string[];
-    links: Array<{ text: string; href: string }>;
-    labels: string[];
-    paragraphs: string[];
-    listItems: string[];
-  };
-
-  forms: Array<{
-    id?: string;
-    action?: string;
-    inputs: Array<{
-      name?: string;
-      type: string;
-      value?: string;
-      placeholder?: string;
-      required: boolean;
-      disabled: boolean;
-    }>;
-  }>;
-
-  images: Array<{
-    src: string;
-    alt?: string;
-    width: number;
-    height: number;
-  }>;
-
-  elements: Array<{
-    id?: string;
-    tag: string;
-    testId?: string;
-    selector: string;
-    text?: string;
-    visible: boolean;
-    rect: { x: number; y: number; width: number; height: number };
-  }>;
-
-  stats: {
-    elementCount: number;
-    interactiveCount: number;
-    captureTimeMs: number;
-  };
+  return <button onClick={onClick}>Save</button>;
 }
 ```
 
-### React Native Render Log Entry
+| Method                                      | What it does                                                              |
+| ------------------------------------------- | ------------------------------------------------------------------------- |
+| `captureSnapshot(metadata?)`                | Writes a snapshot, with your metadata on the entry, and returns the entry |
+| `flushChanges()`                            | Writes the changes that are waiting, without a snapshot                   |
+| `getEntries({ type, since, until, limit })` | Returns entries, oldest first. `limit` keeps the newest                   |
+| `getLatestSnapshot()`                       | Returns the newest snapshot entry, or `null`                              |
+| `logInteraction(eventType, details)`        | Writes an `interaction` entry                                             |
+| `logError(message, details?)`               | Writes an `error` entry                                                   |
+| `logCustom(data, metadata?)`                | Writes a `custom` entry                                                   |
+| `count()`                                   | Returns the number of entries                                             |
+| `clear()`                                   | Removes every entry, and the changes that are waiting                     |
 
-```typescript
-interface RenderLogEntry {
-  id: string;
-  type: 'screen_change' | 'component_render' | 'interaction' | 'state_change';
-  timestamp: number;
-  source: string;
-  trigger: string;
-  data: Record<string, unknown>;
-}
-```
+## What a Snapshot Holds
 
-## Configuration
+A snapshot entry's `data` is a `DOMSnapshot`:
 
-### RenderLogManager Options
+| Field               | Description                                                 |
+| ------------------- | ----------------------------------------------------------- |
+| `timestamp`         | When it was taken                                           |
+| `url`, `title`      | The page's address and title                                |
+| `viewport`          | `width`, `height`, `scrollX`, `scrollY`                     |
+| `elements`          | The visible elements, in document order                     |
+| `totalNodeCount`    | How many elements the capture visited, hidden ones included |
+| `captureDurationMs` | How long the capture took                                   |
 
-```typescript
-interface RenderLogOptions {
-  // Storage backend (in-memory, file, or custom)
-  storage?: RenderLogStorage;
+Each of its `elements`:
 
-  // Capture on navigation changes
-  captureOnNavigation?: boolean;
+| Field            | Description                                                                                  |
+| ---------------- | -------------------------------------------------------------------------------------------- |
+| `identifier`     | The ways to find the element again: test id, `id`, selector, XPath                           |
+| `bestId`         | The best of those as one string                                                              |
+| `tagName`        | The tag, in lower case                                                                       |
+| `role`           | The `role` attribute, when it has one                                                        |
+| `accessibleName` | Its accessible name. The field is absent when it has none                                    |
+| `textContent`    | Its text, cut to 200 characters                                                              |
+| `state`          | The same state that the control endpoints report: visible, enabled, `rect` and so on         |
+| `attributes`     | The attributes that matter for automation, such as `id`, `href`, `value` and `aria-expanded` |
+| `childCount`     | How many child elements it has                                                               |
+| `depth`          | How deep it is below `<body>`                                                                |
 
-  // Capture DOM mutations
-  captureChanges?: boolean;
+`accessibleName` is the element's `state.accessibleName`, the name the control endpoints report. It follows the
+standard order, so `aria-labelledby` wins over `aria-label`.
 
-  // Periodic snapshot interval (ms)
-  snapshotInterval?: number;
+A snapshot visits elements up to 50 levels deep and holds at most 5000 of them.
 
-  // Capture options
-  captureOptions?: {
-    interactiveOnly?: boolean;
-    includeHidden?: boolean;
-    maxTextLength?: number;
-    maxElements?: number;
-  };
+### Without the log
 
-  // Maximum log entries to keep
-  maxEntries?: number;
+`captureDOMSnapshot()` takes the same snapshot and writes it nowhere. Its options narrow it:
 
-  // Callback on new entry
-  onEntry?: (entry: RenderLogEntry) => void;
-}
-```
+```ts
+import { captureDOMSnapshot } from '@qontinui/ui-bridge';
 
-### Tauri-Specific Options
-
-```typescript
-interface UseRenderLogManagerOptions {
-  enabled?: boolean;
-  activeTab?: string;
-  taskRunId?: number;
-  captureOnNavigation?: boolean;
-  captureChanges?: boolean;
-  changeDebounceMs?: number;
-  interactiveOnly?: boolean;
-  includeHidden?: boolean;
-  maxEntries?: number;
-}
-```
-
-## Capture Triggers
-
-### Automatic Triggers
-
-| Trigger        | When                    | Default     |
-| -------------- | ----------------------- | ----------- |
-| `mount`        | Initial render          | ✅ Enabled  |
-| `route_change` | URL/route changes       | ✅ Enabled  |
-| `mutation`     | Significant DOM changes | ✅ Enabled  |
-| `interval`     | Periodic snapshots      | ❌ Disabled |
-
-### Manual Capture
-
-```tsx
-const { renderLog } = useUIBridge();
-
-// Full DOM snapshot
-await renderLog.captureSnapshot({ trigger: 'manual' });
-
-// Quick summary (lighter weight)
-await renderLog.captureQuick('user_action');
-```
-
-## Mutation Detection
-
-Not all DOM changes trigger a capture. The system filters for "significant" mutations:
-
-**Captured:**
-
-- Element nodes added/removed
-- Data attributes changed (`data-*`)
-- State attributes changed (`aria-expanded`, `data-state`)
-
-**Ignored:**
-
-- Text node changes only
-- Animation classes (`animate-*`, `transition-*`)
-- Script/style elements
-- Elements marked with `data-no-capture`
-
-### Excluding Elements from Mutation Tracking
-
-```html
-<div data-no-capture>
-  <!-- Changes here won't trigger captures -->
-  <span class="constantly-updating">...</span>
-</div>
-```
-
-## Storage Backends
-
-### In-Memory (Default)
-
-```typescript
-const storage = new InMemoryRenderLogStorage(1000); // max 1000 entries
-```
-
-### File-Based (Tauri)
-
-```typescript
-// TauriRenderLogStorage writes to .dev-logs/render.log
-const storage = new TauriRenderLogStorage({
-  maxEntries: 1000,
-  taskRunId: 123,
+const buttonsAndLinks = captureDOMSnapshot({
+  interactiveOnly: true,
+  excludeSelectors: ['nav a'],
+  maxElements: 200,
 });
 ```
 
-### Custom Storage
+## What a Change Holds
 
-```typescript
-class CustomStorage implements RenderLogStorage {
-  async append(entry: RenderLogEntry): Promise<void> {
-    // Send to analytics, database, etc.
-  }
+A `change` entry's `data` is a list. Each change has a `timestamp`, the `elementId` and `tagName` of the element
+it happened on, a `type`, and `details`:
 
-  async getEntries(options?: GetEntriesOptions): Promise<RenderLogEntry[]> {
-    // Retrieve entries
-  }
+| `type`      | `details`                               |
+| ----------- | --------------------------------------- |
+| `attribute` | `attributeName`, `oldValue`, `newValue` |
+| `added`     | `addedNodes`: how many nodes were added |
+| `removed`   | `removedNodes`: how many were removed   |
 
-  async clear(): Promise<void> {
-    // Clear storage
-  }
+An edit inside an existing text node is not recorded.
 
-  async count(): Promise<number> {
-    // Return entry count
-  }
-}
-```
+## Private Data
 
-## Accessing Logs
+Mark an element with `data-bridge-redact="true"` and it becomes a redaction boundary: text, names and attribute
+values inside it read `[REDACTED]`, in snapshots and in changes. The `value` of a password field is always redacted.
 
-### Via HTTP API
+An element's `id` and test id are never redacted: they appear in `identifier`, `bestId` and a change's
+`elementId`. Do not put private data in them.
+
+Changes are recorded shortly after they happen. When the same batch of changes also removed a node, moved a
+boundary or changed an input's `type`, the log cannot tell what was private before, so every attribute value in
+that batch is redacted.
+
+What your app writes with `logInteraction()`, `logError()` or `logCustom()` is stored as you pass it.
+
+## Read It From Outside the Page
+
+### HTTP
 
 ```bash
-# Get all entries
-GET /ui-bridge/render-log
+# The five newest snapshots
+curl "http://localhost:3000/api/ui-bridge/render-log?type=snapshot&limit=5"
 
-# Get recent entries
-GET /ui-bridge/render-log?limit=10
-
-# Get entries by type
-GET /ui-bridge/render-log?type=snapshot
-
-# Clear logs
-DELETE /ui-bridge/render-log
+# Capture one now
+curl -X POST http://localhost:3000/api/ui-bridge/render-log/snapshot
 ```
 
-### Via Python Client
+When the feature is off, these answer `RENDER_LOG_UNAVAILABLE` instead of an empty list. See
+[Render Log Endpoints](../api/render-log-endpoints).
+
+### Python
 
 ```python
 from ui_bridge import UIBridgeClient
 
-client = UIBridgeClient("http://localhost:3000")
+client = UIBridgeClient("http://localhost:3000", api_path="/api/ui-bridge")
 
-# Get all entries
-entries = client.get_render_log()
+client.render_log.snapshot()  # {'captured': True, 'timestamp': ...}
 
-# Get latest snapshot
-snapshot = client.get_latest_snapshot()
+for entry in client.render_log.get(entry_type="snapshot", limit=1):
+    print(entry.id, entry.type, entry.timestamp)
+    print([element["bestId"] for element in entry.data["elements"]])
 
-# Clear logs
-client.clear_render_log()
+client.render_log.clear()
 ```
 
-### Via React Hook
+`get()` returns a list of `RenderLogEntry`, with the fields `id`, `type`, `timestamp`, `data` and `metadata`.
+`data` is the entry's data as plain dictionaries and lists. All three methods raise `UIBridgeError` with the code
+`UB-OBS-PRODUCER-NOT-RUN` when the feature is off.
 
-```tsx
-const { renderLog } = useUIBridge();
+## Keep It Somewhere Else
 
-// Get entries
-const entries = await renderLog.getEntries({ limit: 10 });
+The provider keeps its log in memory, and a reload empties it. To write entries to a file or a database, build
+your own `RenderLogManager` with a `storage` that implements `RenderLogStorage` (`append`, `getEntries`, `clear`,
+`count`). The [Tauri guide](../guides/tauri#2-add-render-logging-with-tauri-storage) has a complete one that writes
+to a file. The render log endpoints and the hook read the provider's log, not one that you build.
 
-// Get latest snapshot
-const snapshot = await renderLog.getLatestSnapshot();
-
-// Clear
-await renderLog.clear();
-```
-
-## Use Cases
-
-### AI Agent Verification
-
-```python
-# AI agent verifies form was filled correctly
-snapshot = client.get_latest_snapshot()
-
-for form in snapshot.data.forms:
-    email_input = next(i for i in form.inputs if i.name == 'email')
-    assert email_input.value == 'user@example.com'
-```
-
-### Test Automation
-
-```python
-# Verify page content after navigation
-client.click('nav-about')
-time.sleep(0.5)
-
-snapshot = client.get_latest_snapshot()
-headings = [h.text for h in snapshot.data.textContent.headings]
-assert 'About Us' in headings
-```
-
-### Debugging
-
-```python
-# Get all captures during a session
-entries = client.get_render_log()
-
-for entry in entries:
-    print(f"{entry.timestamp}: {entry.type} - {entry.trigger}")
-    if entry.type == 'error':
-        print(f"  Error: {entry.data.message}")
-```
-
-## Performance Tips
-
-1. **Enable only in development**: Render logging adds overhead
-
-   ```tsx
-   <UIBridgeProvider features={{ renderLog: process.env.NODE_ENV === 'development' }}>
-   ```
-
-2. **Use debouncing**: Mutation captures are debounced by default (500ms)
-
-3. **Limit element count**: Configure `maxElements` to cap captured elements
-
-   ```typescript
-   captureOptions: {
-     maxElements: 500;
-   }
-   ```
-
-4. **Use quick captures**: For frequent updates, use `captureQuick()` instead of full snapshots
-
-5. **Exclude noisy elements**: Mark constantly-updating elements with `data-no-capture`
-
-## Platform Comparison
-
-| Feature           | Web/Next.js    | Tauri             | React Native   |
-| ----------------- | -------------- | ----------------- | -------------- |
-| DOM Snapshots     | ✅ Full        | ✅ Full           | ❌ N/A         |
-| Route Detection   | ✅ usePathname | ✅ activeTab prop | ✅ usePathname |
-| Mutation Observer | ✅ Yes         | ✅ Yes            | ❌ N/A         |
-| File Storage      | ❌ API only    | ✅ .dev-logs/     | ❌ In-memory   |
-| Component Logging | ✅ Optional    | ✅ Optional       | ✅ Primary     |
+Your own manager also takes `captureOnNavigation`, `snapshotInterval` (a snapshot every so many milliseconds),
+`captureOptions` (the options of `captureDOMSnapshot`) and `onEntry` (called with each entry). Call its `start()`
+and `stop()` yourself.
 
 ## Next Steps
 
 - [Auto-Registration](./auto-registration) - Automatic element registration
-- [API Reference](../api/render-log-endpoints) - HTTP API details
+- [Render Log Endpoints](../api/render-log-endpoints) - The HTTP API
 - [Platform Guides](../guides/web) - Platform-specific setup

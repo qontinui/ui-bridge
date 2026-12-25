@@ -30,7 +30,7 @@ Enable or disable specific features:
 <UIBridgeProvider
   features={{
     control: true, // HTTP control API (default: true)
-    renderLog: true, // Render logging (default: true)
+    renderLog: true, // Render logging (default: false)
     debug: false, // Debug tools (default: false)
   }}
 >
@@ -74,7 +74,7 @@ Enable debug features in development:
 | Prop                 | Type        | Default        | Description                    |
 | -------------------- | ----------- | -------------- | ------------------------------ |
 | `features.control`   | `boolean`   | `true`         | Enable HTTP control endpoints  |
-| `features.renderLog` | `boolean`   | `true`         | Enable render logging          |
+| `features.renderLog` | `boolean`   | `false`        | Enable render logging          |
 | `features.debug`     | `boolean`   | `false`        | Enable debug overlay and tools |
 | `config.serverPort`  | `number`    | `9876`         | Port for standalone server     |
 | `config.apiPath`     | `string`    | `'/ui-bridge'` | API path prefix                |
@@ -94,13 +94,15 @@ function MyComponent() {
   const elements = bridge.elements;
   const components = bridge.components;
 
-  // Execute actions
-  bridge.executeAction('button-id', 'click');
+  const handleClick = async () => {
+    // Execute actions
+    await bridge.executeAction('button-id', { action: 'click' });
 
-  // Capture snapshot
-  const snapshot = bridge.captureSnapshot();
+    // Take a snapshot of the registered elements and components
+    const snapshot = bridge.createSnapshot();
+  };
 
-  return <div>...</div>;
+  return <button onClick={handleClick}>Run</button>;
 }
 ```
 

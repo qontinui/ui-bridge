@@ -447,7 +447,8 @@ export function UIBridgeProvider({
       registry,
       executor,
       workflowEngine,
-      renderLog,
+      // A log that was stopped because the feature was turned off holds old entries.
+      renderLog: features.renderLog ? renderLog : undefined,
       metrics,
       navigationTracker,
       shortcutTracker,

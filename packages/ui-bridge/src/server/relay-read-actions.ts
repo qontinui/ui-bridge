@@ -39,8 +39,7 @@ export const RELAY_READ_ACTIONS: ReadonlySet<string> = new Set([
   // `getConsoleSince` / `getRecent` / `getSince`) and groups in a local map.
   // It clears nothing: `clearConsoleErrors` is a separate action, absent here.
   'getConsoleErrors',
-  // `case 'getRenderLog':` reads `renderLog.getEntries()` /
-  // `getRenderLogEntries()` and filters a copy. It clears nothing:
+  // `case 'getRenderLog':` reads `renderLog.getEntries()` and filters a copy. It clears nothing:
   // `clearRenderLog` is a separate action, absent here.
   'getRenderLog',
   // `case 'getElementReactState':` reads one registration and returns

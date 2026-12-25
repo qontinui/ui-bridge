@@ -261,10 +261,11 @@ export const INTERNAL_CODE_TO_CANONICAL: Readonly<Record<string, UiBridgeErrorCo
   NETWORK_ERROR: 'UB-NET-ERROR',
   // A read whose instrument is not running (`core/instrument-unavailable.ts`
   // `createInstrumentUnavailable`, used in the page and by the direct
-  // transport): no browser capture, no idle detector. The observation is unknown — neither "no
-  // errors" nor "idle". The raw code stays in `failureDetails.errorCode`.
+  // transport): no browser capture, no idle detector, no render log. The observation is
+  // unknown — neither "no errors" nor "idle" nor "no entries". The raw code stays in `failureDetails.errorCode`.
   CAPTURE_UNAVAILABLE: 'UB-OBS-PRODUCER-NOT-RUN',
   IDLE_DETECTOR_UNAVAILABLE: 'UB-OBS-PRODUCER-NOT-RUN',
+  RENDER_LOG_UNAVAILABLE: 'UB-OBS-PRODUCER-NOT-RUN',
   // Node socket errors, which carry their cause as a string `code`.
   ECONNREFUSED: 'UB-NET-ERROR',
   ECONNRESET: 'UB-NET-ERROR',

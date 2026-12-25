@@ -21,6 +21,7 @@ import { createRelayHandlers } from './relay-handlers';
 import { createNextRouteHandlers } from './nextjs';
 import { executeCommand, type BridgeAccess } from '../react/commandHandlers';
 import { setBridgeGlobal } from '../core/__fixtures__/bridge-global';
+import { InMemoryRenderLogStorage, RenderLogManager } from '../render-log';
 
 const BASE = '/api/ui-bridge';
 type Routes = ReturnType<typeof createNextRouteHandlers>;
@@ -34,7 +35,7 @@ const emptyBridge: BridgeAccess = {
 
 function call(
   routes: Routes,
-  method: 'GET' | 'POST',
+  method: 'GET' | 'POST' | 'DELETE',
   path: string,
   options: { caller?: string; body?: unknown; signal?: AbortSignal } = {}
 ): Promise<Response> {
@@ -238,5 +239,71 @@ describe("the page's real no-capture answer for the other capture reads, relayed
     expect(answer.code).toBe('UB-OBS-PRODUCER-NOT-RUN');
     expect(answer.data?.failureDetails?.errorCode).toBe('CAPTURE_UNAVAILABLE');
     expect(answer.data?.[replaced]).toBeUndefined();
+  });
+});
+
+describe("the page's render log, relayed (plan 2026-12-24-ui-bridge-docs-use-members-that-do-not-exist-and-no-check-sees-it, Phase 3)", () => {
+  /** One request, answered by the tab's real dispatcher over `bridge`. */
+  async function relayed(
+    method: 'GET' | 'POST' | 'DELETE',
+    path: string,
+    action: string,
+    bridge: BridgeAccess
+  ) {
+    const pending = call(routes, method, path, { caller: 'user-a' });
+    const cmd = await tab.command(action);
+    const result = (await executeCommand(
+      action,
+      (cmd.payload ?? {}) as Record<string, unknown>,
+      bridge
+    )) as { success?: boolean; error?: string };
+    await call(routes, 'POST', '/commands', {
+      caller: 'user-a',
+      body: {
+        commandId: cmd.commandId,
+        success: result.success !== false,
+        result,
+        tabId: 'tab-a',
+        streamId: tab.streamId(),
+        ...(result.error ? { error: result.error } : {}),
+      },
+    });
+    return (await (await pending).json()) as {
+      success: boolean;
+      code?: string;
+      data?: Array<{ id: string }> & { failureDetails?: { errorCode?: string } };
+    };
+  }
+
+  it.each([
+    ['GET', '/render-log', 'getRenderLog'],
+    ['DELETE', '/render-log', 'clearRenderLog'],
+    ['POST', '/render-log/snapshot', 'captureSnapshot'],
+  ] as const)(
+    '%s %s with none running answers RENDER_LOG_UNAVAILABLE',
+    async (method, path, action) => {
+      const answer = await relayed(method, path, action, emptyBridge);
+      expect(answer.success).toBe(false);
+      expect(answer.code).toBe('UB-OBS-PRODUCER-NOT-RUN');
+      expect(answer.data?.failureDetails?.errorCode).toBe('RENDER_LOG_UNAVAILABLE');
+    }
+  );
+
+  it('the query reaches the tab: `until` bounds, `limit` keeps the newest', async () => {
+    const storage = new InMemoryRenderLogStorage();
+    for (const [id, timestamp] of [
+      ['a', 100],
+      ['b', 200],
+      ['c', 300],
+      ['d', 400],
+    ] as const) {
+      await storage.append({ id, type: 'custom', timestamp, data: {} });
+    }
+    const answer = await relayed('GET', '/render-log?until=300&limit=2', 'getRenderLog', {
+      ...emptyBridge,
+      renderLog: new RenderLogManager({ storage }),
+    });
+    expect(answer.success).toBe(true);
+    expect(answer.data?.map((e) => e.id)).toEqual(['b', 'c']);
   });
 });

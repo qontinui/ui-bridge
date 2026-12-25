@@ -214,7 +214,7 @@ For best results, add `data-ui-id` attributes to your interactive elements:
 | Prop                 | Type    | Default      | Description                   |
 | -------------------- | ------- | ------------ | ----------------------------- |
 | `features.control`   | boolean | `true`       | Enable HTTP control endpoints |
-| `features.renderLog` | boolean | `true`       | Enable render logging         |
+| `features.renderLog` | boolean | `false`      | Enable render logging         |
 | `features.debug`     | boolean | `false`      | Enable debug tools            |
 | `config.serverPort`  | number  | `9876`       | Server port (standalone mode) |
 | `config.apiPath`     | string  | `/ui-bridge` | API path prefix               |

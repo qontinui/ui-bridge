@@ -53,7 +53,10 @@ import type {
   ComponentCaptureResponse,
   ComponentCaptureQuery,
 } from './types';
+import type { InstrumentUnavailableCode } from '../core/instrument-unavailable';
+import { RENDER_LOG_QUERY_TYPES, typedQuery } from '../core/query-values';
 import type { RenderLogEntry } from '../render-log';
+import { selectRenderLogEntries } from '../render-log/select-entries';
 import type {
   ControlSnapshot,
   FallbackScreenshot,
@@ -233,13 +236,17 @@ function readRelayInnerFailure(result: unknown): { message: string; code: string
 /**
  * The codes a tab answers when the instrument a read needs is not running in
  * the page (`core/instrument-unavailable.ts` `createInstrumentUnavailable`): the read
- * is UNKNOWN, which is neither "no errors" nor "idle", and never a transport
+ * is UNKNOWN, which is neither "no errors" nor "idle" nor "no entries", and never a transport
  * fault to paper over with a cache.
  */
-const INSTRUMENT_UNAVAILABLE_CODES = ['CAPTURE_UNAVAILABLE', 'IDLE_DETECTOR_UNAVAILABLE'] as const;
+const INSTRUMENT_UNAVAILABLE_CODES: readonly InstrumentUnavailableCode[] = [
+  'CAPTURE_UNAVAILABLE',
+  'IDLE_DETECTOR_UNAVAILABLE',
+  'RENDER_LOG_UNAVAILABLE',
+];
 
 /**
- * The canonical `APIResponse.code` both instrument codes answer
+ * The canonical `APIResponse.code` every instrument code answers
  * (`INTERNAL_CODE_TO_CANONICAL` in `../diagnostics`): the instrument the read
  * needs never ran, so the observation is unknown. Which instrument is kept
  * verbatim in `data.failureDetails.errorCode`, where every SDK failure carries
@@ -1449,13 +1456,10 @@ export function createRelayHandlers(
       if (effectiveUserId || pinned !== undefined) {
         return noLiveAnswerResponse(live, routing?.ownerCheck);
       }
-      let results = [...renderLogEntries];
-      if (query?.type) results = results.filter((e) => e.type === query.type);
-      if (query?.since) results = results.filter((e) => e.timestamp >= query.since!);
-      if (query?.until) results = results.filter((e) => e.timestamp <= query.until!);
-      if (query?.limit) results = results.slice(-query.limit);
+      const typed = typedQuery(query ?? {}, RENDER_LOG_QUERY_TYPES);
+      if (!typed.ok) return error(typed.message, 'INVALID_REQUEST');
       return success(
-        results,
+        selectRenderLogEntries(renderLogEntries, typed.query),
         cacheFallbackMeta('getRenderLog', live.cause, "the server's render log, which names no tab")
       );
     },

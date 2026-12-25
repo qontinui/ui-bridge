@@ -258,6 +258,7 @@ export function useCommandRelay(options?: UseCommandRelayOptions): void {
   const bridge = useMemo<BridgeAccess>(
     () => ({
       ...(uiBridge as unknown as BridgeAccess),
+      renderLog: context?.renderLog,
       registry: context?.registry
         ? {
             getAllStates: () => context.registry.getAllStates(),

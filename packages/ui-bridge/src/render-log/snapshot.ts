@@ -7,6 +7,7 @@
 import { watchHistory } from '../core/watch-history';
 import type { DOMSnapshot, DOMChange, CaptureOptions } from './dom-capture';
 import { captureDOMSnapshot, DOMChangeObserver } from './dom-capture';
+import { selectRenderLogEntries } from './select-entries';
 
 /**
  * Render log entry types
@@ -140,22 +141,7 @@ export class InMemoryRenderLogStorage implements RenderLogStorage {
     until?: number;
     limit?: number;
   }): Promise<RenderLogEntry[]> {
-    let results = [...this.entries];
-
-    if (options?.type) {
-      results = results.filter((e) => e.type === options.type);
-    }
-    if (options?.since) {
-      results = results.filter((e) => e.timestamp >= options.since!);
-    }
-    if (options?.until) {
-      results = results.filter((e) => e.timestamp <= options.until!);
-    }
-    if (options?.limit) {
-      results = results.slice(-options.limit);
-    }
-
-    return results;
+    return selectRenderLogEntries(this.entries, options);
   }
 
   async clear(): Promise<void> {
@@ -216,6 +202,11 @@ export class RenderLogManager {
   constructor(options: RenderLogOptions = {}) {
     this.options = options;
     this.storage = options.storage ?? new InMemoryRenderLogStorage(options.maxEntries);
+  }
+
+  /** Whether the log is capturing. Stopped, it keeps the entries it has. */
+  get isRunning(): boolean {
+    return this.started;
   }
 
   /**

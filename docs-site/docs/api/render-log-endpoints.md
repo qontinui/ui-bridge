@@ -4,7 +4,11 @@ sidebar_position: 5
 
 # Render Log Endpoints
 
-Endpoints for DOM observation and render logging.
+Endpoints that read, clear and add to the page's [render log](../react/render-logging). Paths are relative
+to where your app mounts the bridge, for example `/api/ui-bridge` in a Next.js app.
+
+The log lives in the page, so the page has to be open, with the `renderLog` feature on. See
+[No render log](#no-render-log) for the answer when it is off.
 
 ## Get Render Log
 
@@ -12,61 +16,87 @@ Endpoints for DOM observation and render logging.
 GET /render-log
 ```
 
+`GET /control/render-log` answers the same.
+
 **Query Parameters:**
 
-| Parameter | Type   | Description              |
-| --------- | ------ | ------------------------ |
-| `type`    | string | Filter by entry type     |
-| `since`   | number | Entries after timestamp  |
-| `until`   | number | Entries before timestamp |
-| `limit`   | number | Max entries to return    |
+| Parameter | Type   | Description                                                                                         |
+| --------- | ------ | --------------------------------------------------------------------------------------------------- |
+| `type`    | string | Only entries of this type                                                                           |
+| `since`   | number | Only entries at or after this time (milliseconds since the epoch)                                   |
+| `until`   | number | Only entries at or before this time (milliseconds since the epoch)                                  |
+| `limit`   | number | A positive whole number. At most this many entries: the newest ones that match the other parameters |
 
-**Response:**
+A `limit` below 1, or a `limit`, `since` or `until` that is not a number, is refused with HTTP 400 and a
+message that names the parameter.
+
+`data` is the list of entries, oldest first. `GET /render-log?type=navigation&limit=1`:
 
 ```json
 {
   "success": true,
   "data": [
     {
-      "id": "entry-123",
-      "type": "snapshot",
-      "timestamp": 1234567890,
+      "id": "1798129846100-dwz0b1nnj",
+      "type": "navigation",
+      "timestamp": 1798129846100,
       "data": {
-        "url": "http://localhost:3000/dashboard",
-        "title": "Dashboard",
-        "html": "<!DOCTYPE html>..."
-      },
-      "metadata": {
-        "trigger": "manual",
-        "viewportWidth": 1920,
-        "viewportHeight": 1080
-      }
-    },
-    {
-      "id": "entry-124",
-      "type": "change",
-      "timestamp": 1234567891,
-      "data": {
-        "selector": "#user-name",
-        "attribute": "textContent",
-        "oldValue": "",
-        "newValue": "John Doe"
+        "from": "http://localhost:3000/",
+        "to": "http://localhost:3000/settings",
+        "navigationType": "push"
       }
     }
-  ]
+  ],
+  "timestamp": 1798129846163
 }
 ```
 
+`GET /render-log?type=change&limit=1`. One `change` entry holds the changes since the last one was written. On a very busy page
+it drops the oldest: past 2000 waiting changes, only the newest 1000 are kept.
+
+```json
+{
+  "success": true,
+  "data": [
+    {
+      "id": "1798129846100-vmu4faa84",
+      "type": "change",
+      "timestamp": 1798129846100,
+      "data": [
+        {
+          "timestamp": 1798129846078,
+          "type": "attribute",
+          "elementId": "menu",
+          "tagName": "button",
+          "details": {
+            "attributeName": "aria-expanded",
+            "oldValue": "false",
+            "newValue": "true"
+          }
+        }
+      ]
+    }
+  ],
+  "timestamp": 1798129846163
+}
+```
+
+A `snapshot` entry lists every visible element of the page, so it is large. Ask for one with
+`GET /render-log?type=snapshot&limit=1`;
+[Render Logging](../react/render-logging#what-a-snapshot-holds) describes what it holds.
+
+An empty `data` means that the log is running and holds no entry that matches.
+
 ## Entry Types
 
-| Type          | Description       |
-| ------------- | ----------------- |
-| `snapshot`    | Full DOM snapshot |
-| `change`      | DOM mutation      |
-| `navigation`  | Page navigation   |
-| `interaction` | User interaction  |
-| `error`       | JavaScript error  |
-| `custom`      | Custom event      |
+| Type          | `data`                                                         | Written by                                      |
+| ------------- | -------------------------------------------------------------- | ----------------------------------------------- |
+| `snapshot`    | The page's address, title, viewport and visible elements       | The log itself, and `POST /render-log/snapshot` |
+| `change`      | A list of DOM changes                                          | The log itself                                  |
+| `navigation`  | `from`, `to`, and `navigationType`: `push`, `replace` or `pop` | The log itself                                  |
+| `interaction` | `eventType` and what your app passes with it                   | Your app, with `logInteraction()`               |
+| `error`       | `message` and what your app passes with it                     | Your app, with `logError()`                     |
+| `custom`      | Anything                                                       | Your app, with `logCustom()`                    |
 
 ## Capture Snapshot
 
@@ -74,19 +104,7 @@ GET /render-log
 POST /render-log/snapshot
 ```
 
-Capture a DOM snapshot manually.
-
-**Request Body (optional):**
-
-```json
-{
-  "selector": "#main-content",
-  "includeStyles": true,
-  "metadata": {
-    "reason": "after-login"
-  }
-}
-```
+Writes a `snapshot` entry now. The request takes no body.
 
 **Response:**
 
@@ -94,32 +112,15 @@ Capture a DOM snapshot manually.
 {
   "success": true,
   "data": {
-    "id": "snapshot-abc123",
-    "timestamp": 1234567890,
-    "url": "http://localhost:3000/dashboard",
-    "title": "Dashboard",
-    "viewport": {
-      "width": 1920,
-      "height": 1080
-    }
-  }
+    "captured": true,
+    "timestamp": 1798129815018
+  },
+  "timestamp": 1798129815018
 }
 ```
 
-Each captured element (`captureDOMSnapshot`) carries one accessible name. The
-top-level `accessibleName` is the element's `state.accessibleName`: the
-canonical accessible name (`resolveAccessibleName` in `core/a11y`), the same
-one the registry snapshot reports. It follows the standard accessible-name
-order, so `aria-labelledby` wins over `aria-label`. When an element has no
-name, the field is absent rather than `""`.
-
-Unreleased (after 0.61.0). Up to 0.61.0, the top-level `accessibleName` came
-from a separate, shorter chain (`aria-label`, then `aria-labelledby`, a
-`label[for]`, `title`, an image's `alt`, and text only for buttons and links).
-Values can therefore differ from before beyond the `aria-labelledby` and
-`aria-label` order. For example, an element the old chain left unnamed can now
-carry a name computed from its content (a heading, a menu item) or a derived
-name (from a test id, its `id`, or an icon's title).
+The answer confirms the capture and does not carry the snapshot. Read it with
+`GET /render-log?type=snapshot&limit=1`.
 
 ## Clear Render Log
 
@@ -127,18 +128,43 @@ name (from a test id, its `id`, or an icon's title).
 DELETE /render-log
 ```
 
-Clear all render log entries.
+Removes every entry. The answer carries no count.
 
 **Response:**
 
 ```json
 {
   "success": true,
-  "data": {
-    "cleared": 42
-  }
+  "timestamp": 1798129815019
 }
 ```
+
+## No Render Log
+
+When no render log is running in the page (the `renderLog` feature is off), all three endpoints refuse. The
+entries are then unknown, which is not the same as none:
+
+```json
+{
+  "success": false,
+  "error": "RENDER_LOG_UNAVAILABLE: No render log is running in this page, so its entries are UNKNOWN (not none)",
+  "code": "UB-OBS-PRODUCER-NOT-RUN",
+  "data": {
+    "failureDetails": {
+      "errorCode": "RENDER_LOG_UNAVAILABLE",
+      "message": "RENDER_LOG_UNAVAILABLE: No render log is running in this page, so its entries are UNKNOWN (not none)"
+    }
+  },
+  "timestamp": 1798129815020
+}
+```
+
+`GET /render-log` gives the same refusal when the feature is on but the log could not start, unless the log
+holds entries that match the query. It then answers those entries.
+
+Handlers that you build with `createHandlers` read the log from the registry you pass. `UIBridgeRegistry`
+supplies none, so they refuse unless your registry has `getRenderLog`, `clearRenderLog` and
+`captureSnapshot` methods.
 
 ## Debug Endpoints
 
@@ -245,21 +271,20 @@ Visually highlight an element in the UI.
 ### Get Recent Snapshots
 
 ```bash
-curl "http://localhost:9876/ui-bridge/render-log?type=snapshot&limit=5"
+curl "http://localhost:3000/api/ui-bridge/render-log?type=snapshot&limit=5"
 ```
 
-### Get Changes After Timestamp
+### Get Changes After a Time
 
 ```bash
-curl "http://localhost:9876/ui-bridge/render-log?type=change&since=1234567800"
+curl "http://localhost:3000/api/ui-bridge/render-log?type=change&since=1798129846000"
 ```
 
-### Capture Snapshot
+### Capture a Snapshot and Read It
 
 ```bash
-curl -X POST http://localhost:9876/ui-bridge/render-log/snapshot \
-  -H "Content-Type: application/json" \
-  -d '{"metadata": {"step": "after-checkout"}}'
+curl -X POST http://localhost:3000/api/ui-bridge/render-log/snapshot
+curl "http://localhost:3000/api/ui-bridge/render-log?type=snapshot&limit=1"
 ```
 
 ### Get Action Metrics

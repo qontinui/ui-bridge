@@ -144,11 +144,13 @@
 //     here.
 //   - Whether the code compiles, type-checks or runs. This is a NAME check.
 //     A block that imports a real symbol and then calls it with the wrong
-//     arguments passes; catching that needs a real tsc program over the docs,
-//     which is a different (and much larger) gate.
-//   - Property access on an imported value (`bridge.doesNotExist()`), JSX
-//     component props, and anything in a non-TypeScript fence (python, bash,
-//     http, json, rust, vue, svelte, html).
+//     arguments passes, here and in the gate named next.
+//   - Property access on an imported value (`bridge.doesNotExist()`) and JSX
+//     component props. scripts/check-docs-members.cjs judges those: it puts
+//     every example of these same surfaces into one TypeScript program and
+//     reports the members that do not exist.
+//   - Anything in a non-TypeScript fence (python, bash, http, json, rust), and
+//     what stands outside the `<script>` of a vue, svelte or html one.
 //   - What an unfenced `@example` CONTAINS. The parser is not widened to guess
 //     where such an example starts and stops — that would begin reading prose
 //     as code, and a fence is one line. But the example is no longer passed
@@ -2536,12 +2538,27 @@ if (!isEntry && process.argv[1] && path.resolve(process.argv[1]) === __filename)
 // than re-implemented there: a test that reimplements the rule it is pinning
 // pins the reimplementation. Assigned BEFORE the run below, so the exported
 // shape does not depend on how a check that may `process.exit` ended.
+//
+// check-docs-members.cjs takes the rest from here too: which files are read, what
+// counts as an example, and which source stands behind a published entry point
+// must be ONE answer for both gates, or an example one of them judges is an
+// example the other does not know exists.
 module.exports = {
+  REPO_ROOT,
+  SCRIPT_EMBEDDING_FENCE_LANGS,
+  TS_FENCE_LANGS,
+  blankOutsideScripts,
   declarationlessStems,
   distStem,
   distTargetToSource,
+  docFiles,
   extractCodeBlocks,
   extractCommentCodeBlocks,
+  readWorkspacePackages,
+  rel,
+  resolveSubpath,
+  splitSpecifier,
+  trackedSources,
   tsupEntryMap,
   unbuiltTargets,
   undeclaredTypeTargets,

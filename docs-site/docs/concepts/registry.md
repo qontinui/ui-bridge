@@ -85,7 +85,7 @@ const component = registry.registerComponent('login-form', {
       label: 'Login',
       description: 'Authenticate user',
       handler: async (params) => {
-        const { email, password } = params;
+        const { email, password } = params as { email: string; password: string };
         return await authenticate(email, password);
       },
     },

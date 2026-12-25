@@ -30,3 +30,4 @@ export {
   type RenderLogStorage,
   type RenderLogOptions,
 } from './snapshot';
+export { selectRenderLogEntries, type RenderLogEntryQuery } from './select-entries';

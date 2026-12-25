@@ -389,12 +389,15 @@ For Tauri apps, you can expose UI Bridge via IPC instead of HTTP:
 // hooks/useUIBridgeEventHandler.ts
 import { useEffect } from 'react';
 import { listen, emit } from '@tauri-apps/api/event';
-import { useUIBridge } from '@qontinui/ui-bridge/react';
+import { useUIBridgeOptional } from '@qontinui/ui-bridge/react';
 
 export function UIBridgeEventHandler() {
-  const bridge = useUIBridge();
+  // null outside <UIBridgeProvider>
+  const bridge = useUIBridgeOptional();
 
   useEffect(() => {
+    if (!bridge) return;
+
     const unlisten = listen('ui-bridge-request', async (event) => {
       const { requestId, method, params } = event.payload as any;
 
@@ -402,13 +405,20 @@ export function UIBridgeEventHandler() {
       try {
         switch (method) {
           case 'get_elements':
-            result = bridge.getElements();
+            // A registered element holds its DOM node, so send the plain fields.
+            result = bridge.registry.getAllElements().map((element) => ({
+              id: element.id,
+              type: element.type,
+              label: element.label,
+              state: element.getState(),
+            }));
             break;
           case 'click':
-            await bridge.executor.click(params.id);
-            result = { success: true };
+            // Answers { success: false, error } when the click fails.
+            result = await bridge.executor.executeAction(params.id, { action: 'click' });
             break;
           case 'get_snapshot':
+            // undefined when the feature `renderLog` is off
             result = await bridge.renderLog?.getLatestSnapshot();
             break;
           // ... other methods
