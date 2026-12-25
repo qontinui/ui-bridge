@@ -174,6 +174,35 @@ function criterionInScope(criteria: IRElementCriteria, scope: ObservabilityScope
   );
 }
 
+/**
+ * Did a visibility nothing measured leave unread something a whole-page verdict
+ * must read? An unobservable change that is only listed (one `mayChange`
+ * permits) did not. A scope miss is the other cause of a `Partial`: see
+ * {@link predictsOutsideScope}.
+ */
+export function unmeasuredLeavesUnread(
+  predicted: PredictedDelta,
+  observed: ObservedDelta,
+  omegaPre: SemanticSnapshot,
+  omegaPost: SemanticSnapshot
+): boolean {
+  const { measured, unobservable: seen } = partitionByMeasurement(observed);
+  const unobservable = [...seen, ...unseenChanges(predicted, omegaPre, omegaPost)];
+  const unpredicted = countUnpredictedUnobservable(
+    predicted,
+    unobservable,
+    [],
+    omegaPre,
+    omegaPost
+  );
+  // A whole-page scope misses nothing, so only an unmeasured visibility can lower this.
+  return (
+    computeCoverage(predicted, {}, measured, unobservable, unpredicted, (mod) =>
+      projectModification(mod, omegaPre, omegaPost)
+    ) < 1
+  );
+}
+
 /** Does the prediction name an element outside the captured scope? */
 export function predictsOutsideScope(
   predicted: PredictedDelta,
