@@ -458,6 +458,13 @@ describe('capture reads over a capture that has stopped', () => {
       cap.uninstall();
       cap.install();
       expectUnavailable(
+        await executeCommand('getErrorReport', {}, emptyBridge),
+        'CAPTURE_UNAVAILABLE'
+      );
+      expect(await executeCommand('getErrorSessions', {}, emptyBridge)).toMatchObject({
+        activeSession: { recording: false },
+      });
+      expectUnavailable(
         await executeCommand('endErrorSession', {}, emptyBridge),
         'CAPTURE_UNAVAILABLE'
       );

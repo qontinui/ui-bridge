@@ -7253,6 +7253,12 @@ export async function executeCommand(
       if (!cap) return noCapture(subject);
       const errors = cap.getConsoleRecent(50);
       const overlays = cap.getFrameworkOverlays?.() ?? null;
+      // A cut-off open session is marked, and one that shows nothing for its
+      // trouble makes the report UNKNOWN: it would read as "no errors".
+      const partial = currentErrorSession !== null && errorSessionIsPartial(cap);
+      if (partial && cap.getConsoleSince(currentErrorSession!.startTime).length === 0) {
+        return noCapture(subject, CAPTURE_STOPPED);
+      }
       return fromCapture(cap, subject, errors, {
         healthy: errors.length === 0,
         recentErrors: errors.slice(0, 20),
@@ -7262,6 +7268,7 @@ export async function executeCommand(
               id: currentErrorSession.id,
               label: currentErrorSession.label,
               startTime: currentErrorSession.startTime,
+              ...(partial ? { recording: false as const } : {}),
             }
           : null,
         sessionCount: errorSessions.length,
