@@ -19,6 +19,7 @@ export function burnIn(runs: { createdAt: string; report: unknown }[]): {
 
 interface Kill {
   name: string;
+  exit: number | null;
   killed: boolean;
   declaredSurvivor: boolean;
   ok: boolean;
@@ -26,12 +27,14 @@ interface Kill {
 
 export function certification(
   suite: {
+    exit: number | null;
     success: boolean;
-    testResults: { assertionResults: { status: string; meta?: object }[] }[];
+    testResults: { name: string; assertionResults: { status: string; meta?: object }[] }[];
   },
   kills: Kill[],
   context: {
     families: string[];
+    files: string[];
     mutants: Record<string, { survives?: string; requiredFile: string }>;
   }
 ): { lines: string[]; ok: boolean };

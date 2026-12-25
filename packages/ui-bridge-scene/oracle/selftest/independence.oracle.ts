@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ORACLE_DIR } from '../harness/bank';
+import { passed } from './control';
 import { forbiddenImports } from './forbidden-imports';
 
 function scanWith(dir: 'truth' | 'case', line: string): string[] {
@@ -22,6 +23,7 @@ function scanWith(dir: 'truth' | 'case', line: string): string[] {
 describe('independence', () => {
   it('truth/ and case/ import only what is allowed', () => {
     expect(forbiddenImports(ORACLE_DIR)).toEqual([]);
+    passed('independence', '*', 'truth/ and case/ import only what is allowed');
   });
 
   it.each([

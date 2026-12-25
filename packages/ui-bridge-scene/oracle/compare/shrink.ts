@@ -11,6 +11,7 @@ import { entityTruth } from '../truth/replica';
 import { runCase, type Verdict } from './compare';
 import { MARGINS } from './model';
 import type { Bridge } from './observation';
+import type { Twin } from './twin';
 import { world } from '../truth/replica';
 
 export const SHRINK_BUDGET = { evaluations: 200, milliseconds: 60_000 };
@@ -30,6 +31,9 @@ export function failureOf(verdicts: Verdict[]): Failure | null {
   const v = verdicts.find((x) => x.outcome === 'FAIL');
   return v ? { check: v.check, class: v.class! } : null;
 }
+
+const isFailure = (v: Verdict, f: Failure): boolean =>
+  v.outcome === 'FAIL' && v.check === f.check && v.class === f.class;
 
 /** The case with only `keep` entities, its steps and focus following. */
 function without(c: OracleCase, keep: Set<string>): OracleCase {
@@ -116,6 +120,22 @@ export function fingerprint(c: OracleCase, failure: Failure): string {
     .slice(0, 12);
 }
 
+/**
+ * Shrinks a failure without the twin, then asks it. Where it does not share the
+ * failure of the small case, the case as it was found is the one to report.
+ */
+export async function shrinkHeld(
+  original: OracleCase,
+  failure: Failure,
+  bridge: Bridge,
+  twin: Twin
+): Promise<Shrunk> {
+  const small = await shrink(original, failure, bridge);
+  const { verdicts } = await runCase(small.case, bridge, twin);
+  if (verdicts.some((v) => isFailure(v, failure))) return small;
+  return { ...small, case: original, fingerprint: fingerprint(original, failure) };
+}
+
 export async function shrink(
   original: OracleCase,
   failure: Failure,
@@ -129,9 +149,7 @@ export async function shrink(
     try {
       validateCase(c);
       const r = await runCase(c, bridge);
-      return r.verdicts.some(
-        (v) => v.outcome === 'FAIL' && v.check === failure.check && v.class === failure.class
-      );
+      return r.verdicts.some((v) => isFailure(v, failure));
     } catch {
       // A reduction that is not a world (a singular transform, say) is not smaller.
       return false;

@@ -32,9 +32,20 @@ const ask = (c: OracleCase, answer: Answerer): Answers => answer(new Model(c).wo
 const SAME_PX = 1e-6;
 const isTie = (e: Expect<unknown>): boolean => !e.known && e.reason.startsWith('tie:');
 
-function same(a: Expect<unknown>, b: Expect<unknown>): boolean {
-  // A boundary world may fall either side of its margin once coordinates move.
-  if (isTie(a) || isTie(b)) return true;
+/** Holds outputs to one another, and counts them: a relation that compared none held nothing. */
+class Held {
+  compared = 0;
+
+  same(a: Expect<unknown>, b: Expect<unknown>): boolean {
+    // A boundary world may fall either side of its margin once coordinates move.
+    if (isTie(a) || isTie(b)) return true;
+    // Two answers the contract leaves open say nothing about each other.
+    if ([a, b].some((e) => e.known || e.among !== undefined)) this.compared++;
+    return equal(a, b);
+  }
+}
+
+function equal(a: Expect<unknown>, b: Expect<unknown>): boolean {
   if (!a.known || !b.known) {
     return (
       !a.known &&
@@ -52,6 +63,7 @@ const FIELDS = ['bounds', 'visibility', 'occludedPct', 'occludedBy'] as const;
 
 /** The first output that differs, or `null`. `name` maps an old name to its new one. */
 function difference(
+  held: Held,
   before: Answers,
   after: Answers,
   name: (id: string) => string = (id) => id,
@@ -66,17 +78,16 @@ function difference(
     const b = after.entities.get(name(id));
     if (!b) return `${id} is gone`;
     for (const f of FIELDS) {
-      if (!same(f === 'occludedBy' ? renamed(a[f]) : a[f], b[f])) return `${id} ${f}`;
+      if (!held.same(f === 'occludedBy' ? renamed(a[f]) : a[f], b[f])) return `${id} ${f}`;
     }
   }
-  const pick = before.picks.findIndex((p, i) => !same(renamed(p), after.picks[i]));
+  const pick = before.picks.findIndex((p, i) => !held.same(renamed(p), after.picks[i]));
   return pick < 0 ? null : `pick ${pick}`;
 }
 
-/** Why the relation does not hold for this case, or `null` when it does. */
-export type Relation = (c: OracleCase, seed: string, answer: Answerer) => string | null;
+type Rule = (held: Held, c: OracleCase, seed: string, answer: Answerer) => string | null;
 
-const renameIds: Relation = (c, _seed, answer) => {
+const renameIds: Rule = (held, c, _seed, answer) => {
   const next = structuredClone(c);
   const all = [...c.entities.map((e) => e.id), ...c.scenery.map((s) => s.name)];
   // Reversed ranks, so no order by name survives either.
@@ -84,10 +95,10 @@ const renameIds: Relation = (c, _seed, answer) => {
   const name = (id: string) => names.get(id) ?? id;
   for (const e of next.entities) e.id = name(e.id);
   for (const s of next.scenery) s.name = name(s.name);
-  return difference(ask(c, answer), ask(next, answer), name);
+  return difference(held, ask(c, answer), ask(next, answer), name);
 };
 
-const permuteOrder: Relation = (c, seed, answer) => {
+const permuteOrder: Rule = (held, c, seed, answer) => {
   const next = structuredClone(c);
   const r = rng(`${seed}|permute`);
   const shuffle = (list: (EntitySpec | ScenerySpec)[]) => {
@@ -98,11 +109,15 @@ const permuteOrder: Relation = (c, seed, answer) => {
   };
   shuffle(next.entities);
   shuffle(next.scenery);
-  return difference(ask(c, answer), ask(next, answer));
+  // The shuffle may draw the order it was given: a world held to itself is no evidence.
+  const order = (x: OracleCase) =>
+    JSON.stringify([x.entities.map((e) => e.id), x.scenery.map((s) => s.name)]);
+  if (order(next) === order(c)) return null;
+  return difference(held, ask(c, answer), ask(next, answer));
 };
 
 /** A quarter turn about +y, which keeps axis-aligned boxes aligned, then a shift. */
-const rigidMove: Relation = (c, seed, answer) => {
+const rigidMove: Rule = (held, c, seed, answer) => {
   const r = rng(`${seed}|move`);
   const shift: Vec3 = [r.int(-8, 8), r.int(-8, 8), r.int(-8, 8)];
   const move = ([x, y, z]: Vec3): Vec3 => add([z, y, -x], shift);
@@ -115,11 +130,11 @@ const rigidMove: Relation = (c, seed, answer) => {
   });
   next.camera.position = move(c.camera.position);
   next.camera.target = move(c.camera.target);
-  return difference(ask(c, answer), ask(next, answer));
+  return difference(held, ask(c, answer), ask(next, answer));
 };
 
 /** A panel facing the camera, deeper than everything and wider than the view. */
-const farOccluder: Relation = (c, _seed, answer) => {
+const farOccluder: Rule = (held, c, _seed, answer) => {
   const cam = camera(c.camera, c.canvas);
   const w = new Model(c).world();
   const depths = w.bodies.flatMap((b) => worldAabbCorners(b).map((p) => toView(cam, p)[2]));
@@ -144,15 +159,15 @@ const farOccluder: Relation = (c, _seed, answer) => {
     },
     color: '#808080',
   });
-  return difference(ask(c, answer), ask(next, answer));
+  return difference(held, ask(c, answer), ask(next, answer));
 };
 
 /**
  * Hiding an entity makes it `hidden` where it was on the canvas, moves no other
  * entity's bounds, uncovers and never covers, and changes nothing for an entity
- * that had no cover.
+ * that had no cover. Nothing is blocked by it afterwards.
  */
-const hideEntity: Relation = (c, seed, answer) => {
+const hideEntity: Rule = (held, c, seed, answer) => {
   const shown = c.entities.filter((e) => e.visible !== false);
   if (shown.length === 0) return null;
   const target = rng(`${seed}|hide`).pick(shown).id;
@@ -162,26 +177,44 @@ const hideEntity: Relation = (c, seed, answer) => {
   const after = ask(next, answer);
   const was = before.entities.get(target)!;
   const now = after.entities.get(target)!;
-  if (!same(now.bounds, { known: true, value: null })) return `${target} kept bounds`;
+  if (!held.same(now.bounds, { known: true, value: null })) return `${target} kept bounds`;
   const seen = was.visibility.known && ['visible', 'occluded'].includes(was.visibility.value);
-  if (seen && !same(now.visibility, { known: true, value: 'hidden' })) {
+  if (seen && !held.same(now.visibility, { known: true, value: 'hidden' })) {
     return `${target} is not hidden`;
   }
   for (const [id, a] of before.entities) {
     if (id === target) continue;
     const b = after.entities.get(id)!;
-    if (!same(a.bounds, b.bounds)) return `${id} bounds`;
+    if (!held.same(a.bounds, b.bounds)) return `${id} bounds`;
+    const { occludedBy } = b;
+    const blockers = occludedBy.known ? [occludedBy.value] : (occludedBy.among ?? []);
+    if (blockers.includes(target)) return `${id} is blocked by the hidden ${target}`;
     if (!a.occludedPct.known || !b.occludedPct.known) continue;
     if ((b.occludedPct.value ?? 0) > (a.occludedPct.value ?? 0)) return `${id} gained cover`;
-    if (!a.occludedPct.value && !same(a.visibility, b.visibility)) return `${id} visibility`;
+    if (!a.occludedPct.value && !held.same(a.visibility, b.visibility)) return `${id} visibility`;
   }
   return null;
 };
 
-export const RELATIONS: Record<string, Relation> = {
-  'rename-ids': renameIds,
-  'permute-order': permuteOrder,
-  'rigid-move': rigidMove,
-  'far-occluder': farOccluder,
-  'hide-entity': hideEntity,
+export interface Holding {
+  /** Why the relation does not hold for this case, or `null` when it does. */
+  broken: string | null;
+  /** Outputs it held to one another; ties are not counted. */
+  compared: number;
+}
+
+const relation =
+  (rule: Rule) =>
+  (c: OracleCase, seed: string, answer: Answerer): Holding => {
+    const held = new Held();
+    const broken = rule(held, c, seed, answer);
+    return { broken, compared: held.compared };
+  };
+
+export const RELATIONS: Record<string, ReturnType<typeof relation>> = {
+  'rename-ids': relation(renameIds),
+  'permute-order': relation(permuteOrder),
+  'rigid-move': relation(rigidMove),
+  'far-occluder': relation(farOccluder),
+  'hide-entity': relation(hideEntity),
 };

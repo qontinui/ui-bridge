@@ -137,7 +137,13 @@ async function inHarness(command, options, env = {}) {
       SCENE_ORACLE_REQUEST: JSON.stringify({ command, options, header: header() }),
       SCENE_ORACLE_RESULT: out,
     });
-    if (existsSync(out)) return JSON.parse(readFileSync(out, 'utf8'));
+    if (existsSync(out)) {
+      const result = JSON.parse(readFileSync(out, 'utf8'));
+      if (child.status === 0 || result.exit !== 0) return result;
+      // The command finished, and something it left running then threw.
+      const why = `scene-oracle: the harness exited ${child.status} after the command`;
+      return { text: `${result.text}\n${child.output.slice(-3000)}\n${why}`, exit: 2 };
+    }
     return { text: `${child.output}\nscene-oracle: the harness produced no result`, exit: 2 };
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -152,15 +158,21 @@ const FIXED_WORLDS = 'oracle/selftest/time.bridge.oracle.ts';
 
 /** D10's detection power. The mutants are applied in memory, so runs overlap safely. */
 async function detectCommand(options) {
-  const seeds = options.seeds ?? '300';
+  const stored = (name) => all[name].detection?.seeds ?? 300;
   const all = oracleMutants();
+  const measurable = (name) => !all[name].survives && all[name].requiredFile !== FIXED_WORLDS;
   const names = Object.keys(all).filter((name) =>
-    options.mutant
-      ? name === options.mutant
-      : !all[name].survives && all[name].requiredFile !== FIXED_WORLDS
+    options.mutant ? name === options.mutant : measurable(name)
   );
+  // A rate of zero, once stored, would become every run's bound.
+  if (options.write && !names.every(measurable)) {
+    throw new Error(`${options.mutant} survives, or is killed by fixed worlds: it has no rate`);
+  }
   if (!names.length) throw new Error(`no oracle mutant ${options.mutant}`);
-  // The unbroken bridge first: a case it fails would be counted for every mutant.
+  // The unbroken bridge, on as many seeds as any mutant: a case it fails would be
+  // counted as a detection.
+  const seedsOf = (name) =>
+    options.seeds ?? String(name ? stored(name) : Math.max(...names.map(stored)));
   const queue = [null, ...names];
   const results = new Map();
   let broken = 0;
@@ -168,7 +180,7 @@ async function detectCommand(options) {
     while (queue.length) {
       const name = queue.shift();
       const env = name ? { SCENE_ORACLE_BRIDGE_MUTANT: name } : {};
-      const { text, exit } = await inHarness('detect', { seeds }, env);
+      const { text, exit } = await inHarness('detect', { seeds: seedsOf(name) }, env);
       process.stdout.write(`${name ?? '(no mutant)'}: ${text}\n`);
       if (exit !== 0) broken++;
       else results.set(name, JSON.parse(text));
@@ -223,6 +235,10 @@ const MIN_KILLED = 8;
 const wholeOracle = (mutants) => [
   ...['pose-B plot-5', 'pose-B plot-6', 'half panel'].map((a) => `hand anchor ${a}`),
   ...SELF_MUTANTS.map((m) => `self-mutant ${m}`),
+  ...RELATIONS.map((r) => `metamorphic ${r} can fail`),
+  'independence',
+  'twin hand-derived tests',
+  'detection inputs are current',
   'honesty canary (ceiling)',
   'honesty canary (real)',
   'in-run sentinels',
@@ -234,15 +250,22 @@ const wholeOracle = (mutants) => [
 /**
  * What a self-test run and the mutation runs certify: a line per control, and
  * the families every control holds for. A control no test recorded is missing,
- * and missing is not passing.
+ * and missing is not passing. Nor is a skipped test, or a suite that exited
+ * nonzero with every test passed (an unhandled rejection does that).
  *
- * @param {{ success: boolean, testResults: { assertionResults: { status: string, meta?: object }[] }[] }} suite
- * @param {{ name: string, killed: boolean, declaredSurvivor: boolean, ok: boolean }[]} kills
+ * @param {{ exit: number | null, success: boolean, testResults: { name: string, assertionResults: { status: string, meta?: object }[] }[] }} suite
+ * @param {{ name: string, exit: number | null, killed: boolean, declaredSurvivor: boolean, ok: boolean }[]} kills
  */
-export function certification(suite, kills, { families, mutants }) {
-  const records = suite.testResults
-    .flatMap((f) => f.assertionResults)
-    .flatMap((t) => (t.status === 'passed' ? (t.meta?.oracle ?? []) : []));
+export function certification(suite, kills, { families, mutants, files }) {
+  const tests = suite.testResults.flatMap((f) => f.assertionResults);
+  const ran = suite.testResults.filter((f) => f.assertionResults.length).map((f) => f.name);
+  const absent = files.filter((file) => !ran.some((name) => name.endsWith(`/${file}`)));
+  const green =
+    suite.exit === 0 &&
+    suite.success &&
+    !absent.length &&
+    tests.every((t) => t.status === 'passed');
+  const records = tests.flatMap((t) => (t.status === 'passed' ? (t.meta?.oracle ?? []) : []));
   const lines = [];
   const holds = (control, family) => {
     const record = records.find((r) => r.control === control && r.family === family);
@@ -253,7 +276,8 @@ export function certification(suite, kills, { families, mutants }) {
   };
   const whole = wholeOracle(mutants).filter((control) => !holds(control, '*')).length === 0;
   for (const k of kills) {
-    const what = k.killed ? 'killed' : k.declaredSurvivor ? 'survives, as declared' : 'not killed';
+    const survived = k.ok ? 'survives, as declared' : `not decided as declared (exit ${k.exit})`;
+    const what = k.killed ? 'killed' : survived;
     lines.push(`${k.ok ? 'PASS' : 'NOT PASSED'} * | bridge mutant ${k.name} | ${what}`);
   }
   const killed = kills.filter((k) => k.ok && k.killed).length;
@@ -263,10 +287,14 @@ export function certification(suite, kills, { families, mutants }) {
     `${mutation ? 'PASS' : 'NOT PASSED'} * | bridge mutants | ${killed} killed (bar ${MIN_KILLED}), ` +
       `${kills.length} of ${Object.keys(mutants).length} run`
   );
-  if (!suite.success) lines.push('NOT PASSED * | the self-test suite has a failing test');
+  if (!green) {
+    const missed = tests.filter((t) => t.status !== 'passed').length;
+    lines.push(`NOT PASSED * | self-test suite | exit ${suite.exit}, ${missed} tests did not pass`);
+    for (const file of absent) lines.push(`NOT PASSED * | self-test file ${file} | did not run`);
+  }
   const certified = families.filter((family) => {
     const own = PER_FAMILY.filter((control) => !holds(control, family)).length === 0;
-    return own && whole && mutation && suite.success;
+    return own && whole && mutation && green;
   });
   for (const f of families) {
     lines.push(`${f}: ${certified.includes(f) ? 'every control passed' : 'NOT certifiable'}`);
@@ -274,7 +302,26 @@ export function certification(suite, kills, { families, mutants }) {
   return { lines, ok: families.length > 0 && certified.length === families.length };
 }
 
+/** Every self-test file on disk: one that stops being collected is not a pass. */
+const selfTests = () =>
+  readdirSync(join(PKG, 'oracle'), { recursive: true, encoding: 'utf8' })
+    .filter((f) => f.endsWith('.oracle.ts'))
+    .map((f) => f.replaceAll('\\', '/'));
+
+/** Why the tree is not `sha`, or `null`. The seeds and the oracle version are HEAD's. */
+function notHead(sha) {
+  const changed = git('status', '--porcelain').trim();
+  if (changed) return `these files are not as HEAD has them\n${changed}`;
+  return versionOf().sha === sha ? null : 'HEAD moved during the run';
+}
+
 async function certifyDryRun() {
+  const refuse = (why) => {
+    process.stderr.write(`scene-oracle: nothing was certified: ${why}\n`);
+    return 2;
+  };
+  const before = notHead(versionOf().sha);
+  if (before) return refuse(before);
   const dir = mkdtempSync(join(tmpdir(), 'scene-oracle-certify-'));
   const out = join(dir, 'suite.json');
   const { sha, oracleVersion } = versionOf();
@@ -291,7 +338,8 @@ async function certifyDryRun() {
       process.stderr.write(run.output);
       throw new Error('the self-test suite wrote no result');
     }
-    const suite = JSON.parse(readFileSync(out, 'utf8'));
+    const suite = { ...JSON.parse(readFileSync(out, 'utf8')), exit: run.status };
+    if (run.status !== 0) say(run.output.slice(-3000));
     for (const t of suite.testResults.flatMap((f) => f.assertionResults)) {
       if (t.status === 'failed') say(`FAILED ${t.fullName}\n${t.failureMessages.join('\n')}`);
     }
@@ -304,11 +352,19 @@ async function certifyDryRun() {
     for (const [name, m] of Object.entries(mutants)) {
       const { status, output } = await capture([join(PKG, 'scripts/mutation-check.mjs'), name], {});
       const declaredSurvivor = m.survives !== undefined;
-      const ok = status === (declaredSurvivor ? 1 : 0);
-      kills.push({ name, declaredSurvivor, killed: status === 0, ok });
+      // A crash exits 1 as a survivor does, and prints no such line.
+      const survived = status === 1 && output.includes(`${name}: FAIL: the mutant survived`);
+      const ok = declaredSurvivor ? survived : status === 0;
+      kills.push({ name, exit: status, declaredSurvivor, killed: status === 0, ok });
       if (!ok) say(`${name}: exit ${status}\n${output.slice(-3000)}`);
     }
-    const { lines, ok } = certification(suite, kills, { families: l0Families(), mutants });
+    const { lines, ok } = certification(suite, kills, {
+      families: l0Families(),
+      mutants,
+      files: selfTests(),
+    });
+    const after = notHead(sha);
+    if (after) return refuse(after);
     for (const line of lines) say(line);
     say(`dry run: ${ok ? 'every L0 family would certify' : 'NOT certifiable'}, ${minutes()} min`);
     return ok ? 0 : 1;
