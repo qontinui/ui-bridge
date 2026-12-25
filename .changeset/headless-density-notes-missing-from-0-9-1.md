@@ -15,5 +15,5 @@ Changelog only: this entry changes no code. It lists the `ui-bridge-density` cha
 - When a cell answers unknown while its snapshot is being read, the report's provenance names the tab that answered (`source.answeringTab`), or `null`.
 - Previous and next buttons and page links in one unregistered navigation landmark count as one pager, and two such landmarks count as two.
 - A lone `th` that spans the columns of another row in its table is read as a section header wherever its row sits, not as a data row.
-- Definition lists pair each `dd` with its own `dt` when the list flows into columns, in whatever order its terms and definitions were registered, or is drawn with the term on the right.
+- Definition lists pair each `dd` with its own `dt` when the list is drawn with the term on the right, or flows into columns, including when all its terms were registered before all its definitions.
 - Minimums and maximums over a very long list of items no longer risk a `RangeError`.
