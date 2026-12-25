@@ -366,6 +366,20 @@ describe('relay getRenderLog · a live answer is the answer', () => {
     });
   });
 
+  it.each([
+    ['the server log is empty', false, undefined],
+    ['the server log holds nothing that matches', true, { type: 'error' }],
+  ] as const)(
+    'unscoped, no live answer and %s: the failure, never success([])',
+    async (_label, seeded, query) => {
+      const relay = freshRelay();
+      tab(relay, 'tab-a', 'getRenderLog', { kind: 'unaccepted' });
+      const handlers = createRelayHandlers(relay);
+      if (seeded) seedServerLog(handlers);
+      expect(await handlers.getRenderLog!(query)).toEqual(noAnswerFailure('getRenderLog'));
+    }
+  );
+
   it('scoped, no live answer: the failure — the server log names no tab, and never success([])', async () => {
     const relay = freshRelay();
     tab(relay, 'tab-a', 'getRenderLog', { kind: 'unaccepted' }, 'alice');
@@ -424,9 +438,8 @@ describe('relay clearRenderLog · answers its effect (D6)', () => {
       ...noAnswerFailure('clearRenderLog'),
       data: { serverLogCleared: true },
     });
-    // It was: the next read with no live answer serves an empty server log.
-    const after = await handlers.getRenderLog!(undefined);
-    expect(after.data).toEqual([]);
+    // It was: the next read with no live answer no longer serves the seeded entry.
+    expect(await handlers.getRenderLog!(undefined)).toEqual(noAnswerFailure('getRenderLog'));
   });
 
   it('scoped, no live answer: a failure whose data says the server-side log was NOT cleared', async () => {

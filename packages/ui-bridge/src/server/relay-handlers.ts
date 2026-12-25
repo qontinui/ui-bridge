@@ -1458,8 +1458,12 @@ export function createRelayHandlers(
       }
       const typed = typedQuery(query ?? {}, RENDER_LOG_QUERY_TYPES);
       if (!typed.ok) return error(typed.message, 'INVALID_REQUEST');
+      // As in the tab: what the log holds is evidence, that it holds nothing is
+      // not, because no tab said so. Never an empty success (D5).
+      const entries = selectRenderLogEntries(renderLogEntries, typed.query);
+      if (entries.length === 0) return noLiveAnswerResponse(live, routing?.ownerCheck);
       return success(
-        selectRenderLogEntries(renderLogEntries, typed.query),
+        entries,
         cacheFallbackMeta('getRenderLog', live.cause, "the server's render log, which names no tab")
       );
     },

@@ -277,6 +277,7 @@ await createStandaloneServer(handlers, {
 ```typescript
 const handlers = createHandlers(registry, createActionExecutor(registry), {
   verbose: true,
+  // Only reported by `GET /render-log/path`. Nothing is written to the file.
   renderLogPath: './ui-bridge-render.log',
 });
 ```

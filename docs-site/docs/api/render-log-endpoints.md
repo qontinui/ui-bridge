@@ -86,6 +86,8 @@ A `snapshot` entry lists every visible element of the page, so it is large. Ask 
 [Render Logging](../react/render-logging#what-a-snapshot-holds) describes what it holds.
 
 An empty `data` means that the log is running and holds no entry that matches.
+When no tab answers, the relay refuses with the failure to reach one. A read with no `tabId` and no caller
+identity instead answers any matching entries in the relay's own server-side log.
 
 ## Entry Types
 
