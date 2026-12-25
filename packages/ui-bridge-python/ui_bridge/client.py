@@ -1497,13 +1497,28 @@ class UIBridgeClient:
     # ==========================================================================
 
     def get_action_history(self, limit: int | None = None) -> list[dict[str, Any]]:
-        """Get action history."""
+        """Get action history.
+
+        Raises:
+            UIBridgeError: With code ``UB-OBS-PRODUCER-NOT-RUN`` when no metrics
+                collector is running in the page (the ``debug`` feature is off):
+                its history is unknown, which is not an empty list.
+        """
         params = {"limit": limit} if limit else None
         result: list[dict[str, Any]] = self._request("GET", "/debug/action-history", params=params)
         return result
 
     def get_metrics(self) -> PerformanceMetrics:
-        """Get performance metrics."""
+        """Get performance metrics.
+
+        Raises:
+            UIBridgeError: With code ``UB-OBS-PRODUCER-NOT-RUN`` when the server
+                runs handlers built with ``createHandlers`` and they have no
+                metrics collector.
+            pydantic.ValidationError: When the server runs relay handlers. They
+                answer with the server's own figures (uptime, memory, pending
+                commands), which are not a ``PerformanceMetrics``.
+        """
         data = self._request("GET", "/debug/metrics")
         return PerformanceMetrics.model_validate(data)
 

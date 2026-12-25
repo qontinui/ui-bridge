@@ -207,9 +207,12 @@ GET /debug/metrics
 ```
 
 The response is the `PerformanceMetrics` object above, wrapped in the standard
-API envelope. When no collector is attached to the registry, the route degrades
-to a registry census (`elementCount`, `componentCount`) rather than failing —
-so check for the metric fields you need instead of assuming they are present.
+API envelope. That holds for handlers built with `createHandlers`: pass them the
+collector as their `metrics` option. Without one the route refuses with
+`METRICS_UNAVAILABLE`, because the metrics are then unknown, not zero. Relay
+handlers answer this route with the server's own uptime, memory and pending
+commands instead. See
+[No Metrics Collector](../api/render-log-endpoints#no-metrics-collector).
 
 The companion route serves the raw entries:
 
@@ -217,7 +220,8 @@ The companion route serves the raw entries:
 GET /debug/action-history?limit=100
 ```
 
-From the Python client:
+From the Python client (`get_metrics` needs handlers built with `createHandlers`; it cannot parse the figures that
+relay handlers answer):
 
 ```python
 from ui_bridge import UIBridgeClient

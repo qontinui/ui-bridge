@@ -162,6 +162,7 @@ export {
   type PerformanceMetrics,
   type MetricsCollectorOptions,
 } from './metrics';
+export type { MetricsSource } from './metrics-source';
 
 // Click Highlight (TuriX-CUA inspired visual click feedback)
 export {

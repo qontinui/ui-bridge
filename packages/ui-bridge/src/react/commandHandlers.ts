@@ -327,6 +327,7 @@ import {
 } from '../core/instrument-unavailable';
 import { replaceMethod } from '../core/replace-method';
 import { watchHistory } from '../core/watch-history';
+import { answerActionHistory, answerMetrics } from '../debug/metrics-source';
 import type { RenderLogEntryQuery } from '../render-log/select-entries';
 import { readRenderLog, type ReadableRenderLog, type RenderLogSource } from '../render-log/source';
 import {
@@ -406,8 +407,9 @@ export interface BridgeAccess {
    * then, so the commands read this instead and can refuse.
    */
   renderLog?: RenderLogSource;
+  /** Both answer `undefined` when no metrics collector runs (the `debug` feature is off). */
   getMetrics?: () => unknown;
-  getActionHistory?: () => unknown[];
+  getActionHistory?: () => unknown[] | undefined;
   find?: (options?: unknown) => Promise<unknown>;
   registry?: RegistryAccess;
 }
@@ -4781,10 +4783,10 @@ export async function executeCommand(
     // ======================================================================
 
     case 'getActionHistory':
-      return bridge.getActionHistory?.() ?? [];
+      return answerActionHistory(bridge.getActionHistory?.(), payload.limit);
 
     case 'getMetrics':
-      return bridge.getMetrics?.() ?? { timestamp: Date.now() };
+      return answerMetrics(bridge.getMetrics?.());
 
     // ======================================================================
     // AI — Search, Execute, Assert

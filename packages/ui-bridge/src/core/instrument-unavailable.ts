@@ -1,6 +1,6 @@
 /**
  * The answer for a read whose instrument is not running (no browser capture,
- * no idle detector, no render log). A default such as `{ errors: [] }`, `{ events: [] }` or
+ * no idle detector, no render log, no metrics collector). A default such as `{ errors: [] }`, `{ events: [] }` or
  * `{ healthy: true }` would report a measurement nobody made, so the read
  * answers UNKNOWN as the failure envelope callers already branch on.
  *
@@ -19,7 +19,8 @@
 export type InstrumentUnavailableCode =
   | 'CAPTURE_UNAVAILABLE'
   | 'IDLE_DETECTOR_UNAVAILABLE'
-  | 'RENDER_LOG_UNAVAILABLE';
+  | 'RENDER_LOG_UNAVAILABLE'
+  | 'METRICS_UNAVAILABLE';
 
 /** An inner failed result naming the instrument that never ran. */
 export interface InstrumentUnavailable {
@@ -98,6 +99,18 @@ export function noRenderLog(
   return createInstrumentUnavailable(
     'RENDER_LOG_UNAVAILABLE',
     `No render log is running in this page, so ${consequence}`
+  );
+}
+
+/**
+ * An action history or metrics read with no metrics collector to serve it (the
+ * app has the `debug` feature off, or the handlers were given none).
+ * `consequence` says what is therefore unknown.
+ */
+export function noMetrics(consequence: string): InstrumentUnavailable {
+  return createInstrumentUnavailable(
+    'METRICS_UNAVAILABLE',
+    `No metrics collector is running in this page, so ${consequence}`
   );
 }
 
