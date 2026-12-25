@@ -113,18 +113,6 @@ export function recordedComponentAction(
     : UNKNOWN_VERB;
 }
 
-/** `action:started` of an element action. */
-export interface ElementActionStartedData {
-  elementId: string;
-  action: string;
-}
-
-/** `action:started` of a component action. */
-export interface ComponentActionStartedData {
-  componentId: string;
-  action: string;
-}
-
 /** What `action:completed` / `action:failed` add. */
 export interface ActionSettledFields {
   /**
@@ -144,13 +132,6 @@ export interface SettledActionResponse extends Record<string, unknown> {
   durationMs: number;
   timestamp: number;
 }
-
-/** `action:completed` / `action:failed` of an element action. */
-export interface ElementActionSettledData extends ElementActionStartedData, ActionSettledFields {}
-
-/** `action:completed` / `action:failed` of a component action. */
-export interface ComponentActionSettledData
-  extends ComponentActionStartedData, ActionSettledFields {}
 
 /** What an action ran on, as its events name it. */
 type ActionSubject = { elementId: string } | { componentId: string };
