@@ -4,6 +4,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { ErrorSnapshotBuffer, extractMessage } from './error-snapshot';
+import type { ErrorSnapshotAction } from './error-snapshot';
 import type { ErrorSnapshotPageState } from './error-snapshot';
 import type {
   AnyCapturedEvent,
@@ -293,12 +294,18 @@ describe('ErrorSnapshotBuffer', () => {
       });
     });
 
-    it('uses empty recentActions when no getRecentActions callback is provided', () => {
-      const buffer = new ErrorSnapshotBuffer();
+    it.each([
+      ['there is no getRecentActions callback', undefined],
+      ['the callback answers undefined', () => undefined],
+    ])('says the recent actions are unknown when %s', (_name, getRecentActions) => {
+      const buffer = new ErrorSnapshotBuffer({ getRecentActions });
       const snapshot = buffer.processEvent(makeConsoleError('Test'));
 
       expect(snapshot).not.toBeNull();
-      expect(snapshot!.recentActions).toEqual([]);
+      expect(snapshot!.recentActions).toBeNull();
+      expect(snapshot!.recentActionsUnavailable).toBe(
+        'METRICS_UNAVAILABLE: No metrics collector is running in this page, so its recent actions are UNKNOWN (not none)'
+      );
     });
   });
 
@@ -511,7 +518,9 @@ describe('ErrorSnapshotBuffer', () => {
 
   describe('getRecentActions callback', () => {
     it('includes recent actions from the callback in the snapshot', () => {
-      const mockActions = ['Clicked button "Save"', 'Typed in "email" field'];
+      const mockActions: ErrorSnapshotAction[] = [
+        { type: 'element', target: 'save', action: 'click', success: true, timestamp: 1 },
+      ];
 
       const buffer = new ErrorSnapshotBuffer({
         getRecentActions: () => mockActions,
@@ -520,6 +529,14 @@ describe('ErrorSnapshotBuffer', () => {
       const snapshot = buffer.processEvent(makeConsoleError('Test error'));
       expect(snapshot).not.toBeNull();
       expect(snapshot!.recentActions).toEqual(mockActions);
+      expect(snapshot).not.toHaveProperty('recentActionsUnavailable');
+    });
+
+    it('keeps an empty list, which says there were none', () => {
+      const buffer = new ErrorSnapshotBuffer({ getRecentActions: () => [] });
+      const snapshot = buffer.processEvent(makeConsoleError('Test error'));
+      expect(snapshot!.recentActions).toEqual([]);
+      expect(snapshot).not.toHaveProperty('recentActionsUnavailable');
     });
   });
 });

@@ -99,7 +99,13 @@ import {
 } from '../core/instrument-unavailable';
 import { selectRenderLogEntries } from '../render-log/select-entries';
 import { readRenderLog, type RenderLogSource } from '../render-log/source';
-import { answerActionHistory, answerMetrics, type MetricsSource } from '../debug/metrics-source';
+import type { ActionHistoryEntry } from '../debug/metrics';
+import {
+  answerActionHistory,
+  answerMetrics,
+  recentActionsOf,
+  type MetricsSource,
+} from '../debug/metrics-source';
 import {
   CONSOLE_ERRORS_QUERY_TYPES,
   ERROR_SNAPSHOTS_QUERY_TYPES,
@@ -547,7 +553,7 @@ export interface RegistryLike {
   getAllWorkflows?(): unknown[];
   getWorkflow?(id: string): unknown;
   /** Both answer `undefined` when no metrics collector runs. */
-  getActionHistory?(): unknown[] | undefined;
+  getActionHistory?(): ActionHistoryEntry[] | undefined;
   getMetrics?(): unknown;
   highlightElement?(id: string): void;
   getElementTree?(): unknown;
@@ -1605,6 +1611,11 @@ export function createHandlers(
     }
   }
 
+  // The action history, or `undefined` when no metrics collector runs. The
+  // history route and the error snapshots read this one source.
+  const readActionHistory = (): ActionHistoryEntry[] | undefined =>
+    config.metrics ? config.metrics.getHistory() : registry.getActionHistory?.();
+
   // Error snapshot buffer — captures app state on significant errors
   const errorSnapshotBuffer = new ErrorSnapshotBuffer({
     capturePageState: () => {
@@ -1637,10 +1648,7 @@ export function createHandlers(
         visibleErrors,
       };
     },
-    getRecentActions: () => {
-      const history = registry.getActionHistory?.() as Array<{ description?: string }> | undefined;
-      return (history ?? []).slice(-5).map((a) => a.description ?? 'unknown action');
-    },
+    getRecentActions: () => recentActionsOf(readActionHistory()),
   });
 
   // Browser event stream for real-time WebSocket broadcasting
@@ -3479,10 +3487,7 @@ export function createHandlers(
       limit?: string | number;
     }): Promise<APIResponse<unknown[]>> => {
       try {
-        const history = config.metrics
-          ? config.metrics.getHistory()
-          : registry.getActionHistory?.();
-        const answer = answerActionHistory(history, query?.limit);
+        const answer = answerActionHistory(readActionHistory(), query?.limit);
         return Array.isArray(answer) ? success(answer) : liftInnerFailure(answer);
       } catch (err) {
         return error((err as Error).message, 'ACTION_HISTORY_ERROR');

@@ -930,7 +930,7 @@ export interface UIBridgeServerHandlers {
     options?: { limit?: number },
     context?: HandlerContext
   ) => Promise<APIResponse<EffectRecordEntry[]>>;
-  getMetrics: () => Promise<APIResponse<unknown>>;
+  getMetrics: (context?: HandlerContext) => Promise<APIResponse<unknown>>;
   highlightElement: (id: string, context?: HandlerContext) => Promise<APIResponse<void>>;
   getElementTree: (context?: HandlerContext) => Promise<APIResponse<unknown>>;
   getConsoleErrors: (

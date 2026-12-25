@@ -1,5 +1,6 @@
 import { noMetrics, type InstrumentUnavailable } from '../core/instrument-unavailable';
-import type { MetricsCollector } from './metrics';
+import type { ErrorSnapshotAction } from './error-snapshot';
+import type { ActionHistoryEntry, MetricsCollector } from './metrics';
 
 /**
  * What the action history and metrics routes read: a `MetricsCollector`, or
@@ -19,6 +20,28 @@ export function answerActionHistory(
   if (!history) return noMetrics('its action history is UNKNOWN (not none)');
   const newest = Number(limit) || 0;
   return newest > 0 ? history.slice(-newest) : history;
+}
+
+/** How many actions an error snapshot carries. */
+const RECENT_ACTION_COUNT = 5;
+
+/**
+ * The newest actions of `history` as an error snapshot carries them, oldest
+ * first, or `undefined` when there is no history to read.
+ */
+export function recentActionsOf(
+  history: ActionHistoryEntry[] | undefined
+): ErrorSnapshotAction[] | undefined {
+  return history
+    ?.slice(-RECENT_ACTION_COUNT)
+    .map(({ type, target, action, success, timestamp, error }) => ({
+      type,
+      target,
+      action,
+      success,
+      timestamp,
+      ...(error === undefined ? {} : { error }),
+    }));
 }
 
 /** The metrics, or the refusal when no collector computed any. */

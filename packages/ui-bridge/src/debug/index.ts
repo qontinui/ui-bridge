@@ -122,6 +122,7 @@ export {
   ErrorSnapshotBuffer,
   extractMessage,
   type ErrorSnapshot,
+  type ErrorSnapshotAction,
   type ErrorSnapshotPageState,
   type ErrorSnapshotConfig,
 } from './error-snapshot';

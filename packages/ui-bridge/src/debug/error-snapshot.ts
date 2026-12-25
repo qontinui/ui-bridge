@@ -10,6 +10,8 @@
 import type { AnyCapturedEvent } from './browser-capture-types';
 import type { ErrorSeverity } from './error-severity';
 import { classifyEvent } from './error-severity';
+import type { ActionHistoryEntry } from './metrics';
+import { noMetrics } from '../core/instrument-unavailable';
 import { computeFingerprint, extractSourceLocation } from './error-fingerprint';
 import { describeResourceStatus, getEventStack } from './shared-utils';
 
@@ -25,6 +27,12 @@ export interface ErrorSnapshotPageState {
   visibleErrors: string[];
 }
 
+/** One action in a snapshot. Leaves out `params` and `response`, which can hold page content. */
+export type ErrorSnapshotAction = Pick<
+  ActionHistoryEntry,
+  'type' | 'target' | 'action' | 'success' | 'timestamp' | 'error'
+>;
+
 export interface ErrorSnapshot {
   id: string;
   error: {
@@ -36,7 +44,13 @@ export interface ErrorSnapshot {
     timestamp: number;
   };
   pageState: ErrorSnapshotPageState;
-  recentActions: string[];
+  /**
+   * The last actions that settled before the error, oldest first. `null` when
+   * they are UNKNOWN; `[]` when there were none.
+   */
+  recentActions: ErrorSnapshotAction[] | null;
+  /** Why `recentActions` is `null`. */
+  recentActionsUnavailable?: string;
   capturedAt: number;
 }
 
@@ -52,8 +66,11 @@ export interface ErrorSnapshotConfig {
    * The module cannot access the DOM directly since it may run in Node.
    */
   capturePageState?: () => ErrorSnapshotPageState;
-  /** Callback to get recent user action descriptions */
-  getRecentActions?: () => string[];
+  /**
+   * Callback to get the recent actions, oldest first. It answers `undefined`
+   * when nothing records them, which a snapshot reports as unknown.
+   */
+  getRecentActions?: () => ErrorSnapshotAction[] | undefined;
 }
 
 // ---------------------------------------------------------------------------
@@ -63,6 +80,8 @@ export interface ErrorSnapshotConfig {
 const DEFAULT_MAX_SNAPSHOTS = 20;
 const DEFAULT_TRIGGER_SEVERITIES: ErrorSeverity[] = ['crash', 'error'];
 const DEFAULT_DEDUPLICATE = true;
+
+const RECENT_ACTIONS_UNKNOWN = 'its recent actions are UNKNOWN (not none)';
 
 const EMPTY_PAGE_STATE: ErrorSnapshotPageState = {
   url: '',
@@ -134,7 +153,7 @@ export class ErrorSnapshotBuffer {
   private readonly triggerSeverities: Set<ErrorSeverity>;
   private readonly deduplicate: boolean;
   private readonly capturePageState: (() => ErrorSnapshotPageState) | undefined;
-  private readonly getRecentActions: (() => string[]) | undefined;
+  private readonly getRecentActions: ErrorSnapshotConfig['getRecentActions'];
 
   constructor(config?: ErrorSnapshotConfig) {
     this.maxSnapshots = config?.maxSnapshots ?? DEFAULT_MAX_SNAPSHOTS;
@@ -164,6 +183,8 @@ export class ErrorSnapshotBuffer {
       return null;
     }
 
+    const recentActions = this.getRecentActions?.();
+
     // Build the snapshot
     const stack = getEventStack(event);
     const snapshot: ErrorSnapshot = {
@@ -177,7 +198,10 @@ export class ErrorSnapshotBuffer {
         timestamp: event.timestamp,
       },
       pageState: this.capturePageState?.() ?? EMPTY_PAGE_STATE,
-      recentActions: this.getRecentActions?.() ?? [],
+      recentActions: recentActions ?? null,
+      ...(recentActions
+        ? {}
+        : { recentActionsUnavailable: noMetrics(RECENT_ACTIONS_UNKNOWN).error }),
       capturedAt: Date.now(),
     };
 

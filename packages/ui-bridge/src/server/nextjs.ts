@@ -731,8 +731,10 @@ export function createDebugHandlers(handlers: UIBridgeServerHandlers) {
       },
     },
     metrics: {
-      async GET(): Promise<Response> {
-        const result = await handlers.getMetrics();
+      async GET(request?: NextRequest): Promise<Response> {
+        const read = requestOf(request);
+        if (read instanceof Response) return read;
+        const result = await handlers.getMetrics(read.context);
         return jsonResponse(result);
       },
     },

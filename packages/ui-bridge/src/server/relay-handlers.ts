@@ -2461,13 +2461,10 @@ export function createRelayHandlers(
       );
     },
 
-    async getMetrics() {
-      return success({
-        timestamp: Date.now(),
-        uptime: typeof process !== 'undefined' ? process.uptime() * 1000 : 0,
-        memory: typeof process !== 'undefined' ? process.memoryUsage() : {},
-        pendingCommands: relay.getTransportDiagnostics().pendingCommandCount,
-      });
+    // The page's collector holds the figures, or refuses when none runs. No
+    // fallback: with no tab to ask, the metrics are unknown, not zero.
+    async getMetrics(context) {
+      return relayCommand('getMetrics', {}, ctxOpts(context));
     },
 
     async highlightElement(id, context) {

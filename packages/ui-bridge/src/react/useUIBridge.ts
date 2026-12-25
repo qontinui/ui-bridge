@@ -5,6 +5,7 @@
  */
 
 import { useCallback, useMemo, useSyncExternalStore } from 'react';
+import type { ActionHistoryEntry } from '../debug/metrics';
 import type {
   RegisteredElement,
   RegisteredComponent,
@@ -91,7 +92,7 @@ export interface UseUIBridgeReturn {
   /** Get metrics (if debug enabled) */
   getMetrics: () => unknown | undefined;
   /** Get action history (if debug enabled) */
-  getActionHistory: () => unknown[] | undefined;
+  getActionHistory: () => ActionHistoryEntry[] | undefined;
   /** Direct access to the element registry (for event subscriptions, advanced usage) */
   registry: UIBridgeRegistry | null;
 }
@@ -344,7 +345,7 @@ export function useUIBridge(): UseUIBridgeReturn {
     return context?.metrics?.getMetrics();
   }, [context]);
 
-  const getActionHistory = useCallback((): unknown[] | undefined => {
+  const getActionHistory = useCallback((): ActionHistoryEntry[] | undefined => {
     return context?.metrics?.getHistory();
   }, [context]);
 

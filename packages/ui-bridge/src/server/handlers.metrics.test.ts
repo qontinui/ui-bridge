@@ -11,10 +11,12 @@
  * the history.
  */
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { createHandlers, type CreateHandlersConfig, type RegistryLike } from './handlers';
 import { createNextRouteHandlers } from './nextjs';
 import { UIBridgeRegistry } from '../core/registry';
+import { BrowserEventCapture } from '../debug/browser-capture';
+import type { ErrorSnapshot } from '../debug/error-snapshot';
 import { MetricsCollector } from '../debug/metrics';
 import { fakeRegistryLike } from './__fixtures__/registry-like';
 import { makeNextRequest } from './__fixtures__/next-request';
@@ -171,5 +173,76 @@ it('an action that throws leaves the duration metrics finite', async () => {
     failedActions: 1,
     avgDurationMs: expect.closeTo(0, -4),
     p95DurationMs: expect.closeTo(0, -4),
+  });
+});
+
+// Plan 2026-12-25-ui-bridge-metrics-and-action-history-follow-ups, Phase 2.
+describe("an error snapshot's recentActions", () => {
+  const realError = console.error;
+  let capture: BrowserEventCapture | undefined;
+  afterEach(() => {
+    capture?.uninstall();
+    console.error = realError;
+  });
+
+  /** The snapshot both reads carry after one page error. */
+  async function snapshotOf(registry: Partial<RegistryLike>, config: CreateHandlersConfig = {}) {
+    console.error = () => undefined;
+    capture = new BrowserEventCapture();
+    capture.install();
+    const handlers = handlersOver(registry, { consoleCapture: capture, ...config });
+    console.error('the page broke');
+    const snapshots = (await handlers.getErrorSnapshots!()).data!.snapshots as ErrorSnapshot[];
+    const report = (await handlers.getErrorReport!()).data as { snapshots: ErrorSnapshot[] };
+    expect(snapshots).toHaveLength(1);
+    expect(report.snapshots).toEqual(snapshots);
+    return snapshots[0];
+  }
+
+  it('are unknown, with the reason, when no collector runs', async () => {
+    expect(await snapshotOf({})).toMatchObject({
+      recentActions: null,
+      recentActionsUnavailable:
+        'METRICS_UNAVAILABLE: No metrics collector is running in this page, so its recent actions are UNKNOWN (not none)',
+    });
+  });
+
+  it('are empty when a collector recorded none', async () => {
+    const snapshot = await snapshotOf({}, { metrics: collectorWith() });
+    expect(snapshot.recentActions).toEqual([]);
+    expect(snapshot).not.toHaveProperty('recentActionsUnavailable');
+  });
+
+  it('are the newest five, oldest first, without params or response', async () => {
+    const metrics = collectorWith('a', 'b', 'c', 'd', 'e');
+    metrics.recordComponentAction(
+      'form',
+      'submit',
+      { success: false, error: 'refused', durationMs: 5, timestamp: 200, result: 'secret-xyz' },
+      { text: 'secret-xyz' }
+    );
+    const snapshot = await snapshotOf({}, { metrics });
+    expect(snapshot.recentActions?.map((a) => a.target)).toEqual(['b', 'c', 'd', 'e', 'form']);
+    expect(snapshot.recentActions?.[0]).toEqual({
+      type: 'element',
+      target: 'b',
+      action: 'click',
+      success: true,
+      timestamp: 101,
+    });
+    expect(snapshot.recentActions?.[4]).toEqual({
+      type: 'component',
+      target: 'form',
+      action: 'submit',
+      success: false,
+      timestamp: 200,
+      error: 'refused',
+    });
+  });
+
+  it("read the registry's history when there is no `metrics` option", async () => {
+    const history = collectorWith('a').getHistory();
+    const snapshot = await snapshotOf({ getActionHistory: () => history });
+    expect(snapshot.recentActions).toMatchObject([{ target: 'a', action: 'click' }]);
   });
 });

@@ -24,7 +24,18 @@ let executed: Array<Record<string, unknown>>;
 
 /** A registry with no elements and a three-entry action history. */
 function registry(): RegistryLike {
-  return fakeRegistryLike({ getActionHistory: () => ['first', 'second', 'third'] });
+  return fakeRegistryLike({
+    getActionHistory: () =>
+      ['first', 'second', 'third'].map((id) => ({
+        id,
+        timestamp: 1,
+        type: 'element' as const,
+        target: id,
+        action: 'click',
+        success: true,
+        durationMs: 1,
+      })),
+  });
 }
 
 function recordingExecutor(): ActionExecutorLike {
@@ -93,6 +104,6 @@ describe('in-process handlers over the Next.js catch-all', () => {
   it('the history limit in the query string is applied', async () => {
     const res = await inProcessCall('GET', '/control/history?limit=2');
     expect(res.success).toBe(true);
-    expect(res.data).toEqual(['second', 'third']);
+    expect((res.data as Array<{ id: string }>).map((e) => e.id)).toEqual(['second', 'third']);
   });
 });

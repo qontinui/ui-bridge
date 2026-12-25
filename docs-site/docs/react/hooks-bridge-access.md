@@ -110,7 +110,7 @@ interface UseUIBridgeReturn {
 
   // Debug (when enabled)
   getMetrics: () => unknown | undefined;
-  getActionHistory: () => unknown[] | undefined;
+  getActionHistory: () => ActionHistoryEntry[] | undefined;
 
   registry: UIBridgeRegistry | null;
 }

@@ -18,9 +18,11 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { CommandRelay } from './command-relay';
 import { createRelayHandlers } from './relay-handlers';
-import { createNextRouteHandlers } from './nextjs';
+import { createDebugHandlers, createNextRouteHandlers } from './nextjs';
 import { executeCommand, type BridgeAccess } from '../react/commandHandlers';
 import { setBridgeGlobal } from '../core/__fixtures__/bridge-global';
+import { MetricsCollector } from '../debug/metrics';
+import { makeNextRequest } from './__fixtures__/next-request';
 import { InMemoryRenderLogStorage, RenderLogManager } from '../render-log';
 
 const BASE = '/api/ui-bridge';
@@ -242,39 +244,39 @@ describe("the page's real no-capture answer for the other capture reads, relayed
   });
 });
 
-describe("the page's render log and action history, relayed (plan 2026-12-24-ui-bridge-docs-use-members-that-do-not-exist-and-no-check-sees-it, Phase 3)", () => {
-  /** One request, answered by the tab's real dispatcher over `bridge`. */
-  async function relayed(
-    method: 'GET' | 'POST' | 'DELETE',
-    path: string,
-    action: string,
-    bridge: BridgeAccess
-  ) {
-    const pending = call(routes, method, path, { caller: 'user-a' });
-    const cmd = await tab.command(action);
-    const result = (await executeCommand(
-      action,
-      (cmd.payload ?? {}) as Record<string, unknown>,
-      bridge
-    )) as { success?: boolean; error?: string };
-    await call(routes, 'POST', '/commands', {
-      caller: 'user-a',
-      body: {
-        commandId: cmd.commandId,
-        success: result.success !== false,
-        result,
-        tabId: 'tab-a',
-        streamId: tab.streamId(),
-        ...(result.error ? { error: result.error } : {}),
-      },
-    });
-    return (await (await pending).json()) as {
-      success: boolean;
-      code?: string;
-      data?: Array<{ id: string }> & { failureDetails?: { errorCode?: string } };
-    };
-  }
+/** One request, answered by the tab's real dispatcher over `bridge`. */
+async function relayed(
+  method: 'GET' | 'POST' | 'DELETE',
+  path: string,
+  action: string,
+  bridge: BridgeAccess
+) {
+  const pending = call(routes, method, path, { caller: 'user-a' });
+  const cmd = await tab.command(action);
+  const result = (await executeCommand(
+    action,
+    (cmd.payload ?? {}) as Record<string, unknown>,
+    bridge
+  )) as { success?: boolean; error?: string };
+  await call(routes, 'POST', '/commands', {
+    caller: 'user-a',
+    body: {
+      commandId: cmd.commandId,
+      success: result.success !== false,
+      result,
+      tabId: 'tab-a',
+      streamId: tab.streamId(),
+      ...(result.error ? { error: result.error } : {}),
+    },
+  });
+  return (await (await pending).json()) as {
+    success: boolean;
+    code?: string;
+    data?: Array<{ id: string }> & { failureDetails?: { errorCode?: string } };
+  };
+}
 
+describe("the page's render log and action history, relayed (plan 2026-12-24-ui-bridge-docs-use-members-that-do-not-exist-and-no-check-sees-it, Phase 3)", () => {
   it.each([
     ['GET', '/render-log', 'getRenderLog'],
     ['DELETE', '/render-log', 'clearRenderLog'],
@@ -322,5 +324,86 @@ describe("the page's render log and action history, relayed (plan 2026-12-24-ui-
     });
     expect(answer.success).toBe(true);
     expect(answer.data?.map((e) => e.id)).toEqual(['b', 'c']);
+  });
+});
+
+/**
+ * ARMING — plan 2026-12-25-ui-bridge-metrics-and-action-history-follow-ups,
+ * Phase 2: a relayed metrics read asks the page. It used to answer the
+ * server's own uptime, memory and pending commands without asking.
+ */
+describe("the page's interaction metrics, relayed", () => {
+  const PATHS = [['/debug/metrics'], ['/control/metrics'], ['/control/interaction-metrics']];
+
+  it.each(PATHS)('GET %s with no metrics collector answers METRICS_UNAVAILABLE', async (path) => {
+    const answer = await relayed('GET', path, 'getMetrics', emptyBridge);
+    expect(answer.success).toBe(false);
+    expect(answer.code).toBe('UB-OBS-PRODUCER-NOT-RUN');
+    expect(answer.data?.failureDetails?.errorCode).toBe('METRICS_UNAVAILABLE');
+  });
+
+  it.each(PATHS)("GET %s answers the page's figures, and none of the server's", async (path) => {
+    const metrics = new MetricsCollector();
+    metrics.recordElementAction('save', 'click', { success: true, durationMs: 5, timestamp: 1 });
+    const answer = await relayed('GET', path, 'getMetrics', {
+      ...emptyBridge,
+      getMetrics: () => metrics.getMetrics(),
+    });
+    expect(answer.success).toBe(true);
+    expect(answer.data).toMatchObject({ totalActions: 1 });
+    for (const figure of ['uptime', 'memory', 'pendingCommands']) {
+      expect(answer.data).not.toHaveProperty(figure);
+    }
+  });
+
+  it.each(PATHS)('GET %s with no tab to ask fails', async (path) => {
+    tab.close();
+    const alone = new CommandRelay({
+      globalPrefix: `__uiBridgeE2E_${Math.random().toString(36).slice(2, 10)}`,
+      sseTimeoutMs: 50,
+      proactiveSnapshot: false,
+      pruneSweepIntervalMs: 60_000,
+    });
+    try {
+      const noTab = createNextRouteHandlers(createRelayHandlers(alone), { relay: alone });
+      const answer = await (await call(noTab, 'GET', path, { caller: 'user-a' })).json();
+      expect(answer.success).toBe(false);
+    } finally {
+      alone.destroy();
+    }
+  });
+
+  it("createDebugHandlers' metrics.GET asks only the caller's own tab", async () => {
+    const other = await openTab(routes, 'tab-b', 'user-b');
+    try {
+      const debug = createDebugHandlers(createRelayHandlers(relay));
+      const ask = (caller: string) =>
+        debug.metrics.GET(
+          makeNextRequest(`http://app.test${BASE}/debug/metrics`, {
+            headers: { 'X-Caller-User-Id': caller },
+          })
+        );
+      for (const [caller, own, tabId] of [
+        ['user-a', tab, 'tab-a'],
+        ['user-b', other, 'tab-b'],
+      ] as const) {
+        const pending = ask(caller);
+        const { commandId } = await own.command('getMetrics');
+        await call(routes, 'POST', '/commands', {
+          caller,
+          body: {
+            commandId,
+            success: true,
+            result: { totalActions: 7, tabId },
+            tabId,
+            streamId: own.streamId(),
+          },
+        });
+        const answer = await (await pending).json();
+        expect(answer).toMatchObject({ success: true, data: { totalActions: 7, tabId } });
+      }
+    } finally {
+      other.close();
+    }
   });
 });
