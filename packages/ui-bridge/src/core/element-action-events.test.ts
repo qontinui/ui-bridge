@@ -7,7 +7,9 @@ import { describe, expect, it } from 'vitest';
 import {
   eventResponseOf,
   recordedVerb,
+  recordedComponentAction,
   recordingActionExecutor,
+  withComponentActionEvents,
   withElementActionEvents,
   type ElementActionEventSink,
 } from './element-action-events';
@@ -21,6 +23,107 @@ function recordingSink() {
   };
   return { sink, events };
 }
+
+/** A sink whose registry holds component `form`, declaring `submit`. */
+function componentSink() {
+  const { sink, events } = recordingSink();
+  sink.getComponent = (id) => (id === 'form' ? { actions: [{ id: 'submit' }] } : undefined);
+  return { sink, events };
+}
+
+describe('withComponentActionEvents', () => {
+  it('names the component, and never its result or error text', async () => {
+    const { sink, events } = componentSink();
+    const answer = { success: true, result: 'secret-xyz', durationMs: 3, timestamp: 4 };
+    expect(await withComponentActionEvents(sink, 'form', 'submit', async () => answer)).toBe(
+      answer
+    );
+    await withComponentActionEvents(sink, 'form', 'submit', async () => ({
+      success: false,
+      error: 'secret-xyz',
+    }));
+    const named = { componentId: 'form', action: 'submit' };
+    expect(events.map((e) => e.type)).toEqual([
+      'action:started',
+      'action:completed',
+      'action:started',
+      'action:failed',
+    ]);
+    expect(events[0].data).toEqual(named);
+    expect(events[1].data).toEqual({
+      ...named,
+      response: { success: true, durationMs: 3, timestamp: 4 },
+    });
+    expect(JSON.stringify(events)).not.toContain('secret-xyz');
+  });
+
+  it.each([
+    ['an undeclared action', 'form', 'secret-xyz'],
+    ['an unregistered component', 'gone', 'submit'],
+  ])('%s is recorded as "unknown"', async (_n, id, action) => {
+    const { sink, events } = componentSink();
+    await withComponentActionEvents(sink, id, action, async () => ({ success: false }));
+    expect(events[1]).toMatchObject({ data: { componentId: id, action: 'unknown' } });
+  });
+
+  it('a throwing component lookup records "unknown"', () => {
+    const throwing: ElementActionEventSink = {
+      getComponent: () => {
+        throw new Error('x');
+      },
+    };
+    expect(recordedComponentAction(throwing, 'form', 'submit')).toBe('unknown');
+  });
+});
+
+describe('the response of a settled event', () => {
+  it.each([
+    ['{ success: true }', { success: true }, true],
+    ['{}', {}, true],
+    ['undefined', undefined, true],
+    ['{ success: false }', { success: false }, false],
+    ['a failed envelope over a passing answer', { success: false, data: { success: true } }, false],
+    ['a failed envelope over text', { success: false, data: 'text' }, false],
+  ])('of %s has a verdict, a duration and a time', async (_n, answer, success) => {
+    const { sink, events } = recordingSink();
+    const before = Date.now();
+    await withElementActionEvents(sink, 'go', 'click', async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return answer;
+    });
+    const { response } = events[1].data as {
+      response: { success: boolean; durationMs: number; timestamp: number };
+    };
+    expect(events[1].type).toBe(success ? 'action:completed' : 'action:failed');
+    expect(response.success).toBe(success);
+    // Timers may fire a little early against the wall clock.
+    expect(response.durationMs).toBeGreaterThanOrEqual(10);
+    expect(response.timestamp).toBeGreaterThanOrEqual(before);
+  });
+
+  it.each([[0], [7]])("keeps the answer's own durationMs %d and timestamp", async (own) => {
+    const { sink, events } = recordingSink();
+    await withElementActionEvents(sink, 'go', 'click', async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return { success: true, durationMs: own, timestamp: own };
+    });
+    expect(events[1].data).toMatchObject({ response: { durationMs: own, timestamp: own } });
+  });
+
+  it('a value that is not a finite number is replaced', async () => {
+    const { sink, events } = recordingSink();
+    await withElementActionEvents(sink, 'go', 'click', async () => ({
+      success: true,
+      durationMs: Number.NaN,
+      timestamp: '5',
+    }));
+    expect(events[1].data).toMatchObject({
+      response: { durationMs: expect.any(Number), timestamp: expect.any(Number) },
+    });
+    const { response } = events[1].data as { response: { durationMs: number } };
+    expect(Number.isFinite(response.durationMs)).toBe(true);
+  });
+});
 
 describe('withElementActionEvents', () => {
   it('a successful answer: started, then completed with the answer as response', async () => {
@@ -51,6 +154,8 @@ describe('withElementActionEvents', () => {
           success: false,
           error: 'action failed (UB-ELEM-NOT-VISIBLE)',
           failureDetails: { errorCode: 'UB-ELEM-NOT-VISIBLE' },
+          durationMs: expect.any(Number),
+          timestamp: expect.any(Number),
         },
         error: 'action failed (UB-ELEM-NOT-VISIBLE)',
       },
@@ -219,8 +324,48 @@ describe('recordingActionExecutor', () => {
     expect(events[1].data).toEqual({
       elementId: 'go',
       action: 'click',
-      response: { success: true },
+      response: {
+        success: true,
+        durationMs: expect.any(Number),
+        timestamp: expect.any(Number),
+      },
     });
+  });
+
+  it('records executeComponentAction too, once, and hands its options on', async () => {
+    const { sink, events } = componentSink();
+    const seen: unknown[][] = [];
+    const raw = {
+      executeAction: async () => ({ success: true }),
+      executeComponentAction: async (...args: unknown[]) => {
+        seen.push(args);
+        return { success: true, result: 'secret-xyz' };
+      },
+    };
+    const wrapped = recordingActionExecutor(recordingActionExecutor(raw, sink), sink);
+    const request = { action: 'submit', params: { text: 'secret-xyz' } };
+    const options = { waitAfterDeadline: 5 };
+    const answer = await wrapped.executeComponentAction('form', request, options);
+    expect(answer).toEqual({ success: true, result: 'secret-xyz' });
+    expect(seen).toEqual([['form', request, options]]);
+    expect(events.map((e) => e.type)).toEqual(['action:started', 'action:completed']);
+    expect(JSON.stringify(events)).not.toContain('secret-xyz');
+  });
+
+  it('a component request naming no action runs without events', async () => {
+    const { sink, events } = componentSink();
+    const raw = { executeComponentAction: async (_id: string, _r: unknown) => 'ran' };
+    const wrapped = recordingActionExecutor(raw, sink);
+    expect(await wrapped.executeComponentAction('form', {})).toBe('ran');
+    expect(events).toEqual([]);
+  });
+
+  it('an executor without executeComponentAction still has none', () => {
+    const wrapped = recordingActionExecutor(new Executor(), recordingSink().sink);
+    expect('executeComponentAction' in wrapped).toBe(false);
+    expect((wrapped as { executeComponentAction?: unknown }).executeComponentAction).toBe(
+      undefined
+    );
   });
 
   it.each([[{ action: '' }], [{}], [undefined], [{ action: 3 }]])(

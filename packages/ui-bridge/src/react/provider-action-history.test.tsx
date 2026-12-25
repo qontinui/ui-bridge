@@ -2,7 +2,8 @@
  * An action a React app runs through the provider's executor is in the
  * provider's action history, once — plan 2026-12-24-a-render-log-that-is-not-running-still-reads-as-empty-in-the-runner-and-has-no-way-into-createhandlers,
  * Phase 1 step 3. The executor used to emit no `action:*` events, so the
- * history and the metrics stayed empty.
+ * history and the metrics stayed empty. A component action is an entry too, of
+ * type `component`, and adds nothing to any element's own history.
  *
  * @vitest-environment jsdom
  */
@@ -17,6 +18,7 @@ import {
   type UIBridgeContextValue,
 } from './UIBridgeProvider';
 import { useUIBridge, type UseUIBridgeReturn } from './useUIBridge';
+import { useUIComponent } from './useUIComponent';
 import { useUIElement } from './useUIElement';
 
 afterEach(cleanup);
@@ -27,13 +29,22 @@ function mount() {
         bridge: UseUIBridgeReturn;
         context: UIBridgeContextValue;
         trigger: ReturnType<typeof useUIElement>['trigger'];
+        submit: () => Promise<unknown>;
       }
     | undefined;
   function App() {
     const bridge = useUIBridge();
     const context = useUIBridgeContext();
     const { ref, trigger } = useUIElement({ id: 'save', type: 'button' });
-    page = { bridge, context, trigger };
+    // The component shares the element's id, so an event filed under the wrong
+    // kind would show in that element's history.
+    const component = useUIComponent({
+      id: 'save',
+      name: 'Save form',
+      actions: [{ id: 'submit', handler: () => 'sent' }],
+    });
+    const submit = () => component.executeAction('submit');
+    page = { bridge, context, trigger, submit };
     return <button ref={ref}>Save</button>;
   }
   render(
@@ -70,5 +81,42 @@ describe('the action history of UIBridgeProvider', () => {
     const answer = await act(() => handlers.executeElementAction('save', { action: 'click' }));
     expect(answer.success).toBe(true);
     expect(page.bridge.getActionHistory()).toMatchObject([click]);
+  });
+
+  type Page = ReturnType<typeof mount>;
+  it.each<[string, (page: Page) => Promise<unknown>]>([
+    [
+      'useUIBridge().executeComponentAction',
+      (page) => page.bridge.executeComponentAction('save', { action: 'submit' }),
+    ],
+    ['useUIComponent().executeAction', (page) => page.submit()],
+    [
+      'a workflow component step',
+      (page) => {
+        page.bridge.registerWorkflow({
+          id: 'wf',
+          name: 'wf',
+          steps: [{ id: 's1', type: 'component-action', target: 'save', action: 'submit' }],
+        });
+        return page.bridge.runWorkflow('wf');
+      },
+    ],
+    [
+      'createHandlers over the same executor',
+      (page) =>
+        createHandlers(page.context.registry, page.context.executor, {
+          networkMonitoring: false,
+          idleDetection: false,
+        }).executeComponentAction('save', { action: 'submit' }),
+    ],
+  ])('holds one component entry for %s', async (_n, run) => {
+    const page = mount();
+    await act(() => run(page));
+    expect(page.bridge.getActionHistory()).toHaveLength(1);
+    expect(page.bridge.getActionHistory()).toMatchObject([
+      { target: 'save', action: 'submit', type: 'component', success: true },
+    ]);
+    const elementHistory = page.context.elementEventLog?.getHistory('save') ?? [];
+    expect(elementHistory.filter((e) => e.eventType.startsWith('action:'))).toEqual([]);
   });
 });

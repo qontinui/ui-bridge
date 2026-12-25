@@ -299,7 +299,7 @@ import {
   softNavigationPath,
   softResolutionBase,
 } from '../core/navigation-url';
-import { withElementActionEvents } from '../core/element-action-events';
+import { withComponentActionEvents, withElementActionEvents } from '../core/element-action-events';
 import type { NavigationAdapter } from '../navigation/navigation-adapter';
 import {
   getRoutesCommand,
@@ -1293,6 +1293,61 @@ async function runComponentActionViaExecutor(
   } finally {
     load?.release();
   }
+}
+
+/**
+ * Answer one component action command: the page's two command arms
+ * (`execute_component_action`, `executeComponentAction`) differ only in how
+ * they read their payload.
+ *
+ * The run, not-found answers included, sits between its `action:*` events on
+ * the registry (`../core/element-action-events.ts`), so the page's action
+ * history records it. A payload whose component id or action is not a
+ * non-empty string names nothing to record and runs without events.
+ *
+ * It goes through the executor, not the action's own handler — see
+ * {@link ipcActionExecutor}. The lookups here stay only because they produce
+ * this channel's richer not-found prose; the executor re-resolves both and
+ * would answer identically.
+ */
+async function runComponentActionCommand(
+  registry: ReturnType<typeof getGlobalRegistry>,
+  componentId: unknown,
+  request: Partial<ComponentActionRequest>,
+  waitAfterDeadline: number
+): Promise<unknown> {
+  const id = componentId as string;
+  const actionId: unknown = request.action;
+  const run = async (): Promise<unknown> => {
+    const comp = registry.getComponent(id);
+    if (!comp) {
+      return {
+        success: false,
+        error: inProcessComponentNotFoundMessage(id),
+        timestamp: Date.now(),
+      };
+    }
+    const action = comp.actions.find((a) => a.id === actionId);
+    if (!action) {
+      return {
+        success: false,
+        error: `Action "${actionId}" not found on component "${id}". Available actions: ${comp.actions.map((a) => a.id).join(', ')}`,
+        timestamp: Date.now(),
+      };
+    }
+    return runComponentActionViaExecutor(
+      registry,
+      id,
+      { ...request, action: action.id },
+      waitAfterDeadline
+    );
+  };
+  const named =
+    typeof componentId === 'string' &&
+    componentId.length > 0 &&
+    typeof actionId === 'string' &&
+    actionId.length > 0;
+  return named ? withComponentActionEvents(registry, componentId, actionId, run) : run();
 }
 
 /**
@@ -4585,34 +4640,7 @@ export async function executeCommand(
       // The payload whole, minus the keys that name the component and the
       // action: see `componentActionRequestFromWire`.
       const request = componentActionRequestFromWire(payload);
-      const actionId = request.action;
-      const comp = registry.getComponent(compId);
-      if (!comp) {
-        return {
-          success: false,
-          error: inProcessComponentNotFoundMessage(compId),
-          timestamp: Date.now(),
-        };
-      }
-      const compAction = comp.actions.find((a) => a.id === actionId);
-      if (!compAction) {
-        return {
-          success: false,
-          error: `Action "${actionId}" not found on component "${compId}". Available actions: ${comp.actions.map((a) => a.id).join(', ')}`,
-          timestamp: Date.now(),
-        };
-      }
-      // Through the executor, not `compAction.handler(...)` — see
-      // `ipcActionExecutor`. The component/action pre-checks above stay only
-      // because they produce this channel's richer not-found prose; the
-      // executor re-resolves both and would answer identically. The action
-      // handed on is the id the lookup found, which is the request's own.
-      return await runComponentActionViaExecutor(
-        registry,
-        compId,
-        { ...request, action: compAction.id },
-        waitAfterDeadline
-      );
+      return await runComponentActionCommand(registry, compId, request, waitAfterDeadline);
     }
 
     case 'getComponentState': {
@@ -4659,30 +4687,7 @@ export async function executeCommand(
       //   `invokeComponentAction` reads it, so there is no second field list.
       const { id, wire } = componentActionPayloadParts(payload);
       const request = componentActionRequestFromWire(wire);
-      const actionId = request.action;
-      const comp = registry.getComponent(id);
-      if (!comp) {
-        return {
-          success: false,
-          error: inProcessComponentNotFoundMessage(id),
-          timestamp: Date.now(),
-        };
-      }
-      const action = comp.actions.find((a) => a.id === actionId);
-      if (!action) {
-        return {
-          success: false,
-          error: `Action "${actionId}" not found on component "${id}". Available actions: ${comp.actions.map((a) => a.id).join(', ')}`,
-          timestamp: Date.now(),
-        };
-      }
-      // Through the executor — see `ipcActionExecutor` and the twin above.
-      return await runComponentActionViaExecutor(
-        registry,
-        id,
-        { ...request, action: action.id },
-        waitAfterDeadline
-      );
+      return await runComponentActionCommand(registry, id, request, waitAfterDeadline);
     }
 
     /**

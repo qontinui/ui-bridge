@@ -663,24 +663,17 @@ export class UIBridgeWSHandler {
       if (clientId === excludeClientId) continue;
       // Check if client is subscribed to this event type
       if (client.subscription.events.size === 0 || client.subscription.events.has(event.type)) {
-        // Check element/component filters if applicable
-        const eventData = event.data as { elementId?: string; componentId?: string };
-
-        if (
-          eventData.elementId &&
-          client.subscription.elementIds.size > 0 &&
-          !client.subscription.elementIds.has(eventData.elementId)
-        ) {
-          continue;
-        }
-
-        if (
-          eventData.componentId &&
-          client.subscription.componentIds.size > 0 &&
-          !client.subscription.componentIds.has(eventData.componentId)
-        ) {
-          continue;
-        }
+        // A client that narrowed by id gets an event scoped to an element or a
+        // component only when it named that element or component. An event
+        // scoped to neither passes.
+        const { elementId, componentId } = event.data as {
+          elementId?: string;
+          componentId?: string;
+        };
+        const { elementIds, componentIds } = client.subscription;
+        const narrowed = elementIds.size > 0 || componentIds.size > 0;
+        if (narrowed && elementId && !elementIds.has(elementId)) continue;
+        if (narrowed && componentId && !componentIds.has(componentId)) continue;
 
         this.sendToClient(clientId, {
           id: generateId(),

@@ -1,7 +1,8 @@
 /**
- * The producer of the element-scoped ACTION events (`action:started`,
- * `action:completed`, `action:failed`) a registry's `ElementEventLog` records
- * and `getElementHistory` serves (plan
+ * The producer of the ACTION events (`action:started`, `action:completed`,
+ * `action:failed`) of element and component actions. The element-scoped ones
+ * are what a registry's `ElementEventLog` records and `getElementHistory`
+ * serves; the metrics collector counts both kinds (plan
  * 2026-11-08-relayed-ui-bridge-actions-have-no-browser-case, review rounds 1-2).
  *
  * The log has classified these three as its `info` / `error` events since it
@@ -22,10 +23,16 @@
  *     wrapped for a registry is not wrapped for it again, so that one can be
  *     handed to `createHandlers`.
  *
+ * A COMPONENT action runs through {@link withComponentActionEvents} the same
+ * way: the wrapped executors record `executeComponentAction` too, and the
+ * page's two component action commands record theirs. Its events carry a
+ * `componentId` and no `elementId`, so no element's history gains an entry.
+ *
  * What an event carries is deliberately narrow, because the log outlives the
- * call. It holds: the element id the caller named; the verb, only when it is a
- * built-in verb (`./action-verbs.ts`) or a custom action that element
- * registered, else `'unknown'` ({@link recordedVerb}); and an ALLOWLISTED
+ * call. It holds: the element or component id the caller named; the verb, only
+ * when it is a built-in verb (`./action-verbs.ts`) or a custom action that
+ * element registered ({@link recordedVerb}), or an action that component
+ * declares ({@link recordedComponentAction}), else `'unknown'`; and an ALLOWLISTED
  * projection of the action's answer ({@link eventResponseOf}) — its verdict,
  * its timing, the element's NON-CONTENT state after the action (visibility,
  * enabled/disabled, focus, checked/pressed/expanded/selected flags, role;
@@ -39,7 +46,7 @@
  * into it, scrubbed only when the element's own verdict redacts it) — nor the
  * `requestId`, a free-text verb, or any error TEXT: an error message can echo a
  * param (a `sendKeys` refusal quotes the key token it rejected) or be
- * app-authored (a custom handler's throw). Nor a custom action's `result`, nor
+ * app-authored (a custom handler's throw). Nor a custom or component action's `result`, nor
  * anything else the answer carries that no scrub reached (handler-attached
  * error properties, snapshots, change lists). The caller's own answer is
  * unchanged.
@@ -49,15 +56,16 @@ import { BUILT_IN_ACTION_VERBS } from './action-verbs';
 
 /**
  * Where the events go: the registry's event bus — and the registry's
- * registration lookup, which says whether a non-built-in verb is a custom
- * action the element registered.
+ * registration lookups, which say whether a non-built-in verb is a custom
+ * action the element registered, and whether the component declares an action.
  */
 export interface ElementActionEventSink {
   dispatchEvent?<T>(type: BridgeEventType, data: T): void;
   getElement?(id: string): unknown;
+  getComponent?(id: string): unknown;
 }
 
-/** The verb an event records for a verb that is neither built in nor registered. */
+/** The verb an event records for an action the target neither builds in nor registered. */
 export const UNKNOWN_VERB = 'unknown';
 
 /**
@@ -83,22 +91,69 @@ export function recordedVerb(
     : UNKNOWN_VERB;
 }
 
-/** `action:started`. */
+/**
+ * The action id an event may record for `action` on component `componentId`:
+ * one the component's registration declares, else {@link UNKNOWN_VERB} (an
+ * undeclared id is caller-chosen free text).
+ */
+export function recordedComponentAction(
+  sink: ElementActionEventSink,
+  componentId: string,
+  action: string
+): string {
+  let registration: unknown;
+  try {
+    registration = sink.getComponent?.(componentId);
+  } catch {
+    registration = undefined;
+  }
+  const declared = isRecord(registration) ? registration.actions : undefined;
+  return Array.isArray(declared) && declared.some((a) => isRecord(a) && a.id === action)
+    ? action
+    : UNKNOWN_VERB;
+}
+
+/** `action:started` of an element action. */
 export interface ElementActionStartedData {
   elementId: string;
   action: string;
 }
 
-/** `action:completed` / `action:failed`. */
-export interface ElementActionSettledData extends ElementActionStartedData {
+/** `action:started` of a component action. */
+export interface ComponentActionStartedData {
+  componentId: string;
+  action: string;
+}
+
+/** What `action:completed` / `action:failed` add. */
+export interface ActionSettledFields {
   /**
    * The allowlisted projection ({@link eventResponseOf}) of the action's answer
-   * (for an envelope, of its `data` when it has one).
+   * (for an envelope, of its `data` when it has one). It always has `success`
+   * (the event's own verdict), `durationMs` and `timestamp`: the answer's own
+   * when it carries them, else measured here.
    */
-  response: Record<string, unknown> | undefined;
+  response: SettledActionResponse;
   /** The failure's FIXED message, `action failed (<code>)` (`action:failed` only). */
   error?: string;
 }
+
+/** The `response` of a settled action event. */
+export interface SettledActionResponse extends Record<string, unknown> {
+  success: boolean;
+  durationMs: number;
+  timestamp: number;
+}
+
+/** `action:completed` / `action:failed` of an element action. */
+export interface ElementActionSettledData extends ElementActionStartedData, ActionSettledFields {}
+
+/** `action:completed` / `action:failed` of a component action. */
+export interface ComponentActionSettledData
+  extends ComponentActionStartedData, ActionSettledFields {}
+
+/** What an action ran on, as its events name it. */
+type ActionSubject = { elementId: string } | { componentId: string };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -253,8 +308,27 @@ export async function withElementActionEvents<A>(
   requestedAction: string,
   run: () => Promise<A>
 ): Promise<A> {
-  const action = recordedVerb(sink, elementId, requestedAction);
-  const started: ElementActionStartedData = { elementId, action };
+  return withActionEvents(sink, { elementId }, recordedVerb(sink, elementId, requestedAction), run);
+}
+
+/** {@link withElementActionEvents} for a component action. */
+export async function withComponentActionEvents<A>(
+  sink: ElementActionEventSink,
+  componentId: string,
+  requestedAction: string,
+  run: () => Promise<A>
+): Promise<A> {
+  const action = recordedComponentAction(sink, componentId, requestedAction);
+  return withActionEvents(sink, { componentId }, action, run);
+}
+
+async function withActionEvents<A>(
+  sink: ElementActionEventSink,
+  subject: ActionSubject,
+  action: string,
+  run: () => Promise<A>
+): Promise<A> {
+  const started = { ...subject, action };
   emitSafely(() => sink.dispatchEvent?.('action:started', started));
   const startedAt = Date.now();
   let answer: A;
@@ -265,52 +339,68 @@ export async function withElementActionEvents<A>(
     // (the metrics collector) can read like any other. The thrown message is
     // not kept (it may be app-authored or echo a param), only its code.
     const code = failureCodeOf(err);
-    const error = failureMessage(code);
-    const timestamp = Date.now();
-    const failed: ElementActionSettledData = {
-      elementId,
-      action,
-      response: {
-        success: false,
-        error,
-        failureDetails: { errorCode: code },
-        durationMs: timestamp - startedAt,
-        timestamp,
-      },
-      error,
+    const failed: ActionSettledFields = {
+      response: settledResponseOf(undefined, code, startedAt),
+      error: failureMessage(code),
     };
-    emitSafely(() => sink.dispatchEvent?.('action:failed', failed));
+    emitSafely(() => sink.dispatchEvent?.('action:failed', { ...started, ...failed }));
     throw err;
   }
   if (answerFailed(answer)) {
     // One code for the whole answer (the envelope's, when the action answer
     // under it carries none), on the event and its response alike.
     const code = failureCodeOf(answer);
-    const failed: ElementActionSettledData = {
-      elementId,
-      action,
-      response: eventResponseOf(actionResponseOf(answer), code),
+    const failed: ActionSettledFields = {
+      response: settledResponseOf(actionResponseOf(answer), code, startedAt),
       error: failureMessage(code),
     };
-    emitSafely(() => sink.dispatchEvent?.('action:failed', failed));
+    emitSafely(() => sink.dispatchEvent?.('action:failed', { ...started, ...failed }));
   } else {
-    const completed: ElementActionSettledData = {
-      elementId,
-      action,
-      response: eventResponseOf(actionResponseOf(answer)),
+    const completed: ActionSettledFields = {
+      response: settledResponseOf(actionResponseOf(answer), undefined, startedAt),
     };
-    emitSafely(() => sink.dispatchEvent?.('action:completed', completed));
+    emitSafely(() => sink.dispatchEvent?.('action:completed', { ...started, ...completed }));
   }
   return answer;
+}
+
+/**
+ * The `response` a settled event carries: the projection of `response` (of
+ * nothing, when the answer was no object), with `success` the event's own
+ * verdict, and `durationMs` / `timestamp` the answer's own when they are finite
+ * numbers, else the time since `startedAt` and now.
+ */
+function settledResponseOf(
+  response: unknown,
+  failureCode: string | undefined,
+  startedAt: number
+): SettledActionResponse {
+  const now = Date.now();
+  const kept = eventResponseOf(isRecord(response) ? response : {}, failureCode) ?? {};
+  return {
+    ...kept,
+    success: failureCode === undefined,
+    durationMs: finiteOr(kept.durationMs, now - startedAt),
+    timestamp: finiteOr(kept.timestamp, now),
+  };
+}
+
+function finiteOr(value: unknown, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 }
 
 /** The request {@link recordingActionExecutor} reads: only its `action` verb. */
 export type RecordedActionRequest = { action?: unknown } | undefined;
 
-/** The one method {@link recordingActionExecutor} wraps. */
-export interface ElementActionExecutor {
+/** The methods {@link recordingActionExecutor} wraps; the second only when present. */
+export interface RecordableActionExecutor {
   executeAction(
     elementId: string,
+    request: RecordedActionRequest,
+    ...rest: unknown[]
+  ): Promise<unknown>;
+  executeComponentAction?(
+    componentId: string,
     request: RecordedActionRequest,
     ...rest: unknown[]
   ): Promise<unknown>;
@@ -325,7 +415,8 @@ function isNamedAction(action: unknown): action is string {
 const recordingSinks = new WeakMap<object, ElementActionEventSink>();
 
 /**
- * `executor`, with `executeAction` running between its events on `sink`.
+ * `executor`, with `executeAction` (and `executeComponentAction`, when it has
+ * one) running between its events on `sink`.
  * Every other member reads through to `executor` (methods bound to it, so its
  * own internal calls — and its private state — are untouched and record
  * nothing). A request whose `action` is not a non-empty string names no action
@@ -338,7 +429,7 @@ export function recordingActionExecutor<E extends object>(
   sink: ElementActionEventSink
 ): E {
   if (recordingSinks.get(executor) === sink) return executor;
-  const target = executor as unknown as ElementActionExecutor;
+  const target = executor as unknown as RecordableActionExecutor;
   // Every argument after the request is handed on as it came (the in-process
   // options, `waitAfterDeadline` among them): a wrapper that dropped one would
   // silently undo what its caller asked of the executor.
@@ -349,9 +440,26 @@ export function recordingActionExecutor<E extends object>(
       target.executeAction(elementId, request, ...rest)
     );
   };
+  const executeComponentAction = (
+    componentId: string,
+    request: RecordedActionRequest,
+    ...rest: unknown[]
+  ) => {
+    const run = async () => target.executeComponentAction?.(componentId, request, ...rest);
+    const action = request?.action;
+    return isNamedAction(action)
+      ? withComponentActionEvents(sink, componentId, action, run)
+      : run();
+  };
   const recording = new Proxy(executor, {
     get(obj, prop) {
       if (prop === 'executeAction') return executeAction;
+      if (
+        prop === 'executeComponentAction' &&
+        typeof target.executeComponentAction === 'function'
+      ) {
+        return executeComponentAction;
+      }
       const value = Reflect.get(obj, prop, obj) as unknown;
       return typeof value === 'function'
         ? (value as (...a: unknown[]) => unknown).bind(obj)

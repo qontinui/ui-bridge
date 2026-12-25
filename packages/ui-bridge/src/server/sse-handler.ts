@@ -122,8 +122,11 @@ export class SSEManager {
   broadcast(event: BridgeEvent): void {
     if (this.clients.size === 0) return;
 
-    const eventData = event.data as { elementId?: string; id?: string } | undefined;
+    const eventData = event.data as
+      | { elementId?: string; componentId?: string; id?: string }
+      | undefined;
     const elementId = eventData?.elementId || eventData?.id;
+    const scoped = elementId || eventData?.componentId;
 
     for (const client of this.clients.values()) {
       // Type filter
@@ -131,8 +134,14 @@ export class SSEManager {
         continue;
       }
 
-      // Element filter
-      if (client.elementFilter.size > 0 && elementId && !client.elementFilter.has(elementId)) {
+      // Element filter. A component's event names no element, and this stream
+      // has no component filter, so a client that named elements never asked
+      // for one.
+      if (
+        client.elementFilter.size > 0 &&
+        scoped &&
+        !(elementId && client.elementFilter.has(elementId))
+      ) {
         continue;
       }
 

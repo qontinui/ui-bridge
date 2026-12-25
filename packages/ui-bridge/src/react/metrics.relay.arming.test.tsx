@@ -5,6 +5,9 @@
  * `getActionHistory` and `getMetrics` with `METRICS_UNAVAILABLE`, and one with
  * it on answers what its collector holds.
  *
+ * And plan 2026-12-25-ui-bridge-metrics-and-action-history-follow-ups, Phase 1:
+ * a relayed component action is in that history.
+ *
  * It enters where the population enters: a real `UIBridgeProvider` with
  * `useCommandRelay` under it, commands served on the relay's SSE stream, and
  * the answers read from what the tab POSTs back.
@@ -15,6 +18,7 @@ import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { UIBridgeProvider } from './UIBridgeProvider';
 import { useCommandRelay } from './useCommandRelay';
 import { useUIBridge } from './useUIBridge';
+import { useUIComponent } from './useUIComponent';
 import { useUIElement } from './useUIElement';
 
 interface Posted {
@@ -50,10 +54,10 @@ function openRelay() {
       return new Response('{}', { status: 200 });
     })
   );
-  return async function ask(action: string): Promise<Posted> {
+  return async function ask(action: string, payload: object = {}): Promise<Posted> {
     await waitFor(() => expect(stream).toBeDefined(), { timeout: 3000 });
     const commandId = `cmd-${action}-${posted.length}`;
-    const command = { commandId, action, payload: {} };
+    const command = { commandId, action, payload };
     stream!.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(command)}\n\n`));
     const answered = () => posted.find((p) => p.commandId === commandId);
     await waitFor(() => expect(answered()).toBeDefined(), { timeout: 3000 });
@@ -65,6 +69,7 @@ function RelayTab() {
   useCommandRelay({ basePath: '/relay', heartbeatInterval: 3_600_000, disablePhoneHome: true });
   bridge = useUIBridge();
   const { ref } = useUIElement({ id: 'save', type: 'button', label: 'Save' });
+  useUIComponent({ id: 'form', name: 'Form', actions: [{ id: 'submit', handler: () => 'sent' }] });
   return <button ref={ref}>Save</button>;
 }
 
@@ -113,4 +118,26 @@ it('with it on, the tab answers an empty history, then the action it ran', async
   expect(history.success).toBe(true);
   expect(history.result).toMatchObject([{ type: 'element', target: 'save', action: 'click' }]);
   expect(await ask('getMetrics')).toMatchObject({ result: { totalActions: 1 } });
+});
+
+it('each relayed component action adds one entry, and one naming no action adds none', async () => {
+  const ask = openTab(true);
+  const request = { action: 'submit' };
+  await ask('executeComponentAction', { id: 'form', request });
+  await ask('execute_component_action', { componentId: 'form', action: 'submit' });
+  await ask('controlBatch', {
+    steps: [{ type: 'componentAction', componentId: 'form', actionId: 'submit' }],
+  });
+  const submitted = { type: 'component', target: 'form', action: 'submit', success: true };
+  expect((await ask('getActionHistory')).result).toMatchObject([submitted, submitted, submitted]);
+
+  // Refused lookups are failures the history holds; the id asked for is not kept.
+  await ask('executeComponentAction', { id: 'form', request: { action: 'nope' } });
+  const failed = { type: 'component', target: 'form', action: 'unknown', success: false };
+  const all = [submitted, submitted, submitted, failed];
+  expect((await ask('getActionHistory')).result).toMatchObject(all);
+
+  await ask('executeComponentAction', { id: 'form', request: {} });
+  await ask('execute_component_action', { componentId: 'form' });
+  expect((await ask('getActionHistory')).result).toHaveLength(all.length);
 });
