@@ -285,6 +285,16 @@ describe('DefaultActionExecutor — forced hover', () => {
     expect(pointerEvents(f.tool)).toBe('auto');
   });
 
+  it('unhover on an unmounted registration still releases the hold', async () => {
+    await executor.executeAction('header', { action: 'hover' });
+    expect(getForcedPseudoState()).not.toBeNull();
+    f.tool.remove();
+
+    const res = await executor.executeAction('tool', { action: 'unhover' });
+    expect(res.success, res.error).toBe(true);
+    expect(getForcedPseudoState()).toBeNull();
+  });
+
   it('unhover names any element: the hold is the page’s single pointer', async () => {
     await executor.executeAction('header', { action: 'hover' });
     const res = await executor.executeAction('field', { action: 'unhover' });
