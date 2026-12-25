@@ -44,6 +44,7 @@
     ],
     "detection": {
       "seeds": 300,
+      "inputs": "431c2648c1e2",
       "failing": {
         "basic": 300,
         "district": 300,
@@ -71,11 +72,12 @@
     ],
     "detection": {
       "seeds": 300,
+      "inputs": "92e8adc2c573",
       "failing": {
-        "basic": 14,
-        "district": 0,
-        "adversarial-geometry": 23,
-        "entities-actions": 1
+        "basic": 12,
+        "district": 1,
+        "adversarial-geometry": 21,
+        "entities-actions": 3
       }
     }
   },
@@ -93,10 +95,11 @@
     "kills": ["the real bridge on adversarial-geometry bounds: judged, and never FAIL"],
     "detection": {
       "seeds": 300,
+      "inputs": "0b28d76acb2a",
       "failing": {
         "basic": 0,
         "district": 0,
-        "adversarial-geometry": 13,
+        "adversarial-geometry": 14,
         "entities-actions": 0
       }
     }
@@ -120,11 +123,12 @@
     ],
     "detection": {
       "seeds": 300,
+      "inputs": "27b7412f8853",
       "failing": {
-        "basic": 293,
+        "basic": 296,
         "district": 300,
-        "adversarial-geometry": 288,
-        "entities-actions": 299
+        "adversarial-geometry": 289,
+        "entities-actions": 294
       }
     }
   },
@@ -141,11 +145,12 @@
     "requiredFile": "oracle/selftest/sweep.bridge.oracle.ts",
     "kills": ["the real bridge on adversarial-geometry pick: judged, and never FAIL"],
     "detection": {
-      "seeds": 300,
+      "seeds": 2000,
+      "inputs": "d895757ae7cb",
       "failing": {
         "basic": 0,
         "district": 0,
-        "adversarial-geometry": 7,
+        "adversarial-geometry": 36,
         "entities-actions": 0
       }
     }
@@ -168,10 +173,11 @@
     ],
     "detection": {
       "seeds": 300,
+      "inputs": "964b2adafc9c",
       "failing": {
-        "basic": 16,
-        "district": 232,
-        "adversarial-geometry": 13,
+        "basic": 17,
+        "district": 219,
+        "adversarial-geometry": 18,
         "entities-actions": 0
       }
     }

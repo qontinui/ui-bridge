@@ -24,6 +24,9 @@ export default defineConfig({
     globalSetup: ['./oracle/harness/global-setup.ts'],
     setupFiles: ['./oracle/harness/setup.ts'],
     testTimeout: 600_000,
+    // The sweeps run their cases in `beforeAll`: past its timeout every test of
+    // the block is skipped, and a mutant's verdict reads UNKNOWN.
+    hookTimeout: 600_000,
     maxWorkers: 4,
     server: { deps: { inline: [/@react-three\//] } },
   },

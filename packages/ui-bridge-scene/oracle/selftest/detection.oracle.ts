@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { MEASURED, bound, probability, rateAtLeast } from '../compare/detection';
 import families from '../families.json';
+import { inputsDigest } from '../harness/measure';
 import mutants from '../mutants.json';
 import { passed } from './control';
 
@@ -15,6 +16,15 @@ describe('detection power', () => {
       'survives' in m || m.requiredFile === FIXED ? [] : [name]
     );
     expect(MEASURED.map((m) => m.name).sort()).toEqual(owed.sort());
+  });
+
+  // Run `scene-oracle.mjs detect --write` when this refuses a rate.
+  it('every rate was measured on the worlds, tolerances and mutant of today', () => {
+    expect(MEASURED.map((m) => `${m.name} ${m.detection.inputs}`)).toEqual(
+      MEASURED.map((m) => `${m.name} ${inputsDigest(m.name)}`)
+    );
+    expect(new Set(MEASURED.map((m) => m.detection.inputs)).size).toBe(MEASURED.length);
+    passed('detection inputs are current', '*', `${MEASURED.length} rates`);
   });
 
   it.each(MEASURED)('K shows $name', ({ name, detection }) => {
@@ -32,8 +42,10 @@ describe('detection power', () => {
     expect(bound(K).probability).toBe(
       Math.min(...MEASURED.map((m) => probability(m.detection, K)))
     );
-    expect(bound({ basic: 1 }).probability).toBeLessThan(bound({ basic: 100 }).probability + 1e-12);
-    expect(probability({ seeds: 100, failing: {} }, K)).toBe(0);
+    const tenth = Object.fromEntries(Object.entries(K).map(([f, n]) => [f, n / 10]));
+    expect(bound(tenth).probability).toBeGreaterThan(0);
+    expect(bound(tenth).probability).toBeLessThan(bound(K).probability);
+    expect(probability({ seeds: 100, inputs: '', failing: {} }, K)).toBe(0);
   });
 
   it('a rate is never read above what was seen', () => {

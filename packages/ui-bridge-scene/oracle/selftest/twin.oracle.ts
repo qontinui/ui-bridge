@@ -1,10 +1,14 @@
 /** The Python twin: its own tests, what a dispute does, and the oracle's seeded bugs. */
 import { spawnSync } from 'node:child_process';
-import { resolve } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import type { OracleCase } from '../case/schema';
 import { ceilingBridge } from '../compare/ceiling';
 import { runCase } from '../compare/compare';
-import { DISPUTED, interpreter, startTwin, type Twin } from '../compare/twin';
+import { familyReport } from '../compare/report';
+import { DISPUTED, interpreter, startTwin, type Twin, type TwinEntity } from '../compare/twin';
 import { halfPanel } from '../generator/anchors';
 import { CANARY_KINDS } from '../generator/canary';
 import { canary, FAMILIES, generate } from '../generator/index';
@@ -19,10 +23,10 @@ beforeAll(() => {
 afterAll(() => twin.close());
 
 /** The twin with one known answer of the half panel's box replaced. */
-const saying = (occludedPct: object): Twin => ({
+const saying = (occludedPct: TwinEntity['occludedPct']): Twin => ({
   ask: async (...args) => {
     const answer = await twin.ask(...args);
-    const box = { ...answer.entities.box, occludedPct } as (typeof answer.entities)['box'];
+    const box: TwinEntity = { ...answer.entities.box, occludedPct };
     return { ...answer, entities: { ...answer.entities, box } };
   },
   close: () => {},
@@ -36,6 +40,7 @@ describe('the twin', () => {
     });
     expect(run.stderr).toMatch(/Ran [1-9]\d+ tests[\s\S]*\nOK/);
     expect(run.status).toBe(0);
+    passed('twin hand-derived tests', '*', /Ran .* tests/.exec(run.stderr)![0]);
   });
 
   it('agrees with the replica on the half panel', async () => {
@@ -51,6 +56,57 @@ describe('the twin', () => {
     const verdict = r.verdicts.find((v) => v.check === 'occludedPct')!;
     expect(verdict).toMatchObject({ outcome: 'UNKNOWN', reason: DISPUTED });
     expect(r.outcome).toBe('UNKNOWN');
+  });
+
+  it('a framed entity the twin places elsewhere is disputed, never a FAIL', async () => {
+    const half = halfPanel();
+    const steps: OracleCase['steps'] = [{ op: 'camera.frame', entity: 'box' }];
+    const framed: OracleCase = { ...half, checks: ['camera.frame'], steps };
+    const agreed = await runCase(framed, ceilingBridge, twin);
+    expect(agreed.outcome).toBe('PASS');
+    const elsewhere: Twin = {
+      ask: async (...args) => {
+        const answer = await twin.ask(...args);
+        const box = { ...answer.entities.box, bounds: { known: true, value: null } as const };
+        return { ...answer, entities: { ...answer.entities, box } };
+      },
+      close: () => {},
+    };
+    const r = await runCase(framed, ceilingBridge, elsewhere);
+    expect(r.cross!.disputes).toHaveLength(1);
+    expect(r.verdicts).toMatchObject([{ outcome: 'UNKNOWN', reason: DISPUTED }]);
+  });
+
+  it('one dispute leaves its family undecided, however rare', async () => {
+    const good = await runCase(halfPanel(), ceilingBridge, twin);
+    const bad = await runCase(halfPanel(), ceilingBridge, saying({ known: true, value: 41 }));
+    const hundred = Array.from({ length: 100 }, () => good);
+    expect(familyReport(hundred).verdict).toBe('PASS');
+    expect(familyReport([...hundred, bad]).verdict).toBe('UNKNOWN');
+  });
+
+  it('a twin that never answers is an error, and is ended', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'scene-oracle-stuck-'));
+    const script = join(dir, 'stuck.py');
+    const said = join(dir, 'pid');
+    writeFileSync(
+      script,
+      `import os, time\nopen(${JSON.stringify(said)}, 'w').write(str(os.getpid()))\ntime.sleep(600)\n`
+    );
+    const stuck = startTwin(script, 300);
+    try {
+      const started = () => expect(existsSync(said) && readFileSync(said, 'utf8')).toMatch(/^\d+$/);
+      await vi.waitFor(started, 60_000);
+      await expect(stuck.ask(halfPanel())).rejects.toThrow('gave no answer in 300 ms');
+      await expect(stuck.ask(halfPanel())).rejects.toThrow('gave no answer in 300 ms');
+      const pid = Number(readFileSync(said, 'utf8'));
+      expect(pid).toBeGreaterThan(0);
+      // Signal 0 only asks whether the process is there.
+      await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), 5000);
+    } finally {
+      stuck.close();
+      rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    }
   });
 
   it('a boundary only the twin sees is a tie, not a dispute', async () => {
