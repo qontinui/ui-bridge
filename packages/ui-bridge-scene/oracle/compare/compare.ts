@@ -13,6 +13,7 @@ import type {
   Bridge,
   BridgeSession,
   Observation,
+  ObservedCamera,
   ObservedEntity,
   ObservedRect,
 } from './observation';
@@ -44,6 +45,8 @@ export interface CaseResult {
   hazards: string[];
   outcome: Outcome;
   verdicts: Verdict[];
+  /** Set on a failure that a second run of the same case did not show again. */
+  unreproduced?: true;
   /** Set when the twin checked this case: outputs compared, and each dispute. */
   cross?: { compared: number; ties: number; disputes: (Dispute & { step: number })[] };
 }
@@ -352,6 +355,9 @@ async function compareCameraSet(
   if (!cam) {
     return j.judge('camera.set', undefined, false, { class: 'refused', actual: answer.refused });
   }
+  if (!isWhole(cam)) {
+    return j.judge('camera.set', undefined, false, { class: 'pose', expected: step, actual: cam });
+  }
   const d = step.target.map((t, i) => t - step.position[i]) as Vec3;
   const n = Math.hypot(...d);
   const forward = forwardOf(cam.quaternion);
@@ -361,6 +367,36 @@ async function compareCameraSet(
     forward.every((f, i) => near(f, d[i] / n, 1e-5)) &&
     (step.fov === undefined || (cam.fov !== undefined && near(cam.fov, step.fov, 1e-6)));
   j.judge('camera.set', undefined, ok, { class: 'pose', expected: step, actual: cam });
+}
+
+const numbers = (v: unknown, n: number): boolean =>
+  Array.isArray(v) && v.length === n && v.every(Number.isFinite);
+
+/** Whether a served pose has the numbers a pose needs. */
+const isWhole = (cam: ObservedCamera): boolean =>
+  numbers(cam.position, 3) && numbers(cam.quaternion, 4);
+
+const POSE_SLACK = 1e-3;
+
+/**
+ * Whether a served pose is one a look-at camera with +y up can hold: a unit
+ * orientation, level and the right way up, not looking straight up or down, and
+ * a field of view where the case's camera has one.
+ */
+function isPose(cam: ObservedCamera, type: OracleCase['camera']['type']): boolean {
+  if (!isWhole(cam)) return false;
+  if (type === 'perspective' && !(cam.fov! > 0 && cam.fov! < 180)) return false;
+  const [x, y, z, w] = cam.quaternion;
+  if (Math.abs(Math.hypot(x, y, z, w) - 1) > POSE_SLACK) return false;
+  const rightY = 2 * (x * y + w * z);
+  const upY = 1 - 2 * (x * x + z * z);
+  if (Math.abs(rightY) > POSE_SLACK || upY <= 0) return false;
+  // As the world will hold it: a target one step ahead, rounded to that position.
+  const [dx, , dz] = forwardOf(cam.quaternion).map((f, i) => {
+    const p = cam.position[i];
+    return p + f - p;
+  });
+  return Math.hypot(dx, dz) > 1e-6;
 }
 
 async function compareCameraFrame(
@@ -375,15 +411,26 @@ async function compareCameraFrame(
     j.judge('camera.frame', step.entity, false, { class: 'refused', actual: answer.refused });
     return;
   }
+  // Judged before the pose is adopted: neither implementation can place a world in it.
+  if (!isPose(answer.camera, model.c.camera.type)) {
+    j.judge('camera.frame', step.entity, false, { class: 'not_a_pose', actual: answer.camera });
+    return;
+  }
   model.adoptCamera(answer.camera);
   const w = model.world();
-  const where = placement(w, w.bodies.find((b) => b.entity === step.entity)!);
-  if (cross && where.kind === 'in') {
+  const body = w.bodies.find((b) => b.entity === step.entity)!;
+  const where = placement(w, body);
+  if (cross) {
     const reply = await cross.twin.ask(model.c, [], [step.entity]);
-    const second = reply.entities[step.entity].bounds;
-    if (!cross.settle('bounds', step.entity, known(where.clipped), second, sameRect).known) {
+    const { bounds } = reply.entities[step.entity];
+    // Outside, behind and straddling the near plane are one answer here: no rect.
+    const open = !bounds.known && bounds.reason.startsWith('contract_undefined:');
+    const second: typeof bounds = open ? { known: true, value: null } : bounds;
+    const first = known(where.kind === 'in' && body.visible ? where.clipped : null);
+    const settled = cross.settle('bounds', step.entity, first, second, sameRect);
+    if (!settled.known) {
       if (j.wants('camera.frame')) {
-        j.add('camera.frame', step.entity, { outcome: 'UNKNOWN', reason: DISPUTED });
+        j.add('camera.frame', step.entity, { outcome: 'UNKNOWN', reason: settled.reason });
       }
       return;
     }
@@ -486,7 +533,11 @@ export function outcomeOf(c: OracleCase, verdicts: Verdict[]): Outcome {
   return open || !judged ? 'UNKNOWN' : 'PASS';
 }
 
-/** Runs a case. With a `twin`, every output the replica judges is cross-checked. */
+/**
+ * Runs a case. With a `twin`, every output the replica computes from geometry
+ * is cross-checked: bounds, visibility, occlusion, picks and where a framed
+ * entity landed. State, actions and `camera.set` are judged from the case alone.
+ */
 export async function runCase(c: OracleCase, bridge: Bridge, twin?: Twin): Promise<CaseResult> {
   const session = await bridge.open(c);
   const run = new Run(c, session, twin);
@@ -504,4 +555,33 @@ export async function runCase(c: OracleCase, bridge: Bridge, twin?: Twin): Promi
     verdicts: run.verdicts,
     ...(twin ? { cross: run.crossed } : {}),
   };
+}
+
+/**
+ * Asks the twin about a case that failed without it, by running it again. Only
+ * the twin's own doubt, a dispute or a tie, takes a failure back, check by check.
+ * One that is merely gone the second time is a bridge that answers differently,
+ * and stays.
+ */
+export async function confirm(
+  first: CaseResult,
+  c: OracleCase,
+  bridge: Bridge,
+  twin: Twin
+): Promise<CaseResult> {
+  const again = await runCase(c, bridge, twin);
+  const second = (v: Verdict) =>
+    again.verdicts.filter((w) => w.step === v.step && w.check === v.check && w.entity === v.entity);
+  // A refused frame, or one that is no pose, is wrong whatever the truth is.
+  const geometric = (v: Verdict) => v.check !== 'camera.frame' || v.class === 'not_inside_canvas';
+  const doubt = (v: Verdict) =>
+    geometric(v) &&
+    second(v).find(
+      (w) => w.outcome === 'UNKNOWN' && (w.reason === DISPUTED || w.reason!.startsWith('tie:'))
+    );
+  const failures = first.verdicts.filter((v) => v.outcome === 'FAIL');
+  const gone = failures.some((v) => !doubt(v) && !second(v).some((w) => w.outcome === 'FAIL'));
+  if (!gone) return again;
+  const verdicts = first.verdicts.map((v) => (v.outcome === 'FAIL' && doubt(v)) || v);
+  return { ...first, verdicts, cross: again.cross, unreproduced: true };
 }

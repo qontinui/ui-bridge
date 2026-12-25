@@ -2,7 +2,8 @@
  * The cross-check (D2): the contract computed a second time by `twin/`, a
  * Python program written by an author who never saw `truth/`. Where the two
  * differ the truth is in dispute, so the check reads `UNKNOWN(truth_disputed)`:
- * an oracle defect to triage, never a bridge FAIL.
+ * an oracle defect to triage, never a bridge FAIL. A run asks it about a sample
+ * of its fresh cases and about every one that fails.
  */
 import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { dirname, resolve } from 'node:path';
@@ -56,15 +57,22 @@ export function interpreter(): string {
   );
 }
 
+/** Far above any answer's time, which is milliseconds: past it the twin is stuck. */
+const ANSWER_MS = 120_000;
+const EXIT_MS = 5_000;
+
 class TwinProcess implements Twin {
   private readonly child: ChildProcessWithoutNullStreams;
   private readonly waiting: { resolve(r: TwinReply): void; reject(e: Error): void }[] = [];
   private stderr = '';
   private ended: Error | null = null;
 
-  constructor() {
+  constructor(
+    script: string,
+    private readonly answerMs: number
+  ) {
     // -B: no bytecode cache beside the sources.
-    this.child = spawn(interpreter(), ['-B', TWIN], { stdio: 'pipe' });
+    this.child = spawn(interpreter(), ['-B', script], { stdio: 'pipe' });
     this.child.stderr.on('data', (d: Buffer) => (this.stderr += d.toString()));
     this.child.stdin.on('error', (e) => this.end(e));
     this.child.on('error', (e) => this.end(e));
@@ -98,20 +106,31 @@ class TwinProcess implements Twin {
       picks,
       ...(only ? { only } : {}),
     };
-    return new Promise((done, reject) => {
-      this.waiting.push({ resolve: done, reject });
+    return new Promise<TwinReply>((done, reject) => {
+      const stuck = setTimeout(() => {
+        this.end(new Error(`the twin gave no answer in ${this.answerMs} ms`));
+        this.child.kill('SIGKILL');
+      }, this.answerMs);
+      this.waiting.push({
+        resolve: (r) => (clearTimeout(stuck), done(r)),
+        reject: (e) => (clearTimeout(stuck), reject(e)),
+      });
       this.child.stdin.write(`${JSON.stringify(request)}\n`);
     });
   }
 
   close(): void {
     this.end(new Error('the twin was closed'));
-    // It exits at the end of its input.
+    // It exits at the end of its input, unless it is stuck.
     this.child.stdin.end();
+    if (this.child.exitCode !== null || this.child.signalCode !== null) return;
+    const stuck = setTimeout(() => this.child.kill('SIGKILL'), EXIT_MS);
+    this.child.on('close', () => clearTimeout(stuck));
   }
 }
 
-export const startTwin = (): Twin => new TwinProcess();
+export const startTwin = (script = TWIN, answerMs = ANSWER_MS): Twin =>
+  new TwinProcess(script, answerMs);
 
 export async function withTwin<T>(work: (twin: Twin) => Promise<T>): Promise<T> {
   const twin = startTwin();
