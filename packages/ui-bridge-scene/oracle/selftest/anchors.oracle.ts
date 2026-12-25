@@ -8,6 +8,7 @@ import { realBridge } from '../harness/real-bridge';
 import { exactOccludedPct } from '../truth/exact';
 import { entityTruth, world } from '../truth/replica';
 import type { OracleCase } from '../case/schema';
+import { passed } from './control';
 
 function replica(c: OracleCase, id: string) {
   const w = world(c, MARGINS);
@@ -31,7 +32,7 @@ const ANCHORS: [string, () => OracleCase, string, number, number, string][] = [
 ];
 
 describe('hand anchors', () => {
-  it.each(ANCHORS)('%s', async (_name, make, id, grid, exact, by) => {
+  it.each(ANCHORS)('%s', async (name, make, id, grid, exact, by) => {
     const c = make();
     const truth = replica(c, id);
     expect(truth.occludedPct).toEqual({ known: true, value: grid });
@@ -44,6 +45,7 @@ describe('hand anchors', () => {
     expect(observed.occludedPct).toBe(grid);
     expect(observed.occludedBy).toBe(by);
     expect(observed.visibility).toBe('visible');
+    passed(`hand anchor ${name}`, '*', `sampled ${grid}, exact ${exact}`);
   });
 
   it('the banked cases, pose A included, pass on the real bridge', async () => {

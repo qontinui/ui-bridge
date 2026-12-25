@@ -14,7 +14,9 @@ export interface MutationSite {
 
 export interface Mutant extends MutantTests {
   sites: [MutationSite, ...MutationSite[]];
-  suite: 'unit' | 'smoke';
+  suite: 'unit' | 'smoke' | 'oracle';
+  /** oracle/mutants.json only: why no oracle test can fail on it. */
+  survives?: string;
 }
 
 export declare const MUTANTS: Record<

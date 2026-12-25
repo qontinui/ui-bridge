@@ -1,9 +1,10 @@
 /** The bridge under test: the real package, driven through its in-process doors. */
+import type { ReactElement } from 'react';
 import { act, create } from '@react-three/test-renderer';
 import { createActionExecutor, UIBridgeRegistry } from '@qontinui/ui-bridge';
 import { createHandlers } from '@qontinui/ui-bridge/server/handlers';
 import type { SceneEntry } from '../../src/index';
-import type { OracleCase } from '../case/schema';
+import type { CanvasSpec, OracleCase } from '../case/schema';
 import type {
   Bridge,
   BridgeSession,
@@ -36,46 +37,83 @@ export const pickAnswer = (result: Record<string, unknown>): PickAnswer => ({
   entityId: result.entityId as string | null | undefined,
 });
 
-export async function openReal(c: OracleCase): Promise<BridgeSession> {
+export interface Mounted {
+  handlers: ReturnType<typeof createHandlers>;
+  entry(): SceneEntry;
+  /** Renders a frame, so a change since the last one is measured. */
+  settle(): Promise<void>;
+  component(
+    action: string,
+    params: Record<string, unknown>
+  ): Promise<{ refused: string | undefined; result: Record<string, unknown> }>;
+  unmount(): Promise<void>;
+}
+
+/** Mounts `world(registry)`, holding scene `sceneId`, on a canvas in the viewport. */
+export async function mountScene(
+  sceneId: string,
+  canvasSpec: CanvasSpec,
+  world: (registry: UIBridgeRegistry) => ReactElement,
+  orthographic = false
+): Promise<Mounted> {
   const registry = new UIBridgeRegistry();
-  const store = new AppStore(c.entities);
-  const { left, top, width, height, dpr } = c.canvas;
+  const { left, top, width, height, dpr } = canvasSpec;
   setViewport(left + width, top + height);
-  const renderer = await create(<World c={c} registry={registry} store={store} />, {
+  const renderer = await create(world(registry), {
     width,
     height,
     dpr,
-    orthographic: c.camera.type === 'orthographic',
+    orthographic,
     beforeReturn: (canvas: HTMLCanvasElement) => {
       canvas.getBoundingClientRect = () => new DOMRect(left, top, width, height);
     },
   });
   const handlers = createHandlers(registry, createActionExecutor(registry));
-  const entry = (): SceneEntry => {
-    const scenes = asRecord(registry.createSnapshot()).scenes as SceneEntry[] | undefined;
-    const found = scenes?.find((s) => s.sceneId === c.sceneId);
-    if (!found) throw new Error(`no scene "${c.sceneId}" in the snapshot`);
-    return found;
+  return {
+    handlers,
+    entry() {
+      const scenes = asRecord(registry.createSnapshot()).scenes as SceneEntry[] | undefined;
+      const found = scenes?.find((s) => s.sceneId === sceneId);
+      if (!found) throw new Error(`no scene "${sceneId}" in the snapshot`);
+      return found;
+    },
+    async settle() {
+      await act(async () => {
+        await renderer.advanceFrames(1, 16);
+      });
+    },
+    async component(action, params) {
+      let answer: Envelope | undefined;
+      await act(async () => {
+        answer = (await handlers.invokeComponentAction(`scene:${sceneId}`, action, {
+          params,
+        })) as Envelope;
+      });
+      const data = asRecord(answer!.data);
+      if (!answer!.success || data.success === false) {
+        return {
+          refused: String(data.code ?? answer!.error ?? data.error ?? 'failed'),
+          result: {},
+        };
+      }
+      return { refused: undefined, result: asRecord(data.result) };
+    },
+    async unmount() {
+      await act(async () => {
+        await renderer.unmount();
+      });
+    },
   };
-  /** Renders a frame, so a change since the last one is measured. */
-  const settle = async (): Promise<void> => {
-    await act(async () => {
-      await renderer.advanceFrames(1, 16);
-    });
-  };
-  const component = async (action: string, params: Record<string, unknown>) => {
-    let answer: Envelope | undefined;
-    await act(async () => {
-      answer = (await handlers.invokeComponentAction(`scene:${c.sceneId}`, action, {
-        params,
-      })) as Envelope;
-    });
-    const data = asRecord(answer!.data);
-    if (!answer!.success || data.success === false) {
-      return { refused: String(data.code ?? answer!.error ?? data.error ?? 'failed'), result: {} };
-    }
-    return { refused: undefined, result: asRecord(data.result) };
-  };
+}
+
+export async function openReal(c: OracleCase): Promise<BridgeSession> {
+  const store = new AppStore(c.entities);
+  const { handlers, entry, settle, component, unmount } = await mountScene(
+    c.sceneId,
+    c.canvas,
+    (registry) => <World c={c} registry={registry} store={store} />,
+    c.camera.type === 'orthographic'
+  );
 
   return {
     async snapshot(): Promise<Observation> {
@@ -138,11 +176,7 @@ export async function openReal(c: OracleCase): Promise<BridgeSession> {
         fabricatedPrediction: data.effectVerification !== undefined,
       };
     },
-    async close() {
-      await act(async () => {
-        await renderer.unmount();
-      });
-    },
+    close: unmount,
   };
 }
 
