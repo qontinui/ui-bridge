@@ -99,6 +99,7 @@ import {
 } from '../core/instrument-unavailable';
 import { selectRenderLogEntries } from '../render-log/select-entries';
 import { readRenderLog, type RenderLogSource } from '../render-log/source';
+import { answerActionHistory, answerMetrics, type MetricsSource } from '../debug/metrics-source';
 import {
   CONSOLE_ERRORS_QUERY_TYPES,
   ERROR_SNAPSHOTS_QUERY_TYPES,
@@ -545,7 +546,8 @@ export interface RegistryLike {
   findElements?(request?: unknown): unknown[];
   getAllWorkflows?(): unknown[];
   getWorkflow?(id: string): unknown;
-  getActionHistory?(): unknown[];
+  /** Both answer `undefined` when no metrics collector runs. */
+  getActionHistory?(): unknown[] | undefined;
   getMetrics?(): unknown;
   highlightElement?(id: string): void;
   getElementTree?(): unknown;
@@ -764,6 +766,14 @@ export interface CreateHandlersConfig {
    * With neither, they refuse with `RENDER_LOG_UNAVAILABLE`.
    */
   renderLog?: RenderLogSource;
+  /**
+   * The metrics that `GET /debug/action-history` and `GET /debug/metrics`
+   * serve: a `MetricsCollector` that you feed yourself (`createHandlers` does
+   * not subscribe it to the registry's events). When it is given, the
+   * registry's `getActionHistory` and `getMetrics` are not used for these
+   * routes. With neither, they refuse with `METRICS_UNAVAILABLE`.
+   */
+  metrics?: MetricsSource;
   /** Verbose logging */
   verbose?: boolean;
   /** Optional annotation store (defaults to global singleton) */
@@ -3469,10 +3479,11 @@ export function createHandlers(
       limit?: string | number;
     }): Promise<APIResponse<unknown[]>> => {
       try {
-        const history = registry.getActionHistory?.() ?? [];
-        const limit = Number(query?.limit) || 0;
-        const limited = limit > 0 ? history.slice(-limit) : history;
-        return success(limited);
+        const history = config.metrics
+          ? config.metrics.getHistory()
+          : registry.getActionHistory?.();
+        const answer = answerActionHistory(history, query?.limit);
+        return Array.isArray(answer) ? success(answer) : liftInnerFailure(answer);
       } catch (err) {
         return error((err as Error).message, 'ACTION_HISTORY_ERROR');
       }
@@ -3495,11 +3506,8 @@ export function createHandlers(
 
     getMetrics: async (): Promise<APIResponse<unknown>> => {
       try {
-        const metrics = registry.getMetrics?.() ?? {
-          elementCount: registry.getAllElements().length,
-          componentCount: registry.getAllComponents().length,
-        };
-        return success(metrics);
+        const metrics = config.metrics ? config.metrics.getMetrics() : registry.getMetrics?.();
+        return metrics == null ? liftInnerFailure(answerMetrics(metrics)) : success(metrics);
       } catch (err) {
         return error((err as Error).message, 'METRICS_ERROR');
       }

@@ -226,8 +226,11 @@ GET /debug/action-history?limit=10
 }
 ```
 
-Entries are oldest first. `response` holds the element's state after the action, without its content. A failed
-entry also has `error`.
+Entries are oldest first, and `limit` keeps the newest. `response` holds the element's state after the action,
+without its content. A failed entry also has `error`.
+
+When no metrics collector is running in the page (the `debug` feature is off), the endpoint refuses. The history is
+then unknown, which is not the same as empty. See [No Metrics Collector](#no-metrics-collector).
 
 ### Get Metrics
 
@@ -264,6 +267,60 @@ GET /debug/metrics
   }
 }
 ```
+
+Handlers that you build with `createHandlers` answer this from a metrics collector, and refuse without one. See
+[No Metrics Collector](#no-metrics-collector). Relay handlers answer with the server's own uptime, memory and pending
+commands instead, whether or not the page has a collector.
+
+### No Metrics Collector
+
+The refusal of `GET /debug/action-history`. `GET /debug/metrics` on handlers built with `createHandlers` gives the
+same one, ending in `so its interaction metrics are UNKNOWN (not zero)`:
+
+```json
+{
+  "success": false,
+  "error": "METRICS_UNAVAILABLE: No metrics collector is running in this page, so its action history is UNKNOWN (not none)",
+  "code": "UB-OBS-PRODUCER-NOT-RUN",
+  "data": {
+    "failureDetails": {
+      "errorCode": "METRICS_UNAVAILABLE",
+      "message": "METRICS_UNAVAILABLE: No metrics collector is running in this page, so its action history is UNKNOWN (not none)"
+    }
+  },
+  "timestamp": 1798129815020
+}
+```
+
+In a React app, turn on the provider's `debug` feature. For handlers that you build with `createHandlers`, pass a
+collector as `metrics`. `createHandlers` does not subscribe it, so connect a collector of your own to the registry's
+action events:
+
+```typescript
+import {
+  createActionExecutor,
+  createMetricsCollector,
+  getGlobalRegistry,
+} from '@qontinui/ui-bridge';
+import { createHandlers } from '@qontinui/ui-bridge-server';
+
+const registry = getGlobalRegistry();
+const metrics = createMetricsCollector();
+registry.on('action:completed', (event) => metrics.recordEvent(event));
+registry.on('action:failed', (event) => metrics.recordEvent(event));
+
+const handlers = createHandlers(registry, createActionExecutor(registry), { metrics });
+```
+
+The collector that `UIBridgeProvider` creates is already connected. One that is not connected answers an empty list,
+because it cannot tell that nothing feeds it.
+
+The events carry the element actions that go through the handlers or through `UIBridgeProvider`'s executor, whose
+workflow steps are included. An executor from `createActionExecutor` that you call yourself emits none. A component
+action is in the history only if your code calls `metrics.recordComponentAction()`.
+
+Without the `metrics` option, the handlers use the `getActionHistory` and `getMetrics` methods of the registry you
+pass, if it has them. `UIBridgeRegistry` has neither.
 
 ### Highlight Element
 

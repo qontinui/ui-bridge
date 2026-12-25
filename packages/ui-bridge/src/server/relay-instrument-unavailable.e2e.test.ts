@@ -242,7 +242,7 @@ describe("the page's real no-capture answer for the other capture reads, relayed
   });
 });
 
-describe("the page's render log, relayed (plan 2026-12-24-ui-bridge-docs-use-members-that-do-not-exist-and-no-check-sees-it, Phase 3)", () => {
+describe("the page's render log and action history, relayed (plan 2026-12-24-ui-bridge-docs-use-members-that-do-not-exist-and-no-check-sees-it, Phase 3)", () => {
   /** One request, answered by the tab's real dispatcher over `bridge`. */
   async function relayed(
     method: 'GET' | 'POST' | 'DELETE',
@@ -302,6 +302,23 @@ describe("the page's render log, relayed (plan 2026-12-24-ui-bridge-docs-use-mem
     const answer = await relayed('GET', '/render-log?until=300&limit=2', 'getRenderLog', {
       ...emptyBridge,
       renderLog: new RenderLogManager({ storage }),
+    });
+    expect(answer.success).toBe(true);
+    expect(answer.data?.map((e) => e.id)).toEqual(['b', 'c']);
+  });
+
+  // Plan 2026-12-25-ui-bridge-action-history-and-metrics-refuse-without-a-collector, Phase 1.
+  it('GET /debug/action-history with no metrics collector answers METRICS_UNAVAILABLE', async () => {
+    const answer = await relayed('GET', '/debug/action-history', 'getActionHistory', emptyBridge);
+    expect(answer.success).toBe(false);
+    expect(answer.code).toBe('UB-OBS-PRODUCER-NOT-RUN');
+    expect(answer.data?.failureDetails?.errorCode).toBe('METRICS_UNAVAILABLE');
+  });
+
+  it("GET /debug/action-history's `limit` reaches the tab and keeps the newest", async () => {
+    const answer = await relayed('GET', '/debug/action-history?limit=2', 'getActionHistory', {
+      ...emptyBridge,
+      getActionHistory: () => [{ id: 'a' }, { id: 'b' }, { id: 'c' }],
     });
     expect(answer.success).toBe(true);
     expect(answer.data?.map((e) => e.id)).toEqual(['b', 'c']);

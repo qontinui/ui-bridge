@@ -285,6 +285,9 @@ const handlers = createHandlers(registry, createActionExecutor(registry), {
 Its `renderLog` option takes the render log that the `/render-log` endpoints serve. Without one they refuse. See
 [No Render Log](../api/render-log-endpoints#no-render-log).
 
+Its `metrics` option takes the metrics collector that `GET /debug/action-history` and `GET /debug/metrics` serve.
+Without one they refuse too. See [No Metrics Collector](../api/render-log-endpoints#no-metrics-collector).
+
 ## Complete Example
 
 ```typescript title="scripts/ui-bridge-server.mjs"

@@ -108,6 +108,7 @@ describe('withElementActionEvents', () => {
           success: false,
           error: 'action failed (TERMINAL_EXITED)',
           failureDetails: { errorCode: 'TERMINAL_EXITED' },
+          durationMs: expect.any(Number),
           timestamp: expect.any(Number),
         },
         error: 'action failed (TERMINAL_EXITED)',

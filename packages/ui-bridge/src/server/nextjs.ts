@@ -755,7 +755,8 @@ export function createDebugHandlers(handlers: UIBridgeServerHandlers) {
  * Zero-config convenience wrapper for Next.js App Router.
  *
  * Creates a single route handler with server-safe stub implementations.
- * Read operations return empty data; write operations return errors.
+ * Read operations return empty data, or a refusal where empty would claim
+ * something nobody measured; write operations return errors.
  *
  * For full control API access (live snapshots, element actions, AI search),
  * use the runtime injection proxy or implement a custom client-server relay.

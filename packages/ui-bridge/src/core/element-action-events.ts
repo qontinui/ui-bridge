@@ -256,6 +256,7 @@ export async function withElementActionEvents<A>(
   const action = recordedVerb(sink, elementId, requestedAction);
   const started: ElementActionStartedData = { elementId, action };
   emitSafely(() => sink.dispatchEvent?.('action:started', started));
+  const startedAt = Date.now();
   let answer: A;
   try {
     answer = await run();
@@ -265,6 +266,7 @@ export async function withElementActionEvents<A>(
     // not kept (it may be app-authored or echo a param), only its code.
     const code = failureCodeOf(err);
     const error = failureMessage(code);
+    const timestamp = Date.now();
     const failed: ElementActionSettledData = {
       elementId,
       action,
@@ -272,7 +274,8 @@ export async function withElementActionEvents<A>(
         success: false,
         error,
         failureDetails: { errorCode: code },
-        timestamp: Date.now(),
+        durationMs: timestamp - startedAt,
+        timestamp,
       },
       error,
     };
