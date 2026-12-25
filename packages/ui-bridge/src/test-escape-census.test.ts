@@ -169,6 +169,7 @@ const BOUNDARY_PINS: Record<string, Counts> = {
   'packages/ui-bridge/src/server/redaction-surface.guard-reach.test.ts': { asNever: 1 },
   'packages/ui-bridge/src/server/relay-bus.redis.test.ts': { doubleCast: 2, directive: 1 },
   'packages/ui-bridge/src/server/relay-handlers.iter3.test.ts': { asNever: 1 },
+  'packages/ui-bridge/src/server/relay-handlers.live-reads.test.ts': { asNever: 1 },
   'packages/ui-bridge/src/server/spawn-headless.test.ts': { asNever: 1 },
   'packages/ui-bridge/src/server/standalone.robustness.test.ts': { doubleCast: 1 },
   'packages/ui-bridge/src/specs/__tests__/design-compare.review-fixes-2.test.ts': {

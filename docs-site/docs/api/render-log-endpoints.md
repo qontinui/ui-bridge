@@ -159,6 +159,9 @@ entries are then unknown, which is not the same as none:
 }
 ```
 
+`GET /render-log` gives the same refusal when the feature is on but the log could not start, unless the log
+holds entries that match the query. It then answers those entries.
+
 Handlers that you build with `createHandlers` read the log from the registry you pass. `UIBridgeRegistry`
 supplies none, so they refuse unless your registry has `getRenderLog`, `clearRenderLog` and
 `captureSnapshot` methods.

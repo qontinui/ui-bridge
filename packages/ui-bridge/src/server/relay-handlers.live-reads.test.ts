@@ -299,6 +299,8 @@ function seedServerLog(handlers: ReturnType<typeof createRelayHandlers>): void {
 
 it('relay getRenderLog with no live answer refuses a filter that is not a number', async () => {
   const handlers = createRelayHandlers(freshRelay());
+  // type-boundary: the subject is the string a query parameter arrives as,
+  // which the typed `limit: number` forbids.
   const answer = await handlers.getRenderLog!({ limit: 'abc' } as never);
   expect(answer.success).toBe(false);
   expect(answer.error).toContain('limit');
