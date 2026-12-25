@@ -433,10 +433,10 @@ describe('the scene idle signal', () => {
       expect(response.success).toBe(true);
       const data = response.data as { success: boolean; idleWaitMs?: number };
       expect(data.success).toBe(true);
-      // `idleWaitMs` is set only when the executor ran the wait, and here the
-      // wait itself spanned the hold (200 ms, less the action's own time
-      // before the wait began: the bound leaves room for a slow box).
-      expect(data.idleWaitMs).toBeGreaterThanOrEqual(50);
+      // `idleWaitMs` is set only when the executor ran the wait. The hold is
+      // proven above; the wait's length is the hold less the action's own time
+      // before it began, which a loaded box can stretch to any value.
+      expect(data.idleWaitMs).toBeGreaterThan(0);
       expect(await s.signal()).toMatchObject({ idle: true, pendingFrame: false });
     });
 
@@ -505,7 +505,7 @@ describe('the scene idle signal', () => {
       const response = await answer;
       const data = response.data as { success: boolean; idleWaitMs?: number; error?: string };
       expect(data.success, data.error).toBe(true);
-      expect(data.idleWaitMs).toBeGreaterThanOrEqual(50);
+      expect(data.idleWaitMs).toBeGreaterThan(0);
       expect(await s.signal()).toMatchObject({ idle: true, pendingFrame: false });
     });
 
