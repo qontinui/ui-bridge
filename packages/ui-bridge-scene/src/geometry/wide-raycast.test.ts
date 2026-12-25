@@ -249,6 +249,32 @@ describe('the object the cast is called on', () => {
     expect(mesh.geometry.boundingSphere).toBe(sphere);
   });
 
+  it('may have a frozen geometry, or take no new property', () => {
+    const mesh = turned(new Mesh(blade(), material()));
+    mesh.geometry.computeBoundingSphere();
+    Object.freeze(mesh.geometry);
+    expect(cast(sheared(mesh), 4.7).length).toBeGreaterThan(0);
+
+    const batch = batched();
+    Object.preventExtensions(batch);
+    const scene = sheared(batch);
+    expect(cast(scene, 0.5).length).toBe(nativeCast(scene, 0.5).length);
+  });
+
+  it('may answer its sphere through an accessor that copies', () => {
+    const mesh = turned(new Mesh(blade(), material()));
+    mesh.geometry.computeBoundingSphere();
+    const inner = mesh.geometry.boundingSphere!.clone();
+    Object.defineProperty(mesh.geometry, 'boundingSphere', {
+      get: () => inner,
+      set: (sphere: typeof inner) => void inner.copy(sphere),
+    });
+    const { radius } = inner;
+    const scene = sheared(mesh);
+    expect(cast(scene, 4.7).length).toBeGreaterThan(0);
+    expect(inner.radius).toBe(radius);
+  });
+
   it('keeps no property of ours on a batched mesh', () => {
     const mesh = batched();
     cast(sheared(mesh), 4.7);

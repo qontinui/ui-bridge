@@ -174,10 +174,10 @@ at a point the bridge chose for that entity:
   refusal at whose candidates it could not answer.
 - The entity's own surface must be met there by three.js's own raycast, the one
   R3F delivers events by. That raycast misses part of a mesh under shear (a
-  rotated child of a parent scaled unevenly), while the snapshot and `pick`
-  measure all of it (unless it
-  has a `raycast` of its own, which is called as it is). So a sheared entity can read `visible` and still
-  be refused `entity_unclickable` where no point of it can receive a click.
+  rotated child of a parent scaled unevenly). The snapshot and `pick` measure
+  all of such a mesh, unless it has a `raycast` of its own, which is called as
+  it is. So a sheared entity can read `visible` and still be refused
+  `entity_unclickable`, where no point of it can receive a click.
 - R3F must also hand the verb's events to the entity first there. R3F's own
   raycast meets what the visibility rule passes through (a
   [`gpuDriven`](#gpu-driven-geometry) entity's CPU geometry, a pane marked
@@ -203,7 +203,7 @@ answer is `success: false` with the code at the top level and in
 | `entity_unmeasured`  | it has no world bounds (a `gpuDriven` child entity's geometry does not count), no ray meets it, or it is declared `gpuDriven`                         |
 | `entity_occluded`    | every candidate is covered; `by` names the occluder (an entity, a DOM panel, or `[REDACTED]` for an unregistered three.js object in a redacting host) |
 | `entity_intercepted` | nothing covers a candidate, but at each R3F calls another object's handlers first; `by` names it, `through` what it hit (named as `by` is)            |
-| `entity_unclickable` | no candidate is found covered, but at each a pixel a click is read at misses it                                                                       |
+| `entity_unclickable` | no candidate is found covered, but at each a pixel a click is read at misses it, or three.js's own raycast does                                       |
 
 A disabled entity (`state.enabled: false`) is refused as disabled (see
 [Entity state and kind](#entity-state-and-kind)) before any point is looked
