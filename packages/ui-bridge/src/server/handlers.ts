@@ -1975,9 +1975,9 @@ export function createHandlers(
     snapshotManager,
     idleDetector,
     createControlSnapshot: () => registry.createSnapshot(),
-    executeNLAction: async (instruction: string, timeout?: number) => {
+    executeNLAction: async (instruction, options) => {
       refreshElements();
-      return nlExecutor.execute({ instruction, timeout });
+      return nlExecutor.execute({ ...options, instruction });
     },
     executeElementAction: async (elementId: string, request) => {
       return actionExecutor.executeAction(elementId, request);
@@ -3874,6 +3874,7 @@ export function createHandlers(
           const diffResult = await changeTracker.executeWithDiff({
             instruction: request.instruction,
             timeout: request.timeout,
+            confidenceThreshold: request.confidenceThreshold,
             settleTimeout: reqExtra.settleTimeout,
             settleMinStable: reqExtra.settleMinStable,
             scope: reqExtra.scope,

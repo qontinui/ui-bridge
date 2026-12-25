@@ -2273,10 +2273,10 @@ function createRelayChangeTracker(
     // The action runs through this dispatcher's own arms. `skipSettle`:
     // the tracker owns timing — a settle inside the action would be
     // recorded as action time and push every offset late.
-    executeNLAction: async (instruction, timeout) =>
+    executeNLAction: async (instruction, options) =>
       (await executeCommand(
         'aiExecute',
-        { instruction, skipSettle: true, ...(timeout !== undefined ? { timeout } : {}) },
+        { ...options, instruction, skipSettle: true },
         bridgeNow()
       )) as NLActionResponse,
     // The action goes to the `executeElementAction` arm in the documented
@@ -2532,6 +2532,7 @@ async function runRelayExecuteWithDiff(
   return tracker.executeWithDiff({
     instruction: req.instruction,
     timeout: req.timeout,
+    confidenceThreshold: req.confidenceThreshold,
     elementAction:
       req.instruction === undefined && eId !== undefined && eAct !== undefined
         ? { elementId: eId, action: eAct, params: eParams }
