@@ -7,6 +7,8 @@ import mutants from '../mutants.json';
 /** `scene-oracle.mjs detect`: cases that fail with the mutant in, per family. */
 export interface Detection {
   seeds: number;
+  /** `inputsDigest(mutant)` when it was measured. */
+  inputs: string;
   failing: Record<string, number>;
 }
 

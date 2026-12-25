@@ -22,8 +22,8 @@ node scripts/scene-oracle.mjs version
 ```
 
 `run`, `ci`, `selftest`, `detect` and `fidelity` build the bridge first if its
-sources are newer than `dist`. The first three also need Python 3.10 or newer for
-the twin: `python3` or `python` on PATH, or `SCENE_ORACLE_PYTHON`.
+sources are newer than `dist`. `run`, `ci`, `selftest`, `replay`, `shrink` and `heldout` need
+Python 3.10 or newer for the twin: `python3` or `python` on PATH, or `SCENE_ORACLE_PYTHON`.
 
 `selftest` runs the oracle's own tests. `selftest --certify --dry-run` runs them on
 fresh cases drawn from the head sha, then every mutant in `mutants.json` through
@@ -62,11 +62,14 @@ control passed for every L0 family. Nothing is recorded. A certification attempt
 
 `twin/` was written from the served contract alone, by an author who never saw
 `truth/`. Keep it that way: tell a twin author what the contract says, never how
-the replica computes it. Every bank case and one fresh case in ten
-(`--cross-every`) is answered by both. Where the replica judges something and the
-twin does not say the same, the check reads `UNKNOWN(truth_disputed)`, and the
-report lists it under `cross.disputes`: a defect in the oracle, never in the
-bridge. An answer the twin places inside a tie margin reads that tie instead.
+the replica computes it. Both answer every bank case, one fresh case in ten
+(`--cross-every`) and every fresh case that fails, for what is computed from
+geometry: bounds, visibility, occlusion, picks, and where a framed entity landed.
+Where the replica judges one of those and the twin does not say the same, the
+check reads `UNKNOWN(truth_disputed)`, never `FAIL`, and the report lists it under
+`cross.disputes`: a defect in the oracle, not in the bridge. One dispute leaves
+its family undecided. Only a dispute or a tie takes a failure back: a case that
+fails once and not again stays `FAIL`, marked `unreproduced`. An answer the twin places inside a tie margin reads that tie instead.
 
 ## What finding nothing means
 
@@ -79,7 +82,14 @@ of each measured rate, and covers those bugs only.
 Two kinds of mutant have no rate. Those in the freshness token and time control
 are killed by fixed worlds (`selftest/time.bridge.oracle.ts`), because no family
 steps time or reads a token yet. Those with `survives` break something the
-contract leaves open, and say what.
+contract leaves open, and say what. Each rate names what it was measured on
+(`inputs`, a digest of the worlds drawn, the replica's answers to them, the tolerances and
+the mutant's edits). When
+one of those changes, the self-test refuses the rate: run `scene-oracle.mjs detect
+--write` again, and do the same after changing the comparator, which it does not cover. It keeps
+each mutant's own number of seeds. A bug few cases show needs more than the default
+300, or its lower limit falls with one unlucky sample: `oracle-pick-offset` is
+measured on 2,000 (first set with `--mutant oracle-pick-offset --seeds 2000`).
 
 ## Ties in `occludedBy`
 
