@@ -32,6 +32,14 @@ import {
 import type { ScenePointerTarget } from './pointer-target';
 import { classifyPoint, gridPoints, type MeasureContext } from './visibility';
 
+vi.mock('./scene-graph', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./scene-graph')>();
+  return { ...actual, castThrough: vi.fn(actual.castThrough) };
+});
+
+const { castThrough } = await import('./scene-graph');
+const casts = vi.mocked(castThrough);
+
 let mounted: Mounted | null = null;
 const realElementFromPoint = document.elementFromPoint;
 
@@ -1316,9 +1324,9 @@ describe('pointerTargetFor — R3F would deliver the click elsewhere first', () 
 
 describe('pointerTargetFor — the R3F check reuses the visibility rule’s own hit', () => {
   /**
-   * The camera-layer casts (`castThrough`: `far` is the camera's, finite) a
-   * pointer read makes, and R3F's casts (a default raycaster: `far`
-   * Infinity), counted on `Raycaster.prototype.intersectObject`.
+   * The camera-layer casts a pointer read makes, counted on `castThrough`, and
+   * R3F's casts (a default raycaster: `far` Infinity), counted on
+   * `Raycaster.prototype.intersectObject`.
    */
   function countCasts(read: () => void): { camera: number; r3f: number } {
     const counts = { camera: 0, r3f: 0 };
@@ -1328,14 +1336,15 @@ describe('pointerTargetFor — the R3F check reuses the visibility rule’s own 
       ...args
     ) {
       if (this.far === Infinity) counts.r3f++;
-      else counts.camera++;
       return original.apply(this, args);
     });
+    casts.mockClear();
     try {
       read();
     } finally {
       spy.mockRestore();
     }
+    counts.camera = casts.mock.calls.length;
     return counts;
   }
 
@@ -1362,6 +1371,7 @@ describe('pointerTargetFor — the R3F check reuses the visibility rule’s own 
     const withHandler = countCasts(() => expect(outcome(aim(handled))).toEqual(CENTRE));
     expect(without.r3f).toBe(0);
     expect(withHandler.r3f).toBeGreaterThan(0);
+    expect(without.camera).toBeGreaterThan(0);
     expect(withHandler.camera).toBe(without.camera);
   });
 });

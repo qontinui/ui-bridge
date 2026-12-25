@@ -778,10 +778,18 @@ export async function executeAction(
     // outcome without flipping a server-wide switch.
     const wantEffectVerification =
       ctx.isEffectVerificationEnabled() || request.verifyEffect === true;
+    // The registration whose handler `dispatch` runs, by the rules of
+    // `performGeometryAction` and `performAction`.
+    const handlerOwner = isGeometryTarget(target)
+      ? target
+      : (registered ?? ctx.registry.findByDOMElement(target));
+    const customAction =
+      !SUPPORTED_ACTIONS.has(request.action) ||
+      handlerOwner?.customActions?.[request.action] !== undefined;
     const signature = wantEffectVerification
       ? ctx.signatureRegistry.resolve(
           request.action,
-          { id: elementId, reveals: registered?.reveals },
+          { id: elementId, reveals: registered?.reveals, customAction },
           actionParams as Record<string, unknown> | undefined
         )
       : undefined;

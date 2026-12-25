@@ -6,6 +6,7 @@
  * an entity from that copy is still an entity.
  */
 import { Raycaster, Vector2, type Camera, type Intersection, type Object3D } from 'three';
+import { castWide } from './wide-raycast';
 
 /** CSS-pixel frame of the canvas: its size, and its offset in the viewport. */
 export interface CanvasFrame {
@@ -130,6 +131,10 @@ export function aimRay(
  * passes through it to the next surface. No reader sees it as a surface: it
  * occludes nothing and is never picked. A caller with no runtime to ask passes
  * `() => false`.
+ *
+ * A mesh under shear is met wherever its triangles are, which three.js's own
+ * cast does not manage (`./wide-raycast`). `native` asks for three's own cast
+ * instead: where R3F, which delivers events by it, meets a surface.
  */
 export function castThrough(
   scene: Object3D,
@@ -140,7 +145,12 @@ export function castThrough(
   {
     raycaster = new Raycaster(),
     drawnElsewhere,
-  }: { raycaster?: Raycaster; drawnElsewhere: (object: Object3D) => boolean }
+    native = false,
+  }: {
+    raycaster?: Raycaster;
+    drawnElsewhere: (object: Object3D) => boolean;
+    native?: boolean;
+  }
 ): Intersection[] {
   aimRay(raycaster, camera, frame, sx, sy);
   raycaster.layers.mask = camera.layers.mask;
@@ -157,7 +167,7 @@ export function castThrough(
   // `?.` on a required predicate is deliberate: the domain_spec claim
   // `scene-gpu-driven-geometry-is-not-a-surface-for-other-rays` (appended
   // after land, plan Phase 2 step 4) anchors on this exact text.
-  return raycaster
-    .intersectObject(scene, true)
-    .filter((hit) => isSurface(hit.object) && !drawnElsewhere?.(hit.object));
+  return (native ? raycaster.intersectObject(scene, true) : castWide(raycaster, scene)).filter(
+    (hit) => isSurface(hit.object) && !drawnElsewhere?.(hit.object)
+  );
 }

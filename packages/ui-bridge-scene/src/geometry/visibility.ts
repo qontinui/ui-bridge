@@ -49,6 +49,7 @@ import {
   occludes,
   type CanvasFrame,
 } from './scene-graph';
+import { isCastWider } from './wide-raycast';
 
 /** Grid points per axis. */
 export const GRID = 5;
@@ -118,20 +119,31 @@ export type PointResult =
 /**
  * What a ray through canvas point (`sx`, `sy`) says about `root`. Shared by
  * the visibility measurement and the pointer target (`pointer-target.ts`), so
- * one rule answers "can it be seen here?" and "can it be clicked here?".
+ * one occlusion rule answers "can it be seen here?" and "can it be clicked
+ * here?". The second question also needs R3F to meet the entity, and R3F casts
+ * natively: `nativeOwnHit` counts only a surface of the entity's own that
+ * three.js's own cast meets, which under shear can be none where the entity is
+ * seen (`./wide-raycast`). What blocks it is found the same way for both.
  */
 export function classifyPoint(
   ctx: MeasureContext,
   root: Object3D,
   sx: number,
   sy: number,
-  raycaster: Raycaster
+  raycaster: Raycaster,
+  { nativeOwnHit = false }: { nativeOwnHit?: boolean } = {}
 ): PointResult {
-  const hits = castThrough(ctx.scene, ctx.camera, ctx.frame, sx, sy, {
-    raycaster,
-    drawnElsewhere: ctx.drawnElsewhere,
-  });
-  const ownHit = hits.find((hit) => isWithin(hit.object, root));
+  const cast = (native: boolean) =>
+    castThrough(ctx.scene, ctx.camera, ctx.frame, sx, sy, {
+      raycaster,
+      drawnElsewhere: ctx.drawnElsewhere,
+      native,
+    });
+  const own = (hit: Intersection) => isWithin(hit.object, root);
+  const hits = cast(false);
+  let ownHit = hits.find(own);
+  // The two casts agree on any other object, so only such a hit needs a second.
+  if (nativeOwnHit && ownHit && isCastWider(ownHit.object)) ownHit = cast(true).find(own);
   if (!ownHit) return { kind: 'miss' };
   const otherHit = hits.find((hit) => !isWithin(hit.object, root) && occludes(hit.object));
   const blocked = otherHit !== undefined && otherHit.distance < ownHit.distance; // MUTATION-SITE: occluder-filter

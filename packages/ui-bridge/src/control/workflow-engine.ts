@@ -6,6 +6,7 @@
 
 import type { UIBridgeRegistry } from '../core/registry';
 import type { WorkflowStep, Workflow } from '../core/types';
+import { BUILT_IN_ACTION_VERBS } from '../core/action-verbs';
 import type {
   WorkflowRunRequest,
   WorkflowRunResponse,
@@ -443,6 +444,7 @@ export class DefaultWorkflowEngine implements WorkflowEngine {
     const compositionEnabled = this.effectCompositionEnabled;
     let preSnapshot: SemanticSnapshot | undefined;
     let compositionStartedAt = 0;
+    const compositionSteps: CompositionStep[] = [];
     if (compositionEnabled) {
       preSnapshot = await this.captureSnapshot();
       compositionStartedAt = Date.now();
@@ -453,17 +455,21 @@ export class DefaultWorkflowEngine implements WorkflowEngine {
     // cancellation or a failure leaves unrun is still recorded, as
     // `unknown(not_attempted_by_policy)`, so the run answers one result per
     // step in its range and its fold cannot read the unrun ones as passes.
-    let executedEnd = stopIndex;
     for (let i = startIndex; i < stopIndex; i++) {
       // Check for cancellation
       if (isCancelled(state)) {
-        executedEnd = i;
         this.recordUnrunSteps(state, workflow.steps.slice(i, stopIndex), 'the run was cancelled');
         break;
       }
 
       state.currentStep = i;
       const step = workflow.steps[i];
+
+      // Read before the step runs: its handler may unmount its own element.
+      if (compositionEnabled) {
+        const compositionStep = this.toCompositionStep(step, params);
+        if (compositionStep) compositionSteps.push(compositionStep);
+      }
 
       const stepResult = await this.executeStep(step, params, request?.stepTimeout);
       state.steps.push(stepResult);
@@ -488,13 +494,7 @@ export class DefaultWorkflowEngine implements WorkflowEngine {
         // Still attempt composition verification on the partial run so a drift
         // that caused the failure is surfaced.
         if (compositionEnabled && preSnapshot) {
-          await this.verifyComposition(
-            state,
-            workflow.steps.slice(startIndex, i + 1),
-            params,
-            preSnapshot,
-            compositionStartedAt
-          );
+          await this.verifyComposition(state, compositionSteps, preSnapshot, compositionStartedAt);
         }
         return;
       }
@@ -503,13 +503,7 @@ export class DefaultWorkflowEngine implements WorkflowEngine {
     // D3 Phase 3b: capture the post-snapshot AFTER the last step and verify the
     // composed prediction against the end-to-end observed delta.
     if (compositionEnabled && preSnapshot) {
-      await this.verifyComposition(
-        state,
-        workflow.steps.slice(startIndex, executedEnd),
-        params,
-        preSnapshot,
-        compositionStartedAt
-      );
+      await this.verifyComposition(state, compositionSteps, preSnapshot, compositionStartedAt);
     }
 
     // A cancelled run keeps `status: 'cancelled'`; only a run that went
@@ -544,12 +538,10 @@ export class DefaultWorkflowEngine implements WorkflowEngine {
    */
   private async verifyComposition(
     state: WorkflowRunState,
-    executedSteps: WorkflowStep[],
-    params: Record<string, unknown>,
+    compositionSteps: CompositionStep[],
     preSnapshot: SemanticSnapshot,
     startedAt: number
   ): Promise<void> {
-    const compositionSteps = this.toCompositionSteps(executedSteps, params);
     const composed = composeSignatures(compositionSteps, preSnapshot, this.signatureRegistry);
 
     // 0 signatures → composition is a no-op; leave compositionVerification unset.
@@ -583,7 +575,7 @@ export class DefaultWorkflowEngine implements WorkflowEngine {
   }
 
   /**
-   * Map workflow steps to the `{ action, element, params }` shape
+   * Map a workflow step, just before it runs, to the shape
    * {@link composeSignatures} consumes. Only ACTION steps contribute — a step
    * is an action iff it has a `step.action` AND its type is an action-dispatch
    * type (`element-action` / `component-action`). The action name + params +
@@ -592,24 +584,31 @@ export class DefaultWorkflowEngine implements WorkflowEngine {
    * is read from the registry (the same source the executor's signature
    * resolution uses), so a click whose target declares `reveals` predicts those
    * appearances; a click without `reveals` resolves no signature (correct).
+   *
+   * An element step is marked `customAction` when the target's registration
+   * declares a handler of that name, or when the verb is no built-in, which only
+   * a custom handler can run. What stays unknown, and unmarked: a built-in verb
+   * on a target that is not a registered id. The executor finds that node in the
+   * DOM, where it may belong to an element registered under another id.
    */
-  private toCompositionSteps(
-    steps: WorkflowStep[],
+  private toCompositionStep(
+    step: WorkflowStep,
     workflowParams: Record<string, unknown>
-  ): CompositionStep[] {
-    const out: CompositionStep[] = [];
-    for (const step of steps) {
-      if (step.type !== 'element-action' && step.type !== 'component-action') continue;
-      if (!step.action) continue;
-      const resolvedParams = this.interpolateParams(step.params || {}, workflowParams);
-      const registered = step.target ? this.registry.getElement(step.target) : undefined;
-      out.push({
-        action: step.action,
-        element: step.target ? { id: step.target, reveals: registered?.reveals } : undefined,
-        params: resolvedParams,
-      });
-    }
-    return out;
+  ): CompositionStep | undefined {
+    if (step.type !== 'element-action' && step.type !== 'component-action') return undefined;
+    const { action, target } = step;
+    if (!action) return undefined;
+    const params = this.interpolateParams(step.params || {}, workflowParams);
+    if (!target) return { action, params };
+    if (step.type === 'component-action') return { action, component: { id: target }, params };
+    const registered = this.registry.getElement(target);
+    const customAction =
+      !BUILT_IN_ACTION_VERBS.has(action) || registered?.customActions?.[action] !== undefined;
+    return {
+      action,
+      element: { id: target, reveals: registered?.reveals, customAction },
+      params,
+    };
   }
 
   /**
