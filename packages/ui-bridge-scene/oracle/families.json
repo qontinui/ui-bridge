@@ -1,5 +1,6 @@
 {
   "schema": "scene-oracle/families@1",
+  "freshSeeds": 500,
   "checks": {
     "census": { "criterion": "SB-C1", "version": 1 },
     "state": { "criterion": "SB-C12", "version": 1 },

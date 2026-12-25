@@ -1,6 +1,6 @@
 /** The pure parts of the command line: the verdict's UNKNOWN rules and the burn-in counts. */
 import { describe, expect, it } from 'vitest';
-import { burnIn, verdict } from '../../scripts/scene-oracle.mjs';
+import { burnIn, certification, verdict } from '../../scripts/scene-oracle.mjs';
 import { heldoutFamily } from '../harness/heldout';
 
 const decided = { lane: 'L0', verdict: 'PASS', unknownRate: 0 };
@@ -103,5 +103,62 @@ describe('burn-in', () => {
       spanDays: 1,
       flipsAtConstantInputs: 1,
     });
+  });
+});
+
+describe('certification', () => {
+  const KILLED = Array.from({ length: 8 }, (_, i) => `m${i}`);
+  const mutants = {
+    ...Object.fromEntries(KILLED.map((name) => [name, { requiredFile: 'sweep' }])),
+    kept: { requiredFile: 'sweep', survives: 'why' },
+  };
+  const kills = [
+    ...KILLED.map((name) => ({ name, killed: true, declaredSurvivor: false, ok: true })),
+    { name: 'kept', killed: false, declaredSurvivor: true, ok: true },
+  ];
+  const context = { families: ['basic'], mutants };
+  const suiteOf = (oracle: { control: string; family: string }[], success = true) => ({
+    success,
+    testResults: [
+      {
+        assertionResults: oracle.map((r) => ({
+          status: 'passed',
+          meta: { oracle: [{ ...r, counts: '1/1' }] },
+        })),
+      },
+    ],
+  });
+  /** Every control the empty run says is missing, recorded. */
+  const everything = certification(suiteOf([]), kills, context).lines.flatMap((line) => {
+    const m = /^NOT PASSED (\S+) \| (.+)$/.exec(line);
+    return m ? [{ family: m[1], control: m[2] }] : [];
+  });
+
+  it('holds when every control is recorded and every mutant did as declared', () => {
+    expect(everything.length).toBeGreaterThan(20);
+    expect(certification(suiteOf(everything), kills, context).ok).toBe(true);
+  });
+
+  it.each(everything)('refuses without $control for $family', (missing) => {
+    const rest = everything.filter((r) => r !== missing);
+    expect(certification(suiteOf(rest), kills, context).ok).toBe(false);
+  });
+
+  it('refuses a failing test, a mutant that did not run, or too few kills', () => {
+    const suite = suiteOf(everything);
+    expect(certification(suiteOf(everything, false), kills, context).ok).toBe(false);
+    expect(certification(suite, kills.slice(1), context).ok).toBe(false);
+    const undecided = [{ ...kills[0], killed: false, ok: false }, ...kills.slice(1)];
+    expect(certification(suite, undecided, context).ok).toBe(false);
+    const seven = Object.fromEntries(Object.entries(mutants).slice(1));
+    const few = { families: ['basic'], mutants: seven };
+    expect(certification(suite, kills.slice(1), few).ok).toBe(false);
+    expect(certification(suite, kills, { ...context, families: [] }).ok).toBe(false);
+  });
+
+  it('counts no record of a test that did not pass', () => {
+    const suite = suiteOf(everything);
+    suite.testResults[0].assertionResults[0].status = 'skipped';
+    expect(certification(suite, kills, context).ok).toBe(false);
   });
 });
