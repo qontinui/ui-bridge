@@ -26,6 +26,7 @@ import {
   resolveWorkflowVerdictWait,
   type AwaitWorkflowVerdictOptions,
 } from '../control/workflow-command-answer';
+import { eventSubject } from './event-subject';
 
 /**
  * WebSocket-like interface for compatibility
@@ -666,10 +667,7 @@ export class UIBridgeWSHandler {
         // A client that narrowed by id gets an event scoped to an element or a
         // component only when it named that element or component. An event
         // scoped to neither passes.
-        const { elementId, componentId } = event.data as {
-          elementId?: string;
-          componentId?: string;
-        };
+        const { elementId, componentId } = eventSubject(event);
         const { elementIds, componentIds } = client.subscription;
         const narrowed = elementIds.size > 0 || componentIds.size > 0;
         if (narrowed && elementId && !elementIds.has(elementId)) continue;

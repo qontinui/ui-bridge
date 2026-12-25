@@ -256,15 +256,15 @@ GET /debug/metrics
     "p95DurationMs": 200,
     "actionsPerSecond": 2.5,
     "errorsByType": {
-      "NOT_FOUND": 3,
-      "TIMEOUT": 2,
-      "ACTION_FAILED": 1
+      "action failed (UB-ELEM-NOT-FOUND)": 3,
+      "action failed (UB-ACTION-TIMEOUT)": 2,
+      "action failed (UB-ACTION-FAILED)": 1
     },
     "actionsByType": {
-      "click": 80,
-      "type": 50,
-      "select": 20,
-      "focus": 6
+      "element:click": 80,
+      "element:type": 50,
+      "element:select": 20,
+      "component:submit": 6
     }
   }
 }

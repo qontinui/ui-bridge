@@ -18,6 +18,7 @@
  */
 
 import type { BridgeEvent, BridgeEventType } from '../core';
+import { eventSubject } from './event-subject';
 
 /**
  * A connected SSE client
@@ -122,11 +123,12 @@ export class SSEManager {
   broadcast(event: BridgeEvent): void {
     if (this.clients.size === 0) return;
 
-    const eventData = event.data as
-      | { elementId?: string; componentId?: string; id?: string }
-      | undefined;
-    const elementId = eventData?.elementId || eventData?.id;
-    const scoped = elementId || eventData?.componentId;
+    const { componentId, ...subject } = eventSubject(event);
+    // Any other event's `id` is read as an element's here.
+    const elementId =
+      subject.elementId ||
+      (componentId ? undefined : (event.data as { id?: string } | undefined)?.id);
+    const scoped = elementId || componentId;
 
     for (const client of this.clients.values()) {
       // Type filter
