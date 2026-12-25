@@ -5669,14 +5669,17 @@ export function createHandlers(
             noCapture("its error sessions' counts are UNKNOWN (not final)", feedMissing())
           );
         }
-        // An open session that holds nothing was not counted over a stopped capture.
-        const open = errorSessionManager.getActive()?.getSummary();
-        if (open && !isRecording(consoleCapture) && open.totalEventCount === 0) {
+        const sessions = errorSessionManager.getSessions();
+        if (!consoleCapture || isRecording(consoleCapture)) return success(sessions);
+        // An open session stopped counting with the capture, so only the ended
+        // ones are listed. Where that leaves nothing to list, it is UNKNOWN.
+        const ended = sessions.filter((session) => session.endedAt !== undefined);
+        if (ended.length === 0 && sessions.length > 0) {
           return liftInnerFailure(
             noCapture("its error sessions' counts are UNKNOWN (not final)", CAPTURE_STOPPED)
           );
         }
-        return success(errorSessionManager.getSessions());
+        return success(ended);
       } catch (err) {
         return error((err as Error).message, 'SESSION_ERROR');
       }
