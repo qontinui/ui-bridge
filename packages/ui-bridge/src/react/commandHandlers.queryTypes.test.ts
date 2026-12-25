@@ -15,6 +15,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { executeCommand, __resetRelayForTest, type BridgeAccess } from './commandHandlers';
 import { BrowserEventCapture } from '../debug/browser-capture';
+import { attachErrorSnapshots } from '../debug/error-state';
 import { setBridgeGlobal } from '../core/__fixtures__/bridge-global';
 
 const emptyBridge: BridgeAccess = {
@@ -55,6 +56,10 @@ describe('tab sink · query values arrive as strings', () => {
     __resetRelayForTest();
     console.error = () => undefined;
     cap = new BrowserEventCapture();
+    attachErrorSnapshots(cap, {
+      getRegistry: () => ({ getAllElements: () => [] }),
+      getRecentActions: () => undefined,
+    });
     cap.install();
     setBridgeGlobal({ browserCapture: cap });
     for (let i = 0; i < 8; i++) console.error(`query-types error ${i}`);

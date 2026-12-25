@@ -1,0 +1,96 @@
+/**
+ * The page's error commands (`react/commandHandlers.ts`, the relay transport),
+ * answered from the state the capture carries (`./error-state.ts`) in the shapes
+ * the HTTP handlers answer.
+ */
+
+import {
+  CAPTURE_STOPPED,
+  isRecording,
+  noCapture,
+  type InstrumentUnavailable,
+} from '../core/instrument-unavailable';
+import {
+  errorReportAnswer,
+  errorStateOf,
+  healthAnswer,
+  NO_FEEDING_CAPTURE,
+  snapshotsAnswer,
+  type CaptureErrorState,
+  type ErrorReadCapture,
+  type TrackedErrorSessions,
+} from './error-state';
+
+/**
+ * The sessions holding the session this page last started. A provider that
+ * replaces the capture leaves it open on the old one, which saw only part of it.
+ */
+let started: TrackedErrorSessions | null = null;
+
+/** The sessions holding an open session, if it is not on `state`'s capture. */
+function openElsewhere(state: CaptureErrorState): TrackedErrorSessions | null {
+  return started && started !== state.sessions && started.manager.getActive() ? started : null;
+}
+
+/** The state of `capture`, or the refusal naming what is missing for `subject`. */
+function feeding(
+  capture: object | undefined,
+  subject: string
+): { capture: ErrorReadCapture; state: CaptureErrorState } | { refused: InstrumentUnavailable } {
+  if (!capture) return { refused: noCapture(subject) };
+  const state = errorStateOf(capture);
+  if (!state) return { refused: noCapture(subject, NO_FEEDING_CAPTURE) };
+  return { capture: capture as ErrorReadCapture, state };
+}
+
+export function pageHealthReport(capture: object | undefined, windowMs?: number) {
+  const subject = 'its health is UNKNOWN (not healthy)';
+  if (!capture) return noCapture(subject);
+  if (typeof (capture as Partial<ErrorReadCapture>).getSince !== 'function') {
+    return noCapture(subject, 'No full browser event capture is installed');
+  }
+  return healthAnswer(capture as ErrorReadCapture, windowMs);
+}
+
+export function pageErrorSnapshots(capture: object | undefined, limit?: number) {
+  const source = feeding(capture, 'its error snapshots are UNKNOWN (not none)');
+  if ('refused' in source) return source.refused;
+  return snapshotsAnswer(source.capture, source.state.snapshots, limit);
+}
+
+export function pageErrorReport(capture: object | undefined) {
+  const source = feeding(capture, 'its error report is UNKNOWN (not healthy)');
+  if ('refused' in source) return source.refused;
+  const elsewhere = openElsewhere(source.state);
+  return errorReportAnswer(
+    source.capture,
+    elsewhere ?? source.state.sessions,
+    source.state.snapshots,
+    elsewhere !== null
+  );
+}
+
+export function pageStartErrorSession(capture: object | undefined, label?: string) {
+  const subject = 'its errors are UNKNOWN, and an error session cannot be started';
+  const source = feeding(capture, subject);
+  if ('refused' in source) return source.refused;
+  if (!isRecording(source.capture)) return noCapture(subject, CAPTURE_STOPPED);
+  openElsewhere(source.state)?.end(true);
+  started = source.state.sessions;
+  return { sessionId: started.start(label).id };
+}
+
+export function pageEndErrorSession(capture: object | undefined) {
+  // Refused before the session is touched: its errors are unmeasured.
+  const source = feeding(capture, "the error session's errors are UNKNOWN (not none)");
+  if ('refused' in source) return source.refused;
+  const elsewhere = openElsewhere(source.state);
+  return elsewhere ? elsewhere.end(true) : source.state.sessions.end();
+}
+
+export function pageErrorSessions(capture: object | undefined) {
+  const subject = "its error sessions' counts are UNKNOWN (not final)";
+  const source = feeding(capture, subject);
+  if ('refused' in source) return source.refused;
+  return (openElsewhere(source.state) ?? source.state.sessions).list();
+}

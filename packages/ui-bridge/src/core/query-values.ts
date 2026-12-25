@@ -69,6 +69,9 @@ export const CONSOLE_ERRORS_QUERY_TYPES: QueryTypes = {
   sinceId: 'count',
   group: 'boolean',
 };
+/** `GET /control/health`. */
+export const HEALTH_QUERY_TYPES: QueryTypes = { windowMs: 'positive' };
+
 /** `GET /control/error-snapshots`. */
 export const ERROR_SNAPSHOTS_QUERY_TYPES: QueryTypes = { limit: 'positive' };
 /** `GET /control/browser-events`. */

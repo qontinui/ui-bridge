@@ -109,6 +109,7 @@ import {
 import {
   CONSOLE_ERRORS_QUERY_TYPES,
   ERROR_SNAPSHOTS_QUERY_TYPES,
+  HEALTH_QUERY_TYPES,
   RENDER_LOG_QUERY_TYPES,
   typedQuery,
 } from '../core/query-values';
@@ -165,7 +166,6 @@ import {
   type ComponentCaptureResult,
 } from '../control/component-capture';
 import { computeVisibleText, isInteractionBlocked, readInteractionBlockers } from '../core/a11y';
-import { queryByNonRoleOrRole } from '../core/interactive';
 import { isVisibilityUnmeasured, readElementVisibility } from '../core/element-state';
 import {
   VISIBILITY_UNMEASURED_TIMEOUT,
@@ -191,7 +191,7 @@ import {
 } from '../core/geometry-element';
 import { geometryElementArm } from '../control/element-arms';
 import { isDomElement } from '../core/dom-node';
-import { isContentRedacted, scrubContent, readScrubbedText } from '../core/redaction';
+import { scrubContent } from '../core/redaction';
 import type { ActionActuation, ElementState } from '../core/types';
 import type { RenderLogEntry } from '../render-log';
 import type { ActionFailureDetails, FillResult } from '../core';
@@ -354,9 +354,17 @@ import { deduplicateEvents, extractSourceLocation } from '../debug/error-fingerp
 import { classifyEvent, filterBySeverity, type ErrorSeverity } from '../debug/error-severity';
 import { TimelineBuffer } from '../debug/error-timeline';
 import type { TimelineEntry } from '../debug/error-timeline';
-import { computeHealthReport } from '../debug/health-score';
+import {
+  errorPageState,
+  errorReportAnswer,
+  healthAnswer,
+  isUnavailable,
+  NO_FEEDING_CAPTURE,
+  snapshotsAnswer,
+  TrackedErrorSessions,
+  type ErrorReport,
+} from '../debug/error-state';
 import type { HealthReport } from '../debug/health-score';
-import { ErrorSessionManager } from '../debug/error-session';
 import type { ErrorSessionSummary, BaselineComparison } from '../debug/error-session';
 import { NetworkChainTracker } from '../debug/network-chain';
 import type { NetworkChain } from '../debug/network-chain';
@@ -1253,12 +1261,16 @@ const EVENTS_UNKNOWN = 'its browser events are UNKNOWN (not none)';
 const NO_CAPTURE = 'No browser capture is installed';
 const NO_CONSOLE_CAPTURE = 'No console capture is installed';
 const NO_FULL_EVENT_CAPTURE = 'No full browser event capture is installed';
-const NO_FEEDING_CAPTURE = 'No browser capture feeding error sessions and snapshots is installed';
 const FEED_DISPLACED =
   'The browser capture these handlers were built on now feeds a later createHandlers instead of these';
 
 /** Why these handlers cannot watch the page's requests, where they cannot. */
 const REQUESTS_NOT_WATCHABLE = "This page's fetch or XMLHttpRequest cannot be replaced";
+
+/** The envelope of a shared command's answer: its UNKNOWN is a failure. */
+function liftAnswer<T>(answer: unknown): APIResponse<T> {
+  return isUnavailable(answer) ? liftInnerFailure<T>(answer) : success(answer as T);
+}
 
 /** The envelope of {@link fromCapture}'s answer: its UNKNOWN is a failure. */
 function answerFromCapture<T extends object>(
@@ -1549,25 +1561,9 @@ export function createHandlers(
   // Timeline buffer for action/error timeline
   const timelineBuffer = new TimelineBuffer(500);
 
-  // Error session manager
-  const errorSessionManager = new ErrorSessionManager();
-  /** The sessions ended over a stopped capture: their counts stopped with it. */
-  // The capture's stop count at each error session's start, and at its end.
-  const sessionStops = new Map<string, { from: number; to?: number }>();
-  const captureStops = (): number => (consoleCapture as { stopCount?: number })?.stopCount ?? 0;
-  const endStopCount = (id: string): void => {
-    const span = sessionStops.get(id);
-    if (!span) return;
-    // A capture that is stopped now, and does not count its stops, still marks
-    // the session: -1 equals no count.
-    span.to = isRecording(consoleCapture) ? captureStops() : -1;
-  };
-  // Whether the capture stopped at any time during the session, so that its
-  // counts do not cover all of it, even where it has been installed again.
-  const cutOff = (id: string): boolean => {
-    const span = sessionStops.get(id);
-    return span !== undefined && (span.to ?? captureStops()) !== span.from;
-  };
+  // Error sessions, and which of them a stop of the capture cut off.
+  const errorSessions = new TrackedErrorSessions(consoleCapture);
+  const errorSessionManager = errorSessions.manager;
 
   // Network request monitoring — create early so idle detector and chain tracker
   // can subscribe to events instead of independently patching fetch/XHR.
@@ -1618,36 +1614,7 @@ export function createHandlers(
 
   // Error snapshot buffer — captures app state on significant errors
   const errorSnapshotBuffer = new ErrorSnapshotBuffer({
-    capturePageState: () => {
-      const snapshot = registry.createSnapshot();
-      // Extract visible error text from elements with alert roles or error classes
-      const visibleErrors: string[] = [];
-      if (typeof document !== 'undefined') {
-        // `role="alert"` by ARIA's token rule (`role="Alert"` too), not an
-        // exact `[role="alert"]` match.
-        const errorElements = queryByNonRoleOrRole(
-          document,
-          '.error, .toast-error, .error-message, [data-error]',
-          ['alert']
-        );
-        errorElements.forEach((el) => {
-          const htmlEl = el as HTMLElement;
-          // §4.6: an error/alert element inside a redaction boundary must not
-          // leak its text through the error-snapshot sweep.
-          if (isContentRedacted(htmlEl)) return;
-          // maxLen goes through readScrubbedText so the cut is code-point-safe
-          // (a raw .slice here could split an emoji and break the JSON response).
-          const text = readScrubbedText(htmlEl, undefined, { maxLen: 200 });
-          if (text) visibleErrors.push(text);
-        });
-      }
-      return {
-        url: typeof window !== 'undefined' ? window.location.href : '',
-        title: typeof document !== 'undefined' ? document.title : '',
-        elementCount: snapshot.elements.length,
-        visibleErrors,
-      };
-    },
+    capturePageState: () => errorPageState(registry),
     getRecentActions: () => recentActionsOf(readActionHistory()),
   });
 
@@ -5576,28 +5543,9 @@ export function createHandlers(
           );
         }
 
-        const report = computeHealthReport(consoleCapture, {
-          windowMs: params?.windowMs,
-        });
-
-        // Factor in visible framework error overlays — any visible overlay means broken
-        if (hasFullEventAPI(consoleCapture)) {
-          const overlays = consoleCapture.getFrameworkOverlays?.() ?? [];
-          if (overlays.length > 0) {
-            report.status = 'broken';
-            report.score = Math.min(report.score, 10);
-            const overlayNames = overlays.map((o) => o.framework).join(', ');
-            report.summary = `Broken: ${overlayNames} error overlay visible. ${report.summary}`;
-          }
-        }
-
-        // Never `healthy` from a capture that has stopped: nobody watches the page.
-        return answerFromCapture(
-          consoleCapture,
-          'its health is UNKNOWN (not healthy)',
-          report.status === 'healthy' ? [] : [report],
-          report
-        );
+        const typed = typedQuery(params ?? {}, HEALTH_QUERY_TYPES);
+        if (!typed.ok) return error(typed.message, 'INVALID_REQUEST');
+        return liftAnswer<HealthReport>(healthAnswer(consoleCapture, typed.query.windowMs));
       } catch (err) {
         return error((err as Error).message, 'HEALTH_REPORT_ERROR');
       }
@@ -5677,11 +5625,7 @@ export function createHandlers(
             )
           );
         }
-        const previous = errorSessionManager.getActive();
-        if (previous) endStopCount(previous.id);
-        const session = errorSessionManager.startSession(request?.label);
-        sessionStops.set(session.id, { from: captureStops() });
-        return success({ sessionId: session.id });
+        return success({ sessionId: errorSessions.start(request?.label).id });
       } catch (err) {
         return error((err as Error).message, 'SESSION_ERROR');
       }
@@ -5695,23 +5639,7 @@ export function createHandlers(
             noCapture("the error session's errors are UNKNOWN (not none)", feedMissing())
           );
         }
-        const active = errorSessionManager.getActive()?.getSummary();
-        const subject = "the error session's errors are UNKNOWN (not none)";
-        const partial = active !== undefined && (cutOff(active.id) || !isRecording(consoleCapture));
-        if (partial && active.totalEventCount === 0) {
-          // Refused before a stopped capture's session is touched, as the relay
-          // transport does. One that is recording again can never make up what
-          // it missed, so it is ended.
-          if (isRecording(consoleCapture)) {
-            endStopCount(active.id);
-            errorSessionManager.endSession();
-          }
-          return liftInnerFailure(noCapture(subject, CAPTURE_STOPPED));
-        }
-        if (active) endStopCount(active.id);
-        const summary = errorSessionManager.endSession();
-        if (!summary || !partial) return success(summary);
-        return success({ ...summary, recording: false as const });
+        return liftAnswer<ErrorSessionSummary | null>(errorSessions.end());
       } catch (err) {
         return error((err as Error).message, 'SESSION_ERROR');
       }
@@ -5727,20 +5655,7 @@ export function createHandlers(
             noCapture("its error sessions' counts are UNKNOWN (not final)", feedMissing())
           );
         }
-        const sessions = errorSessionManager.getSessions();
-        // A session that a stop cut off did not count all of its time and is left
-        // out, as is one still open on a capture that is stopped now. Where
-        // nothing is left to list, it is UNKNOWN.
-        const stoppedNow = consoleCapture !== undefined && !isRecording(consoleCapture);
-        const counted = sessions.filter(
-          (session) => !cutOff(session.id) && !(stoppedNow && session.endedAt === undefined)
-        );
-        if (counted.length === 0 && sessions.length > 0) {
-          return liftInnerFailure(
-            noCapture("its error sessions' counts are UNKNOWN (not final)", CAPTURE_STOPPED)
-          );
-        }
-        return success(counted);
+        return liftAnswer<ErrorSessionSummary[]>(errorSessions.list());
       } catch (err) {
         return error((err as Error).message, 'SESSION_ERROR');
       }
@@ -5788,7 +5703,7 @@ export function createHandlers(
           );
         }
         const active = errorSessionManager.getActive();
-        if (active && cutOff(active.id)) {
+        if (active && errorSessions.cutOff(active.id)) {
           return liftInnerFailure(
             noCapture("the error session's errors are UNKNOWN (not zero)", CAPTURE_STOPPED)
           );
@@ -5822,14 +5737,12 @@ export function createHandlers(
             noCapture('its error snapshots are UNKNOWN (not none)', feedMissing())
           );
         }
-        const snapshots = errorSnapshotBuffer.getRecent(params?.limit ?? 10);
-        const data = { snapshots, count: snapshots.length };
-        if (!consoleCapture) return success(data);
-        return answerFromCapture(
-          consoleCapture,
-          'its error snapshots are UNKNOWN (not none)',
-          snapshots,
-          data
+        if (!consoleCapture) {
+          const snapshots = errorSnapshotBuffer.getRecent(params?.limit ?? 10);
+          return success({ snapshots, count: snapshots.length });
+        }
+        return liftAnswer<{ snapshots: ErrorSnapshot[]; count: number }>(
+          snapshotsAnswer(consoleCapture, errorSnapshotBuffer, params?.limit)
         );
       } catch (err) {
         return error((err as Error).message, 'ERROR_SNAPSHOTS_ERROR');
@@ -5869,37 +5782,8 @@ export function createHandlers(
           );
         }
 
-        // Health report
-        const health = computeHealthReport(consoleCapture);
-
-        // Recent errors (last 30s, error severity or above)
-        const recentErrors = filterBySeverity(
-          consoleCapture.getSince(Date.now() - 30_000),
-          'error'
-        );
-
-        // Active session summary
-        // One that a stop cut off is marked, and one that shows nothing for its
-        // trouble makes the report UNKNOWN: it would read as "no errors".
-        let activeSession: (ErrorSessionSummary & { recording?: false }) | null =
-          errorSessionManager.getActive()?.getSummary() ?? null;
-        if (activeSession && cutOff(activeSession.id)) {
-          if (activeSession.totalEventCount === 0) {
-            return liftInnerFailure(
-              noCapture('its error report is UNKNOWN (not healthy)', CAPTURE_STOPPED)
-            );
-          }
-          activeSession = { ...activeSession, recording: false };
-        }
-
-        // Recent error snapshots
-        const snapshots = errorSnapshotBuffer.getRecent(5);
-
-        return answerFromCapture(
-          consoleCapture,
-          'its error report is UNKNOWN (not healthy)',
-          health.status === 'healthy' ? [] : [health],
-          { health, recentErrors, activeSession, snapshots }
+        return liftAnswer<ErrorReport>(
+          errorReportAnswer(consoleCapture, errorSessions, errorSnapshotBuffer)
         );
       } catch (err) {
         return error((err as Error).message, 'ERROR_REPORT_ERROR');
