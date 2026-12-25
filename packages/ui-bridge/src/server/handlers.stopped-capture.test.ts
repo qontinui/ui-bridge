@@ -141,7 +141,12 @@ it('lists the ended error sessions beside an open one that the stop cut off', as
   console.error('boom');
   await handlers.endErrorSession!();
   await handlers.startErrorSession!({ label: 'two' });
+  console.error('boom');
   capture.uninstall();
-  const res = await handlers.getErrorSessions!();
-  expect(res.data?.map((session) => session.label)).toEqual(['one']);
+  const listed = async () =>
+    (await handlers.getErrorSessions!()).data?.map((session) => session.label);
+  expect(await listed()).toEqual(['one']);
+  // Ending the cut-off session does not make its counts complete.
+  expect((await handlers.endErrorSession!()).success).toBe(true);
+  expect(await listed()).toEqual(['one']);
 });
