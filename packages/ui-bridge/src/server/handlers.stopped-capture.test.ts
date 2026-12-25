@@ -128,3 +128,20 @@ describe('a stopped capture and the present', () => {
     }
   );
 });
+
+it('lists the ended error sessions beside an open one that the stop cut off', async () => {
+  capture.clear();
+  capture.install();
+  const handlers = createHandlers(fakeRegistryLike(), makeActionExecutorLike(), {
+    networkMonitoring: false,
+    idleDetection: false,
+    consoleCapture: capture,
+  });
+  await handlers.startErrorSession!({ label: 'one' });
+  console.error('boom');
+  await handlers.endErrorSession!();
+  await handlers.startErrorSession!({ label: 'two' });
+  capture.uninstall();
+  const res = await handlers.getErrorSessions!();
+  expect(res.data?.map((session) => session.label)).toEqual(['one']);
+});
