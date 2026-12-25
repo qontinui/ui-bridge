@@ -327,8 +327,8 @@ import {
 } from '../core/instrument-unavailable';
 import { replaceMethod } from '../core/replace-method';
 import { watchHistory } from '../core/watch-history';
-import type { RenderLogEntry, RenderLogManager } from '../render-log';
-import { selectRenderLogEntries, type RenderLogEntryQuery } from '../render-log/select-entries';
+import type { RenderLogEntryQuery } from '../render-log/select-entries';
+import { readRenderLog, type ReadableRenderLog, type RenderLogSource } from '../render-log/source';
 import {
   CONSOLE_ERRORS_QUERY_TYPES,
   ERROR_SNAPSHOTS_QUERY_TYPES,
@@ -405,9 +405,7 @@ export interface BridgeAccess {
    * feature is off). The hook's `getRenderLogEntries()` answers an empty list
    * then, so the commands read this instead and can refuse.
    */
-  renderLog?: Pick<RenderLogManager, 'getEntries' | 'clear' | 'captureSnapshot'> & {
-    readonly isRunning?: boolean;
-  };
+  renderLog?: RenderLogSource;
   getMetrics?: () => unknown;
   getActionHistory?: () => unknown[];
   find?: (options?: unknown) => Promise<unknown>;
@@ -489,10 +487,7 @@ interface UIBridgeGlobal {
    */
   navigationAdapter?: NavigationAdapter;
   /** Render log access for getRenderLog relay command */
-  renderLog?: {
-    getEntries?: () => RenderLogEntry[] | Promise<RenderLogEntry[]>;
-    readonly isRunning?: boolean;
-  };
+  renderLog?: ReadableRenderLog;
   /**
    * The page's NetworkRequestTracker, when the app exposes one. The relay's
    * idle detector and interaction timeline listen on it; without it the relay
@@ -6880,13 +6875,11 @@ export async function executeCommand(
     case 'getRenderLog': {
       const typed = typedQuery(payload, RENDER_LOG_QUERY_TYPES);
       if (!typed.ok) return queryValueFailure(typed);
-      const renderLog = bridge?.renderLog ?? g.renderLog;
-      const entries = await renderLog?.getEntries?.();
-      if (!renderLog || !entries) return noRenderLog();
-      const results = selectRenderLogEntries(entries, typed.query as RenderLogEntryQuery);
-      // What a log that is not running holds is evidence; that it holds nothing is not.
-      if (results.length === 0 && renderLog.isRunning === false) return noRenderLog();
-      return { count: results.length, entries: results };
+      const entries = await readRenderLog(
+        bridge?.renderLog ?? g.renderLog,
+        typed.query as RenderLogEntryQuery
+      );
+      return entries ? { count: entries.length, entries } : noRenderLog();
     }
 
     case 'clearRenderLog': {

@@ -12,7 +12,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createHandlers, type RegistryLike } from './handlers';
 import { createNextRouteHandlers } from './nextjs';
-import type { RenderLogEntry } from '../render-log';
+import { InMemoryRenderLogStorage, RenderLogManager, type RenderLogEntry } from '../render-log';
 import { fakeRegistryLike } from './__fixtures__/registry-like';
 import { makeNextRequest } from './__fixtures__/next-request';
 import { makeActionExecutorLike } from './__fixtures__/server-handlers';
@@ -103,5 +103,102 @@ describe('a registry with a render log', () => {
     expect((await handlers.clearRenderLog()).success).toBe(true);
     expect(clearRenderLog).toHaveBeenCalledOnce();
     expect(await handlers.captureSnapshot()).toMatchObject({ success: true, data: { id: 's' } });
+  });
+});
+
+/**
+ * Plan 2026-12-24-a-render-log-that-is-not-running-still-reads-as-empty-in-the-runner-and-has-no-way-into-createhandlers,
+ * Phase 1: an in-process server serves the render log it is given.
+ */
+describe('a render log given to createHandlers', () => {
+  async function served(entries: RenderLogEntry[], isRunning?: boolean) {
+    const storage = new InMemoryRenderLogStorage();
+    for (const entry of entries) await storage.append(entry);
+    const manager = new RenderLogManager({ storage });
+    const captureSnapshot = vi.fn<RenderLogManager['captureSnapshot']>();
+    const ofRegistry = {
+      getRenderLog: vi.fn(() => []),
+      clearRenderLog: vi.fn(),
+      captureSnapshot: vi.fn(),
+    };
+    const handlers = createHandlers(
+      { ...fakeRegistryLike(), ...ofRegistry },
+      makeActionExecutorLike(),
+      {
+        networkMonitoring: false,
+        idleDetection: false,
+        renderLog: {
+          getEntries: () => manager.getEntries(),
+          clear: () => manager.clear(),
+          captureSnapshot,
+          isRunning,
+        },
+      }
+    );
+    return { handlers, captureSnapshot, ofRegistry };
+  }
+
+  it.each([true, false, undefined])('answers its entries (isRunning: %s)', async (isRunning) => {
+    const { handlers } = await served(ENTRIES, isRunning);
+    expect((await handlers.getRenderLog({ type: 'error', limit: 1 })).data).toEqual([ENTRIES[3]]);
+  });
+
+  it.each([
+    ['holds nothing', [], undefined],
+    ['holds nothing that matches', ENTRIES, { since: 500 }],
+  ] as const)('that %s: none while it runs, a refusal once it stopped', async (_n, held, query) => {
+    const running = await served([...held], true);
+    expect(await running.handlers.getRenderLog(query)).toMatchObject({ success: true, data: [] });
+    const stopped = await served([...held], false);
+    expect(await stopped.handlers.getRenderLog(query)).toMatchObject({
+      success: false,
+      code: 'UB-OBS-PRODUCER-NOT-RUN',
+    });
+  });
+
+  it('is cleared, and confirms a capture without its content', async () => {
+    const { handlers, captureSnapshot } = await served(ENTRIES, true);
+    expect(await handlers.captureSnapshot()).toMatchObject({
+      success: true,
+      data: { captured: true, timestamp: expect.any(Number) },
+    });
+    expect(captureSnapshot).toHaveBeenCalledOnce();
+    expect((await handlers.clearRenderLog()).success).toBe(true);
+    expect((await handlers.getRenderLog()).data).toEqual([]);
+  });
+
+  it('answers GET /render-log through the Next.js adapter', async () => {
+    const storage = new InMemoryRenderLogStorage();
+    await storage.append(ENTRIES[0]);
+    const handlers = createHandlers(fakeRegistryLike(), makeActionExecutorLike(), {
+      networkMonitoring: false,
+      idleDetection: false,
+      renderLog: new RenderLogManager({ storage }),
+    });
+    const response = await createNextRouteHandlers(handlers).GET(
+      makeNextRequest('http://app.test/ui-bridge/render-log'),
+      { params: Promise.resolve({ path: ['render-log'] }) }
+    );
+    expect(await response.json()).toMatchObject({ success: true, data: [ENTRIES[0]] });
+  });
+
+  it("is never mixed with the registry's", async () => {
+    const { handlers, ofRegistry } = await served([], false);
+    await handlers.getRenderLog();
+    await handlers.clearRenderLog();
+    await handlers.captureSnapshot();
+    for (const member of Object.values(ofRegistry)) expect(member).not.toHaveBeenCalled();
+  });
+
+  it('that fails answers the failure', async () => {
+    const fail = async () => {
+      throw new Error('storage gone');
+    };
+    const handlers = createHandlers(fakeRegistryLike(), makeActionExecutorLike(), {
+      renderLog: { getEntries: fail, clear: fail, captureSnapshot: fail },
+    });
+    for (const name of ['getRenderLog', 'clearRenderLog', 'captureSnapshot'] as const) {
+      expect(await handlers[name]()).toMatchObject({ success: false, error: 'storage gone' });
+    }
   });
 });
