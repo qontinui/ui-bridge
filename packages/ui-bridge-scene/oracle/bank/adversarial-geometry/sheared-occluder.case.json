@@ -1,0 +1,44 @@
+{
+  "camera": {
+    "far": 100,
+    "halfHeight": 7,
+    "near": 0.1,
+    "position": [0, 0, 10],
+    "target": [0, 0, 0],
+    "type": "orthographic"
+  },
+  "canvas": { "dpr": 1, "height": 800, "left": 0, "top": 0, "width": 800 },
+  "checks": ["census", "bounds", "visibility", "occludedPct", "occludedBy"],
+  "clock": { "rule": "static", "tick": 0 },
+  "entities": [
+    {
+      "color": "#e6194b",
+      "geometry": { "size": [0.4, 0.2, 0.2], "type": "box" },
+      "id": "box",
+      "kind": "box",
+      "label": "Box",
+      "transform": { "position": [4.7, 0, -2], "rotation": [0, 0, 0], "scale": [1, 1, 1] }
+    }
+  ],
+  "family": "adversarial-geometry",
+  "groups": [
+    {
+      "id": "stretch",
+      "transform": { "position": [0, 0, 0], "rotation": [0, 0, 0], "scale": [4, 1, 1] }
+    }
+  ],
+  "hazards": ["nested-scale"],
+  "id": "sheared-occluder",
+  "sceneId": "city",
+  "scenery": [
+    {
+      "color": "#808080",
+      "geometry": { "size": [2, 2, 0.1], "type": "box" },
+      "name": "blade",
+      "parent": "stretch",
+      "transform": { "position": [0, 0, 0], "rotation": [0, 0, 45], "scale": [1, 1, 1] }
+    }
+  ],
+  "schema": "scene-oracle/case@1",
+  "steps": [{ "op": "snapshot" }]
+}

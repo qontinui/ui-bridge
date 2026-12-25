@@ -172,6 +172,11 @@ at a point the bridge chose for that entity:
   Where the page could not answer that probe, the point is reported
   `dom: 'not-measured'`, never `clear`, and so is an `entity_unclickable`
   refusal at whose candidates it could not answer.
+- The entity's own surface must be met there by three.js's own raycast, the one
+  R3F delivers events by. That raycast misses part of a mesh under shear (a
+  rotated child of a parent scaled unevenly), while the snapshot and `pick`
+  measure every triangle of it. So a sheared entity can read `visible` and still
+  be refused `entity_unclickable` where no point of it can receive a click.
 - R3F must also hand the verb's events to the entity first there. R3F's own
   raycast meets what the visibility rule passes through (a
   [`gpuDriven`](#gpu-driven-geometry) entity's CPU geometry, a pane marked
@@ -462,7 +467,7 @@ under `contributions['scene:<sceneId>']`:
   `2 registration issues (duplicate_entity_id 1, shared_object 1)`), the
   camera, the tick and whether the scene is frozen;
 - `digest`: a hash of the sorted `(id, visibility, occludedBy, position,
-  quaternion, scale, kind, state)` tuples (position, quaternion and scale
+quaternion, scale, kind, state)` tuples (position, quaternion and scale
   rounded to 1e-3; `state` is the entity's served
   `enabled` and `values`, or none), the camera's position, quaternion, fov
   and zoom, the world tick, and the scene's `registrationIssues` (sorted, so

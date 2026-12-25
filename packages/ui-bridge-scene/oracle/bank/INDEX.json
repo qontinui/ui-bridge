@@ -12,6 +12,11 @@
     {
       "family": "basic",
       "id": "half-panel"
+    },
+    {
+      "family": "adversarial-geometry",
+      "id": "sheared-occluder",
+      "cluster": "f597a83aab72"
     }
   ],
   "closures": []

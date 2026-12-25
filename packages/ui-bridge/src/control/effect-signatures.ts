@@ -26,6 +26,14 @@ import { trustDeveloperContent } from '../core/redaction';
 export interface SignatureLookupElement {
   id: string;
   reveals?: string[];
+  /**
+   * The action runs a custom handler, not the built-in verb of that name: the
+   * element's own `customActions` handler wins over a built-in one, and a verb
+   * that is no built-in can only be custom. What a DOM verb does then says
+   * nothing about what this action does, so a lookup must not answer with the
+   * verb's signature. Unset means "not known to be custom".
+   */
+  customAction?: boolean;
 }
 
 /**
@@ -327,6 +335,9 @@ class DefaultSignatureRegistry implements SignatureLookup {
     element: SignatureLookupElement | undefined,
     params?: Record<string, unknown>
   ): EffectSignature | undefined {
+    // A custom handler does what its app wrote, whatever verb it is named after,
+    // and `reveals` feeds the DOM verb's own prediction.
+    if (element?.customAction) return undefined;
     switch (action) {
       case 'click':
         return clickSignature(element);
@@ -467,11 +478,16 @@ class InferredSignatureRegistry implements SignatureLookup {
     // 2. Per-target inferred lookup: map the live element id → its recording
     //    fingerprint (when known) and key the table by it.
     const fingerprint = this.options?.fingerprintOf?.(element?.id ?? '') ?? null;
+    // A custom action keeps only what was recorded for this very element. With
+    // no fingerprint the key below names an entry recorded with no target, and
+    // step 3 any element's: both answer for the verb, not for this handler.
+    if (element?.customAction && fingerprint === null) return undefined;
     const perTargetKey = this.table.keyFor(action, fingerprint);
     const perTarget = this.table.bySignatureKey.get(perTargetKey);
     if (perTarget) {
       return signatureFromInferredEntry(perTarget, perTargetKey);
     }
+    if (element?.customAction) return undefined;
 
     // 3. Action-level fallback: when the per-target lookup misses (no
     //    fingerprint mapping, or the recorded target differs), use an

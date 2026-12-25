@@ -14,7 +14,11 @@
  *   `visible` is clickable at a visible point. A transparent surface occludes
  *   too, unless it or an ancestor is marked `userData.occludes = false`
  *   (`occludes`, in `./scene-graph`): a click passes through a marked
- *   surface as the snapshot's rays do;
+ *   surface as the snapshot's rays do. The entity's own surface must be one
+ *   three.js's own cast meets, since R3F delivers by that cast. It drops part
+ *   of a mesh under shear, which the snapshot's rays do not
+ *   (`./wide-raycast`), so there an entity can read `visible` and have no
+ *   point to click;
  * - the DOM probe: no page element covers the point. A dispatched event
  *   reaches the canvas under an HTML overlay where a user's click would not,
  *   so a covered point is skipped. Where the DOM cannot be probed (no
@@ -236,7 +240,7 @@ export function pointerTargetFor(
    * R3F check at that read reuses it rather than casting again.
    */
   const blocked = (c: { x: number; y: number }, ownHits?: Intersection[]) => {
-    const result = classifyPoint(ctx, root, c.x, c.y, raycaster);
+    const result = classifyPoint(ctx, root, c.x, c.y, raycaster, { nativeOwnHit: true });
     if (result.kind === 'visible') {
       ownHits?.push(result.hit);
       return null;

@@ -23,7 +23,7 @@ import type { ElementState } from '../core/types';
 import type { ErrorSeverity } from '../debug/error-severity';
 import type { SemanticSnapshot } from '../ai/types';
 import { createDefaultSignatureRegistry } from './effect-signatures';
-import type { SignatureLookup } from './effect-signatures';
+import type { SignatureLookup, SignatureLookupElement } from './effect-signatures';
 import type {
   PredictedDelta,
   ObservabilityScope,
@@ -45,7 +45,12 @@ export interface CompositionStep {
   /** The action name (e.g. `click`, `navigate`, `type`). */
   action: string;
   /** The target element + its `reveals` glob list, when the action targets one. */
-  element?: { id: string; reveals?: string[] };
+  element?: SignatureLookupElement;
+  /**
+   * The target component of a component action, set instead of `element`. Its
+   * signature comes from the component door, never from a DOM verb of that name.
+   */
+  component?: { id: string };
   /** Resolved action params (text, value, url, state, …). */
   params?: Record<string, unknown>;
 }
@@ -230,12 +235,14 @@ export function composeSignatures(
   const seenScopeIds = new Set<string>();
 
   for (const step of steps) {
-    const signature = registry.resolve(step.action, step.element, step.params);
+    const signature = step.component
+      ? registry.resolveComponentSignature(step.component.id, step.action, step.params)
+      : registry.resolve(step.action, step.element, step.params);
     if (!signature) continue;
 
     const params: ActionParams = {
       action: step.action,
-      elementId: step.element?.id,
+      elementId: step.component?.id ?? step.element?.id,
       params: step.params,
     };
     const stepPredicted = signature.predicts(params, pre);
