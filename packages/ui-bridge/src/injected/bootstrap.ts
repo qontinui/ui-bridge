@@ -16,7 +16,10 @@
  *   3. `window.__uiBridgeInjected.execute = (a, p) => executeCommand(a, p, bridge)`
  *      — the same dispatcher embedded apps use.
  *   4. A `BrowserEventCapture` in the realm's `browserCapture` slot when no
- *      provider put one there, so console reads observe from injection onward.
+ *      provider put one there, so console reads observe from injection onward,
+ *      carrying the error snapshot and session state the error reads answer from.
+ *      And, unless `metrics: false`, a `MetricsCollector` on the runtime's own
+ *      registry for the action history and metrics reads.
  *   5. (Relay variant) `startRelayClient(...)` when the driver injected a
  *      `window.__uiBridgeInjectedConfig.uiBridgeBase`.
  *
@@ -41,6 +44,8 @@ import { executeCommand } from '../react/commandHandlers';
 import { BrowserEventCapture } from '../debug/browser-capture';
 import { publishInjectedCapture, retireInjectedCapture } from '../debug/injected-capture';
 import { attachErrorSnapshots, errorStateOf } from '../debug/error-state';
+import { MetricsCollector } from '../debug/metrics';
+import { recentActionsOf } from '../debug/metrics-source';
 import { startRelayClient, type RelayClientHandle } from '../relay/relay-client';
 import { isRelayOwnTraffic, registerRelayTrafficBase } from '../relay/relay-traffic';
 import { observeAndSeed, type SeedObserver } from './seed-registry';
@@ -86,9 +91,17 @@ function isSdkDiagnostic(args: unknown[]): boolean {
   // DOM-seeded elements.
   setGlobalRegistry(registry);
 
-  const bridge = bridgeAccessOver(registry);
-
   const cfg = window.__uiBridgeInjectedConfig;
+
+  // Action history and metrics, on unless the driver turned them off
+  // (`InjectedRuntimeConfig.metrics`), fed from this runtime's own registry.
+  const metrics = cfg?.metrics === false ? undefined : new MetricsCollector();
+  const unsubscribeMetrics = metrics
+    ? (['action:completed', 'action:failed'] as const).map((type) =>
+        registry.on(type, (event) => metrics.recordEvent(event))
+      )
+    : [];
+  const bridge = bridgeAccessOver(registry, metrics);
 
   // The React provider installs a BrowserEventCapture and publishes it as
   // `window.__UI_BRIDGE__.browserCapture`; a page without the provider had no
@@ -121,7 +134,7 @@ function isSdkDiagnostic(args: unknown[]): boolean {
     // and console reads answer UNKNOWN as on a page with nothing installed.
     const detach = attachErrorSnapshots(capture, {
       getRegistry: () => registry,
-      getRecentActions: () => undefined,
+      getRecentActions: () => recentActionsOf(bridge.getActionHistory()),
     });
     let installed = false;
     try {
@@ -182,6 +195,7 @@ function isSdkDiagnostic(args: unknown[]): boolean {
     disconnectObserver?.();
     disconnectObserver = null;
     settle.dispose();
+    unsubscribeMetrics.forEach((unsubscribe) => unsubscribe());
     relay?.stop();
     relay = undefined;
     if (ownCapture) {
@@ -221,7 +235,8 @@ function isSdkDiagnostic(args: unknown[]): boolean {
       // A driver that waited for an element and then lists the page must see
       // it, not the registry as it was before the re-seed's debounce ran out.
       if (action === 'find' || action === 'discover') disconnectObserver?.flushPending();
-      return executeCommand(action, payload as Record<string, unknown>, bridge);
+      // `payload` is optional on this API, and the dispatcher reads its fields.
+      return executeCommand(action, (payload ?? {}) as Record<string, unknown>, bridge);
     },
     dispose,
   };

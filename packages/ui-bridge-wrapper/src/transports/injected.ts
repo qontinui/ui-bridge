@@ -97,6 +97,11 @@ interface InjectedExtraOptions {
   /** Hard cap (ms) after which the runtime settles regardless. Default 10000. */
   settleTimeoutMs?: number;
   /**
+   * Whether the in-page runtime records action history and metrics. Default
+   * true (`InjectedRuntimeConfig.metrics`).
+   */
+  metrics?: boolean;
+  /**
    * CSS selector that must match before the DOM counts as settled. Without it,
    * settle fires on any content going quiet — which can be unrelated chrome that
    * paints before a lazily-mounted target control. With it, `ready()` waits for
@@ -198,6 +203,7 @@ export class InjectedTransport extends HeadlessTransport {
         typeof raw['settleQuietMs'] === 'number' ? (raw['settleQuietMs'] as number) : undefined,
       settleTimeoutMs:
         typeof raw['settleTimeoutMs'] === 'number' ? (raw['settleTimeoutMs'] as number) : undefined,
+      metrics: typeof raw['metrics'] === 'boolean' ? (raw['metrics'] as boolean) : undefined,
       expectSelector:
         typeof raw['expectSelector'] === 'string' && (raw['expectSelector'] as string).length > 0
           ? (raw['expectSelector'] as string)
@@ -242,6 +248,7 @@ export class InjectedTransport extends HeadlessTransport {
     if (this.injected.settleQuietMs !== undefined) cfg.settleQuietMs = this.injected.settleQuietMs;
     if (this.injected.settleTimeoutMs !== undefined)
       cfg.settleTimeoutMs = this.injected.settleTimeoutMs;
+    if (this.injected.metrics !== undefined) cfg.metrics = this.injected.metrics;
     if (this.injected.expectSelector !== undefined)
       cfg.expectSelector = this.injected.expectSelector;
     return Object.keys(cfg).length > 0 ? cfg : null;

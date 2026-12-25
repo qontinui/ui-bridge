@@ -14,12 +14,23 @@
  * `registry` (the state-machine accessor) is intentionally omitted.
  */
 
-import type { UIBridgeRegistry } from '../core/registry';
+import { getGlobalRegistry, type UIBridgeRegistry } from '../core/registry';
+import type { MetricsSource } from '../debug/metrics-source';
 import type { BridgeAccess } from '../react/commandHandlers';
 
-/** Build a registry-backed {@link BridgeAccess}. */
-export function bridgeAccessOver(registry: UIBridgeRegistry): BridgeAccess {
+/**
+ * Build a registry-backed {@link BridgeAccess}. `metrics` is the collector fed
+ * from `registry`'s action events. The history and metrics reads answer
+ * `undefined` (unknown) without one, and while the global registry is not
+ * `registry`: commands then act on, and emit from, a registry nothing here
+ * listens to.
+ */
+export function bridgeAccessOver(registry: UIBridgeRegistry, metrics?: MetricsSource) {
+  const source = (): MetricsSource | undefined =>
+    getGlobalRegistry() === registry ? metrics : undefined;
   return {
+    getActionHistory: () => source()?.getHistory(),
+    getMetrics: () => source()?.getMetrics(),
     get elements() {
       return registry.getAllElements();
     },
@@ -30,5 +41,5 @@ export function bridgeAccessOver(registry: UIBridgeRegistry): BridgeAccess {
     get workflows() {
       return registry.getAllWorkflows() as unknown as BridgeAccess['workflows'];
     },
-  };
+  } satisfies BridgeAccess;
 }
