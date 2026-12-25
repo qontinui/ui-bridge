@@ -217,7 +217,9 @@ API envelope. Handlers built with `createHandlers` read the collector you pass a
 their `metrics` option. Relay handlers ask the page, whose provider has one when
 its `debug` feature is on. Without a collector the route refuses with
 `METRICS_UNAVAILABLE`, because the metrics are then unknown, not zero. A page
-that runs the injected runtime never has one. See
+that runs the [injected runtime](../advanced/cross-framework-support#action-history-and-metrics)
+has one by default, holding the newest 1000 actions the runtime ran in page
+memory only; `metrics: false` (`ui-bridge-inject --no-metrics`) turns it off. See
 [No Metrics Collector](../api/render-log-endpoints#no-metrics-collector).
 
 The companion route serves the raw entries:
