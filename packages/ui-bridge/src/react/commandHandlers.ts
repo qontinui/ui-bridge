@@ -2399,7 +2399,6 @@ async function relayExecuteWithDiff(payload: P, bridge: BridgeAccess): Promise<A
   }
 }
 
-/** The relay ChangeTracker's `executeWithDiff` over a relay request. */
 /**
  * The settle budget for a `withDiff` timed wait whose caller named none: what
  * the wait leaves of the relay's 8 s command budget, so a page that never goes
@@ -2415,6 +2414,7 @@ async function timedWaitSettleTimeout(
   return waitMs === undefined ? undefined : Math.min(5000, Math.max(500, 6500 - waitMs));
 }
 
+/** The relay ChangeTracker's `executeWithDiff` over a relay request. */
 async function runRelayExecuteWithDiff(
   tracker: import('../ai').ChangeTracker,
   req: Partial<ActionWithDiffRequest>,
