@@ -108,6 +108,10 @@ or a global/dev install:
 
 Each bin supports `--help`.
 
+The injected runtime records the history and metrics of the actions it runs (the
+newest 1000, in page memory only). `ui-bridge-inject --no-metrics`, or the
+`metrics: false` transport option, turns that off.
+
 > **Version floor:** the bins exist only at `@qontinui/ui-bridge-wrapper` **>= 0.4.0**
 > (the `scripts/` predecessors were deleted in the same release). A pin or cached
 > npx resolution below that yields `command not found: ui-bridge-login-web` —

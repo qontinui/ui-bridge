@@ -154,6 +154,8 @@ const config: InjectedRuntimeConfig = {
   // care about mounts lazily after unrelated chrome. A malformed selector is
   // ignored rather than throwing.
   expectSelector: '#login-form',
+  // Action history and metrics for the driver's own actions. Default true.
+  metrics: true,
 };
 
 await context.addInitScript((cfg) => {
@@ -173,6 +175,28 @@ const config: InjectedRuntimeConfig = {
   appName: 'Legacy Admin',
 };
 ```
+
+### Action History And Metrics
+
+The runtime records the actions it runs, so `getActionHistory` and `getMetrics`
+answer, and an error snapshot lists the recent actions. This is on by default.
+
+- **What is kept:** only what the `action:*` events carry: the target id, the
+  action verb or declared action id, the verdict, the duration, the timestamp,
+  the failure code and an allowlisted element-state projection. No params, result
+  or error text.
+- **Retention:** the newest 1000 entries, in page memory only. They are gone on
+  navigation, reload or `dispose()`. Nothing is written to storage, or sent
+  anywhere unless a caller reads it.
+- **Off switch:** `metrics: false` in the config above, `metrics: false` in the
+  `injected` transport's options, or `ui-bridge-inject --no-metrics`. Both reads
+  then refuse with `METRICS_UNAVAILABLE`, and a snapshot's `recentActions` is
+  `null`.
+
+The two reads also refuse once another registry has replaced the runtime's global
+one, as an app's provider that mounts after injection does: the runtime would see
+none of the later actions. See
+[No Metrics Collector](../api/render-log-endpoints#no-metrics-collector).
 
 ### Pinning The Tab
 
@@ -288,10 +312,9 @@ Injected mode is honest about what it cannot infer from a bare DOM:
 - **The structural `ElementQuery` language and DOM-inferred state machine are
   not wired in.** Ranked semantic `find` does not depend on them, so it is
   unaffected.
-- **No metrics are collected.** The runtime has no metrics collector and no
-  setting that turns one on, so `getActionHistory` and `getMetrics` always
-  refuse with `METRICS_UNAVAILABLE`. See
-  [No Metrics Collector](../api/render-log-endpoints#no-metrics-collector).
+- **The action history holds only what the runtime itself runs.** What a person
+  does on the page is not recorded. See
+  [Action History And Metrics](#action-history-and-metrics).
 
 ## Framework-Agnostic By Another Route
 

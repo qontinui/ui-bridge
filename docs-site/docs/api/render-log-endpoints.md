@@ -319,8 +319,9 @@ because it cannot tell that nothing feeds it.
 The events carry the element and component actions that go through the handlers or through `UIBridgeProvider`'s
 executor, whose workflow steps are included. An executor from `createActionExecutor` that you call yourself emits none.
 
-A page that runs the [injected runtime](../advanced/cross-framework-support#injected-mode) has no metrics collector,
-and no setting turns one on. Both reads always refuse there.
+A page that runs the [injected runtime](../advanced/cross-framework-support#action-history-and-metrics) collects its
+own by default: the newest 1000 actions the runtime ran, in page memory only. Both reads refuse there when it was
+injected with `metrics: false` (`ui-bridge-inject --no-metrics`), or once another registry has replaced its global one.
 
 Without the `metrics` option, the handlers use the `getActionHistory` and `getMetrics` methods of the registry you
 pass, if it has them. `UIBridgeRegistry` has neither.
