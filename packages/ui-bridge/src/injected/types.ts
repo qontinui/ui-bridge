@@ -129,6 +129,20 @@ export interface InjectedRuntimeConfig {
    * selector is ignored (treated as no gate).
    */
   expectSelector?: string;
+  /**
+   * Whether the runtime records action history and metrics, for
+   * `getActionHistory`, `getMetrics` and an error snapshot's `recentActions`.
+   * Default `true`; `false` makes the two reads refuse with
+   * `METRICS_UNAVAILABLE`.
+   *
+   * It keeps what an `action:*` event carries (target id, verb or declared
+   * action id, verdict, duration, timestamp, failure code, allowlisted element
+   * state), never params, result or error text, for the actions run through the
+   * runtime and not for what a person does on the page. The newest 1000 are
+   * held in page memory only: gone on navigation, reload or `dispose()`, and
+   * nothing is stored or sent unless a caller reads it.
+   */
+  metrics?: boolean;
 }
 
 declare global {

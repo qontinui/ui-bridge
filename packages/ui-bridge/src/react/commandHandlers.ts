@@ -416,7 +416,10 @@ export interface BridgeAccess {
    * then, so the commands read this instead and can refuse.
    */
   renderLog?: RenderLogSource;
-  /** Both answer `undefined` when no metrics collector runs (the `debug` feature is off). */
+  /**
+   * Both answer `undefined` when no metrics collector runs (a provider with the
+   * `debug` feature off, an injected runtime with `metrics: false`).
+   */
   getMetrics?: () => unknown;
   getActionHistory?: () => unknown[] | undefined;
   find?: (options?: unknown) => Promise<unknown>;

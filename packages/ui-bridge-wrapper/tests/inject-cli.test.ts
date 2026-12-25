@@ -417,6 +417,11 @@ describe('settle flags', () => {
     expect(opts.settleTimeoutMs).toBeUndefined();
   });
 
+  it('--no-metrics emits metrics:false, and nothing without it', () => {
+    expect(buildTransportOptions(parseArgs([...base])).metrics).toBeUndefined();
+    expect(buildTransportOptions(parseArgs([...base, '--no-metrics'])).metrics).toBe(false);
+  });
+
   it('--no-settle emits waitForSettle:false', () => {
     const opts = buildTransportOptions(parseArgs([...base, '--no-settle']));
     expect(opts.waitForSettle).toBe(false);
