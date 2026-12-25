@@ -11,6 +11,8 @@ import {
   type InstrumentUnavailable,
 } from '../core/instrument-unavailable';
 import {
+  captureBaselineAnswer,
+  compareBaselineAnswer,
   errorReportAnswer,
   errorStateOf,
   healthAnswer,
@@ -20,6 +22,19 @@ import {
   type ErrorReadCapture,
   type TrackedErrorSessions,
 } from './error-state';
+import { ErrorSessionManager } from './error-session';
+
+/** The page's baselines. They outlive a provider that replaces the capture. */
+const baselines = new ErrorSessionManager();
+
+const NO_FULL_CAPTURE = 'No full browser event capture is installed';
+
+/** `capture`, if it has the full event API the health and baselines read. */
+function fullCapture(capture: object | undefined): ErrorReadCapture | undefined {
+  return typeof (capture as Partial<ErrorReadCapture> | undefined)?.getSince === 'function'
+    ? (capture as ErrorReadCapture)
+    : undefined;
+}
 
 /**
  * The sessions holding the session this page last started. A provider that
@@ -45,11 +60,33 @@ function feeding(
 
 export function pageHealthReport(capture: object | undefined, windowMs?: number) {
   const subject = 'its health is UNKNOWN (not healthy)';
-  if (!capture) return noCapture(subject);
-  if (typeof (capture as Partial<ErrorReadCapture>).getSince !== 'function') {
-    return noCapture(subject, 'No full browser event capture is installed');
+  const full = fullCapture(capture);
+  if (!full) return noCapture(subject, capture && NO_FULL_CAPTURE);
+  return healthAnswer(full, windowMs);
+}
+
+const MISSING_LABEL = { success: false, error: 'Missing required "label" field in request body' };
+
+export function pageCaptureBaseline(capture: object | undefined, label?: string) {
+  if (!label) return MISSING_LABEL;
+  const full = fullCapture(capture);
+  if (!full) {
+    return noCapture('its baseline errors are UNKNOWN (not zero)', capture && NO_FULL_CAPTURE);
   }
-  return healthAnswer(capture as ErrorReadCapture, windowMs);
+  return captureBaselineAnswer(full, baselines, label);
+}
+
+export function pageCompareBaseline(capture: object | undefined, label?: string) {
+  if (!label) return MISSING_LABEL;
+  const full = fullCapture(capture);
+  const state = full && errorStateOf(full);
+  const elsewhere = state ? openElsewhere(state) : null;
+  const answer = compareBaselineAnswer(full, baselines, label, {
+    sessions: elsewhere ?? state?.sessions,
+    cutOffElsewhere: elsewhere !== null,
+    missing: capture && NO_FULL_CAPTURE,
+  });
+  return answer ?? { success: false, error: `Baseline '${label}' not found` };
 }
 
 export function pageErrorSnapshots(capture: object | undefined, limit?: number) {

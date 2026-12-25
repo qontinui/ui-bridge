@@ -77,27 +77,33 @@ describe('a stopped capture that holds an error', () => {
 
 describe('a stopped capture and the present', () => {
   it.each(['getHealthReport', 'getErrorReport'] as const)(
-    '%s is UNKNOWN where what it holds would still read `healthy`',
+    '%s serves an error that alone would score `healthy`, marked and not as `healthy`',
     async (read) => {
       const res = (await stopped('boom')[read]!()) as Envelope;
-      expect(res.data?.failureDetails?.errorCode).toBe('CAPTURE_UNAVAILABLE');
+      expect(res.success).toBe(true);
+      expect(res.data?.recording).toBe(false);
+      const health = read === 'getErrorReport' ? res.data?.health : res.data;
+      expect(health).toMatchObject({ status: 'degraded', breakdown: { errors: 1 } });
     }
   );
 
-  it.each(['getHealthReport', 'getErrorReport'] as const)(
-    '%s is UNKNOWN once the held error is older than the window',
-    async (read) => {
-      vi.useFakeTimers();
-      try {
-        const handlers = stopped('boom');
-        vi.advanceTimersByTime(10 * 60_000);
-        const res = (await handlers[read]!()) as Envelope;
-        expect(res.data?.failureDetails?.errorCode).toBe('CAPTURE_UNAVAILABLE');
-      } finally {
-        vi.useRealTimers();
-      }
+  it('once the held error is older than the window, refuses the health but serves the report', async () => {
+    vi.useFakeTimers();
+    try {
+      const handlers = stopped('boom');
+      vi.advanceTimersByTime(10 * 60_000);
+      const health = (await handlers.getHealthReport!()) as Envelope;
+      expect(health.data?.failureDetails?.errorCode).toBe('CAPTURE_UNAVAILABLE');
+      const report = (await handlers.getErrorReport!()) as Envelope;
+      expect(report.data).toMatchObject({
+        health: { status: 'degraded' },
+        snapshots: [{ error: { message: 'boom' } }],
+        recording: false,
+      });
+    } finally {
+      vi.useRealTimers();
     }
-  );
+  });
 
   it('gives the control snapshot no error summary', async () => {
     const res = await stopped('boom').getControlSnapshot!();

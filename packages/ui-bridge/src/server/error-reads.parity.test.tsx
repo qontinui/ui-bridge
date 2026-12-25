@@ -12,7 +12,7 @@
 
 import React, { Activity } from 'react';
 import { act, cleanup, render } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHandlers, type RegistryLike } from './handlers';
 import { relayIntoListener } from '../react/__tests__/relay-into-listener';
 import { executeCommand, type BridgeAccess } from '../react/commandHandlers';
@@ -190,6 +190,48 @@ describe('relayed error reads answer the declared shapes', () => {
     }
   });
 
+  it('the baseline commands answer the declared shapes and match createHandlers', async () => {
+    const { direct, relayed } = bothTransports(undefined);
+    console.error('known before the baseline');
+
+    const answers: unknown[] = [];
+    for (const transport of [relayed, direct]) {
+      const taken = (await data(transport.captureErrorBaseline!({ label: 'clean' }))) as Data;
+      expect(Object.keys(taken).sort()).toEqual(['capturedAt', 'fingerprintCount', 'label']);
+      expect(taken).toMatchObject({ label: 'clean', fingerprintCount: 1 });
+    }
+    console.error('new since the baseline');
+    for (const transport of [relayed, direct]) {
+      const compared = (await data(transport.compareErrorBaseline!({ label: 'clean' }))) as Data;
+      expect(Object.keys(compared).sort()).toEqual([
+        'delta',
+        'fixedErrors',
+        'isRegression',
+        'knownErrors',
+        'newErrors',
+      ]);
+      expect(compared).toMatchObject({
+        newErrors: [{ event: { message: 'new since the baseline' } }],
+        knownErrors: [{ event: { message: 'known before the baseline' } }],
+        isRegression: true,
+        delta: 1,
+      });
+      answers.push(stable(compared));
+    }
+    expect(answers[0]).toEqual(answers[1]);
+
+    // With a session open, both compare what the session saw.
+    for (const transport of [relayed, direct]) {
+      await data(transport.startErrorSession!({}));
+      expect(await data(transport.compareErrorBaseline!({ label: 'clean' }))).toMatchObject({
+        newErrors: [],
+        knownErrors: [],
+        fixedErrors: [expect.anything()],
+      });
+      await data(transport.endErrorSession!());
+    }
+  });
+
   it('with no collector a snapshot says its recent actions are unknown', async () => {
     const { relayed } = bothTransports(undefined);
     console.error('no collector');
@@ -273,5 +315,73 @@ describe('the provider holds the page state on its own capture', () => {
     await act(async () => view.rerender(tree('visible')));
     console.error('after it was shown again');
     expect(await snapshotMessages()).toEqual(['after it was shown again']);
+  });
+});
+
+describe('a capture that has stopped', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('serves the health and report of an error it holds, never as "no errors"', async () => {
+    const { capture, direct, relayed } = bothTransports(undefined);
+    console.error('the one error');
+    capture.uninstall();
+
+    for (const transport of [relayed, direct]) {
+      const notHealthy = {
+        status: 'degraded',
+        summary: expect.not.stringMatching(/no errors|^Healthy/),
+        breakdown: { errors: 1 },
+      };
+      expect(await data(transport.getHealthReport!({}))).toMatchObject({
+        ...notHealthy,
+        recording: false,
+      });
+      expect(await data(transport.getErrorReport!())).toMatchObject({
+        health: notHealthy,
+        recentErrors: [{ message: 'the one error' }],
+        recording: false,
+      });
+    }
+  });
+
+  it('serves a report that holds only an older snapshot, and refuses the empty health', async () => {
+    const { capture, direct, relayed } = bothTransports(undefined);
+    console.error('long ago');
+    capture.uninstall();
+    const later = Date.now() + 120_000;
+    vi.spyOn(Date, 'now').mockReturnValue(later);
+
+    for (const transport of [relayed, direct]) {
+      expect(await data(transport.getErrorReport!())).toMatchObject({
+        health: { status: 'degraded', summary: expect.not.stringMatching(/no errors|^Healthy/) },
+        recentErrors: [],
+        snapshots: [{ error: { message: 'long ago' } }],
+        recording: false,
+      });
+      expect(await transport.getHealthReport!({})).toMatchObject({ success: false });
+    }
+  });
+
+  it('refuses both where it holds nothing', async () => {
+    const { capture, direct, relayed } = bothTransports(undefined);
+    capture.uninstall();
+
+    for (const transport of [relayed, direct]) {
+      for (const read of [transport.getHealthReport!({}), transport.getErrorReport!()]) {
+        expect(await read).toMatchObject({ success: false, code: 'UB-OBS-PRODUCER-NOT-RUN' });
+      }
+    }
+  });
+
+  it('a recording capture with one error does not summarise it as "no errors"', async () => {
+    const { direct, relayed } = bothTransports(undefined);
+    console.error('just one');
+
+    for (const transport of [relayed, direct]) {
+      expect(await data(transport.getHealthReport!({}))).toMatchObject({
+        status: 'healthy',
+        summary: 'Healthy: 1 error in the last 1m',
+      });
+    }
   });
 });

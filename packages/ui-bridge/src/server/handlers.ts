@@ -355,6 +355,8 @@ import { classifyEvent, filterBySeverity, type ErrorSeverity } from '../debug/er
 import { TimelineBuffer } from '../debug/error-timeline';
 import type { TimelineEntry } from '../debug/error-timeline';
 import {
+  captureBaselineAnswer,
+  compareBaselineAnswer,
   errorPageState,
   errorReportAnswer,
   healthAnswer,
@@ -5672,18 +5674,9 @@ export function createHandlers(
         if (!hasFullEventAPI(consoleCapture)) {
           return error('Browser event capture not available', 'NO_CAPTURE');
         }
-        // No baseline is stored: an unmeasured one would make every later error new.
-        if (!isRecording(consoleCapture)) {
-          return liftInnerFailure(
-            noCapture('its baseline errors are UNKNOWN (not zero)', CAPTURE_STOPPED)
-          );
-        }
-        const baseline = errorSessionManager.captureBaseline(label, consoleCapture);
-        return success({
-          label: baseline.label,
-          capturedAt: baseline.capturedAt,
-          fingerprintCount: baseline.fingerprints.size,
-        });
+        return liftAnswer<{ label: string; capturedAt: number; fingerprintCount: number }>(
+          captureBaselineAnswer(consoleCapture, errorSessionManager, label)
+        );
       } catch (err) {
         return error((err as Error).message, 'BASELINE_ERROR');
       }
@@ -5697,25 +5690,15 @@ export function createHandlers(
         if (!label) {
           return error('Missing required "label" field in request body', 'VALIDATION_ERROR');
         }
-        if (consoleCapture && !isRecording(consoleCapture)) {
-          return liftInnerFailure(
-            noCapture('its current errors are UNKNOWN (not zero)', CAPTURE_STOPPED)
-          );
-        }
-        const active = errorSessionManager.getActive();
-        if (active && errorSessions.cutOff(active.id)) {
-          return liftInnerFailure(
-            noCapture("the error session's errors are UNKNOWN (not zero)", CAPTURE_STOPPED)
-          );
-        }
-        const comparison = errorSessionManager.compareToBaseline(
-          label,
-          hasFullEventAPI(consoleCapture) ? consoleCapture : undefined
-        );
+        const full = hasFullEventAPI(consoleCapture) ? consoleCapture : undefined;
+        const comparison = compareBaselineAnswer(full, errorSessionManager, label, {
+          sessions: errorSessions,
+          missing: consoleCapture ? NO_FULL_EVENT_CAPTURE : undefined,
+        });
         if (comparison === null) {
           return error(`Baseline '${label}' not found`, 'NOT_FOUND');
         }
-        return success(comparison);
+        return liftAnswer<BaselineComparison>(comparison);
       } catch (err) {
         return error((err as Error).message, 'BASELINE_ERROR');
       }

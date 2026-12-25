@@ -22,7 +22,12 @@ import { isContentRedacted, readScrubbedText } from '../core/redaction';
 import type { AnyCapturedEvent, BrowserEventType } from './browser-capture-types';
 import type { DetectedErrorOverlay } from './captures/framework-overlays';
 import { filterBySeverity } from './error-severity';
-import { ErrorSessionManager, type ErrorSession, type ErrorSessionSummary } from './error-session';
+import {
+  ErrorSessionManager,
+  type BaselineComparison,
+  type ErrorSession,
+  type ErrorSessionSummary,
+} from './error-session';
 import {
   ErrorSnapshotBuffer,
   type ErrorSnapshot,
@@ -194,14 +199,38 @@ export function computePageHealth(capture: ErrorReadCapture, windowMs?: number):
   return report;
 }
 
-/** The health read. Never `healthy` from a capture that has stopped. */
+/** Whether the health saw an error, or anything else that makes it not `healthy`. */
+function holdsErrors({ status, breakdown }: HealthReport): boolean {
+  return status !== 'healthy' || breakdown.crashes + breakdown.errors > 0;
+}
+
+/**
+ * The health of a read that holds errors. A stopped capture's is never
+ * `healthy`: nobody has watched the page since, and `healthy` would read as "no
+ * errors". `recording: false` on the answer says the rest.
+ */
+function heldHealth(capture: object, health: HealthReport): HealthReport {
+  if (isRecording(capture) || health.status !== 'healthy') return health;
+  return {
+    ...health,
+    status: 'degraded',
+    score: Math.min(health.score, 90),
+    summary:
+      'Degraded: the capture has stopped recording, and it holds errors from before it stopped',
+  };
+}
+
+/**
+ * The health read. A stopped capture that holds errors in the window is served,
+ * marked; one that holds none there is UNKNOWN.
+ */
 export function healthAnswer(capture: ErrorReadCapture, windowMs?: number) {
   const report = computePageHealth(capture, windowMs);
   return fromCapture(
     capture,
     'its health is UNKNOWN (not healthy)',
-    report.status === 'healthy' ? [] : [report],
-    report
+    holdsErrors(report) ? [report] : [],
+    heldHealth(capture, report)
   );
 }
 
@@ -224,9 +253,11 @@ export interface ErrorReport {
 
 /**
  * The composite report: health, the last 30 s of errors, the active session and
- * the newest snapshots. An active session that a stop cut off is marked, and one
- * that shows nothing for its trouble makes the report UNKNOWN: it would read as
- * "no errors". `cutOffElsewhere` as in {@link TrackedErrorSessions.end}.
+ * the newest snapshots. A stopped capture that holds any error, snapshot
+ * included, is served and marked. An active session that a stop cut off is
+ * marked, and one that shows nothing for its trouble makes the report UNKNOWN:
+ * it would read as "no errors". `cutOffElsewhere` as in
+ * {@link TrackedErrorSessions.end}.
  */
 export function errorReportAnswer(
   capture: ErrorReadCapture,
@@ -243,12 +274,68 @@ export function errorReportAnswer(
     if (activeSession.totalEventCount === 0) return noCapture(subject, CAPTURE_STOPPED);
     activeSession = { ...activeSession, recording: false };
   }
-  return fromCapture(capture, subject, health.status === 'healthy' ? [] : [health], {
-    health,
+  const snapshots = buffer.getRecent(5);
+  const sessionErrors = activeSession
+    ? activeSession.bySeverity.crash + activeSession.bySeverity.error
+    : 0;
+  const held =
+    holdsErrors(health) || recentErrors.length > 0 || snapshots.length > 0 || sessionErrors > 0;
+  return fromCapture(capture, subject, held ? [health] : [], {
+    health: held ? heldHealth(capture, health) : health,
     recentErrors,
     activeSession,
-    snapshots: buffer.getRecent(5),
+    snapshots,
   });
+}
+
+// ---------------------------------------------------------------------------
+// Baselines
+// ---------------------------------------------------------------------------
+
+/** Store the capture's errors as the baseline `label`, unless it has stopped. */
+export function captureBaselineAnswer(
+  capture: ErrorReadCapture,
+  baselines: ErrorSessionManager,
+  label: string
+): { label: string; capturedAt: number; fingerprintCount: number } | InstrumentUnavailable {
+  // No baseline is stored: an unmeasured one would make every later error new.
+  if (!isRecording(capture)) {
+    return noCapture('its baseline errors are UNKNOWN (not zero)', CAPTURE_STOPPED);
+  }
+  const baseline = baselines.captureBaseline(label, capture);
+  return { label, capturedAt: baseline.capturedAt, fingerprintCount: baseline.fingerprints.size };
+}
+
+/**
+ * Compare the active session, or with none the capture's recent errors, against
+ * the baseline `label`; `null` when there is no such baseline. `missing` names
+ * what is not installed when there is no `capture` to compare with.
+ * `cutOffElsewhere` as in {@link TrackedErrorSessions.end}.
+ */
+export function compareBaselineAnswer(
+  capture: ErrorReadCapture | undefined,
+  baselines: ErrorSessionManager,
+  label: string,
+  {
+    sessions,
+    cutOffElsewhere = false,
+    missing,
+  }: { sessions?: TrackedErrorSessions; cutOffElsewhere?: boolean; missing?: string } = {}
+): BaselineComparison | null | InstrumentUnavailable {
+  const subject = 'its current errors are UNKNOWN (not zero)';
+  // The answer is a count, and one that stopped growing is no current count.
+  if (capture && !isRecording(capture)) return noCapture(subject, CAPTURE_STOPPED);
+  const baseline = baselines.getBaseline(label);
+  if (!baseline) return null;
+  if (!capture) return noCapture(subject, missing);
+  const active = sessions?.manager.getActive();
+  if (sessions && active) {
+    if (cutOffElsewhere || sessions.cutOff(active.id)) {
+      return noCapture("the error session's errors are UNKNOWN (not zero)", CAPTURE_STOPPED);
+    }
+    return active.compareToBaseline(baseline);
+  }
+  return baselines.compareToBaseline(label, capture);
 }
 
 // ---------------------------------------------------------------------------

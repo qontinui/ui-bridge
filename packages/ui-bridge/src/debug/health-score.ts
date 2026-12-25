@@ -231,7 +231,10 @@ export function computeHealthReport(
   let summary: string;
 
   if (status === 'healthy') {
-    if (warnings > 0) {
+    if (errors > 0) {
+      // Below the degraded threshold, but still not "no errors".
+      summary = `Healthy: ${errors} error${errors !== 1 ? 's' : ''} in the last ${windowLabel}`;
+    } else if (warnings > 0) {
       summary = `Healthy: ${warnings} warning${warnings !== 1 ? 's' : ''} in the last ${windowLabel}`;
     } else {
       summary = `Healthy: no errors in the last ${windowLabel}`;
