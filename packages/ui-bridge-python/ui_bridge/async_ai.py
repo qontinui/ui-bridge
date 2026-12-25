@@ -233,7 +233,9 @@ class AsyncAIClient:
             instruction: Natural language instruction (e.g., "click the Submit button")
             context: Optional context to help disambiguate
             timeout: Action timeout in milliseconds
-            confidence_threshold: Minimum confidence for element matching (0-1)
+            confidence_threshold: Minimum confidence for element matching (0-1).
+                Values below the server's search threshold (0.7 by default)
+                have no effect.
 
         Returns:
             NLActionResponse with execution result
@@ -810,7 +812,9 @@ class AsyncAIClient:
             instruction: Natural language instruction
             context: Optional context to help disambiguate
             timeout: Action timeout in milliseconds
-            confidence_threshold: Minimum confidence for element matching (0-1)
+            confidence_threshold: Minimum confidence for element matching (0-1).
+                Values below the server's search threshold (0.7 by default)
+                have no effect.
             max_retries: Maximum number of executions of the instruction by this
                 client (default: 3). It also bounds the recovery: after its k-th
                 failed execution the client hands the server a budget of
