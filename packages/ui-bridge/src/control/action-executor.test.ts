@@ -19,6 +19,8 @@ import { getElementState } from '../core/element-state';
 import '../debug/click-highlight';
 import { track } from '../core/__tests__/tracked-run';
 
+import { performAction } from './executor-element-verbs';
+
 describe('DefaultActionExecutor - drag', () => {
   let registry: UIBridgeRegistry;
   let executor: DefaultActionExecutor;
@@ -1171,6 +1173,50 @@ describe('DefaultActionExecutor - waitOptions precondition', () => {
     expect(result.failureDetails?.errorCode).toBe('UB-STALE-ELEMENT');
     expect(result.waitDurationMs).toBe(100);
     expect(ran).toEqual([]);
+  });
+
+  it('never runs a custom unhover whose node leaves the page during the wait', async () => {
+    const picked: string[] = [];
+    const el = document.createElement('input');
+    el.type = 'checkbox';
+    container.appendChild(el);
+    stubRect(el, { x: 50, y: 50, width: 120, height: 32 });
+    registry.registerElement('leaving', el, {
+      type: 'checkbox',
+      customActions: {
+        unhover: { id: 'unhover', label: 'Unhover', handler: () => picked.push('old') },
+      },
+    });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    const run = track(
+      executor.executeAction('leaving', {
+        action: 'unhover',
+        waitOptions: { state: { checked: true }, timeout: 1000 },
+      })
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(run.state, run.why).toBe('pending');
+    // The awaited check arrives only once the node has left the page.
+    el.remove();
+    el.checked = true;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(run.state, run.why).toBe('fulfilled');
+    const result = await run.result;
+    expect(result.failureDetails?.errorCode).toBe('UB-ACTION-TIMEOUT');
+    expect(picked).toEqual([]);
+  });
+
+  it('refuses a custom unhover at dispatch when its node has left the page', async () => {
+    const handler = vi.fn();
+    const el = document.createElement('button');
+    registry.registerElement('gone', el, {
+      type: 'button',
+      customActions: { unhover: { id: 'unhover', label: 'Unhover', handler } },
+    });
+    await expect(
+      performAction(executor['ctx'], el, 'unhover', undefined, undefined, {}, () => {})
+    ).rejects.toThrow();
+    expect(handler).not.toHaveBeenCalled();
   });
 
   it('waits for the remounted node to be registered, whatever its data-testid', async () => {

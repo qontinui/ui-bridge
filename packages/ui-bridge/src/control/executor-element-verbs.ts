@@ -197,7 +197,8 @@ export async function performAction(
   //
   // - `unhover`: it releases the page's single forced hover whichever
   //   element it names, and that element is often the one the release just
-  //   hid again.
+  //   hid again. A registered `unhover` handler whose node left the page is
+  //   gated like any other custom action.
   // - a `scroll` on a page sentinel (`document` / `body` / `window`, resolved
   //   to `<html>` by `resolveActionTarget`): it scrolls the page, not an
   //   element — the relay's `pageScrollTarget` skip.
@@ -207,7 +208,10 @@ export async function performAction(
   // disabled input, reported `success: true` while doing nothing.
   const owner = registered ?? ctx.registry.findByDOMElement(element);
   const customAction = owner?.customActions?.[action];
-  if (action !== 'unhover' && !(action === 'scroll' && target.pageSentinel)) {
+  // A registered `unhover` handler is not exempt once its node left the page:
+  // it can leave after `executeAction` resolved it.
+  const releases = action === 'unhover' && (!customAction || element.isConnected);
+  if (!releases && !(action === 'scroll' && target.pageSentinel)) {
     assertActionable(element, action, customAction !== undefined);
     const covered = refuseWhenBlocked(element, action, params, customAction !== undefined);
     if (covered) {

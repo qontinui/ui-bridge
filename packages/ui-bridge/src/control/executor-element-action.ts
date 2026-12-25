@@ -537,7 +537,14 @@ export async function executeAction(
     // below is its only resolution. Its state comes from its reading and
     // only its custom actions dispatch (`performGeometryAction`).
     const geometry = isGeometryElement(byId) ? byId : undefined;
-    const element = resolveActionTarget(ctx, elementId, {
+    // The built-in `unhover` releases the page's one forced hover whichever
+    // element it names, so a registration whose node left the page still takes
+    // it, as on the relay. A registered `unhover` handler does not.
+    const releaseOnly =
+      request.action === 'unhover' && !geometry && !byId?.customActions?.unhover
+        ? byId?.element
+        : undefined;
+    const onPage = resolveActionTarget(ctx, elementId, {
       wantAlternates,
       action: request.action,
       onHit: (strategy) => {
@@ -545,6 +552,7 @@ export async function executeAction(
         hits.push(scoreResolution(strategy, elementId));
       },
     });
+    const element = onPage ?? releaseOnly ?? null;
     if (geometry) hits.push(scoreResolution('registry-id', elementId));
     const resolved: HTMLElement | SVGElement | GeometryRegisteredElement | null =
       geometry ?? element;

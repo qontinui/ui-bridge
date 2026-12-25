@@ -3437,11 +3437,12 @@ export async function executeCommand(
         // A registration whose node left the document is stale, not a state to
         // wait on: refused at once, with the executor's code and reason
         // (`UB-STALE-ELEMENT`, `staleReason: 'unmounted'`), before any wait.
-        // Not `unhover`: it releases the page's forced hover whichever element
-        // it names, an unmounted one included, as the gates below exempt it.
+        // Not the built-in `unhover`: it releases the page's forced hover
+        // whichever element it names, an unmounted one included. A registered
+        // `unhover` handler is the unmounted component's own, so it is refused.
         // Its details come from the shared catalog builder the executor uses, so
         // both doors give the same re-find advice and retry hint.
-        if (!foundNode.isConnected && request.action !== 'unhover') {
+        if (!foundNode.isConnected && (request.action !== 'unhover' || el.customActions?.unhover)) {
           const message = `Element not found: ${id}. Element '${id}' was registered but is no longer in the DOM (component may have unmounted). Try re-discovering with find() or navigate to the page containing this element.`;
           return {
             success: false,

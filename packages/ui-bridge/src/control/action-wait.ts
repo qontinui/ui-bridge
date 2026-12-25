@@ -705,9 +705,10 @@ function waitsOnlyOnUnmeasuredVisibility(
  * - and the last node is still in the document, the wait stays on it (an older
  *   page's target registry has no read-only probe, so `resolve` can miss a node
  *   the door itself found);
- * - otherwise the poll found no target, and meets no conditions. `unhover` is
- *   exempt: it releases the page's single forced hover whatever element it
- *   names, an unmounted one included.
+ * - otherwise the poll found no target, and meets no conditions. The built-in
+ *   `unhover` is exempt: it releases the page's single forced hover whatever
+ *   element it names, an unmounted one included. A custom `unhover` is not: its
+ *   handler belongs to the component that left.
  *
  * A geometry target is never resolved again: the wait is on the entity the door
  * resolved, never on another one registered under its id meanwhile. An entity
@@ -732,7 +733,7 @@ export async function waitForActionTarget(
     () => {
       const found = resolve();
       if (found?.isConnected) node = found;
-      else if (!node.isConnected && gate.action !== 'unhover') return null;
+      else if (!node.isConnected && (gate.action !== 'unhover' || gate.custom(node))) return null;
       return getElementState(node);
     },
     options,

@@ -365,6 +365,32 @@ describe('relay executeElementAction — waitOptions', () => {
     expect(result.waitDurationMs).toBe(0);
   });
 
+  it('never runs a custom unhover whose node leaves the page during the wait', async () => {
+    const { el } = button('leaving');
+    const handler = vi.fn();
+    getGlobalRegistry().registerElement('leaving', el, {
+      type: 'button',
+      customActions: { unhover: { id: 'unhover', label: 'Unhover', handler } },
+    });
+
+    const run = track(
+      relay('leaving', {
+        action: 'unhover',
+        waitOptions: { state: { textContent: 'gone' }, timeout: 1000 },
+      })
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(run.state, run.why).toBe('pending');
+    // The awaited text arrives only once the node has left the page.
+    el.remove();
+    el.textContent = 'gone';
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(run.state, run.why).toBe('fulfilled');
+    const result = await run.result;
+    expect(result.failureDetails?.errorCode).toBe('UB-ACTION-TIMEOUT');
+    expect(handler).not.toHaveBeenCalled();
+  });
+
   it('types at once into an aria-disabled field under the default wait: the type gate refuses native disabled only', async () => {
     const input = document.createElement('input');
     input.setAttribute('aria-disabled', 'true');
