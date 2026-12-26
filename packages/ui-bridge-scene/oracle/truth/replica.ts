@@ -257,13 +257,13 @@ function centroidTally(w: World, self: Body, edges: [Pt, Pt][]): Omit<EntityTrut
 
 export function entityTruth(w: World, self: Body): EntityTruth {
   const where = placement(w, self);
+  const thin = where.kind === 'in' && where.thin;
   const offCanvas = where.kind !== 'in' || where.clipped === null;
 
   if (!self.visible) {
-    return {
-      bounds: known(null),
-      ...(offCanvas ? every(undefinedItem('hidden-offscreen precedence')) : plain('hidden')),
-    };
+    const precedence = undefinedItem('hidden-offscreen precedence');
+    const word = offCanvas ? every(precedence) : plain('hidden');
+    return { bounds: known(null), ...(thin ? every(unknown('tie:no-rect')) : word) };
   }
 
   if (where.kind === 'straddle-near') {
@@ -274,7 +274,7 @@ export function entityTruth(w: World, self: Body): EntityTruth {
     };
   }
 
-  if (where.kind === 'in' && where.thin) {
+  if (thin) {
     const tie = unknown('tie:no-rect');
     return { bounds: tie, ...every(tie) };
   }

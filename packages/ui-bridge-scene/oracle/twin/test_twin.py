@@ -325,6 +325,31 @@ class NearPlane(Case):
         self.check(world, "hidden")
         self.check_bounds(world, None)
 
+    # Seen edge-on from z = 10 or 6; the second box has corners at the eye's
+    # own depth in `deep`, where they have no projection.
+    EDGE_ON = [(flat, (0, 4, 20), (0, 0, 0)), (deep, (0, 4, 10), (0, 0, 1))]
+
+    def test_hidden_edge_on_straddle_is_open(self):
+        for stage, size, position in self.EDGE_ON:
+            answer = Scene(stage([box(size, position, id="e", visible=False)])).answer("e")
+            self.check_open(answer["visibility"], "precedence between hidden and offscreen")
+            for key in ("bounds", "occludedPct", "occludedBy"):
+                self.assertEqual(answer[key], {"known": True, "value": None})
+
+    def test_hidden_straddle_too_thin_to_tell(self):
+        thin = box((1e-12, 4, 20), id="e", visible=False)
+        answer = Scene(flat([thin], canvas={"width": 800, "height": 800})).answer("e")
+        self.assertEqual(answer["visibility"], {"known": False, "reason": "tie:no-rect"})
+        for key in ("bounds", "occludedPct", "occludedBy"):
+            self.assertEqual(answer[key], {"known": True, "value": None})
+
+    def test_visible_edge_on_straddle_stays_a_straddle(self):
+        for stage, size, position in self.EDGE_ON:
+            world = stage([box(size, position, id="e")])
+            self.check_group(world, "contract_undefined:near-plane straddle")
+            self.check_open(Scene(world).answer("e")["bounds"], "near-plane straddle")
+            self.check(stage([box(size, position, id="e", gpuDriven=True)]), "unmeasured")
+
     def test_ground_passing_under_the_camera_blocks(self):
         # The ground at y = -1 reaches z = 60. A box below it, y -4..-2, is
         # seen through it only.
