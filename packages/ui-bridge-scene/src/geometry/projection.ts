@@ -88,6 +88,8 @@ function cornersOf(box: Box3): Vector3[] {
 
 /** World units. Two solids that overlap by less are taken to touch. */
 const TOUCHING = 1e-9;
+/** CSS pixels. Rounding alone gives a box seen edge-on a rect this thin. */
+const SLIVER = 1e-9;
 const BOX_AXES = [new Vector3(1, 0, 0), new Vector3(0, 1, 0), new Vector3(0, 0, 1)];
 
 /**
@@ -138,7 +140,7 @@ export function inFrustum(box: Box3, camera: Camera): boolean {
 /**
  * The canvas-relative screen rect of `box` (before the viewport offset),
  * clipped to the canvas; `null` when nothing of it lies in front of the near
- * plane or inside the canvas.
+ * plane or inside the canvas, or what does has no width or no height.
  */
 export function projectBoxToCanvas(
   box: Box3,
@@ -179,7 +181,7 @@ export function projectBoxToCanvas(
   minY = Math.max(minY, 0);
   maxX = Math.min(maxX, frame.width); // MUTATION-SITE: oracle-canvas-clip
   maxY = Math.min(maxY, frame.height);
-  if (!(maxX > minX && maxY > minY)) return null;
+  if (!(maxX - minX > SLIVER && maxY - minY > SLIVER)) return null;
   return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
 }
 

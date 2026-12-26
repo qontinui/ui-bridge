@@ -9,13 +9,15 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   Box3,
+  OrthographicCamera,
   PerspectiveCamera,
   Vector3,
   WebGLCoordinateSystem,
   WebGPUCoordinateSystem,
   type CoordinateSystem,
 } from 'three';
-import { inFrustum } from './projection';
+import { inFrustum, projectBoxToCanvas } from './projection';
+import type { CanvasFrame } from './scene-graph';
 import { SceneBridge } from '../react/SceneBridge';
 import { invoke, mount, rectAt, type Mounted } from '../test-support/mount';
 import { Box, Cam } from '../test-support/scene-parts';
@@ -239,6 +241,19 @@ describe('projection', () => {
     expect([inside(0, 0.5), inside(0, 0.51), inside(0, 5)]).toEqual([false, true, true]);
     expect([inside(0, 10.49), inside(0, 10.5)]).toEqual([true, false]);
     expect([inside(5.9, 5), inside(6.1, 5)]).toEqual([true, false]);
+  });
+
+  it('gives an edge-on box no bounds, whatever width rounding leaves it', () => {
+    const camera = new OrthographicCamera(-4, 4, 4, -4, 0.1, 100);
+    camera.position.set(0, 0, 5);
+    camera.updateMatrixWorld();
+    const frame = { left: 0, top: 0, width: 800, height: 800 } as CanvasFrame;
+    const slab = (thickness: number) =>
+      new Box3(new Vector3(-1, 2 / 7, -1), new Vector3(1, 2 / 7 + thickness, 1));
+    // Turning a plane edge-on leaves its box about this thick.
+    expect(projectBoxToCanvas(slab(1e-15), camera, frame)).toBe(null);
+    expect(projectBoxToCanvas(slab(0), camera, frame)).toBe(null);
+    expect(projectBoxToCanvas(slab(1e-6), camera, frame)?.height).toBeCloseTo(1e-4, 8);
   });
 
   it('projects through an orthographic camera', async () => {
