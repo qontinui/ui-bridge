@@ -16,6 +16,12 @@ export default defineConfig({
     // before this config existed).
     include: ['src/**/*.test.ts'],
     exclude: ['node_modules', 'dist'],
+    // Under CI, at most 3 workers, the count vitest picks on the hosted 4-core
+    // VM. Its default is one per CPU but one, 127 on nawa, whatever memory the
+    // job's `ram-*` class allows. Set here and not through VITEST_MAX_WORKERS,
+    // which would also replace the lower limits in packages/ui-bridge and
+    // ui-bridge-scene's smoke config.
+    maxWorkers: process.env.CI ? 3 : undefined,
     // Builds cli-args and this package once, before any worker starts.
     globalSetup: ['./vitest.global-setup.ts'],
   },
