@@ -7,7 +7,15 @@
  * to the canvas, then offset by the canvas's place in the viewport. CSS pixels,
  * rounded to 0.01.
  */
-import { Box3, Frustum, Matrix4, Vector3, type Camera, type Object3D } from 'three';
+import {
+  Box3,
+  Frustum,
+  Matrix4,
+  Vector3,
+  WebGPUCoordinateSystem,
+  type Camera,
+  type Object3D,
+} from 'three';
 import type { ScreenRect } from '../types';
 import { round, type CanvasFrame } from './scene-graph';
 
@@ -65,12 +73,66 @@ export function worldBounds(root: Object3D, skip?: (object: Object3D) => boolean
   return box.isEmpty() ? null : box;
 }
 
-/** Whether `box` meets the camera's view volume (the far plane included). */
-export function inFrustum(box: Box3, camera: Camera): boolean {
-  const frustum = new Frustum().setFromProjectionMatrix(
-    new Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
+/** The eight corners of `box`; bits 1, 2 and 4 of the index pick max over min on x, y and z. */
+function cornersOf(box: Box3): Vector3[] {
+  return Array.from(
+    { length: 8 },
+    (_, i) =>
+      new Vector3(
+        i & 1 ? box.max.x : box.min.x,
+        i & 2 ? box.max.y : box.min.y,
+        i & 4 ? box.max.z : box.min.z
+      )
   );
-  return frustum.intersectsBox(box);
+}
+
+/** World units. Two solids that overlap by less are taken to touch. */
+const TOUCHING = 1e-9;
+const BOX_AXES = [new Vector3(1, 0, 0), new Vector3(0, 1, 0), new Vector3(0, 0, 1)];
+
+/**
+ * Whether some point of `box` is strictly inside the camera's view volume, the
+ * near and far planes included, so that touching it is outside.
+ *
+ * `Frustum.intersectsBox` tests one plane at a time. It passes a box that
+ * touches a plane, and one beside a corner of the volume that no single plane
+ * separates. Two convex solids are apart when some face normal of either, or
+ * some cross product of an edge of each, separates them.
+ */
+export function inFrustum(box: Box3, camera: Camera): boolean {
+  const toClip = new Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+  const { coordinateSystem, reversedDepth } = camera;
+  const planes = new Frustum().setFromProjectionMatrix(toClip, coordinateSystem, reversedDepth);
+  if (!planes.intersectsBox(box)) return false;
+  // Near and far are at depths 0 and 1, whichever is which, except in WebGL's own -1 to 1.
+  const depth0 = reversedDepth || coordinateSystem === WebGPUCoordinateSystem ? 0 : -1;
+  const toWorld = toClip.clone().invert();
+  const volume = cornersOf(new Box3(new Vector3(-1, -1, depth0), new Vector3(1, 1, 1))).map((v) =>
+    v.applyMatrix4(toWorld)
+  );
+  // A projection with no far plane has no far corners to separate by.
+  if (!volume.every((v) => Number.isFinite(v.x + v.y + v.z))) return true;
+
+  const corners = cornersOf(box);
+  const edge = (from: number, to: number) => new Vector3().subVectors(volume[to], volume[from]);
+  const [right, up] = [edge(0, 1), edge(0, 2)];
+  const sides = [edge(0, 4), edge(1, 5), edge(2, 6), edge(3, 7)];
+  const cross = (a: Vector3, b: Vector3) => new Vector3().crossVectors(a, b);
+  const axes = [
+    ...BOX_AXES,
+    cross(right, up),
+    ...sides.flatMap((side) => [cross(right, side), cross(up, side)]),
+    ...[right, up, ...sides].flatMap((e) => BOX_AXES.map((axis) => cross(axis, e))),
+  ];
+  return axes.every((axis) => {
+    // Parallel edges span no plane.
+    if (axis.lengthSq() < 1e-18) return true;
+    axis.normalize();
+    const a = corners.map((v) => v.dot(axis));
+    const b = volume.map((v) => v.dot(axis));
+    const overlap = Math.min(Math.max(...a) - Math.min(...b), Math.max(...b) - Math.min(...a));
+    return overlap > TOUCHING;
+  });
 }
 
 /**
@@ -86,16 +148,7 @@ export function projectBoxToCanvas(
   const near = (camera as { near?: number }).near ?? 0;
   // Corners in view space: the camera looks down -z, so in front of the near
   // plane means z <= -near.
-  const corners: Vector3[] = [];
-  for (let i = 0; i < 8; i++) {
-    corners.push(
-      new Vector3(
-        i & 1 ? box.max.x : box.min.x,
-        i & 2 ? box.max.y : box.min.y,
-        i & 4 ? box.max.z : box.min.z
-      ).applyMatrix4(camera.matrixWorldInverse)
-    );
-  }
+  const corners = cornersOf(box).map((v) => v.applyMatrix4(camera.matrixWorldInverse));
   const limit = -near;
   const front = (v: Vector3) => v.z <= limit; // MUTATION-SITE: oracle-near-clip
   const points: Vector3[] = corners.filter(front);

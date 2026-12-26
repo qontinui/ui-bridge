@@ -7,6 +7,15 @@
  * its near face at depth 2: [200, 600] on both axes.
  */
 import { afterEach, describe, expect, it } from 'vitest';
+import {
+  Box3,
+  PerspectiveCamera,
+  Vector3,
+  WebGLCoordinateSystem,
+  WebGPUCoordinateSystem,
+  type CoordinateSystem,
+} from 'three';
+import { inFrustum } from './projection';
 import { SceneBridge } from '../react/SceneBridge';
 import { invoke, mount, rectAt, type Mounted } from '../test-support/mount';
 import { Box, Cam } from '../test-support/scene-parts';
@@ -170,6 +179,66 @@ describe('projection', () => {
       width: 400,
       height: 400,
     });
+  });
+
+  type V3 = [number, number, number];
+  const read = async (cam: Parameters<typeof Cam>[0], position: V3, size: V3) => {
+    mounted = await mount(
+      (registry) => (
+        <>
+          <Cam {...cam} />
+          <SceneBridge id="rig" registry={registry}>
+            <Box id="box" position={position} size={size} />
+          </SceneBridge>
+        </>
+      ),
+      SIZE
+    );
+    return entity(mounted, 'box');
+  };
+  const oblique = { position: [5, 5, 6] as V3, fov: 60 };
+  const front = { position: [0, 0, 6] as V3 };
+
+  it.each<[string, Parameters<typeof Cam>[0], V3, V3]>([
+    ['its rect on the canvas, itself beside it', oblique, [8.17, -5.42, -1.57], [2.92, 3.24, 1.1]],
+    ['on the canvas only beyond far', { ...front, far: 10 }, [14, 0, -9], [4, 4, 24]],
+    ['a face exactly on near', { ...front, near: 1 }, [0, 0, 5.5], [1, 1, 1]],
+    ['a face exactly on far', { ...front, far: 10 }, [0, 0, -4.5], [1, 1, 1]],
+    ['an edge exactly on a side', front, [13, 0, 0], [2, 2, 12]],
+  ])('gives a box outside the frustum no bounds: %s', async (_, cam, position, size) => {
+    const e = await read(cam, position, size);
+    expect(e.projectedBounds).toBe(null);
+    expect(e.visibility).toBe('offscreen');
+  });
+
+  it.each<[string, Parameters<typeof Cam>[0], V3, V3]>([
+    ['nearer the corner', oblique, [7.37, -4.62, -1.57], [2.92, 3.24, 1.1]],
+    ['just past near', { ...front, near: 1 }, [0, 0, 4.4999], [1, 1, 1]],
+    ['just short of far', { ...front, far: 10 }, [0, 0, -4.4999], [1, 1, 1]],
+    ['around the whole volume', { ...front, far: 10 }, [0, 0, 0], [50, 50, 50]],
+    ['a flat box', front, [0, 0, 0], [1, 1, 0]],
+  ])('keeps the bounds of a box that enters the frustum: %s', async (_, cam, position, size) => {
+    expect((await read(cam, position, size)).projectedBounds).not.toBe(null);
+  });
+
+  it.each<[string, CoordinateSystem, boolean]>([
+    ['WebGL', WebGLCoordinateSystem, false],
+    ['WebGL, reversed', WebGLCoordinateSystem, true],
+    ['WebGPU', WebGPUCoordinateSystem, false],
+    ['WebGPU, reversed', WebGPUCoordinateSystem, true],
+  ])('tests the frustum in the depth range of %s', (_, system, reversed) => {
+    const camera = new PerspectiveCamera(90, 1, 1, 10);
+    camera.coordinateSystem = system;
+    // The renderer sets this when it draws with a reversed depth buffer.
+    (camera as unknown as { _reversedDepth: boolean })._reversedDepth = reversed;
+    camera.updateProjectionMatrix();
+    camera.updateMatrixWorld();
+    const unitBoxAt = (x: number, depth: number) =>
+      new Box3().setFromCenterAndSize(new Vector3(x, 0, -depth), new Vector3(1, 1, 1));
+    const inside = (x: number, depth: number) => inFrustum(unitBoxAt(x, depth), camera);
+    expect([inside(0, 0.5), inside(0, 0.51), inside(0, 5)]).toEqual([false, true, true]);
+    expect([inside(0, 10.49), inside(0, 10.5)]).toEqual([true, false]);
+    expect([inside(5.9, 5), inside(6.1, 5)]).toEqual([true, false]);
   });
 
   it('projects through an orthographic camera', async () => {
