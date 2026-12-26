@@ -1,8 +1,8 @@
 /**
  * `adversarial-geometry`: one stressor per case on a small base scene. Rare
- * stressors whose answer the contract leaves open (behind the camera, a
- * near-plane straddle, coplanar and edge ties) appear at their registered low
- * weight; `generator/canary.ts` generates them on purpose.
+ * stressors whose answer the contract leaves open (a near-plane straddle,
+ * coplanar and edge ties) appear at their registered low weight;
+ * `generator/canary.ts` generates them on purpose.
  */
 import type { OracleCase, ScenerySpec, Vec3 } from '../case/schema';
 import { at, baseCase, cameraSteps, entity, orbit, pickStep, PALETTE, snap } from './common';

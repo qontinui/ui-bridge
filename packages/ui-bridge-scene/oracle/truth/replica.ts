@@ -5,10 +5,10 @@
  * the expectation is `unknown` with the reason: never a guess.
  */
 import type { OracleCase, Vec3 } from '../case/schema';
-import { camera, project, ray, toView, type Camera } from './camera';
-import { area, convexHull, distanceToSegment, intersect, type Pt } from './clip';
+import { camera, project, ray, toView, viewToScreen, type Camera } from './camera';
+import { convexHull, disjoint, distanceToSegment, type Pt } from './clip';
 import { CENTROID_CAP, gridPoints, occlusionFromCounts, type Rect } from './contract-grid';
-import { scale, add } from './math';
+import { add, scale, sub } from './math';
 import { bodies, hit, outlineEdges, triangleSets, worldAabbCorners, type Body } from './geometry';
 
 /** `among` is set where the contract fixes a set of answers but not which one. */
@@ -63,21 +63,45 @@ const canvasRect = (w: World): Pt[] => {
 };
 
 type Frustum =
-  | { kind: 'behind' }
   | { kind: 'straddle-near' }
   | { kind: 'outside' }
-  | { kind: 'in'; rect: Rect; clipped: Rect | null; farStraddle: boolean; hullMisses: boolean };
+  | {
+      kind: 'in';
+      rect: Rect;
+      clipped: Rect | null;
+      farStraddle: boolean;
+      /** The rect is on the canvas, yet no point of the box is in the view volume. */
+      missed: boolean;
+      /** The rect is so thin on the canvas that rounding decides whether there is one. */
+      thin: boolean;
+    };
+
+/**
+ * Whether a box that lies beyond the near plane misses the view volume: what
+ * is left of it in front of the far plane projects beside the canvas.
+ */
+function missesFrustum(w: World, view: Vec3[]): boolean {
+  const { far } = w.cam.spec;
+  const kept = view.filter((v) => v[2] <= far);
+  view.forEach((v, i) => {
+    for (const bit of [1, 2, 4]) {
+      const u = view[i | bit];
+      if (i & bit || v[2] <= far === u[2] <= far) continue;
+      kept.push(add(v, scale(sub(u, v), (far - v[2]) / (u[2] - v[2]))));
+    }
+  });
+  return disjoint(convexHull(kept.map((v) => viewToScreen(w.cam, v))), canvasRect(w));
+}
 
 /** Where an entity's world box stands against the camera and canvas. */
 export function placement(w: World, b: Body): Frustum {
   const { cam } = w;
   const view = worldAabbCorners(b).map((p) => toView(cam, p));
   const { near, far } = cam.spec;
-  if (view.every((v) => v[2] <= 0)) return { kind: 'behind' };
+  if (view.every((v) => v[2] <= near)) return { kind: 'outside' };
   const nearOut = view.filter((v) => v[2] < near).length;
-  if (nearOut === 8) return { kind: 'outside' };
   if (nearOut > 0) return { kind: 'straddle-near' };
-  if (view.every((v) => v[2] > far)) return { kind: 'outside' };
+  if (view.every((v) => v[2] >= far)) return { kind: 'outside' };
   const persp = cam.spec.type === 'perspective';
   const sides: ((v: Vec3) => number)[] = [
     (v) => (persp ? v[2] : 1) * cam.halfW - v[0],
@@ -97,15 +121,27 @@ export function placement(w: World, b: Body): Frustum {
   const cy0 = Math.max(y0, top);
   const cx1 = Math.min(x1, left + width);
   const cy1 = Math.min(y1, top + height);
-  const clipped =
-    cx1 > cx0 && cy1 > cy0 ? { x: cx0, y: cy0, width: cx1 - cx0, height: cy1 - cy0 } : null;
+  const onCanvas = cx1 > cx0 && cy1 > cy0;
+  const missed = onCanvas && missesFrustum(w, view);
   return {
     kind: 'in',
     rect,
-    clipped,
+    clipped: onCanvas && !missed ? { x: cx0, y: cy0, width: cx1 - cx0, height: cy1 - cy0 } : null,
     farStraddle: view.some((v) => v[2] > far),
-    hullMisses: clipped !== null && area(intersect(convexHull(pts), canvasRect(w))) < 1e-9,
+    missed,
+    thin: onCanvas && Math.min(cx1 - cx0, cy1 - cy0) < 1e-9,
   };
+}
+
+/**
+ * Whether an orthographic camera has part of the entity at its eye's depth, or
+ * behind it with a `near` that sees there. The contract does not say where a
+ * ray starts, so such a surface may or may not be hit.
+ */
+function atOrBehindEye(w: World, b: Body): boolean {
+  const { type, near } = w.cam.spec;
+  const depths = worldAabbCorners(b).map((p) => toView(w.cam, p)[2]);
+  return type === 'orthographic' && depths.some((d) => Math.abs(d) < 1e-9 || (near < 0 && d < 0));
 }
 
 interface Cast {
@@ -230,16 +266,21 @@ export function entityTruth(w: World, self: Body): EntityTruth {
     };
   }
 
-  if (where.kind === 'behind' || where.kind === 'straddle-near') {
-    const item = where.kind === 'behind' ? 'behind the camera' : 'near-plane straddle';
+  if (where.kind === 'straddle-near') {
+    const straddle = undefinedItem<never>('near-plane straddle');
     return {
-      bounds: undefinedItem(item),
-      ...(self.gpuDriven
-        ? every(undefinedItem('gpuDriven precedence'))
-        : where.kind === 'behind'
-          ? plain('offscreen')
-          : every(undefinedItem('near-plane straddle'))),
+      bounds: straddle,
+      ...every(self.gpuDriven ? undefinedItem('gpuDriven precedence') : straddle),
     };
+  }
+
+  if (where.kind === 'in' && where.thin) {
+    const tie = unknown('tie:no-rect');
+    return { bounds: tie, ...every(tie) };
+  }
+
+  if (where.kind === 'in' && where.missed) {
+    return { bounds: known(null), ...every(undefinedItem('frustum test')) };
   }
 
   if (where.kind === 'outside' || where.clipped === null) {
@@ -251,7 +292,6 @@ export function entityTruth(w: World, self: Body): EntityTruth {
 
   const { rect, clipped } = where;
   const bounds: Expect<Rect | null> = known(clipped);
-  if (where.hullMisses) return { bounds, ...every(undefinedItem('frustum test')) };
   if (where.farStraddle) return { bounds, ...every(undefinedItem('far-plane straddle')) };
 
   const small = (r: Rect) => r.width <= 1 && r.height <= 1;
@@ -267,6 +307,9 @@ export function entityTruth(w: World, self: Body): EntityTruth {
   if (self.gpuDriven) return { bounds, ...plain('unmeasured') };
 
   const others = w.bodies.filter((b) => b === self || (b.visible && !b.gpuDriven && b.occludes));
+  if (others.some((b) => atOrBehindEye(w, b))) {
+    return { bounds, ...every(undefinedItem('surfaces outside the near-far range')) };
+  }
   const edges = others.flatMap((b) => outlineEdges(w.cam, b));
   const grid = tally(w, self, gridPoints(clipped), edges);
   if (grid.tie) return { bounds, ...every(unknown(grid.tie)) };
@@ -300,6 +343,9 @@ export function pickTruth(w: World, x: number, y: number): Expect<string | null>
     ) {
       return unknown('tie:pick-margin');
     }
+  }
+  if (w.bodies.some((b) => !b.gpuDriven && atOrBehindEye(w, b))) {
+    return undefinedItem('surfaces outside the near-far range');
   }
   if (hiddenDepth < depth) return undefinedItem('hidden entities');
   if (depth < w.cam.spec.near) return undefinedItem('near-plane straddle');

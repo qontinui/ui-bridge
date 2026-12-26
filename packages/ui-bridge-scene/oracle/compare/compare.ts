@@ -423,7 +423,7 @@ async function compareCameraFrame(
   if (cross) {
     const reply = await cross.twin.ask(model.c, [], [step.entity]);
     const { bounds } = reply.entities[step.entity];
-    // Outside, behind and straddling the near plane are one answer here: no rect.
+    // Outside the view volume and straddling the near plane are one answer here: no rect.
     const open = !bounds.known && bounds.reason.startsWith('contract_undefined:');
     const second: typeof bounds = open ? { known: true, value: null } : bounds;
     const first = known(where.kind === 'in' && body.visible ? where.clipped : null);
