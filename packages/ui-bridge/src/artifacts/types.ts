@@ -95,7 +95,10 @@ export interface ArtifactQuery {
 export interface ArtifactStore {
   /** Persist an artifact. Throws if artifactId already exists (immutable). */
   save(artifact: ResultArtifact): Promise<void>;
-  /** Retrieve by content-addressed ID. */
+  /**
+   * Retrieve by content-addressed ID. `null` means there is no such artifact;
+   * a store that holds the id but cannot read what it stored throws.
+   */
   get(artifactId: string): Promise<ResultArtifact | null>;
   /** Query with filters. */
   query(query: ArtifactQuery): Promise<ResultArtifact[]>;
