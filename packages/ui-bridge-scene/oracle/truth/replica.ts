@@ -9,16 +9,7 @@ import { camera, project, ray, toView, type Camera } from './camera';
 import { area, convexHull, distanceToSegment, intersect, type Pt } from './clip';
 import { CENTROID_CAP, gridPoints, occlusionFromCounts, type Rect } from './contract-grid';
 import { scale, add } from './math';
-import {
-  bodies,
-  hit,
-  outlineEdges,
-  projectFace,
-  faces,
-  triangleSets,
-  worldAabbCorners,
-  type Body,
-} from './geometry';
+import { bodies, hit, outlineEdges, triangleSets, worldAabbCorners, type Body } from './geometry';
 
 /** `among` is set where the contract fixes a set of answers but not which one. */
 export type Expect<T> = { known: true; value: T } | { known: false; reason: string; among?: T[] };
@@ -313,11 +304,6 @@ export function pickTruth(w: World, x: number, y: number): Expect<string | null>
   if (hiddenDepth < depth) return undefinedItem('hidden entities');
   if (depth < w.cam.spec.near) return undefinedItem('near-plane straddle');
   return known(best?.entity ?? null);
-}
-
-/** Screen points of an entity's faces, for diagnostics. */
-export function projectedFaces(w: World, b: Body): Pt[][] {
-  return faces(b).map((f) => projectFace(w.cam, f));
 }
 
 /** The nearest distance, in device px, from any grid sample to any outline. */
