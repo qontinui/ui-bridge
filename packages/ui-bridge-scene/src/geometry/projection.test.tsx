@@ -233,6 +233,7 @@ describe('projection', () => {
     camera.coordinateSystem = system;
     // The renderer sets this when it draws with a reversed depth buffer.
     Object.assign(camera, { _reversedDepth: reversed });
+    expect(camera.reversedDepth).toBe(reversed);
     camera.updateProjectionMatrix();
     camera.updateMatrixWorld();
     const unitBoxAt = (x: number, depth: number) =>
