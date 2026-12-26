@@ -261,7 +261,7 @@ export function entityTruth(w: World, self: Body): EntityTruth {
   const offCanvas = where.kind !== 'in' || where.clipped === null;
 
   if (!self.visible) {
-    const precedence = undefinedItem('hidden-offscreen precedence');
+    const precedence = undefinedItem<never>('hidden-offscreen precedence');
     const word = offCanvas ? every(precedence) : plain('hidden');
     return { bounds: known(null), ...(thin ? every(unknown('tie:no-rect')) : word) };
   }
