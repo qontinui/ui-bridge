@@ -83,7 +83,8 @@ export default defineConfig({
           name: 'injected-cold-boot',
           include: INJECTED_COLD_BOOT,
           exclude: NEVER_TESTED,
-          // Both projects set `sequence` and `maxWorkers` explicitly. A CLI
+          // Both projects set `sequence` explicitly; only this one sets
+          // `maxWorkers`. A CLI
           // `--sequence.*` replaces a project's whole `sequence` (both then sit
           // in group 0 with different maxWorkers, which vitest refuses), and a
           // CLI `--maxWorkers` does not lower this one, nor `unit` under CI,
