@@ -8,6 +8,7 @@
  */
 
 import type { ResultArtifact, ArtifactStore, ArtifactQuery } from './types';
+import type { AssertionOutcome } from '../observation/outcome';
 import { MemoryArtifactStore, matchesArtifactQuery, pageArtifacts } from './memory-store';
 
 /**
@@ -77,10 +78,19 @@ function toRunnerRow(artifact: ResultArtifact): RunnerArtifactRow {
   };
 }
 
+/** Whether a parsed `resultJson` states one of the three verdicts. */
+function hasOutcome(result: object): result is { outcome: AssertionOutcome } {
+  const outcome = (result as { outcome?: unknown }).outcome;
+  return outcome === 'passed' || outcome === 'failed' || outcome === 'unknown';
+}
+
 /**
- * A runner row as a ResultArtifact, or null when a payload does not parse to
- * an object. A row that cannot be read matches no query: it is never counted
- * under any outcome, `unknown` included.
+ * A runner row as a ResultArtifact, or null when it cannot be read: a payload
+ * that does not parse to a plain object (an array is not one), or a result
+ * that states no valid `outcome` — returned as is, its verdict would read
+ * `undefined` or a value that is not a verdict. `query` drops such a row from
+ * the rows the runner returns, so it is never listed under any outcome,
+ * `unknown` included.
  */
 function fromRunnerRow(row: unknown): ResultArtifact | null {
   if (typeof row !== 'object' || row === null) return null;
@@ -89,7 +99,7 @@ function fromRunnerRow(row: unknown): ResultArtifact | null {
     if (typeof json !== 'string') return null;
     try {
       const v: unknown = JSON.parse(json);
-      return typeof v === 'object' && v !== null ? v : null;
+      return typeof v === 'object' && v !== null && !Array.isArray(v) ? v : null;
     } catch {
       return null;
     }
@@ -97,7 +107,7 @@ function fromRunnerRow(row: unknown): ResultArtifact | null {
   const source = parse(r.sourceJson);
   const result = parse(r.resultJson);
   const environment = parse(r.environmentJson);
-  if (!source || !result || !environment) return null;
+  if (!source || !result || !environment || !hasOutcome(result)) return null;
   if (typeof r.artifactId !== 'string' || typeof r.createdAt !== 'string') return null;
   return {
     artifactId: r.artifactId,
@@ -150,7 +160,13 @@ export class IpcArtifactStore implements ArtifactStore {
         if (isRunnerNotFound(err, artifactId)) return null;
         throw err;
       }
-      return fromRunnerRow(row);
+      if (row === null || row === undefined) return null;
+      const artifact = fromRunnerRow(row);
+      // The runner HAS this id, so null ("no such artifact") would be false.
+      if (!artifact) {
+        throw new Error(`Artifact '${artifactId}' is stored but its row cannot be read`);
+      }
+      return artifact;
     }
     return this.fallback.get(artifactId);
   }

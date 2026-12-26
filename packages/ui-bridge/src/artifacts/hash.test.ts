@@ -240,6 +240,81 @@ describe('MemoryArtifactStore', () => {
         }
       });
 
+      describe('a stored row that cannot be read', () => {
+        const readable = {
+          artifactId: 'x',
+          sourceJson: JSON.stringify({ triggeredBy: 'manual' }),
+          resultJson: JSON.stringify(runResult('passed')),
+          environmentJson: JSON.stringify({ timestamp: 0, sdkVersion: '1' }),
+          createdAt: new Date(0).toISOString(),
+          passed: true,
+        };
+
+        it('get throws for a result with no outcome, and no query lists it', async () => {
+          try {
+            const { rows } = runner();
+            rows.push({ ...readable, resultJson: '{"passed":true}' });
+            const ipc = new IpcArtifactStore();
+            await expect(ipc.get('x')).rejects.toThrow(
+              "Artifact 'x' is stored but its row cannot be read"
+            );
+            expect(await ipc.query({})).toEqual([]);
+          } finally {
+            vi.unstubAllGlobals();
+          }
+        });
+
+        it.each([
+          ['a result whose outcome is not a verdict', { resultJson: '{"outcome":"skipped"}' }],
+          ['a result whose outcome is not a string', { resultJson: '{"outcome":["passed"]}' }],
+          ['an array result', { resultJson: '[]' }],
+          ['an array source', { sourceJson: '[]' }],
+          ['an array environment', { environmentJson: '[]' }],
+          ['a null result', { resultJson: 'null' }],
+          ['a result that is not JSON', { resultJson: '{' }],
+          ['a source that is not JSON', { sourceJson: '{' }],
+          ['an environment that is not JSON', { environmentJson: '{' }],
+          ['a payload that is not a string', { resultJson: runResult('passed') }],
+          ['a missing createdAt', { createdAt: undefined }],
+        ])('%s: get throws, and no query lists it', async (_name, broken) => {
+          try {
+            const { rows } = runner();
+            rows.push({ ...readable, ...broken });
+            const ipc = new IpcArtifactStore();
+            await expect(ipc.get('x')).rejects.toThrow(
+              "Artifact 'x' is stored but its row cannot be read"
+            );
+            expect(await ipc.query({})).toEqual([]);
+          } finally {
+            vi.unstubAllGlobals();
+          }
+        });
+
+        it.each(['passed', 'failed', 'unknown'] as const)(
+          'control: the same row stating %s is read by get and by query',
+          async (outcome) => {
+            try {
+              const { rows } = runner();
+              rows.push({ ...readable, resultJson: JSON.stringify(runResult(outcome)) });
+              const ipc = new IpcArtifactStore();
+              expect((await ipc.get('x'))?.result.outcome).toBe(outcome);
+              expect(await ipc.query({ outcome })).toHaveLength(1);
+            } finally {
+              vi.unstubAllGlobals();
+            }
+          }
+        );
+
+        it('a null row is no such artifact, not an unreadable one', async () => {
+          vi.stubGlobal('__TAURI__', { core: { invoke: vi.fn(async () => null) } });
+          try {
+            expect(await new IpcArtifactStore().get('x')).toBeNull();
+          } finally {
+            vi.unstubAllGlobals();
+          }
+        });
+      });
+
       it('a row handed back again on the next page (a save landed mid-loop) is counted once', async () => {
         const toRow = (id: string) => ({
           artifactId: id,
