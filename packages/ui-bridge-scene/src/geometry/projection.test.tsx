@@ -232,7 +232,7 @@ describe('projection', () => {
     const camera = new PerspectiveCamera(90, 1, 1, 10);
     camera.coordinateSystem = system;
     // The renderer sets this when it draws with a reversed depth buffer.
-    (camera as unknown as { _reversedDepth: boolean })._reversedDepth = reversed;
+    Object.assign(camera, { _reversedDepth: reversed });
     camera.updateProjectionMatrix();
     camera.updateMatrixWorld();
     const unitBoxAt = (x: number, depth: number) =>
@@ -247,7 +247,7 @@ describe('projection', () => {
     const camera = new OrthographicCamera(-4, 4, 4, -4, 0.1, 100);
     camera.position.set(0, 0, 5);
     camera.updateMatrixWorld();
-    const frame = { left: 0, top: 0, width: 800, height: 800 } as CanvasFrame;
+    const frame: CanvasFrame = { left: 0, top: 0, width: 800, height: 800 };
     const slab = (thickness: number) =>
       new Box3(new Vector3(-1, 2 / 7, -1), new Vector3(1, 2 / 7 + thickness, 1));
     // Turning a plane edge-on leaves its box about this thick.
