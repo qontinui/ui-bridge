@@ -10,6 +10,12 @@ export default defineConfig({
     // Real-browser smoke files run under their own config (Phase 2). This
     // config's floor requires 0 skipped, so it must never collect one.
     exclude: ['node_modules', 'dist', '**/*smoke*'],
+    // Under CI, at most 3 workers, the count vitest picks on the hosted 4-core
+    // VM. Its default is one per CPU but one, 127 on nawa, whatever memory the
+    // job's `ram-*` class allows. Set here and not through VITEST_MAX_WORKERS,
+    // which would also replace the lower limits in packages/ui-bridge and
+    // ui-bridge-scene's smoke config.
+    maxWorkers: process.env.CI ? 3 : undefined,
     // Builds @qontinui/ui-bridge and this package once, before any worker
     // starts: the tests read core's dist, and the production-exclusion test
     // bundles this package's dist.

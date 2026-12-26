@@ -173,10 +173,12 @@ jobs:
     # Its steps before Test took ~40.7 min, and Test took 10.3 min in job
     # 150057746300, so its uncensored runtime is ~51-55 min. On slow runs every
     # step slows together (Install 1.4 -> 4.8 min, Build 3.0 -> 8.5 min), which
-    # is host load, not suite growth; 120 is ~2.2x that loaded tail.
+    # is host load, not suite growth; 120 was ~2.2x that loaded tail.
+    # Raised to 180 on 2026-12-26: a green job (160522586431) took 105 min, and
+    # the 3-worker vitest cap added then may cost Test about 6 min more.
     # Generous on purpose: a false timeout costs a whole candidate cycle, a
     # later one only a slot.
-    timeout-minutes: 120
+    timeout-minutes: 180
 
     strategy:
       matrix:
