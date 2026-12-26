@@ -9,7 +9,7 @@ import itertools
 import math
 from collections import Counter
 
-from camera import Camera
+from camera import BOX_FACES, Camera, clip_polygon
 from contract_grid import (
     centroid_ray_count,
     grid_points,
@@ -176,11 +176,16 @@ class Scene:
             camera.view([high[a] if i >> a & 1 else low[a] for a in range(3)]) for i in range(8)
         ]
         nearest, farthest = min(c[2] for c in corners), max(c[2] for c in corners)
-        rect = None
-        if nearest >= camera.near:
-            xs, ys = zip(*map(camera.project, corners))
-            rect = (min(xs), min(ys), max(xs), max(ys))
+        straddles = nearest < camera.near < farthest
+        rect = self._rect(corners) if nearest >= camera.near else None
         offscreen = camera.misses_box(low, high, corners, rect)
+        if straddles and not item.visible:
+            # The straddle is open for visible entities only. A hidden one still
+            # needs a rect to be on the canvas: that of the part that can be drawn.
+            rect = self._rect([
+                p for face in BOX_FACES
+                for p in clip_polygon([corners[i] for i in face], lambda c: c[2] - camera.near)
+            ])
 
         clipped = None if offscreen or not rect else self._clip(rect)
         tie = None
@@ -197,7 +202,6 @@ class Scene:
             return known(None), unsampled(tie or word)
         if tie:
             return tie, unsampled(tie) if item.gpu_driven else (tie,) * 3
-        straddles = nearest < camera.near < farthest
         bounds = unknown(STRADDLE) if straddles else known(self._viewport_rect(clipped))
         return bounds, self._visibility(item, offscreen, rect, clipped)
 
@@ -221,6 +225,11 @@ class Scene:
         if sub_pixel:
             return unsampled(known("sub-pixel"))
         return self._measure(item, rect, clipped)
+
+    def _rect(self, points):
+        """The unclipped screen rect of view-space points."""
+        xs, ys = zip(*map(self.camera.project, points))
+        return (min(xs), min(ys), max(xs), max(ys))
 
     def _clip(self, rect):
         return (

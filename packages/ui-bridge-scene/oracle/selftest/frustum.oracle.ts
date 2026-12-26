@@ -204,29 +204,39 @@ describe('SB-C2 inside the view volume', () => {
   });
 });
 
-it('planes turned exactly edge-on raise no dispute, however the width rounds', async () => {
-  const r = rng('frustum-edge-on');
-  const reasons = new Set<string>();
-  for (let i = 0; i < 300; i++) {
-    const c = box(
-      flat,
-      [r.grid(-3, 3) / 7, r.grid(-3, 3) / 7, 0],
-      [r.int(1, 30) / 7, r.int(1, 30) / 7, 0],
-      {
-        rotation: r.pick<Vec3>([
-          [0, 90, 0],
-          [90, 0, 0],
-          [0, 270, 0],
-        ]),
-      }
-    );
-    c.id = `edge-on-${i}`;
-    const { replica, disputes } = await answers(c);
-    expect(disputes, JSON.stringify(c.entities[0])).toEqual([]);
-    reasons.add(replica.bounds.known ? String(replica.bounds.value) : replica.bounds.reason);
-  }
-  expect([...reasons].sort()).toEqual(['null', 'tie:no-rect']);
-}, 30_000);
+it.each([
+  ['visible', true, ['null', 'tie:no-rect'], ['offscreen', 'tie:no-rect']],
+  ['hidden', false, ['null'], ['contract_undefined:hidden-offscreen precedence', 'tie:no-rect']],
+])(
+  '%s planes turned exactly edge-on raise no dispute',
+  async (_, visible, boxes, words) => {
+    const r = rng('frustum-edge-on');
+    const bounds = new Set<string>();
+    const seen = new Set<string>();
+    for (let i = 0; i < 300; i++) {
+      const c = box(
+        flat,
+        [r.grid(-3, 3) / 7, r.grid(-3, 3) / 7, 0],
+        [r.int(1, 30) / 7, r.int(1, 30) / 7, 0],
+        {
+          rotation: r.pick<Vec3>([
+            [0, 90, 0],
+            [90, 0, 0],
+            [0, 270, 0],
+          ]),
+        }
+      );
+      c.id = `edge-on-${i}`;
+      c.entities[0].visible = visible;
+      const { replica, disputes } = await answers(c);
+      expect(disputes, JSON.stringify(c.entities[0])).toEqual([]);
+      bounds.add(replica.bounds.known ? String(replica.bounds.value) : replica.bounds.reason);
+      seen.add(replica.visibility.known ? replica.visibility.value : replica.visibility.reason);
+    }
+    expect([[...bounds].sort(), [...seen].sort()]).toEqual([boxes, words]);
+  },
+  30_000
+);
 
 describe('disjoint', () => {
   const square: Pt[] = convexHull([
