@@ -18,6 +18,20 @@ export function clipHalfPlane(poly: Pt[], a: number, b: number, c: number): Pt[]
   return out;
 }
 
+/** Whether an edge of `p` has all of `q` on its outer side. A segment has two edges. */
+const parts = (p: Pt[], q: Pt[]): boolean =>
+  p.some((_, i) => {
+    const [a, b, c] = inward(p, i);
+    if (Math.abs(a) + Math.abs(b) < 1e-9) return false;
+    return q.every(([x, y]) => a * x + b * y + c <= 0);
+  });
+
+/**
+ * Whether two convex outlines, wound as `convexHull` winds them, share no
+ * interior point. Touching is disjoint. Either may have no area.
+ */
+export const disjoint = (p: Pt[], q: Pt[]): boolean => parts(p, q) || parts(q, p);
+
 export function signedArea(poly: Pt[]): number {
   let s = 0;
   for (let i = 0; i < poly.length; i++) {

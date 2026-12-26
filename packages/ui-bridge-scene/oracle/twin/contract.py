@@ -18,11 +18,11 @@ from contract_grid import (
 )
 from geometry import IDENTITY, Surface, compose, transform_matrix
 
-DEFAULT_MARGINS = {"sampleEdge": 0.001, "depthRel": 1e-9, "pickInterior": 1.0, "subPixel": 0.002}
+DEFAULT_MARGINS = {"sampleEdge": 0.001, "depthRel": 1e-9, "pickInterior": 1.0, "subPixel": 0.002,
+                   "noRect": 1e-9}
 # The type three.js gives a mesh, served when the object has no name.
 UNNAMED = "Mesh"
 
-BEHIND = "contract_undefined:behind the camera"
 STRADDLE = "contract_undefined:near-plane straddle"
 HIDDEN_OR_OFFSCREEN = "contract_undefined:precedence between hidden and offscreen"
 GPU_ORDER = "contract_undefined:where gpuDriven sits relative to offscreen and sub-pixel"
@@ -182,19 +182,23 @@ class Scene:
             rect = (min(xs), min(ys), max(xs), max(ys))
         offscreen = camera.misses_box(low, high, corners, rect)
 
-        if farthest <= camera.near:
-            reason = BEHIND if nearest <= 0 else None
-        else:
-            reason = None if rect else STRADDLE
         clipped = None if offscreen or not rect else self._clip(rect)
+        tie = None
+        if clipped:
+            thickness = min(clipped[2] - clipped[0], clipped[3] - clipped[1])
+            if thickness <= 0:
+                offscreen, clipped = True, None
+            elif thickness < self.margins["noRect"]:
+                # Rounding alone gives an edge-on box such a width.
+                tie = unknown("tie:no-rect")
 
         if not item.visible:
-            if offscreen:
-                return unknown(reason) if reason else known(None), unsampled(
-                    unknown(HIDDEN_OR_OFFSCREEN)
-                )
-            return known(None), unsampled(known("hidden"))
-        bounds = unknown(reason) if reason else known(self._viewport_rect(clipped))
+            word = unknown(HIDDEN_OR_OFFSCREEN) if offscreen else known("hidden")
+            return known(None), unsampled(tie or word)
+        if tie:
+            return tie, unsampled(tie) if item.gpu_driven else (tie,) * 3
+        straddles = nearest < camera.near < farthest
+        bounds = unknown(STRADDLE) if straddles else known(self._viewport_rect(clipped))
         return bounds, self._visibility(item, offscreen, rect, clipped)
 
     def _visibility(self, item, offscreen, rect, clipped):

@@ -68,14 +68,6 @@ function straddle(r: Rng, seed: string): OracleCase {
   return focusOn(c, e.id, ['bounds', 'visibility', 'occludedPct', 'occludedBy']);
 }
 
-/** A box wholly behind the camera: its bounds are open. */
-function behind(r: Rng, seed: string): OracleCase {
-  const c = frontOn(seed);
-  const e = entity(r, [r.grid(-1, 1), 0, r.grid(8, 20)], [1, 1, 1]);
-  c.entities.push(e);
-  return focusOn(c, e.id, ['bounds']);
-}
-
 /** Hidden and offscreen at once: the precedence is open. */
 export function hidden(r: Rng, seed: string): OracleCase {
   const c = frontOn(seed);
@@ -135,7 +127,6 @@ export const CANARY_KINDS: Record<string, (r: Rng, seed: string) => OracleCase> 
   coplanar,
   'edge-tie': edgeTie,
   'near-straddle': straddle,
-  'behind-camera': behind,
   'hidden-offscreen': hidden,
   'gpu-driven-elsewhere': gpuElsewhere,
   'name-tie': nameTie,

@@ -93,7 +93,8 @@ export async function explain(
     if (where.kind === 'in') {
       lines.push(
         `  projected ${JSON.stringify(where.rect)}`,
-        `  clipped to canvas ${JSON.stringify(where.clipped)}`
+        `  clipped to canvas ${JSON.stringify(where.clipped)}`,
+        `  missed the view volume ${where.missed}`
       );
     }
     lines.push(`  truth ${JSON.stringify(t)}`, `  bridge ${JSON.stringify(got ?? null)}`);

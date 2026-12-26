@@ -168,6 +168,33 @@ class States(Case):
         self.check(world, "offscreen")
         self.check_bounds(world, None)
 
+    def test_face_on_the_far_plane(self):
+        world = flat([box((1, 1, 1), (0, 0, -4.5), id="e")], far=14)
+        self.check(world, "offscreen")
+        self.check_bounds(world, None)
+
+    def test_edge_touching_a_canvas_corner(self):
+        # In view space the canvas is |x|, |y| <= 5. The near side of a diamond
+        # lies on x + y = 10, which meets it in the corner (5, 5) only.
+        camera = Scene(flat([])).camera
+
+        def misses(shift):
+            corners = [(8 + 6 * a - 6 * b - shift, 2 + 6 * a + 6 * b - shift, 8 + 4 * c)
+                       for c in (0, 1) for b in (0, 1) for a in (0, 1)]
+            xs, ys = zip(*map(camera.project, corners))
+            # The world box only tells whether it holds the whole view volume.
+            return camera.misses_box((20, 20, 0), (30, 30, 4), corners,
+                                     (min(xs), min(ys), max(xs), max(ys)))
+
+        self.assertTrue(misses(0))
+        self.assertFalse(misses(0.25))
+
+    def test_rect_on_the_canvas_but_box_outside_the_frustum(self):
+        world = deep([box((2.92, 3.24, 1.1), (8.17, -5.42, -1.57), id="e")],
+                     position=[5, 5, 6], fov=60)
+        self.check(world, "offscreen")
+        self.check_bounds(world, None)
+
     def test_frustum_corner_is_missed_exactly(self):
         # Seen from a corner, 45 degrees up, a cube fills a hexagon narrower at
         # its top and bottom. Its 60 px side spans 30 sqrt(2) px either side of
@@ -250,7 +277,26 @@ class NearPlane(Case):
     def test_behind_the_camera(self):
         world = deep([box((1, 1, 1), (0, 0, 9), id="e")])
         self.check(world, "offscreen")
-        self.check_open(Scene(world).answer("e")["bounds"], "behind the camera")
+        self.check_bounds(world, None)
+
+    def test_hidden_behind_the_camera(self):
+        self.check_bounds(deep([box((1, 1, 1), (0, 0, 9), id="e", visible=False)]), None)
+        around = box((0.5, 0.5, 1.5), (0, 0, 6), id="e", visible=False)
+        self.check_bounds(deep([around], near=1), None)
+
+    def test_around_the_eye_before_near(self):
+        world = deep([box((0.5, 0.5, 1.5), (0, 0, 6), id="e")], near=1)
+        self.check(world, "offscreen")
+        self.check_bounds(world, None)
+
+    def test_face_on_the_near_plane(self):
+        world = deep([box((1, 1, 1), (0, 0, 5.5), id="e")], near=1)
+        self.check(world, "offscreen")
+        self.check_bounds(world, None)
+
+    def test_behind_the_eye_inside_the_volume(self):
+        world = flat([box((1, 1, 1), (0, 0, 15), id="e")], near=-20)
+        self.check_bounds(world, (45, 45, 10, 10))
 
     def test_between_eye_and_near(self):
         world = deep([box((0.1, 0.1, 0.1), (0, 0, 5.5), id="e")], near=1)
@@ -270,6 +316,9 @@ class NearPlane(Case):
         # At x >= 49 and depth <= 12 a 90 degree frustum is never met.
         world = deep([box((2, 2, 20), (50, 0, 4), id="e")])
         self.check(world, "offscreen")
+        self.check_open(Scene(world).answer("e")["bounds"], "near-plane straddle")
+        hidden = deep([box((2, 2, 20), (50, 0, 4), id="e", visible=False)])
+        self.check_bounds(hidden, None)
 
     def test_hidden_straddle_is_hidden(self):
         world = deep([box((1, 1, 4), (0, 0, 6), id="e", visible=False)])
@@ -309,6 +358,38 @@ class Projection(Case):
         side = 10 * math.sqrt(2)
         world = flat([plane((1, 1), (0, 0, 0), (0, 0, 45), id="e")])
         self.check_bounds(world, (50 - side / 2, 50 - side / 2, side, side))
+
+    def test_edge_on_has_no_rect(self):
+        for turn in ((0, 90, 0), (90, 0, 0)):
+            for stage in (flat, deep):
+                self.check_bounds(stage([plane((4, 4), (0, 0, 0), turn, id="e")]), None)
+
+    def test_edge_on_is_offscreen(self):
+        big = {"width": 800, "height": 800}
+        # 0.24 px high and 160 px high: neither has any width.
+        for size in ((0, 0.003, 1), (0, 2, 1)):
+            world = flat([box(size, id="e")], canvas=big)
+            self.check(world, "offscreen")
+            self.check_bounds(world, None)
+            for extra, item in (
+                ({"visible": False}, "precedence between hidden and offscreen"),
+                ({"gpuDriven": True},
+                 "where gpuDriven sits relative to offscreen and sub-pixel"),
+            ):
+                answer = Scene(flat([box(size, id="e", **extra)], canvas=big)).answer("e")
+                self.check_open(answer["visibility"], item)
+                self.assertEqual(answer["bounds"], {"known": True, "value": None})
+
+    def test_edge_on_but_slanted_keeps_its_rect(self):
+        # The eye lies in the plane z = 0 and looks along (-2, -1, -2) / 3, so
+        # right is (1, 0, -1) / sqrt(2) and up (-1, 4, -1) / (3 sqrt(2)). Seen
+        # from it the square spans x and y -3.5 .. -2.5; the extremes are at
+        # the corners (-3.5, -2.5) and (-2.5, -3.5).
+        world = deep([plane((1, 1), (3, 0, 0), id="e")], position=[6, 3, 0], target=[4, 2, -2])
+        s = 400 / math.sqrt(2)
+        x0, x1 = 400 - s * 21 / 19, 400 - s * 15 / 17
+        y0, y1 = 400 + s * 13 / 19, 400 + s * 23 / 17
+        self.check_bounds(world, (x0, y0, x1 - x0, y1 - y0))
 
     def test_rotation_order(self):
         # Rx * Ry on the local z axis with both at 90: Ry sends z to x, Rx keeps it.
@@ -440,8 +521,21 @@ class Ties(Case):
         shape = rect_mesh([(-2.5, -2.5, 0, 2.5), (0, -2.5, 2.5, 2.5)], id="e")
         self.check(flat([shape]), "visible")
 
-    def test_edge_on_plane(self):
-        self.check_group(flat([plane((4, 4), rotation=(90, 0, 0), id="e")]), "tie:sample-edge")
+    def test_rect_too_thin_to_tell_from_none(self):
+        # 80 px per unit: 8e-11 px is a tie, 8e-9 px is a width.
+        big = {"width": 800, "height": 800}
+        tie = {"known": False, "reason": "tie:no-rect"}
+        null = {"known": True, "value": None}
+        for size in ((1e-12, 2, 1), (2, 1e-12, 1)):
+            answer = Scene(flat([box(size, id="e")], canvas=big)).answer("e")
+            self.assertEqual(list(answer.values()), [tie] * 4)
+            answer = Scene(flat([box(size, id="e", gpuDriven=True)], canvas=big)).answer("e")
+            self.assertEqual(list(answer.values()), [tie, tie, null, null])
+            answer = Scene(flat([box(size, id="e", visible=False)], canvas=big)).answer("e")
+            self.assertEqual(list(answer.values()), [null, tie, null, null])
+        wide = Scene(flat([box((1e-10, 2, 1), id="e")], canvas=big)).answer("e")
+        self.assertTrue(wide["bounds"]["known"])
+        self.assertIsNotNone(wide["bounds"]["value"])
 
     def test_coplanar_blocker(self):
         self.check_group(flat([square()], [cover(-9, 9, z=0, name="w")]), "tie:depth")

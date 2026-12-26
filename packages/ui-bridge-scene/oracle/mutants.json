@@ -14,7 +14,7 @@
       "the real bridge on adversarial-geometry bounds: judged, and never FAIL",
       "the real bridge on adversarial-geometry visibility: judged, and never FAIL"
     ],
-    "survives": "SB-C2 leaves the bounds of a box behind the camera or straddling the near plane undefined, and such a box is `offscreen` or undefined before its rect is read, so no judged answer depends on this clip."
+    "survives": "SB-C2 leaves the bounds of a box straddling the near plane undefined, and a box with nothing beyond it is `offscreen` with `null` bounds before its rect is read, so no judged answer depends on this clip."
   },
   "oracle-y-flip": {
     "suite": "oracle",

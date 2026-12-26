@@ -126,7 +126,8 @@ class Camera:
         """Whether the frustum misses a world box.
 
         `corners` are its view-space corners, `rect` its unclipped projection
-        (None when it reaches behind the near plane). Touching is a miss.
+        (None when it reaches behind the near plane). Touching is a miss: some
+        point of the box must be strictly inside the view volume.
         """
         depths = [c[2] for c in corners]
         if max(depths) <= self.near or min(depths) >= self.far:
@@ -161,7 +162,9 @@ class Camera:
                 polygon = clip_polygon(polygon, plane)
                 if not polygon:
                     break
-            if polygon:
+            # What is left is convex, so it reaches the inside of the volume
+            # unless it lies wholly in one of the planes.
+            if polygon and all(any(plane(p) > 0 for p in polygon) for plane in planes):
                 return True
         return False
 
