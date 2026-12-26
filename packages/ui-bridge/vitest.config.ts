@@ -1,3 +1,4 @@
+import { availableParallelism } from 'node:os';
 import { defineConfig } from 'vitest/config';
 
 /**
@@ -55,12 +56,14 @@ export default defineConfig({
     // ceiling only bounds a genuinely hung test; it measures no performance.
     testTimeout: 120_000,
     hookTimeout: 30_000,
-    // Under CI, at most 3 workers, the count vitest picks on the hosted 4-core
-    // VM. Its default is one per CPU but one, 127 on nawa, whatever memory the
-    // job's `ram-*` class allows. Set here and not through VITEST_MAX_WORKERS,
-    // which would also replace the lower limits of `injected-cold-boot` below and of
-    // ui-bridge-scene's smoke config.
-    maxWorkers: process.env.CI ? 3 : undefined,
+    // Under CI, vitest's own default (one worker per CPU but one) up to 12, so
+    // the hosted 4-core VM still runs 3. Uncapped it is 127 on nawa, whatever
+    // memory the job's `ram-16g` class allows. 12 and not the 3 of the smaller
+    // packages: at 3 this suite took 45 min on a loaded pool host and ran the
+    // `build` job into its 75-minute limit. Set here and not through
+    // VITEST_MAX_WORKERS, which would also replace the lower limits of
+    // `injected-cold-boot` below and of ui-bridge-scene's smoke config.
+    maxWorkers: process.env.CI ? Math.min(12, Math.max(1, availableParallelism() - 1)) : undefined,
     // No root include/exclude: `extends: true` CONCATENATES array options, so
     // a root include would be added to each project's own and every project
     // would run every file. Each project names its files.
