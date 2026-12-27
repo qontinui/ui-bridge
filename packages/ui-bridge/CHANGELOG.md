@@ -1,5 +1,64 @@
 <!-- Written by scripts/release.mjs from .changeset fragments; do not edit by hand. -->
 
+## 0.94.0
+
+- The action history and metrics routes say when no metrics collector runs. `GET /debug/action-history` used to answer an empty list when the page collects no metrics (the `debug` feature is off, or the registry given to `createHandlers` supplies none). It now answers `success: false` with `code: UB-OBS-PRODUCER-NOT-RUN` and `data.failureDetails.errorCode: METRICS_UNAVAILABLE`, in process and over the relay. A client that read the empty list as "no actions" gets a refusal instead. (7d8b7e8b21de)
+
+  `GET /debug/metrics` on handlers built with `createHandlers` refuses the same way. It used to answer `{ elementCount, componentCount }`; those counts are gone. The page's `getMetrics` command refuses instead of answering a bare `{ timestamp }`.
+
+  `createHandlers` takes a `metrics` option: a `MetricsCollector` that both routes then serve. `UIBridgeRegistry` supplies no metrics, so an in-process server had none to serve. `createHandlers` does not subscribe the collector to the registry's events.
+
+  A relayed `GET /debug/action-history` now honours `limit`, and keeps the newest entries.
+
+  The `action:failed` event of an action that threw now carries `durationMs`. Without it one such action turned the duration metrics into `NaN`.
+- The action history and metrics count component actions, and a relayed metrics read asks the page. (62f62bb6b171)
+
+  A component action emits `action:started` and `action:completed` or `action:failed`, as an element action does, with a `componentId` instead of an `elementId`. The provider's executor, `createHandlers` and the page's relay commands all emit them, so `GET /debug/action-history` lists the action with `type: component`. The event holds no params, result or error text, and names an action that the component does not declare `unknown`.
+
+  The `response` of `action:completed` and `action:failed` always has `success`, `durationMs` and `timestamp`. An action whose answer carried no duration used to turn the duration metrics into `NaN`.
+
+  Relay handlers answer `GET /debug/metrics` (and `/control/metrics`, `/control/interaction-metrics`) from the page's metrics collector. They refuse with `METRICS_UNAVAILABLE` when the page runs none, and fail when there is no page to ask.
+
+  An error snapshot's `recentActions` tells "none" from "unknown". It lists the last five actions as objects, or is `null` with the reason in `recentActionsUnavailable` when no metrics collector runs. It used to be an empty list then, and a list of `unknown action` otherwise. The new type `ErrorSnapshotAction` describes an entry.
+
+  Breaking in this release:
+
+  - `ErrorSnapshot.recentActions` is `ErrorSnapshotAction[] | null`, no longer `string[]`.
+  - `ErrorSnapshotConfig.getRecentActions` answers `ErrorSnapshotAction[] | undefined`, no longer `string[]`.
+  - `RegistryLike.getActionHistory` answers `ActionHistoryEntry[] | undefined`, no longer `unknown[] | undefined`.
+  - Relay handlers no longer answer `GET /debug/metrics` with the server's `uptime`, `memory` and `pendingCommands`. `relay.getTransportDiagnostics()` has the pending count as `pendingCommandCount`, and so does the Next.js adapter's `GET /health` when you give it the relay; nothing replaces the other two.
+  - An `action:*` event can carry `componentId` and no `elementId`. If your app feeds a collector from these events and also calls `recordComponentAction` for the same action, drop the call, or the action counts twice.
+  - A WebSocket client that set only `componentIds` no longer receives element events. A WebSocket or SSE client that named only elements receives no component events. A WebSocket client's ids now also narrow the `element:registered`, `element:unregistered`, `component:registered` and `component:unregistered` events.
+- `IpcArtifactStore` no longer returns a stored row whose verdict it cannot read. (eedb825760f5)
+
+  A row is unreadable when a payload does not parse to a plain object, or when its result has no `outcome` of `passed`, `failed` or `unknown`.
+
+  Breaking in this release:
+
+  - `IpcArtifactStore.get` throws for a row that is stored but unreadable. It used to answer `null`, which means that there is no such artifact, or to return the row when only its `outcome` was missing or invalid, or when a payload was an array. A missing id still answers `null`.
+  - `IpcArtifactStore.query` leaves out rows with a missing or invalid `outcome` and rows with an array payload. It used to list them, except that a query naming an outcome already left out rows without that outcome. `count` still counts every stored row, so it can be higher than the number of rows that `query({})` lists.
+- Relayed error reads answer the declared shapes, and the injected runtime records action history and metrics. (50101eedbf5b)
+
+  A relayed `getErrorSnapshots` answers `{ snapshots, count }` of real error snapshots, with `recentActions`, instead of raw console errors. `getHealthReport` answers a `HealthReport` and honours `windowMs`, and `getErrorReport` answers `{ health, recentErrors, activeSession, snapshots }`. `startErrorSession`, `endErrorSession` and `getErrorSessions` answer `{ sessionId }`, `ErrorSessionSummary | null` and `ErrorSessionSummary[]`. All six now come from the same code as the handlers `createHandlers` builds. A visible framework error overlay now makes the health `broken` in the error report too, not only in the health report. `GET /control/health` reads a `windowMs` query value as a number and refuses one that is not positive.
+
+  A relayed `captureErrorBaseline` answers `{ label, capturedAt, fingerprintCount }` and `compareErrorBaseline` answers a `BaselineComparison`, from the same code as `createHandlers`. With no capture, a relayed comparison against a stored baseline is refused as UNKNOWN. In process no baseline can be stored without a capture, so `createHandlers` answers `NOT_FOUND`.
+
+  A stopped capture that holds errors is now served, marked `recording: false`, by the health report and the error report, on both transports. It used to be refused when the health still scored `healthy`. Such a served health is `degraded`, never `healthy`. A health read whose window holds no error is still UNKNOWN, and so is a report that holds nothing. A `healthy` summary with an error below the degraded threshold now counts it, instead of saying "no errors".
+
+  The page keeps its error snapshots and sessions on the browser capture it installs, from the moment of each error. A capture without them (an older SDK's, or one the app supplied) is refused as `UB-OBS-PRODUCER-NOT-RUN`, never answered with an empty list. The page's finished sessions stay listed after the capture is replaced. When a provider replaces the injected runtime's capture, the error snapshots carry over, but the console errors and other events that capture recorded do not: the event reads start at the provider's mount. The new `debug` exports `attachErrorSnapshots` and `errorStateOf` attach that state to a capture.
+
+  The injected runtime collects action history and metrics by default: the newest 1000 actions it ran, in page memory only, holding no params, result or error text. Turn it off with `metrics: false` in `window.__uiBridgeInjectedConfig`, the `injected` transport's `metrics` option, or `ui-bridge-inject --no-metrics`. `window.__uiBridgeInjected.execute` can be called with no payload.
+
+  Breaking in this release:
+
+  - A relayed health read no longer has `healthy`, `errorCount`, `recentErrors` or `memoryTrend`, and a relayed error report no longer has `healthy`, `frameworkOverlays` or `sessionCount`. A visible overlay is named in the health's `summary`.
+  - A relayed `getErrorSnapshots` no longer has `timestamp`, and its `snapshots` entries are error snapshots, not console errors.
+  - A relayed `startErrorSession` no longer answers `startTime`; `endErrorSession` no longer answers `{ session, timestamp }`; `getErrorSessions` no longer answers `{ sessions, activeSession }`.
+  - A relayed error session that a capture stop cut off is left out of `getErrorSessions`, or makes it UNKNOWN, as in process.
+  - A relayed `captureErrorBaseline` no longer answers `success`, `errorCount` or `timestamp`, and `compareErrorBaseline` no longer answers `baseline` or `current`; its `newErrors` is a list of classified events, not a count.
+  - `getActionHistory` and `getMetrics` on an injected page answer by default instead of refusing.
+- `peerDependencies` `@qontinui/ui-bridge-headless` is now `>=0.9.2 <1` (co-release).
+
 ## 0.93.0
 
 - Recovery suggestions no longer carry a command that would change the page. `attemptRecovery` runs a suggestion's command as an instruction, so `click close button` could press any control that matched those words, `check page status` and `check health` could tick an unrelated checkbox, and the React relay's `hoverClick` was read as a click on "hover". The advice stays and the command is gone, in `createErrorContext`'s visible-blocker advice, the diagnostics catalog and the relay. The low-confidence "Did you mean" suggestion still names the element but carries no command either: it offered a click on a match below the confidence threshold, and for the generated `"Name" type` description the command usually found nothing and used up a retry. Without a command, such advice ranks after retryable suggestions that have one, and runs the original instruction only if that has not run yet and the retry budget remains. (d33d03790350)

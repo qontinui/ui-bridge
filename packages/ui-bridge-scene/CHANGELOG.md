@@ -1,5 +1,11 @@
 <!-- Written by scripts/release.mjs from .changeset fragments; do not edit by hand. -->
 
+## 0.5.0
+
+- An entity whose box does not meet the camera's view volume has `null` `projectedBounds`, as documented. The frustum test checked one plane at a time, so it served a rect, and `unmeasured`, for a box beside a corner of the volume, and for one on the canvas only beyond the far plane. A box that only touches the volume is now outside it as well, and reads `offscreen`. A box seen exactly edge-on no longer gets a rect whose only width is rounding error. (c514efe709fa)
+- The README names the qontinui-runner versions (1.0.13 and older) whose own batch route does not serve the `componentAction` step. (3dfb9a8b08ad)
+- `peerDependencies` `@qontinui/ui-bridge` is now `>=0.94.0 <1` (co-release).
+
 ## 0.4.0
 
 - An element's custom action named like a built-in verb (`fill`, `navigate`, (927153bc48b5)

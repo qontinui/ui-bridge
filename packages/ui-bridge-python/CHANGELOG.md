@@ -1,5 +1,10 @@
 <!-- Written by scripts/release.mjs from .changeset fragments; do not edit by hand. -->
 
+## 0.9.2
+
+- The docstrings of `get_action_history` and `get_metrics` say when they raise `UIBridgeError` with code `UB-OBS-PRODUCER-NOT-RUN`: no metrics collector is running. (7d8b7e8b21de)
+- The docstring of `get_metrics` says that it raises `UIBridgeError` with code `UB-OBS-PRODUCER-NOT-RUN` when no metrics collector is running, in process and over the relay. Relay handlers used to answer figures that it could not parse. (62f62bb6b171)
+
 ## 0.9.1
 
 - The diagnostics catalog's recovery suggestions no longer carry a command that would change the page: `click close button`, `check page status` and `check health` are gone, and the advice they came with stays. (4f6117c6360b)
