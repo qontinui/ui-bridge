@@ -25,9 +25,6 @@ import {
 } from './error-state';
 import { ErrorSessionManager } from './error-session';
 
-/** The page's baselines. They outlive a provider that replaces the capture. */
-const baselines = new ErrorSessionManager();
-
 const NO_FULL_CAPTURE = 'No full browser event capture is installed';
 
 /** `capture`, if it has the full event API the health and baselines read. */
@@ -37,22 +34,44 @@ function fullCapture(capture: object | undefined): ErrorReadCapture | undefined 
     : undefined;
 }
 
-/**
- * The sessions holding the session this page last started. A provider that
- * replaces the capture leaves it open on the old one, which saw only part of it.
- */
-let started: TrackedErrorSessions | null = null;
+/** What the page's error reads remember between calls. */
+interface PageErrorReadsState {
+  /** The page's baselines. They outlive a provider that replaces the capture. */
+  baselines: ErrorSessionManager;
+  /**
+   * The sessions holding the session this page last started. A provider that
+   * replaces the capture leaves it open on the old one, which saw only part of it.
+   */
+  started: TrackedErrorSessions | null;
+  /**
+   * Every capture's sessions this page started one on. Like the baselines, the
+   * history outlives a provider that replaces the capture.
+   */
+  history: Set<TrackedErrorSessions>;
+}
 
 /**
- * Every capture's sessions this page started one on. Like the baselines, the
- * history outlives a provider that replaces the capture.
+ * `Symbol.for`, so two copies of this module in one realm (the ESM and CJS
+ * builds, or two entry points bundled separately) share baselines and history.
  */
-const history = new Set<TrackedErrorSessions>();
+const PAGE_STATE = Symbol.for('@qontinui/ui-bridge.pageErrorReads');
+
+/** The realm's one {@link PageErrorReadsState}, created on first use. */
+function pageState(): PageErrorReadsState {
+  const carrier = globalThis as { [PAGE_STATE]?: PageErrorReadsState };
+  return (carrier[PAGE_STATE] ??= {
+    baselines: new ErrorSessionManager(),
+    started: null,
+    history: new Set(),
+  });
+}
+
 /** How many captures' sessions are kept; each holds on to its capture. */
 const MAX_HISTORY = 50;
 
 /** The sessions holding an open session, if it is not on `state`'s capture. */
 function openElsewhere(state: CaptureErrorState): TrackedErrorSessions | null {
+  const { started } = pageState();
   return started && started !== state.sessions && started.manager.getActive() ? started : null;
 }
 
@@ -82,7 +101,7 @@ export function pageCaptureBaseline(capture: object | undefined, label?: string)
   if (!full) {
     return noCapture('its baseline errors are UNKNOWN (not zero)', capture && NO_FULL_CAPTURE);
   }
-  return captureBaselineAnswer(full, baselines, label);
+  return captureBaselineAnswer(full, pageState().baselines, label);
 }
 
 export function pageCompareBaseline(capture: object | undefined, label?: string) {
@@ -90,7 +109,7 @@ export function pageCompareBaseline(capture: object | undefined, label?: string)
   const full = fullCapture(capture);
   const state = full && errorStateOf(full);
   const elsewhere = state ? openElsewhere(state) : null;
-  const answer = compareBaselineAnswer(full, baselines, label, {
+  const answer = compareBaselineAnswer(full, pageState().baselines, label, {
     sessions: elsewhere ?? state?.sessions,
     cutOffElsewhere: elsewhere !== null,
     missing: capture && NO_FULL_CAPTURE,
@@ -122,7 +141,9 @@ export function pageStartErrorSession(capture: object | undefined, label?: strin
   if ('refused' in source) return source.refused;
   if (!isRecording(source.capture)) return noCapture(subject, CAPTURE_STOPPED);
   openElsewhere(source.state)?.end(true);
-  started = source.state.sessions;
+  const page = pageState();
+  const { history } = page;
+  const started = (page.started = source.state.sessions);
   history.add(started);
   if (history.size > MAX_HISTORY) history.delete(history.values().next().value!);
   return { sessionId: started.start(label).id };
@@ -141,5 +162,5 @@ export function pageErrorSessions(capture: object | undefined) {
   const source = feeding(capture, subject);
   if ('refused' in source) return source.refused;
   // The capture's own store too: the other bundle may have started one on it.
-  return listErrorSessions(new Set([...history, source.state.sessions]));
+  return listErrorSessions(new Set([...pageState().history, source.state.sessions]));
 }

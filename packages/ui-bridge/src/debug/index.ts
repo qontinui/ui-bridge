@@ -143,6 +143,22 @@ export {
   type ErrorReport,
 } from './error-state';
 
+// The page's own error reads, over a capture: what its error commands answer
+export {
+  pageHealthReport,
+  pageErrorSnapshots,
+  pageErrorReport,
+  pageStartErrorSession,
+  pageEndErrorSession,
+  pageErrorSessions,
+  pageCaptureBaseline,
+  pageCompareBaseline,
+} from './page-error-reads';
+export type {
+  InstrumentUnavailable,
+  InstrumentUnavailableCode,
+} from '../core/instrument-unavailable';
+
 // WebSocket Real-Time Streaming (transport-agnostic)
 export {
   BrowserEventStream,
