@@ -2,7 +2,7 @@
 '@qontinui/ui-bridge': minor
 ---
 
-Export the page's error reads from the debug entry (`pageHealthReport`,
+Export the page's error reads from the debug entry and so the package root (`pageHealthReport`,
 `pageErrorSnapshots`, `pageErrorReport`, `pageStartErrorSession`,
 `pageEndErrorSession`, `pageErrorSessions`, `pageCaptureBaseline`,
 `pageCompareBaseline`), with the `InstrumentUnavailable` type they answer when a

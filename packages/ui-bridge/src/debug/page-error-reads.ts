@@ -53,8 +53,12 @@ interface PageErrorReadsState {
 /**
  * `Symbol.for`, so two copies of this module in one realm (the ESM and CJS
  * builds, or two entry points bundled separately) share baselines and history.
+ * Bump the version suffix when the holder's shape or the error fingerprinting
+ * changes, so copies from different releases do not adopt each other's state.
+ * Callers pass the page's one capture: a second live capture reads as a
+ * replaced one.
  */
-const PAGE_STATE = Symbol.for('@qontinui/ui-bridge.pageErrorReads');
+const PAGE_STATE = Symbol.for('@qontinui/ui-bridge.pageErrorReads.v1');
 
 /** The realm's one {@link PageErrorReadsState}, created on first use. */
 function pageState(): PageErrorReadsState {

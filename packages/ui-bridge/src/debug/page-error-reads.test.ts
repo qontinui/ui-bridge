@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BrowserEventCapture } from './browser-capture';
 import { attachErrorSnapshots } from './error-state';
 
-const HOLDER = Symbol.for('@qontinui/ui-bridge.pageErrorReads');
+const HOLDER = Symbol.for('@qontinui/ui-bridge.pageErrorReads.v1');
 const realError = console.error;
 const captures: BrowserEventCapture[] = [];
 
