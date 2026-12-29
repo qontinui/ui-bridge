@@ -488,8 +488,30 @@ test(
       'the newest section is not first'
     );
 
-    // A shallow clone: `git log --diff-filter=A` would answer the boundary commit.
+    // The sha closes an opening paragraph that wraps, and stays above a list.
     commitAll(root, 'chore(release): @qontinui/ui-bridge@0.85.1');
+    const shaD = fragment(
+      root,
+      'd-wrapped.md',
+      ['"@qontinui/ui-bridge": patch'],
+      'Wrapped\nopening.\n\nMore.'
+    );
+    const shaE = fragment(
+      root,
+      'e-list.md',
+      ['"@qontinui/ui-bridge": patch'],
+      'Two\nthings:\n- one\n- two'
+    );
+    apply(root);
+    assert.ok(
+      readFileSync(file, 'utf8').startsWith(
+        `${HEADER}\n\n## 0.85.2\n\n- Wrapped\n  opening. (${shaD.slice(0, 12)})\n\n  More.\n- Two\n  things: (${shaE.slice(0, 12)})\n  - one\n  - two\n`
+      ),
+      readFileSync(file, 'utf8').slice(0, 400)
+    );
+
+    // A shallow clone: `git log --diff-filter=A` would answer the boundary commit.
+    commitAll(root, 'chore(release): @qontinui/ui-bridge@0.85.2');
     fragment(root, 'd-fourth.md', ['"@qontinui/ui-bridge": patch']);
     const shallow = path.join(TMP, 'case7-shallow');
     sh(TMP, 'git', ['clone', '-q', '--depth', '1', `file://${root}`, shallow]);

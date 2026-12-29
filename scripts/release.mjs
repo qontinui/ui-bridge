@@ -481,8 +481,12 @@ function changelogSection(plan, release, shas) {
   for (const frag of plan.fragments) {
     if (!(release.name in frag.releases)) continue;
     const sha = shas.get(frag.file);
-    const [first, ...rest] = (frag.body || '(no description)').split('\n');
-    out.push(`- ${first} (${sha})`);
+    // The sha closes the opening paragraph, which may wrap over several lines.
+    const lines = (frag.body || '(no description)').split('\n');
+    const next = lines.findIndex((line, i) => i > 0 && /^\s*($|[-*+] |\d+\. |```)/.test(line));
+    lines[(next === -1 ? lines.length : next) - 1] += ` (${sha})`;
+    const [first, ...rest] = lines;
+    out.push(`- ${first}`);
     for (const line of rest) out.push(line.trim() === '' ? '' : `  ${line}`);
   }
   for (const w of plan.rewrites) {

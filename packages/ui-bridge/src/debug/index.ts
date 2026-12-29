@@ -143,7 +143,6 @@ export {
   type ErrorReport,
 } from './error-state';
 
-// The page's own error reads, over a capture: what its error commands answer
 // The page's error commands. Pass each the page's one capture: a second live
 // capture reads as a replaced one.
 export {
