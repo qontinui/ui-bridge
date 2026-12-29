@@ -8,6 +8,8 @@
  * only the poll was anonymous — making a healthy launch look broken.
  */
 
+import { createServer, type RequestListener, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { waitForUiBridgeRegistration } from './launcher.js';
 import { fakeFetch, jsonResponse, silenceWrites, writtenBy } from './__fixtures__/relay-fetch.js';
@@ -96,4 +98,43 @@ describe('waitForUiBridgeRegistration · auth (U4)', () => {
     expect(result.ok).toBe(false);
     expect(stderrText()).toContain('auth token was rejected');
   });
+});
+
+describe('waitForUiBridgeRegistration · a relay that never answers', () => {
+  let server: Server | undefined;
+
+  /** A real relay on a free port, so the platform's own `fetch` does the waiting. */
+  async function relay(listener: RequestListener): Promise<string> {
+    const started = createServer(listener);
+    server = started;
+    await new Promise<void>((resolve) => started.listen(0, '127.0.0.1', resolve));
+    return `http://127.0.0.1:${(started.address() as AddressInfo).port}`;
+  }
+
+  afterEach(async () => {
+    const started = server;
+    server = undefined;
+    if (!started) return;
+    started.closeAllConnections();
+    await new Promise((resolve) => started.close(resolve));
+  });
+
+  it('gives up at the deadline when the request is accepted and never answered', async () => {
+    let requests = 0;
+    const base = await relay(() => {
+      requests += 1;
+    });
+
+    expect(await waitForUiBridgeRegistration(base, 600)).toEqual({ tabId: null, ok: false });
+    expect(requests).toBe(1);
+  }, 5_000);
+
+  it('gives up at the deadline when the headers arrive and the body never ends', async () => {
+    const base = await relay((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.write('{"data":');
+    });
+
+    expect(await waitForUiBridgeRegistration(base, 600)).toEqual({ tabId: null, ok: false });
+  }, 5_000);
 });

@@ -430,6 +430,10 @@ export function selectOwnTab(
  * `selection` narrows the pick further: `pinnedTabId` returns that tab only,
  * and `expectedOrigin` matches the runner-served `verifiedOrigin`.
  *
+ * Each request is aborted when the time left of `timeoutMs` runs out, its body
+ * read included, so a relay that accepts the connection and never answers
+ * cannot hold the launch past the deadline.
+ *
  * @internal Exported for tests; not part of the package's public surface.
  */
 export async function waitForUiBridgeRegistration(
@@ -449,6 +453,7 @@ export async function waitForUiBridgeRegistration(
       const res = await fetch(url, {
         method: 'GET',
         ...(Object.keys(headers).length > 0 ? { headers } : {}),
+        signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())),
       });
       lastStatus = res.status;
       if (res.ok) {
@@ -459,7 +464,7 @@ export async function waitForUiBridgeRegistration(
         }
       }
     } catch {
-      // ignore — relay may not be ready yet
+      // ignore — relay may not be ready yet, or did not answer before the deadline
     }
     await new Promise((resolve) => setTimeout(resolve, 500));
   }
