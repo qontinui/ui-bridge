@@ -455,6 +455,12 @@ describe('settle flags', () => {
     expect(() => parseArgs([...base, '--expect-selector', ''])).toThrow(InjectCliArgError);
   });
 
+  it('--expect-page-registry maps to options.expectPageRegistry, and is off by default', () => {
+    const opts = buildTransportOptions(parseArgs([...base, '--expect-page-registry']));
+    expect(opts.expectPageRegistry).toBe(true);
+    expect(buildTransportOptions(parseArgs([...base])).expectPageRegistry).toBeUndefined();
+  });
+
   it('omits expectSelector when not given', () => {
     expect(buildTransportOptions(parseArgs([...base])).expectSelector).toBeUndefined();
   });

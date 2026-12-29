@@ -129,6 +129,18 @@ describe('settle follows the registry commands read', () => {
     });
   });
 
+  it('whenSettled on a settled runtime keeps its source when the page takes over in the same task', async () => {
+    const api = await boot();
+    await wait(QUIET);
+    const settled = api.whenSettled();
+    setGlobalRegistry(new UIBridgeRegistry());
+    await expect(settled).resolves.toMatchObject({
+      settled: true,
+      elementCount: 2,
+      registrySource: 'injected',
+    });
+  });
+
   it('an own-DOM seed pass after the swap reports the page registry, not the injected one', async () => {
     const api = await boot();
     const page = new UIBridgeRegistry();
@@ -182,8 +194,22 @@ describe('settle follows the registry commands read', () => {
   it('dispose leaves the page registry installed and stops following it', async () => {
     const api = await boot();
     const page = new UIBridgeRegistry();
+    const stops: Array<ReturnType<typeof vi.fn>> = [];
+    const on = page.on.bind(page);
+    vi.spyOn(page, 'on').mockImplementation((type, listener) => {
+      const stop = vi.fn(on(type, listener));
+      stops.push(stop);
+      return stop;
+    });
     setGlobalRegistry(page);
+    const slot = () =>
+      Object.getOwnPropertyDescriptor(globalThis, Symbol.for('@qontinui/ui-bridge/globalRegistry'));
+    expect(slot()?.get).toBeDefined();
     api.dispose();
+    // The slot is a plain property again, and no listener is left on the page.
+    expect(slot()).toMatchObject({ value: page, writable: true });
+    expect(stops).toHaveLength(2);
+    for (const stop of stops) expect(stop).toHaveBeenCalledTimes(1);
     expect(getGlobalRegistry()).toBe(page);
     register(page, 'a');
     await wait(CAP);
