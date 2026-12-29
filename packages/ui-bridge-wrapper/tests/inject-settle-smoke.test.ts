@@ -50,19 +50,54 @@ const FORM_NEVER_MOUNTS_HTML = `<!doctype html>
 <body><main><h1>Loading…</h1></main></body>
 </html>`;
 
+// A page with its own UI Bridge provider: the markup is there and quiet from the
+// start, and hydration then installs the provider's registry over the injected
+// one, 1200 ms in, past the 400 ms quiet window. It fills `registerAfterMs`
+// later, or never. The stand-in has the two members settling reads.
+const pageRegistryHtml = (registerAfterMs: number | null): string => `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Hydrates late</title></head>
+<body>
+  <main><button type="button" id="go">Go</button></main>
+  <script>
+    setTimeout(function () {
+      var elements = [];
+      var listeners = [];
+      window[Symbol.for('@qontinui/ui-bridge/globalRegistry')] = {
+        getAllElements: function () { return elements; },
+        on: function (type, listener) { listeners.push(listener); return function () {}; },
+      };
+      window.__pageRegistryInstalled = true;
+      var after = ${JSON.stringify(registerAfterMs)};
+      if (after !== null) setTimeout(function () {
+        ['go', 'other', 'third'].forEach(function (id) { elements.push({ id: id, category: 'interactive' }); });
+        listeners.forEach(function (listener) { listener({}); });
+      }, after);
+    }, 1200);
+  </script>
+</body>
+</html>`;
+
 let server: Server;
 let baseUrl: string;
 let formNeverMountsUrl: string;
+let pageRegistryUrl: string;
 
 beforeAll(async () => {
   server = createServer((req, res) => {
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-    res.end(req.url === '/form-never-mounts' ? FORM_NEVER_MOUNTS_HTML : DEFERRED_HTML);
+    const pages: Record<string, string> = {
+      '/form-never-mounts': FORM_NEVER_MOUNTS_HTML,
+      '/page-registry': pageRegistryHtml(1_000),
+      '/page-registry-empty': pageRegistryHtml(null),
+    };
+    res.end(pages[req.url ?? ''] ?? DEFERRED_HTML);
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const addr = server.address() as AddressInfo;
   baseUrl = `http://127.0.0.1:${addr.port}/login`;
   formNeverMountsUrl = `http://127.0.0.1:${addr.port}/form-never-mounts`;
+  pageRegistryUrl = `http://127.0.0.1:${addr.port}/page-registry`;
 });
 
 afterAll(async () => {
@@ -123,6 +158,58 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('inject settle smoke (deferred render)', 
         expect(state.settled).toBe(true);
         // The deferred form contributes interactive controls (2 inputs + button).
         expect(state.elementCount).toBeGreaterThanOrEqual(3);
+      } finally {
+        await transport.close().catch(() => {});
+      }
+    },
+    60_000
+  );
+
+  it(
+    "un-settles when the page's own registry takes over, until that one is filled",
+    async () => {
+      const transport = createTransport({
+        kind: 'injected',
+        options: { targetUrl: pageRegistryUrl, readyTimeoutMs: 30_000, settleQuietMs: 400 },
+      });
+      let captured: InjectedContext | null = null;
+      transport.register('__ctx', (_p: unknown, ctx: unknown) => {
+        captured = ctx as InjectedContext;
+        return true;
+      });
+      try {
+        await transport.ready();
+        await transport.dispatch('__ctx');
+        await captured!.page.waitForFunction(
+          () => Reflect.get(window, '__pageRegistryInstalled') === true
+        );
+        const state = await captured!.whenSettled(20_000);
+        expect(state).toMatchObject({ settled: true, settledByTimeout: false, elementCount: 3 });
+      } finally {
+        await transport.close().catch(() => {});
+      }
+    },
+    60_000
+  );
+
+  it(
+    "ready() refuses a page whose own registry stays empty, and says that is why",
+    async () => {
+      const transport = createTransport({
+        kind: 'injected',
+        options: {
+          targetUrl: `${pageRegistryUrl}-empty`,
+          readyTimeoutMs: 30_000,
+          // Longer than the 1200 ms hydration, so only the cap can settle it.
+          settleQuietMs: 2_000,
+          settleTimeoutMs: 4_000,
+        },
+      });
+      try {
+        await expect(transport.ready()).rejects.toMatchObject({
+          code: 'INJECTED_EXPECT_SELECTOR_UNMET',
+          message: expect.stringContaining("the page's own UI Bridge registry") as string,
+        });
       } finally {
         await transport.close().catch(() => {});
       }

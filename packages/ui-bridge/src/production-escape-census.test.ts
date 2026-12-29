@@ -108,7 +108,7 @@ const PRODUCTION_ESCAPE_BUDGET: Record<string, Counts> = {
   'packages/ui-bridge-scene/src/geometry/visibility.ts': { doubleCast: 1 },
   'packages/ui-bridge-scene/src/registry/runtimes.ts': { doubleCast: 1 },
   'packages/ui-bridge-wrapper/src/timeline-capture.ts': { doubleCast: 1 },
-  'packages/ui-bridge-wrapper/src/transports/injected.ts': { doubleCast: 7 },
+  'packages/ui-bridge-wrapper/src/transports/injected.ts': { doubleCast: 6 },
   'packages/ui-bridge/src/ai/assertions.ts': { doubleCast: 1 },
   'packages/ui-bridge/src/ai/change-tracker.ts': { doubleCast: 2, partialCast: 1 },
   'packages/ui-bridge/src/ai/design-inspector.ts': { doubleCast: 3, partialCast: 1 },

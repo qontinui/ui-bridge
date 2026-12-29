@@ -18,15 +18,22 @@ export interface InjectedRuntimeApi {
    */
   ready: boolean;
   /**
-   * `true` once the DOM has **settled** — a seed pass has registered at least
-   * one interactive element AND no further re-seed has fired for the quiet
-   * window (or the hard settle timeout elapsed). On a client-rendered SPA the
+   * `true` once the DOM has **settled** — the registry that commands read (see
+   * {@link registrySource}) holds at least one interactive element AND neither
+   * a re-seed nor a registration has happened for the quiet window (or the hard
+   * settle timeout elapsed). On a client-rendered SPA the
    * registry is empty at `ready` and fills in as the app paints; `settled` is
    * the signal that the page is actually drivable, so a driver should gate its
    * first snapshot/find on `settled` rather than `ready`. Always becomes `true`
    * eventually (genuinely-empty and never-quiet pages resolve at the timeout).
+   *
+   * It can return to `false`: when the page's own provider installs its
+   * registry after the runtime settled, commands read that registry from then
+   * on, and it must hold elements and go quiet in turn. The hard timeout is not
+   * restarted. A page whose provider is known to mount late sets
+   * {@link InjectedRuntimeConfig.expectPageRegistry}.
    */
-  settled: boolean;
+  readonly settled: boolean;
   /**
    * `true` when the settle was forced by the hard timeout cap rather than the
    * gating condition going quiet. A `settled` runtime with
@@ -34,13 +41,15 @@ export interface InjectedRuntimeApi {
    * content never appeared in time — a driver should treat that as
    * BLOCKED/UNVERIFIED, not a clean settle.
    */
-  settledByTimeout: boolean;
+  readonly settledByTimeout: boolean;
   /**
    * Whether the settle gating condition was met. With no {@link expectSelector}
    * this tracks "≥1 element registered"; with one, "an element matching the
-   * selector exists". On a clean (non-timeout) settle this is always `true`.
+   * selector exists". Never `true` while the page's own registry is empty, nor,
+   * under {@link InjectedRuntimeConfig.expectPageRegistry}, before the page has
+   * one. On a clean (non-timeout) settle this is always `true`.
    */
-  expectSatisfied: boolean;
+  readonly expectSatisfied: boolean;
   /**
    * The expected-selector gate in effect, or `null` if settle gates only on
    * "any content present". When set, settle won't fire until an element matching
@@ -48,8 +57,18 @@ export interface InjectedRuntimeApi {
    * first chrome that paints.
    */
   expectSelector: string | null;
-  /** Interactive and media elements registered as of the most recent seed pass. */
-  elementCount: number;
+  /**
+   * Interactive and media elements in the registry that commands read, as of
+   * the most recent seed pass or registration. Content rows do not count, so
+   * `getControlSnapshot` may list more.
+   */
+  readonly elementCount: number;
+  /**
+   * Which registry answers commands: `'injected'`, the one this runtime seeds
+   * from the DOM, or `'page'`, the one the page's own `UIBridgeProvider`
+   * installed over it.
+   */
+  readonly registrySource: 'injected' | 'page';
   /** SDK version the bundle was built from. */
   version: string;
   /**
@@ -64,6 +83,7 @@ export interface InjectedRuntimeApi {
     elementCount: number;
     settledByTimeout: boolean;
     expectSatisfied: boolean;
+    registrySource: 'injected' | 'page';
   }>;
   /**
    * Run a relay command action against the populated registry — the exact
@@ -129,6 +149,16 @@ export interface InjectedRuntimeConfig {
    * selector is ignored (treated as no gate).
    */
   expectSelector?: string;
+  /**
+   * Set `true` when the page mounts its own `UIBridgeProvider`. The runtime then
+   * does not settle until that provider's registry is the one commands read,
+   * holds an element and has been quiet for {@link settleQuietMs}; without it,
+   * a page that hydrates late settles first on the registry seeded from its
+   * server-rendered DOM. On the hard cap a page that never installed one
+   * settles with `settledByTimeout: true`, `expectSatisfied: false` and
+   * `registrySource: 'injected'`. Default `false`.
+   */
+  expectPageRegistry?: boolean;
   /**
    * Whether the runtime records action history and metrics, for
    * `getActionHistory`, `getMetrics` and an error snapshot's `recentActions`.

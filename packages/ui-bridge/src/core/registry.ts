@@ -2590,6 +2590,58 @@ export function setGlobalRegistry(registry: UIBridgeRegistry): void {
 }
 
 /**
+ * Call `onChange` each time a different registry is installed as the global one
+ * (`null` when the slot is cleared). Returns a function that stops observing.
+ *
+ * Observes the slot itself, as an accessor property, not `setGlobalRegistry`:
+ * the page's provider writes the slot through the page's own copy of this
+ * module, which may be another SDK version. The listener runs inside that
+ * write, so what it throws is swallowed: an observer must not break the page's
+ * provider.
+ */
+export function observeGlobalRegistry(
+  onChange: (registry: UIBridgeRegistry | null) => void
+): () => void {
+  const slot = getRegistrySlot();
+  const previous = Object.getOwnPropertyDescriptor(slot, REGISTRY_KEY);
+  let current = slot[REGISTRY_KEY] ?? null;
+  let observing = true;
+  const get = (): UIBridgeRegistry | null => current;
+  Object.defineProperty(slot, REGISTRY_KEY, {
+    configurable: true,
+    enumerable: previous?.enumerable ?? true,
+    get,
+    set(next: UIBridgeRegistry | null | undefined) {
+      const changed = (next ?? null) !== current;
+      current = next ?? null;
+      // Pass the write on to an observer installed before this one.
+      previous?.set?.call(slot, next);
+      if (!changed || !observing) return;
+      try {
+        onChange(current);
+      } catch {
+        // See above: never into the page's own write.
+      }
+    },
+  });
+  return () => {
+    observing = false;
+    // Another observer installed since still wraps this one: leave the chain.
+    if (Object.getOwnPropertyDescriptor(slot, REGISTRY_KEY)?.get !== get) return;
+    if (previous?.set) {
+      Object.defineProperty(slot, REGISTRY_KEY, previous);
+    } else {
+      Object.defineProperty(slot, REGISTRY_KEY, {
+        configurable: true,
+        enumerable: previous?.enumerable ?? true,
+        writable: true,
+        value: current,
+      });
+    }
+  };
+}
+
+/**
  * Reset the global registry.
  *
  * Clears the live instance and removes the cross-bundle slot so the next

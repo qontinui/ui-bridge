@@ -139,6 +139,90 @@ describe('createSettleTracker', () => {
     expect(t.expectSatisfied).toBe(false);
   });
 
+  describe('restart (another registry took over)', () => {
+    it('drops the settled state and waits for the new registry to go quiet', () => {
+      const t = createSettleTracker({ quietMs: 500, timeoutMs: 10_000 });
+      t.start();
+      t.noteSeed(23);
+      vi.advanceTimersByTime(500);
+      expect(t.settled).toBe(true);
+
+      t.restart();
+      t.noteSeed(0);
+      expect(t.settled).toBe(false);
+      vi.advanceTimersByTime(2_000);
+      expect(t.settled).toBe(false); // empty: no countdown
+
+      t.noteSeed(43);
+      vi.advanceTimersByTime(500);
+      expect(t.settled).toBe(true);
+      expect(t.settledByTimeout).toBe(false);
+      expect(t.elementCount).toBe(43);
+    });
+
+    it('cancels a countdown the old registry armed', () => {
+      const t = createSettleTracker({ quietMs: 500, timeoutMs: 10_000 });
+      t.start();
+      t.noteSeed(23);
+      vi.advanceTimersByTime(499);
+      t.restart();
+      vi.advanceTimersByTime(500);
+      expect(t.settled).toBe(false);
+    });
+
+    it('keeps the original cap, which ran on while settled', () => {
+      const t = createSettleTracker({ quietMs: 500, timeoutMs: 2_000 });
+      t.start();
+      t.noteSeed(23);
+      vi.advanceTimersByTime(1_500);
+      t.restart();
+      t.noteSeed(0);
+      vi.advanceTimersByTime(499);
+      expect(t.settled).toBe(false);
+      vi.advanceTimersByTime(1);
+      expect(t.settled).toBe(true);
+      expect(t.settledByTimeout).toBe(true);
+      expect(t.expectSatisfied).toBe(false);
+    });
+
+    it('the cap elapsing over a clean settle leaves it clean', () => {
+      const t = createSettleTracker({ quietMs: 500, timeoutMs: 2_000 });
+      t.start();
+      t.noteSeed(23);
+      vi.advanceTimersByTime(5_000);
+      expect(t.settled).toBe(true);
+      expect(t.settledByTimeout).toBe(false);
+    });
+
+    it('after the cap has elapsed, settles by timeout on the next pass', () => {
+      const t = createSettleTracker({ quietMs: 500, timeoutMs: 2_000 });
+      t.start();
+      t.noteSeed(23);
+      vi.advanceTimersByTime(5_000);
+      t.restart();
+      expect(t.settled).toBe(false);
+      t.noteSeed(0);
+      expect(t.settled).toBe(true);
+      expect(t.settledByTimeout).toBe(true);
+      expect(t.expectSatisfied).toBe(false);
+    });
+
+    it('a resolved whenSettled stays resolved; a later call waits again', async () => {
+      const t = createSettleTracker({ quietMs: 500, timeoutMs: 10_000 });
+      t.start();
+      const first = t.whenSettled();
+      t.noteSeed(23);
+      vi.advanceTimersByTime(500);
+      await expect(first).resolves.toMatchObject({ settled: true, elementCount: 23 });
+
+      t.restart();
+      const second = t.whenSettled();
+      t.noteSeed(43);
+      vi.advanceTimersByTime(500);
+      await expect(second).resolves.toMatchObject({ settled: true, elementCount: 43 });
+    });
+  });
+
   describe('expected-selector gate (satisfied predicate)', () => {
     it('does NOT settle on unrelated content before the gate is satisfied', () => {
       const t = createSettleTracker({ quietMs: 500, timeoutMs: 10_000 });
