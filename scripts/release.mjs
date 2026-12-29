@@ -482,8 +482,11 @@ function changelogSection(plan, release, shas) {
     if (!(release.name in frag.releases)) continue;
     const sha = shas.get(frag.file);
     // The sha closes the opening paragraph, which may wrap over several lines.
+    // Only what Markdown lets interrupt a paragraph ends one: a number other than 1 does not.
     const lines = (frag.body || '(no description)').split('\n');
-    const next = lines.findIndex((line, i) => i > 0 && /^\s*($|[-*+] |\d+\. |```)/.test(line));
+    const next = lines.findIndex(
+      (line, i) => i > 0 && /^\s*($|[-*+] |1[.)] |```|~~~|\|)/.test(line)
+    );
     lines[(next === -1 ? lines.length : next) - 1] += ` (${sha})`;
     const [first, ...rest] = lines;
     out.push(`- ${first}`);

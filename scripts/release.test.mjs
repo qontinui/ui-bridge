@@ -502,12 +502,23 @@ test(
       ['"@qontinui/ui-bridge": patch'],
       'Two\nthings:\n- one\n- two'
     );
+    const others = {
+      'f-numbered.md': 'Steps:\n1) one',
+      'g-fence.md': 'Run:\n~~~\ncode\n~~~',
+      'h-table.md': 'Cells:\n| a |\n| - |',
+      'i-year.md': 'Since\n2025. It works.',
+    };
+    const shas = Object.entries(others).map(([name, body]) =>
+      fragment(root, name, ['"@qontinui/ui-bridge": patch'], body).slice(0, 12)
+    );
     apply(root);
     assert.ok(
       readFileSync(file, 'utf8').startsWith(
-        `${HEADER}\n\n## 0.85.2\n\n- Wrapped\n  opening. (${shaD.slice(0, 12)})\n\n  More.\n- Two\n  things: (${shaE.slice(0, 12)})\n  - one\n  - two\n`
+        `${HEADER}\n\n## 0.85.2\n\n- Wrapped\n  opening. (${shaD.slice(0, 12)})\n\n  More.\n- Two\n  things: (${shaE.slice(0, 12)})\n  - one\n  - two\n` +
+          `- Steps: (${shas[0]})\n  1) one\n- Run: (${shas[1]})\n  ~~~\n  code\n  ~~~\n` +
+          `- Cells: (${shas[2]})\n  | a |\n  | - |\n- Since\n  2025. It works. (${shas[3]})\n`
       ),
-      readFileSync(file, 'utf8').slice(0, 400)
+      readFileSync(file, 'utf8').slice(0, 900)
     );
 
     // A shallow clone: `git log --diff-filter=A` would answer the boundary commit.

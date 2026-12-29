@@ -209,7 +209,7 @@ function watch(pid: number): Watched {
  * True while the watched process is alive. When its start time was recorded,
  * a live pid with a different start time is a recycled pid, so it reads gone.
  * A zombie (state Z: dead, not yet reaped, as under a container init that does
- * not reap) reads gone too.
+ * not reap) reads gone too, and so does one being reaped (state X).
  */
 function alive(proc: Watched): boolean {
   if (proc.pid <= 0) return false;
@@ -219,7 +219,7 @@ function alive(proc: Watched): boolean {
     if ((err as NodeJS.ErrnoException).code !== 'EPERM') return false;
   }
   const stat = procStat(proc.pid);
-  if (stat?.[0] === 'Z') return false;
+  if (stat?.[0] === 'Z' || stat?.[0] === 'X') return false;
   return proc.startTime === null || stat?.[19] === proc.startTime;
 }
 
@@ -240,8 +240,11 @@ function killLater(proc: Watched): void {
 
 async function waitGone(proc: Watched, ms = 10_000): Promise<boolean> {
   const until = Date.now() + ms;
-  while (alive(proc) && Date.now() < until) await new Promise((r) => setTimeout(r, 100));
-  return !alive(proc);
+  while (alive(proc)) {
+    if (Date.now() >= until) return false;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  return true;
 }
 
 /** Wait for a file a child writes, then return its contents as a pid. */
