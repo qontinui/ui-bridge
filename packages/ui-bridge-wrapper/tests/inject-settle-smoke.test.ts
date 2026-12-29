@@ -193,6 +193,63 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('inject settle smoke (deferred render)', 
   );
 
   it(
+    "with expectPageRegistry, ready() itself waits for the page's late provider",
+    async () => {
+      const transport = createTransport({
+        kind: 'injected',
+        options: {
+          targetUrl: pageRegistryUrl,
+          readyTimeoutMs: 30_000,
+          settleQuietMs: 400,
+          settleTimeoutMs: 20_000,
+          expectPageRegistry: true,
+        },
+      });
+      let captured: InjectedContext | null = null;
+      transport.register('__ctx', (_p: unknown, ctx: unknown) => {
+        captured = ctx as InjectedContext;
+        return true;
+      });
+      try {
+        await transport.ready();
+        await transport.dispatch('__ctx');
+        expect(await captured!.settleState()).toMatchObject({
+          settled: true,
+          settledByTimeout: false,
+          elementCount: 3,
+        });
+      } finally {
+        await transport.close().catch(() => {});
+      }
+    },
+    60_000
+  );
+
+  it(
+    'with expectPageRegistry, ready() refuses a page that never installs a registry',
+    async () => {
+      const transport = createTransport({
+        kind: 'injected',
+        options: {
+          targetUrl: baseUrl,
+          readyTimeoutMs: 30_000,
+          settleTimeoutMs: 4_000,
+          expectPageRegistry: true,
+        },
+      });
+      try {
+        await expect(transport.ready()).rejects.toMatchObject({
+          code: 'INJECTED_EXPECT_SELECTOR_UNMET',
+          message: expect.stringContaining('before the page installed its own') as string,
+        });
+      } finally {
+        await transport.close().catch(() => {});
+      }
+    },
+    60_000
+  );
+
+  it(
     "ready() refuses a page whose own registry stays empty, and says that is why",
     async () => {
       const transport = createTransport({
@@ -203,13 +260,17 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('inject settle smoke (deferred render)', 
           // Longer than the 1200 ms hydration, so only the cap can settle it.
           settleQuietMs: 2_000,
           settleTimeoutMs: 4_000,
+          expectSelector: '#never-mounts',
         },
       });
       try {
-        await expect(transport.ready()).rejects.toMatchObject({
-          code: 'INJECTED_EXPECT_SELECTOR_UNMET',
-          message: expect.stringContaining("the page's own UI Bridge registry") as string,
-        });
+        const refusal = await transport.ready().then(
+          () => null,
+          (error: unknown) => error as { code: string; message: string }
+        );
+        expect(refusal?.code).toBe('INJECTED_EXPECT_SELECTOR_UNMET');
+        expect(refusal?.message).toContain("the page's own UI Bridge registry");
+        expect(refusal?.message).toContain("'#never-mounts'");
       } finally {
         await transport.close().catch(() => {});
       }

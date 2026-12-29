@@ -110,6 +110,14 @@ interface InjectedExtraOptions {
    * page that's missing the control.
    */
   expectSelector?: string;
+  /**
+   * The page mounts its own `UIBridgeProvider`: do not settle on the elements
+   * seeded from the DOM, wait for that provider's registry to hold elements and
+   * go quiet (`InjectedRuntimeConfig.expectPageRegistry`). Without it, a page
+   * that hydrates after its DOM went quiet settles first, and the provider's
+   * registry can then still be empty at the first snapshot. Default false.
+   */
+  expectPageRegistry: boolean;
   /** Bearer token for the auth-gated relay (Variant B). */
   authToken?: string;
   /** Strict per-user tab-scoping metadata for relay heartbeats (Variant B). */
@@ -208,6 +216,7 @@ export class InjectedTransport extends HeadlessTransport {
         typeof raw['expectSelector'] === 'string' && (raw['expectSelector'] as string).length > 0
           ? (raw['expectSelector'] as string)
           : undefined,
+      expectPageRegistry: raw['expectPageRegistry'] === true,
       authToken: typeof raw['authToken'] === 'string' ? (raw['authToken'] as string) : undefined,
       registrationMetadata: isRegistrationMetadata(raw['registrationMetadata'])
         ? (raw['registrationMetadata'] as { userId: string; sessionId: string })
@@ -251,6 +260,7 @@ export class InjectedTransport extends HeadlessTransport {
     if (this.injected.metrics !== undefined) cfg.metrics = this.injected.metrics;
     if (this.injected.expectSelector !== undefined)
       cfg.expectSelector = this.injected.expectSelector;
+    if (this.injected.expectPageRegistry) cfg.expectPageRegistry = true;
     return Object.keys(cfg).length > 0 ? cfg : null;
   }
 
@@ -368,23 +378,29 @@ export class InjectedTransport extends HeadlessTransport {
       // page that the caller would mis-read as a clean snapshot.
       if (state.settledByTimeout && !state.expectSatisfied) {
         const sel = this.injected.expectSelector;
+        const alsoSelector = sel ? ` options.expectSelector was '${sel}'.` : '';
         const baseMessage =
           state.pageRegistry && state.elementCount === 0
             ? `The injected runtime settled at its cap while the page's own UI Bridge ` +
-              `registry, which answers every command, held no interactive element. The ` +
-              `page's provider mounted but registered nothing within the settle cap. ` +
-              `Raise options.settleTimeoutMs for a slow page; otherwise treat as ` +
-              `BLOCKED/UNVERIFIED.`
-            : sel
-              ? `The injected runtime settled at its cap without the expected control ` +
-                `(selector '${sel}') appearing — ${state.elementCount} element(s) were ` +
-                `registered, but none matched. The control may mount slower than the ` +
-                `settle cap (raise options.settleTimeoutMs), the selector may be wrong, ` +
-                `or the inject failed. Treat as BLOCKED/UNVERIFIED, not a clean page.`
-              : `The injected runtime settled at its cap with an empty registry ` +
-                `(0 elements). The page never rendered interactive content within ` +
-                `the settle cap, or the inject failed. Raise options.settleTimeoutMs ` +
-                `for a slow page; otherwise treat as BLOCKED/UNVERIFIED.`;
+              `registry, which answers every command, held no interactive element.` +
+              `${alsoSelector} Raise options.settleTimeoutMs for a slow page; otherwise ` +
+              `treat as BLOCKED/UNVERIFIED.`
+            : this.injected.expectPageRegistry && !state.pageRegistry
+              ? `The injected runtime settled at its cap before the page installed its own ` +
+                `UI Bridge registry, which options.expectPageRegistry waits for.` +
+                `${alsoSelector} The page may have no UIBridgeProvider, or mount it later ` +
+                `than the settle cap (raise options.settleTimeoutMs). Treat as ` +
+                `BLOCKED/UNVERIFIED.`
+              : sel
+                ? `The injected runtime settled at its cap without the expected control ` +
+                  `(selector '${sel}') appearing — ${state.elementCount} element(s) were ` +
+                  `registered, but none matched. The control may mount slower than the ` +
+                  `settle cap (raise options.settleTimeoutMs), the selector may be wrong, ` +
+                  `or the inject failed. Treat as BLOCKED/UNVERIFIED, not a clean page.`
+                : `The injected runtime settled at its cap with an empty registry ` +
+                  `(0 elements). The page never rendered interactive content within ` +
+                  `the settle cap, or the inject failed. Raise options.settleTimeoutMs ` +
+                  `for a slow page; otherwise treat as BLOCKED/UNVERIFIED.`;
 
         // Best-effort structured digest of WHAT actually registered, so callers
         // can distinguish "inject failed / page empty" from "page is healthy but

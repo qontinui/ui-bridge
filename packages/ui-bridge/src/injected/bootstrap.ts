@@ -291,8 +291,11 @@ function isSdkDiagnostic(args: unknown[]): boolean {
     },
     version: typeof __SDK_VERSION__ === 'string' ? __SDK_VERSION__ : 'unknown',
     whenSettled: async (timeoutMs?: number) => {
+      // An already settled state is a snapshot of now, so its source is too: a
+      // swap in this same task must not relabel it.
+      const settledSource = settle.settled ? api.registrySource : undefined;
       const state = await settle.whenSettled(timeoutMs);
-      return { ...state, registrySource: api.registrySource };
+      return { ...state, registrySource: settledSource ?? api.registrySource };
     },
     execute: async (action: string, payload?: unknown) => {
       // A driver that waited for an element and then lists the page must see

@@ -84,7 +84,8 @@ runtime.settled; // DOM went quiet after content appeared — gate here
 runtime.settledByTimeout; // settle was forced by the hard cap, not by quiet
 runtime.expectSatisfied; // the settle gating condition was actually met
 runtime.expectSelector; // the CSS gate in effect, or null
-runtime.elementCount; // interactive and media elements as of the last seed pass (content rows excluded)
+runtime.elementCount; // interactive and media elements in the registry commands read (content rows excluded)
+runtime.registrySource; // which registry that is: 'injected' (seeded from the DOM) or 'page' (the page's own provider)
 runtime.version; // SDK version the bundle was built from
 runtime.dispose(); // tear the runtime down: observer, settle timers, relay, capture; idempotent
 ```
@@ -96,8 +97,15 @@ registry is empty at `ready` and fills in as the app paints:
 
 ```typescript
 const state = await runtime.whenSettled(15_000);
-// { settled, elementCount, settledByTimeout, expectSatisfied }
+// { settled, elementCount, settledByTimeout, expectSatisfied, registrySource }
 ```
+
+On a page that mounts its own `UIBridgeProvider`, that provider's registry
+replaces the seeded one, and commands read it from then on. `settled` then
+returns to `false` until the new registry holds elements and has gone quiet. A
+server-rendered page can go quiet before it hydrates, so when you know the page
+has a provider, set `expectPageRegistry` (below): the runtime then does not
+settle before that provider's registry has.
 
 A result with `settled: true`, `settledByTimeout: true` and
 `expectSatisfied: false` means the expected content never appeared inside the
@@ -154,6 +162,9 @@ const config: InjectedRuntimeConfig = {
   // care about mounts lazily after unrelated chrome. A malformed selector is
   // ignored rather than throwing.
   expectSelector: '#login-form',
+  // The page mounts its own UIBridgeProvider: settle only on its registry.
+  // Default false.
+  expectPageRegistry: true,
   // Action history and metrics for the driver's own actions. Default true.
   metrics: true,
 };

@@ -378,6 +378,10 @@ Optional:
                                mounts lazily after unrelated chrome. If it never appears
                                before --settle-timeout, ready() fails with a BLOCKED error
                                instead of returning a control-less page.
+  --expect-page-registry       The page mounts its own UIBridgeProvider: don't settle until
+                               that provider's registry holds elements and went quiet. Use
+                               it when a server-rendered page hydrates late; without it the
+                               first snapshot can come back empty.
   --viewport <WxH>             Viewport size in CSS pixels, e.g. 1280x720 (default 1280x720).
                                Each side 1..8192 CSS pixels.
   --launch-arg <arg>           Extra Chromium command-line argument (repeatable),
@@ -463,6 +467,8 @@ export interface InjectCliArgs {
   /** When false (via --no-metrics), the in-page runtime records no action history. */
   metrics: boolean;
   expectSelector: string | null;
+  /** `--expect-page-registry`: settle only on the page's own provider registry. */
+  expectPageRegistry: boolean;
   appId: string | null;
   appName: string | null;
   tabId: string | null;
@@ -601,6 +607,7 @@ export function parseArgs(argv: string[]): InjectCliArgs {
     settleTimeoutMs: null,
     metrics: true,
     expectSelector: null,
+    expectPageRegistry: false,
     appId: null,
     appName: null,
     tabId: null,
@@ -765,6 +772,9 @@ export function parseArgs(argv: string[]): InjectCliArgs {
         args.expectSelector = raw;
         break;
       }
+      case '--expect-page-registry':
+        args.expectPageRegistry = true;
+        break;
       // The three capture axes. Each occurrence may carry a comma-separated
       // list and every occurrence appends; `validateArgs` then allows more than
       // one value only under --capture-matrix, where they are an axis.
@@ -1059,6 +1069,7 @@ export function buildTransportOptions(args: InjectCliArgs): Record<string, unkno
   if (args.settleTimeoutMs !== null) options.settleTimeoutMs = args.settleTimeoutMs;
   if (!args.metrics) options.metrics = false;
   if (args.expectSelector !== null) options.expectSelector = args.expectSelector;
+  if (args.expectPageRegistry) options.expectPageRegistry = true;
   if (args.appId) options.appId = args.appId;
   if (args.appName) options.appName = args.appName;
   if (args.tabId) options.tabId = args.tabId;
