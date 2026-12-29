@@ -447,13 +447,17 @@ export async function waitForUiBridgeRegistration(
   const headers: Record<string, string> = {};
   if (auth?.authToken) headers.Authorization = `Bearer ${auth.authToken}`;
   if (auth?.callerUserId) headers['X-Caller-User-Id'] = auth.callerUserId;
+  // What is left of the wait, as a timer accepts it: a whole number of
+  // milliseconds a signed 32-bit integer holds, whatever `timeoutMs` was.
+  const timeLeftMs = (): number =>
+    Math.min(2 ** 31 - 1, Math.max(1, Math.ceil(deadline - Date.now())));
   let lastStatus: number | null = null;
   while (Date.now() < deadline) {
     try {
       const res = await fetch(url, {
         method: 'GET',
         ...(Object.keys(headers).length > 0 ? { headers } : {}),
-        signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())),
+        signal: AbortSignal.timeout(timeLeftMs()),
       });
       lastStatus = res.status;
       if (res.ok) {
@@ -466,7 +470,7 @@ export async function waitForUiBridgeRegistration(
     } catch {
       // ignore — relay may not be ready yet, or did not answer before the deadline
     }
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    await new Promise((resolve) => setTimeout(resolve, Math.min(500, timeLeftMs())));
   }
   // Surface the auth failure rather than letting it masquerade as "no tab
   // ever registered" — the single most confusing failure this CLI can emit.

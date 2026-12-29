@@ -1,14 +1,15 @@
 /**
  * A typed `fetch` fake for the launcher's registration poll: each call is
  * answered with a REAL `Response` (so `ok`, `status` and `json()` behave as the
- * platform's do), and the URL and headers it carried are recorded.
+ * platform's do), and the URL, headers and abort signal it carried are recorded.
  */
 import { vi } from 'vitest';
 
-/** One request the fake received: its URL, and its headers as the caller spelled them. */
+/** One request the fake received: its URL, its headers as the caller spelled them, and its signal. */
 export interface FetchCall {
   url: string;
   headers: Record<string, string>;
+  signal?: AbortSignal | null;
 }
 
 /** A JSON `Response` with `status` (so `ok` is `status` in 200-299). */
@@ -44,7 +45,7 @@ function headersOf(init: RequestInit | undefined): Record<string, string> {
 export function fakeFetch(answer: (call: FetchCall) => Response) {
   const calls: FetchCall[] = [];
   const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
-    const call = { url: urlOf(input), headers: headersOf(init) };
+    const call = { url: urlOf(input), headers: headersOf(init), signal: init?.signal };
     calls.push(call);
     return answer(call);
   });

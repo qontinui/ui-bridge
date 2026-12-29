@@ -100,6 +100,31 @@ describe('waitForUiBridgeRegistration · auth (U4)', () => {
   });
 });
 
+describe('waitForUiBridgeRegistration · waits no timer accepts as given', () => {
+  const realFetch = globalThis.fetch;
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+  });
+
+  it.each([1_500.5, 2 ** 31, 2 ** 32, Number.POSITIVE_INFINITY])(
+    'still polls when the wait is %s ms',
+    async (timeoutMs) => {
+      const { fetch: stub, calls } = fakeFetch(({ signal }) => {
+        signal?.throwIfAborted();
+        return jsonResponse({ data: { tabs: [{ tabId: 'tab-open' }] } });
+      });
+      globalThis.fetch = stub;
+
+      const result = await waitForUiBridgeRegistration(BASE, timeoutMs);
+
+      expect(result).toEqual({ tabId: 'tab-open', ok: true });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(calls[0]!.signal?.aborted).toBe(false);
+    },
+    5_000
+  );
+});
+
 describe('waitForUiBridgeRegistration · a relay that never answers', () => {
   let server: Server | undefined;
 
@@ -125,7 +150,10 @@ describe('waitForUiBridgeRegistration · a relay that never answers', () => {
       requests += 1;
     });
 
+    const startedAt = Date.now();
     expect(await waitForUiBridgeRegistration(base, 600)).toEqual({ tabId: null, ok: false });
+    // Under the 500 ms retry pause that used to follow the last request.
+    expect(Date.now() - startedAt).toBeLessThan(600 + 450);
     expect(requests).toBe(1);
   }, 5_000);
 
