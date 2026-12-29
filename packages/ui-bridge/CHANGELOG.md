@@ -1,5 +1,15 @@
 <!-- Written by scripts/release.mjs from .changeset fragments; do not edit by hand. -->
 
+## 0.95.0
+
+- Export the page's error reads from the debug entry and so the package root (`pageHealthReport`, (c731eab0441e)
+  `pageErrorSnapshots`, `pageErrorReport`, `pageStartErrorSession`,
+  `pageEndErrorSession`, `pageErrorSessions`, `pageCaptureBaseline`,
+  `pageCompareBaseline`), with the `InstrumentUnavailable` type they answer when a
+  read is UNKNOWN. Their baselines and error session history now live in one
+  holder on `globalThis`, so two copies of the module (the ESM and CJS builds, or
+  two entry points bundled separately) share them.
+
 ## 0.94.0
 
 - The action history and metrics routes say when no metrics collector runs. `GET /debug/action-history` used to answer an empty list when the page collects no metrics (the `debug` feature is off, or the registry given to `createHandlers` supplies none). It now answers `success: false` with `code: UB-OBS-PRODUCER-NOT-RUN` and `data.failureDetails.errorCode: METRICS_UNAVAILABLE`, in process and over the relay. A client that read the empty list as "no actions" gets a refusal instead. (7d8b7e8b21de)
