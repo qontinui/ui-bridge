@@ -18,6 +18,11 @@
  * `settledByTimeout` + `expectSatisfied: false`, so the driver can distinguish a
  * clean settle from "the expected control never appeared".
  *
+ * Settling is not final. When the page's own registry replaces the one the
+ * caller was reporting on, the caller says so with `restart()`: the tracker is
+ * unsettled again until the new registry's passes go quiet. The hard cap is not
+ * restarted; it runs from `start()`, also while the tracker is settled.
+ *
  * Pure and DOM-free: it's driven by `noteSeed(elementCount, satisfied?)` (one
  * call per seed pass) plus the ambient timer functions, so it unit-tests cleanly
  * under fake timers and carries no dependency on `document` / `MutationObserver`.
@@ -78,6 +83,13 @@ export interface SettleTracker {
    */
   noteSeed(elementCount: number, satisfied?: boolean): void;
   /**
+   * The passes now describe another registry: drop the settled state and wait
+   * for a quiet window again. Follow with `noteSeed` for the new registry. Once
+   * the hard cap has elapsed that `noteSeed` settles at once, by timeout. A
+   * `whenSettled` promise already resolved stays so; a pending one keeps waiting.
+   */
+  restart(): void;
+  /**
    * Resolve when settled, or after `timeoutMs` (defaults to the construction
    * `timeoutMs`). Resolves immediately if already settled. The resolved value
    * reflects the state at resolution time, so a timed-out wait reports
@@ -96,6 +108,7 @@ export function createSettleTracker(options: SettleTrackerOptions): SettleTracke
   let lastSatisfied = false;
   let quietTimer: ReturnType<typeof setTimeout> | null = null;
   let capTimer: ReturnType<typeof setTimeout> | null = null;
+  let capElapsed = false;
   const waiters: Array<(s: SettleState) => void> = [];
 
   const snapshot = (): SettleState => ({
@@ -123,7 +136,6 @@ export function createSettleTracker(options: SettleTrackerOptions): SettleTracke
     settled = true;
     settledByTimeout = viaTimeout;
     clearQuiet();
-    clearCap();
     const s = snapshot();
     while (waiters.length) {
       const resolve = waiters.shift();
@@ -145,13 +157,21 @@ export function createSettleTracker(options: SettleTrackerOptions): SettleTracke
       return lastSatisfied;
     },
     start() {
-      if (settled || capTimer) return;
-      capTimer = setTimeout(() => markSettled(true), timeoutMs);
+      if (capElapsed || capTimer) return;
+      capTimer = setTimeout(() => {
+        capTimer = null;
+        capElapsed = true;
+        markSettled(true);
+      }, timeoutMs);
     },
     noteSeed(count: number, satisfied?: boolean) {
       elementCount = count;
       lastSatisfied = satisfied ?? count > 0;
       if (settled) return;
+      if (capElapsed) {
+        markSettled(true);
+        return;
+      }
       // Arm the quiet countdown only while the gating condition holds; each
       // satisfied pass resets it (the gated DOM is still changing). If a pass is
       // NOT satisfied, cancel any pending countdown — we're not settled-eligible
@@ -162,6 +182,11 @@ export function createSettleTracker(options: SettleTrackerOptions): SettleTracke
       } else {
         clearQuiet();
       }
+    },
+    restart() {
+      settled = false;
+      settledByTimeout = false;
+      clearQuiet();
     },
     whenSettled(customTimeoutMs?: number) {
       if (settled) return Promise.resolve(snapshot());

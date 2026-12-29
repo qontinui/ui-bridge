@@ -126,7 +126,7 @@ interface InjectedExtraOptions {
 export interface InjectedSettleState {
   /** True once the DOM has settled (gated quiet window, or the hard cap). */
   settled: boolean;
-  /** Interactive and media elements registered as of the most recent seed pass. */
+  /** Interactive and media elements in the registry that commands read. */
   elementCount: number;
   /** True when settle was forced by the cap rather than a clean quiet window. */
   settledByTimeout: boolean;
@@ -314,37 +314,40 @@ export class InjectedTransport extends HeadlessTransport {
     // case the page realm wedged.
     if (this.injected.waitForSettle) {
       let state: {
-        settled: boolean;
         settledByTimeout: boolean;
         expectSatisfied: boolean;
         elementCount: number;
+        /** The page's own provider registry is the one commands read. */
+        pageRegistry: boolean;
       };
       try {
-        await page.waitForFunction(
-          () =>
-            (window as unknown as { __uiBridgeInjected?: { settled?: boolean } }).__uiBridgeInjected
-              ?.settled === true,
+        // One read, not a wait and then a read: the runtime un-settles when the
+        // page's provider installs its registry, which can fall between two.
+        const settledState = await page.waitForFunction(
+          () => {
+            const api = (
+              window as unknown as {
+                __uiBridgeInjected?: {
+                  settled?: boolean;
+                  settledByTimeout?: boolean;
+                  expectSatisfied?: boolean;
+                  elementCount?: number;
+                  registrySource?: 'injected' | 'page';
+                };
+              }
+            ).__uiBridgeInjected;
+            if (api?.settled !== true) return false;
+            return {
+              settledByTimeout: api.settledByTimeout === true,
+              expectSatisfied: api.expectSatisfied === true,
+              elementCount: api.elementCount ?? 0,
+              pageRegistry: api.registrySource === 'page',
+            };
+          },
           undefined,
           { timeout: this.injected.readyTimeoutMs }
         );
-        state = await page.evaluate(() => {
-          const api = (
-            window as unknown as {
-              __uiBridgeInjected?: {
-                settled?: boolean;
-                settledByTimeout?: boolean;
-                expectSatisfied?: boolean;
-                elementCount?: number;
-              };
-            }
-          ).__uiBridgeInjected;
-          return {
-            settled: api?.settled === true,
-            settledByTimeout: api?.settledByTimeout === true,
-            expectSatisfied: api?.expectSatisfied === true,
-            elementCount: api?.elementCount ?? 0,
-          };
-        });
+        state = (await settledState.jsonValue()) as typeof state;
       } catch (cause) {
         throw new WrapperTransportError(
           'INJECTED_RUNTIME_NOT_SETTLED',
@@ -359,21 +362,29 @@ export class InjectedTransport extends HeadlessTransport {
       // The runtime settled, but distinguish a clean settle from "the cap fired
       // while the gating condition was still unmet". With an expectSelector that
       // means the target control never appeared; without one it means the page
-      // stayed empty. Either way the page is NOT drivable — surface it as a
-      // structured error rather than handing back a control-less page that the
-      // caller would mis-read as a clean snapshot.
+      // stayed empty; and on a page with its own provider it can mean that the
+      // provider registered nothing. In each case the page is NOT drivable —
+      // surface it as a structured error rather than handing back a control-less
+      // page that the caller would mis-read as a clean snapshot.
       if (state.settledByTimeout && !state.expectSatisfied) {
         const sel = this.injected.expectSelector;
-        const baseMessage = sel
-          ? `The injected runtime settled at its cap without the expected control ` +
-            `(selector '${sel}') appearing — ${state.elementCount} element(s) were ` +
-            `registered, but none matched. The control may mount slower than the ` +
-            `settle cap (raise options.settleTimeoutMs), the selector may be wrong, ` +
-            `or the inject failed. Treat as BLOCKED/UNVERIFIED, not a clean page.`
-          : `The injected runtime settled at its cap with an empty registry ` +
-            `(0 elements). The page never rendered interactive content within ` +
-            `the settle cap, or the inject failed. Raise options.settleTimeoutMs ` +
-            `for a slow page; otherwise treat as BLOCKED/UNVERIFIED.`;
+        const baseMessage =
+          state.pageRegistry && state.elementCount === 0
+            ? `The injected runtime settled at its cap while the page's own UI Bridge ` +
+              `registry, which answers every command, held no interactive element. The ` +
+              `page's provider mounted but registered nothing within the settle cap. ` +
+              `Raise options.settleTimeoutMs for a slow page; otherwise treat as ` +
+              `BLOCKED/UNVERIFIED.`
+            : sel
+              ? `The injected runtime settled at its cap without the expected control ` +
+                `(selector '${sel}') appearing — ${state.elementCount} element(s) were ` +
+                `registered, but none matched. The control may mount slower than the ` +
+                `settle cap (raise options.settleTimeoutMs), the selector may be wrong, ` +
+                `or the inject failed. Treat as BLOCKED/UNVERIFIED, not a clean page.`
+              : `The injected runtime settled at its cap with an empty registry ` +
+                `(0 elements). The page never rendered interactive content within ` +
+                `the settle cap, or the inject failed. Raise options.settleTimeoutMs ` +
+                `for a slow page; otherwise treat as BLOCKED/UNVERIFIED.`;
 
         // Best-effort structured digest of WHAT actually registered, so callers
         // can distinguish "inject failed / page empty" from "page is healthy but

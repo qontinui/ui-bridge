@@ -14,6 +14,7 @@ const INJECTED_COLD_BOOT = [
   'src/control/text-visibility.transports.test.ts',
   'src/core/navigation-url.test.ts',
   'src/injected/bootstrap.capture.test.ts',
+  'src/injected/bootstrap.page-registry.arming.test.tsx',
   'src/injected/content-dropped.bootstrap.arming.test.ts',
   'src/injected/control-batch.arming.test.ts',
   'src/injected/control-batch.parity.test.ts',

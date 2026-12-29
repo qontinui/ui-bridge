@@ -23,6 +23,10 @@
  *   5. (Relay variant) `startRelayClient(...)` when the driver injected a
  *      `window.__uiBridgeInjectedConfig.uiBridgeBase`.
  *
+ * On a page with its own `UIBridgeProvider`, the provider replaces 1's global
+ * registry with its own, empty at first, and every command then reads that one.
+ * `settled` and `elementCount` follow: they describe the registry commands read.
+ *
  * `dispose()` undoes 1, 2, 4 and 5 (each only while it is still this
  * runtime's), so a runtime can be removed from a page it should not stay on.
  *
@@ -35,6 +39,7 @@
 
 import {
   UIBridgeRegistry,
+  observeGlobalRegistry,
   resetGlobalRegistryIfOwnedBy,
   setGlobalRegistry,
 } from '../core/registry';
@@ -178,13 +183,54 @@ function isSdkDiagnostic(args: unknown[]): boolean {
     }
   };
 
-  const mirrorSettleState = (): void => {
-    api.settled = settle.settled;
-    api.settledByTimeout = settle.settledByTimeout;
-    api.expectSatisfied = settle.expectSatisfied;
-  };
+  const expectPageRegistry = cfg?.expectPageRegistry === true;
 
   let disposed = false;
+  let started = false;
+
+  // The page's own registry, once it has replaced this runtime's as the global
+  // one. Commands read the global registry, so settling is judged on it.
+  let pageRegistry: UIBridgeRegistry | null = null;
+  let unfollowPage: (() => void) | null = null;
+  const noteRegistry = (): void => {
+    // Before `start()` nothing is timed; its first seed pass reports.
+    if (!started) return;
+    const elements = (pageRegistry ?? registry).getAllElements();
+    // Content rows do not count, as in `observeAndSeed`'s `onSeed`.
+    const elementCount = elements.filter((e) => e.category !== 'content').length;
+    const met = expectSelector ? expectMatches() : elementCount > 0;
+    // A selector is matched against the DOM, so it cannot speak for a page
+    // registry that holds nothing yet.
+    const populated = pageRegistry ? elements.length > 0 : !expectPageRegistry;
+    settle.noteSeed(elementCount, met && populated);
+  };
+  // A mount registers its elements one event each: count them once.
+  let noteQueued = false;
+  const queueNote = (): void => {
+    if (noteQueued) return;
+    noteQueued = true;
+    queueMicrotask(() => {
+      noteQueued = false;
+      if (!disposed) noteRegistry();
+    });
+  };
+  const stopObservingGlobal = observeGlobalRegistry((next) => {
+    // A cleared slot holds no registry to follow; whatever fills it is.
+    if (!next) return;
+    unfollowPage?.();
+    unfollowPage = null;
+    pageRegistry = next === registry ? null : next;
+    settle.restart();
+    if (pageRegistry) {
+      const unsubscribe = [
+        pageRegistry.on('element:registered', queueNote),
+        pageRegistry.on('element:unregistered', queueNote),
+      ];
+      unfollowPage = () => unsubscribe.forEach((stop) => stop());
+    }
+    noteRegistry();
+  });
+
   let disconnectObserver: SeedObserver | null = null;
   let relay: RelayClientHandle | undefined;
 
@@ -195,6 +241,9 @@ function isSdkDiagnostic(args: unknown[]): boolean {
     disconnectObserver?.();
     disconnectObserver = null;
     settle.dispose();
+    stopObservingGlobal();
+    unfollowPage?.();
+    unfollowPage = null;
     unsubscribeMetrics.forEach((unsubscribe) => unsubscribe());
     relay?.stop();
     relay = undefined;
@@ -224,13 +273,27 @@ function isSdkDiagnostic(args: unknown[]): boolean {
 
   const api: InjectedRuntimeApi = {
     ready: false,
-    settled: false,
-    settledByTimeout: false,
-    expectSatisfied: false,
+    get settled() {
+      return settle.settled;
+    },
+    get settledByTimeout() {
+      return settle.settledByTimeout;
+    },
+    get expectSatisfied() {
+      return settle.expectSatisfied;
+    },
     expectSelector,
-    elementCount: 0,
+    get elementCount() {
+      return settle.elementCount;
+    },
+    get registrySource() {
+      return pageRegistry ? 'page' : 'injected';
+    },
     version: typeof __SDK_VERSION__ === 'string' ? __SDK_VERSION__ : 'unknown',
-    whenSettled: (timeoutMs?: number) => settle.whenSettled(timeoutMs),
+    whenSettled: async (timeoutMs?: number) => {
+      const state = await settle.whenSettled(timeoutMs);
+      return { ...state, registrySource: api.registrySource };
+    },
     execute: async (action: string, payload?: unknown) => {
       // A driver that waited for an element and then lists the page must see
       // it, not the registry as it was before the re-seed's debounce ran out.
@@ -245,24 +308,15 @@ function isSdkDiagnostic(args: unknown[]): boolean {
   function start(): void {
     // Begin the settle hard-timeout cap as soon as observation starts.
     settle.start();
-    // Populate + keep the registry live from the bare DOM. Each seed pass feeds
-    // the settle tracker, which flips `settled` once the gated DOM quiets after
-    // content appears (or the cap elapses) and mirrors state onto the api. When
+    started = true;
+    // Populate + keep the registry live from the bare DOM. Each seed pass is
+    // page activity, so it feeds the settle tracker, which flips `settled` once
+    // the gated DOM quiets after content appears (or the cap elapses). When
     // an expected-selector gate is set, a pass is only "satisfied" once that
     // selector matches — so settle waits for the TARGET control, not just any
-    // content.
-    disconnectObserver = observeAndSeed(registry, document.body, {
-      onSeed: (elementCount) => {
-        api.elementCount = elementCount;
-        settle.noteSeed(elementCount, expectSelector ? expectMatches() : undefined);
-        mirrorSettleState();
-      },
-    });
+    // content. The count reported is the one of the registry commands read.
+    disconnectObserver = observeAndSeed(registry, document.body, { onSeed: noteRegistry });
     api.ready = true;
-    // The quiet/cap timers flip `settle.settled` asynchronously; mirror state
-    // onto the api when it resolves so `window.__uiBridgeInjected.*` is current
-    // even between seed passes.
-    void settle.whenSettled().then(mirrorSettleState);
 
     // Variant B — register as a relay tab when a base was injected.
     if (cfg?.uiBridgeBase) {
