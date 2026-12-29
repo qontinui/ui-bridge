@@ -35,11 +35,30 @@ const made: string[] = [];
 /** Processes a test started (hosts, and sleepers by pid); killed before cleanup. */
 const started: { kill: () => void | Promise<unknown> }[] = [];
 afterEach(async () => {
-  // Kill, then wait for each to go, so the rmSync below does not race a dying
-  // process's handles on its cwd (EBUSY on Windows).
+  // Kill, then wait for each to go: a live process keeps its cwd from being
+  // removed on Windows. removeDir covers the moment after its pid is gone.
   for (const proc of started.splice(0)) await proc.kill();
-  for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true });
-}, 30_000); // up to 5 s per started process, above vitest's 10 s hook default
+  for (const dir of made.splice(0)) await removeDir(dir);
+}, 30_000); // up to 5 s per started process and 10 s per directory; vitest's default is 10 s
+
+/**
+ * Remove a directory a killed process was running in. On Windows its handle on
+ * that directory can outlive its pid for a moment, and until then the removal
+ * fails with EPERM or EBUSY, so those are retried; anything else throws at once.
+ */
+async function removeDir(dir: string, ms = 10_000): Promise<void> {
+  const until = Date.now() + ms;
+  for (;;) {
+    try {
+      rmSync(dir, { recursive: true, force: true });
+      return;
+    } catch (err) {
+      const { code } = err as NodeJS.ErrnoException;
+      if ((code !== 'EPERM' && code !== 'EBUSY') || Date.now() >= until) throw err;
+    }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
 
 /** A package whose inputs are all at +0 and whose one output is at +60: fresh. */
 function fakePackage(): string {
