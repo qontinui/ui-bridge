@@ -80,6 +80,13 @@ in dependency order, and reads each one back from the registry. A package npm
 has never held is reported as `first-publish-pending` and left untagged until it
 has been bootstrapped (`publish.yml`'s `first-publish` job).
 
+**Tag a landed release before you change what `release:apply` writes.**
+`release:tag` re-runs the current script's apply on the release commit's parent
+and refuses the commit when the result differs. A change to the changelog
+format, for example, that lands while a release is still untagged makes
+`release:tag` on current main refuse that version. To recover, land a fragment
+naming each refused package, then cut a new release and tag it.
+
 ## What CI checks
 
 `npm run release:check` (CI's `Release fragments and version cells` step)
