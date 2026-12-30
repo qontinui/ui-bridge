@@ -26,7 +26,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { deflateSync, inflateSync } from 'node:zlib';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -153,13 +153,32 @@ let picRequests = 0;
 let url: string;
 let dir: string;
 
+/**
+ * Resolves once the timeline has written its first frame. The `<picture>`
+ * candidate is held back until then: a first screenshot on a loaded host can
+ * take longer than the emulated latency, and would then already show the
+ * candidate. A first frame that never comes releases the candidate after 5 s,
+ * inside the override's own 10 s decode budget, so the failed frame is what the
+ * run reports, not an override that timed out waiting for it.
+ */
+async function firstTimelineFrame(): Promise<void> {
+  const path = join(dir, 'tl', 'frame-1.png');
+  const giveUpAt = Date.now() + 5_000;
+  while (!existsSync(path) && Date.now() < giveUpAt) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
 beforeAll(async () => {
-  server = createServer((req, res) => {
+  server = createServer(async (req, res) => {
     if (req.url?.startsWith('/orig.png')) {
       res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'no-store' });
       res.end(RED);
     } else if (req.url?.startsWith('/cand.png')) {
-      if (req.url === '/cand.png?pic') picRequests += 1;
+      if (req.url === '/cand.png?pic') {
+        picRequests += 1;
+        await firstTimelineFrame();
+      }
       res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'no-store' });
       res.end(GREEN);
     } else {
@@ -285,8 +304,9 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('in-situ asset override (real Chromium)',
       target: { inPicture: true },
       ready: { currentSrc: `${url}cand.png?pic` },
     });
-    // The same load-monotone lower bound as `swapMs` above: Chromium's emulated
-    // 600 ms latency, which load can only lengthen.
+    // The same load-monotone lower bound as `swapMs` above. `swapMs` is the
+    // clean measure of the latency: a first frame slower than 600 ms holds this
+    // candidate back by itself.
     expect(tl.during.answeredAtMs).toBeGreaterThanOrEqual(600);
     expect(tl.frames.map((f) => f.offsetMs)).toEqual(
       [...tl.frames.map((f) => f.offsetMs)].sort((a, b) => a - b)
