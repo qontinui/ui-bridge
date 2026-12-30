@@ -1254,23 +1254,9 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
         return false;
       }
 
-      // Persist-while-mounted opt-in: either the hook-wide option or a
-      // per-element `data-ui-bridge-persist="true"` attribute bypasses the
-      // visibility gate. The element is still subject to exclude selectors
-      // and the interactive-selector match below — only the "looks
-      // invisible right now" heuristic is relaxed. Used for sidebar nav
-      // items hidden behind a collapse animation (opacity:0 / max-height:0)
-      // that must stay discoverable for UI Bridge clients regardless of
-      // the group's expanded/collapsed visual state.
-      const isPersistent =
-        persistWhileMounted || element.getAttribute(UI_BRIDGE_PERSIST_ATTR) === 'true';
-
-      // Check visibility
-      if (!includeHidden && !isPersistent && !isElementVisible(element)) {
-        return false;
-      }
-
-      // Check exclude selectors
+      // Check exclude selectors. These refusals read no style or layout, so they
+      // run before the visibility gate at the end, which does: an excluded
+      // subtree that re-renders on every frame must not cost a layout read.
       for (const selector of excludeSelectors) {
         if (element.matches(selector)) {
           return false;
@@ -1286,11 +1272,29 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
       }
 
       // Check if matches the interactive selectors or an interactive role
-      return matchesNonRoleOrRole(
-        element,
-        autoRegisterNonRoleSelector(includeSelectors),
-        AUTO_REGISTER_ROLES
-      );
+      if (
+        !matchesNonRoleOrRole(
+          element,
+          autoRegisterNonRoleSelector(includeSelectors),
+          AUTO_REGISTER_ROLES
+        )
+      ) {
+        return false;
+      }
+
+      // Persist-while-mounted opt-in: either the hook-wide option or a
+      // per-element `data-ui-bridge-persist="true"` attribute bypasses the
+      // visibility gate. The element is still subject to exclude selectors
+      // and the interactive-selector match above — only the "looks
+      // invisible right now" heuristic is relaxed. Used for sidebar nav
+      // items hidden behind a collapse animation (opacity:0 / max-height:0)
+      // that must stay discoverable for UI Bridge clients regardless of
+      // the group's expanded/collapsed visual state.
+      const isPersistent =
+        persistWhileMounted || element.getAttribute(UI_BRIDGE_PERSIST_ATTR) === 'true';
+
+      // Check visibility
+      return includeHidden || isPersistent || isElementVisible(element);
     },
     [includeHidden, includeSelectors, excludeSelectors, persistWhileMounted]
   );
