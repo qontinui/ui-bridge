@@ -163,12 +163,22 @@ const WITH_NETWORK_AND_RESOURCE_ERRORS: BrowserCaptureConfig = {
   resourceErrors: true,
 };
 
-/** An entry the browser records after install: it started just before now and finishes now. */
-function liveEntry(name: string, responseStatus: number, initiatorType = 'fetch'): Entry {
+/**
+ * An entry the browser records after install: it finishes now. It started just
+ * before now, or at `startTime`. A test whose failure was already REPORTED must
+ * pass the time its request started: a real request starts before its report,
+ * and on a loaded host "just before now" can be long after it.
+ */
+function liveEntry(
+  name: string,
+  responseStatus: number,
+  initiatorType = 'fetch',
+  startTime?: number
+): Entry {
   const now = performance.now();
   return {
     ...resourceEntry(name, responseStatus, initiatorType),
-    startTime: now - 2,
+    startTime: startTime ?? now - 2,
     responseEnd: now,
   };
 }
@@ -360,9 +370,10 @@ describe('resource-status capture', () => {
     );
     const capture = install(WITH_NETWORK_AND_RESOURCE_ERRORS);
     await settle();
+    const startTime = performance.now();
     await window.fetch('https://app.example.com/api/v1/sessions');
     FakePerformanceObserver.record('resource', [
-      liveEntry('https://app.example.com/api/v1/sessions', 503),
+      liveEntry('https://app.example.com/api/v1/sessions', 503, 'fetch', startTime),
     ]);
     // Deduplicated at emission: every consumer sees one event for one failure.
     expect(capture.getByType('network')).toHaveLength(1);
@@ -382,8 +393,9 @@ describe('resource-status capture', () => {
       networkOptions: { ignorePatterns: [] },
     });
     await settle();
+    const startTime = performance.now();
     await window.fetch(url);
-    FakePerformanceObserver.record('resource', [liveEntry(url, 429)]);
+    FakePerformanceObserver.record('resource', [liveEntry(url, 429, 'fetch', startTime)]);
     // Live: one event for one failure (the network capture's).
     expect(first.getByType('network')).toHaveLength(1);
     expect(statusFor(first, url)).toHaveLength(0);
@@ -422,13 +434,14 @@ describe('resource-status capture', () => {
     const url = 'https://app.example.com/api/v1/twice';
     const capture = install(WITH_NETWORK_AND_RESOURCE_ERRORS);
     await settle();
+    const startTime = performance.now();
     await window.fetch(url);
     // An entry that finished before install (responseEnd 15) is its own
     // failure, whenever the observer delivers it: emitted, report untouched.
     FakePerformanceObserver.record('resource', [resourceEntry(url, 503)]);
     expect(statusFor(capture, url)).toHaveLength(1);
     // The live one is the network report's: consumed.
-    FakePerformanceObserver.record('resource', [liveEntry(url, 503)]);
+    FakePerformanceObserver.record('resource', [liveEntry(url, 503, 'fetch', startTime)]);
     expect(statusFor(capture, url)).toHaveLength(1);
     // A report recorded before a later request started is not that request's:
     // the later entry is emitted, and the leftover report stays unconsumed.
@@ -450,10 +463,11 @@ describe('resource-status capture', () => {
     const img = document.createElement('img');
     img.src = 'https://app.example.com/missing.png';
     document.body.appendChild(img);
+    const startTime = performance.now();
     img.dispatchEvent(new Event('error'));
     img.remove();
     FakePerformanceObserver.record('resource', [
-      liveEntry('https://app.example.com/missing.png', 404, 'img'),
+      liveEntry('https://app.example.com/missing.png', 404, 'img', startTime),
     ]);
     expect(capture.getByType('resource-error')).toHaveLength(1);
     expect(statusFor(capture, 'https://app.example.com/missing.png')).toHaveLength(0);
@@ -611,12 +625,13 @@ describe('resource-status capture', () => {
     const url = 'https://app.example.com/shared/asset';
     const capture = install(WITH_NETWORK_AND_RESOURCE_ERRORS);
     await settle();
+    const startTime = performance.now();
     await window.fetch(url);
     // An img 404 on the same URL is not the fetch's failure.
-    FakePerformanceObserver.record('resource', [liveEntry(url, 404, 'img')]);
+    FakePerformanceObserver.record('resource', [liveEntry(url, 404, 'img', startTime)]);
     expect(statusFor(capture, url)).toHaveLength(1);
     // The fetch's own entry consumes the network report.
-    FakePerformanceObserver.record('resource', [liveEntry(url, 404)]);
+    FakePerformanceObserver.record('resource', [liveEntry(url, 404, 'fetch', startTime)]);
     expect(statusFor(capture, url)).toHaveLength(1);
   });
 
@@ -769,8 +784,9 @@ describe('resource-status capture', () => {
     const url = 'https://app.example.com/api/v1/suppressed';
     const a = install(WITH_NETWORK_AND_RESOURCE_ERRORS);
     await settle();
+    const startTime = performance.now();
     await window.fetch(url);
-    FakePerformanceObserver.record('resource', [liveEntry(url, 429)]);
+    FakePerformanceObserver.record('resource', [liveEntry(url, 429, 'fetch', startTime)]);
     expect(statusFor(a, url)).toHaveLength(0);
     a.uninstall();
     const b = install(WITH_NETWORK_AND_RESOURCE_ERRORS);
@@ -855,9 +871,13 @@ describe('resource-status capture', () => {
     const outer = install(WITH_NETWORK_AND_RESOURCE_ERRORS);
     install({ ...ONLY_DEFAULT_RESOURCE_STATUS, network: true, resourceStatus: false });
     await settle();
+    const startTime = performance.now();
     await window.fetch(url);
     // Two failing entries, one fetch, one report: one is the fetch's, one is not.
-    FakePerformanceObserver.record('resource', [liveEntry(url, 503), liveEntry(url, 503)]);
+    FakePerformanceObserver.record('resource', [
+      liveEntry(url, 503, 'fetch', startTime),
+      liveEntry(url, 503, 'fetch', startTime),
+    ]);
     expect(statusFor(outer, url)).toHaveLength(1);
   });
 
@@ -911,9 +931,10 @@ describe('resource-status capture', () => {
       networkOptions: { ignorePatterns: [`${window.location.host}/api/ui-bridge/`] },
     });
     await settle();
+    const startTime = performance.now();
     await window.fetch('/api/v1/relative?x=1');
     FakePerformanceObserver.record('resource', [
-      liveEntry(`${window.location.origin}/api/v1/relative?x=1`, 503),
+      liveEntry(`${window.location.origin}/api/v1/relative?x=1`, 503, 'fetch', startTime),
     ]);
     expect(computeHealthReport(capture).breakdown).toEqual({ crashes: 0, errors: 1, warnings: 0 });
   });
@@ -936,12 +957,17 @@ describe('resource-status capture', () => {
     const url = 'https://app.example.com/api/v1/x';
     const capture = install(WITH_NETWORK_AND_RESOURCE_ERRORS);
     await settle();
+    const startTime = performance.now();
     await window.fetch(`${url}?q=1`);
-    FakePerformanceObserver.record('resource', [liveEntry(url, 503), liveEntry(url, 503)]);
+    FakePerformanceObserver.record('resource', [
+      liveEntry(url, 503, 'fetch', startTime),
+      liveEntry(url, 503, 'fetch', startTime),
+    ]);
     expect(statusFor(capture, url)).toHaveLength(1);
     // A different status is a different failure.
+    const secondStart = performance.now();
     await window.fetch(url);
-    FakePerformanceObserver.record('resource', [liveEntry(url, 500)]);
+    FakePerformanceObserver.record('resource', [liveEntry(url, 500, 'fetch', secondStart)]);
     expect(statusFor(capture, url)).toHaveLength(2);
   });
 
@@ -1124,9 +1150,10 @@ describe('resource-status capture', () => {
     const url = 'https://app.example.com/api/v1/marked';
     const first = install(WITH_NETWORK_AND_RESOURCE_ERRORS);
     await settle();
+    const startTime = performance.now();
     await window.fetch(url);
     FakePerformanceObserver.record('resource', [
-      liveEntry(url, 503),
+      liveEntry(url, 503, 'fetch', startTime),
       liveEntry('https://app.example.com/api/v1/unreported', 503),
     ]);
     window.dispatchEvent(new Event('pagehide'));
@@ -1151,8 +1178,9 @@ describe('resource-status capture', () => {
     const url = 'https://app.example.com/api/v1/xhr-or-fetch';
     const capture = install(WITH_NETWORK_AND_RESOURCE_ERRORS);
     await settle();
+    const startTime = performance.now();
     await window.fetch(url);
-    FakePerformanceObserver.record('resource', [liveEntry(url, 503, 'xmlhttprequest')]);
+    FakePerformanceObserver.record('resource', [liveEntry(url, 503, 'xmlhttprequest', startTime)]);
     expect(statusFor(capture, url)).toHaveLength(1);
   });
 
@@ -1164,10 +1192,11 @@ describe('resource-status capture', () => {
     img.srcset = 'https://app.example.com/photo-2x.png 2x';
     Object.defineProperty(img, 'currentSrc', { value: 'https://app.example.com/photo-2x.png' });
     document.body.appendChild(img);
+    const startTime = performance.now();
     img.dispatchEvent(new Event('error'));
     img.remove();
     FakePerformanceObserver.record('resource', [
-      liveEntry('https://app.example.com/photo-2x.png', 404, 'img'),
+      liveEntry('https://app.example.com/photo-2x.png', 404, 'img', startTime),
     ]);
     expect(statusFor(capture, 'https://app.example.com/photo-2x.png')).toHaveLength(0);
   });
