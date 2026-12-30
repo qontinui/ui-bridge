@@ -5,8 +5,9 @@
  * The gate read computed style and the bounding box before it tested
  * `excludeSelectors`, so a page that excluded an animated subtree still paid for
  * a style and layout read of every node its re-renders added. jsdom lays out
- * nothing, so each element gets a box from a stubbed `getBoundingClientRect`,
- * which is also the read being counted.
+ * nothing, so each element gets a box from a stubbed `getBoundingClientRect`.
+ * That stub and a `getComputedStyle` spy record every element read. Content
+ * discovery, which has its own gate and its own reads, is off.
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
@@ -25,7 +26,12 @@ vi.mock('../UIBridgeProvider', () => ({
 const EXCLUDE = ['[data-no-register]'];
 
 function Harness() {
-  useAutoRegister({ enabled: true, debounceMs: 0, excludeSelectors: EXCLUDE });
+  useAutoRegister({
+    enabled: true,
+    debounceMs: 0,
+    excludeSelectors: EXCLUDE,
+    contentDiscovery: { enabled: false },
+  });
   return null;
 }
 
@@ -53,6 +59,11 @@ describe('the registration gate refuses an excluded element before it reads layo
       read.add(this);
       return new DOMRect(0, 0, 100, 20);
     });
+    const computedStyle = window.getComputedStyle.bind(window);
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((el, pseudo) => {
+      read.add(el);
+      return computedStyle(el, pseudo);
+    });
   });
 
   afterEach(() => {
@@ -77,6 +88,21 @@ describe('the registration gate refuses an excluded element before it reads layo
     // The control: an admitted element is read, so the spy sees the gate.
     expect(read.has(shown)).toBe(true);
     expect(read.has(refused)).toBe(false);
+  });
+
+  it('a non-interactive element added later costs no layout read', async () => {
+    const first = makeButton('First');
+    document.body.append(first);
+    render(<Harness />);
+    await waitForScan(() => expect(rowOf(first)).toBeDefined());
+
+    const plain = document.createElement('div');
+    const shown = makeButton('Shown');
+    document.body.append(plain, shown);
+
+    await waitForScan(() => expect(rowOf(shown)).toBeDefined());
+    expect(read.has(shown)).toBe(true);
+    expect(read.has(plain)).toBe(false);
   });
 
   it('an excluded element added later costs no layout read', async () => {

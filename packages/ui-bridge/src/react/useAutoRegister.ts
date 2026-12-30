@@ -1305,7 +1305,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
   const shouldRegister = useCallback(
     (element: HTMLElement | SVGElement): boolean =>
       // Already registered: the cheapest check first. Every check in the gate
-      // only ever answers `false` except the final selector match, so the
+      // only ever answers `false` except the final visibility read, so the
       // order is free and only changes the cost. It matters on a forced
       // hover's discovery rescan, which walks every interactive element on the
       // page and would otherwise pay a style read and a layout read for each

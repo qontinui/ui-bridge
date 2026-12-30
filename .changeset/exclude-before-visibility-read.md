@@ -2,4 +2,4 @@
 '@qontinui/ui-bridge': patch
 ---
 
-Auto-registration refuses an excluded element (`excludeSelectors`, `data-bridge-invisible`) or a non-interactive one before it reads computed style and layout, so an excluded subtree that re-renders often no longer costs a layout read per element.
+The interactive auto-registration gate refuses an excluded element (`excludeSelectors`, `data-bridge-invisible`) or a non-interactive one before it reads computed style and layout, so an excluded subtree's re-renders no longer cost that gate a layout read per element. Content discovery has its own gate and still reads the content candidates it finds there.
