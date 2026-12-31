@@ -132,8 +132,9 @@ jobs:
       - name: Install dependencies
         # No `npm install` fallback: it turns a lock file that disagrees with
         # package.json into a green run, and publish.yml's strict `npm ci` then
-        # fails at tag time.
-        run: npm ci
+        # fails at tag time. npm 11 is publish.yml's line; through npx, because
+        # a global upgrade would change the npm other pool jobs are running.
+        run: npx --yes npm@11 ci
       - name: Type check
         run: if [ -f tsconfig.json ]; then npx --yes tsc --noEmit; fi
       - name: Redaction surface ratchet
