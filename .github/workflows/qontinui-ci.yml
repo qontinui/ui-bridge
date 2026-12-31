@@ -130,7 +130,10 @@ jobs:
         with:
           node-version: 20
       - name: Install dependencies
-        run: npm ci || npm install
+        # No `npm install` fallback: it turns a lock file that disagrees with
+        # package.json into a green run, and publish.yml's strict `npm ci` then
+        # fails at tag time.
+        run: npm ci
       - name: Type check
         run: if [ -f tsconfig.json ]; then npx --yes tsc --noEmit; fi
       - name: Redaction surface ratchet
