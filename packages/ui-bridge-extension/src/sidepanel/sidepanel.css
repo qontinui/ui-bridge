@@ -1,11 +1,10 @@
+@import '../design/tokens.css';
+
 body {
   margin: 0;
-  font-family:
-    system-ui,
-    -apple-system,
-    sans-serif;
-  background: #1f2937;
-  color: #f3f4f6;
+  font-family: var(--dk-type-family-sans);
+  background: var(--dk-color-role-surface);
+  color: var(--dk-color-role-text);
   height: 100vh;
   overflow: hidden;
 }
@@ -17,19 +16,19 @@ body {
 }
 
 .header {
-  background: #111827;
+  background: var(--dk-color-background-secondary);
   padding: 12px 16px;
   display: flex;
   justify-content: space-between;
   align-items: center;
-  border-bottom: 1px solid #374151;
+  border-bottom: 1px solid var(--dk-color-role-border);
   flex-shrink: 0;
 }
 
 .title {
   font-weight: bold;
-  color: #60a5fa;
-  font-size: 14px;
+  color: var(--dk-color-text-accent);
+  font-size: var(--dk-type-scale-lg);
 }
 
 .header-actions {
@@ -38,29 +37,29 @@ body {
 }
 
 .icon-btn {
-  background: #374151;
+  background: var(--dk-color-role-control);
   border: none;
-  color: #9ca3af;
+  color: var(--dk-color-role-muted);
   cursor: pointer;
   padding: 4px 8px;
-  border-radius: 4px;
-  font-size: 16px;
+  border-radius: var(--dk-space-radius-md);
+  font-size: var(--dk-type-scale-xl);
 }
 
 .icon-btn:hover {
-  color: #f3f4f6;
+  color: var(--dk-color-role-text);
 }
 
 .coverage-bar {
   position: relative;
   height: 24px;
-  background: #374151;
+  background: var(--dk-color-background-tertiary);
   flex-shrink: 0;
 }
 
 .coverage-fill {
   height: 100%;
-  background: #10b981;
+  background: var(--dk-color-status-annotated);
   transition: width 0.3s;
   width: 0%;
 }
@@ -70,9 +69,9 @@ body {
   top: 50%;
   left: 50%;
   transform: translate(-50%, -50%);
-  font-size: 11px;
-  color: white;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+  font-size: var(--dk-type-scale-xs);
+  color: var(--dk-color-role-accent-text);
+  text-shadow: var(--dk-space-depth-label);
 }
 
 .filters {
@@ -84,19 +83,19 @@ body {
 
 .filters select,
 .filters input {
-  background: #374151;
-  border: 1px solid #4b5563;
-  color: #f3f4f6;
-  border-radius: 4px;
+  background: var(--dk-color-role-field);
+  border: 1px solid var(--dk-color-field-border);
+  color: var(--dk-color-role-field-text);
+  border-radius: var(--dk-space-radius-md);
   padding: 4px 8px;
-  font-size: 12px;
+  font-size: var(--dk-type-scale-sm);
   flex: 1;
 }
 
 .filters select:focus,
 .filters input:focus {
   outline: none;
-  border-color: #3b82f6;
+  border-color: var(--dk-color-highlight-base);
 }
 
 .element-list {
@@ -105,10 +104,17 @@ body {
   padding: 8px;
 }
 
+.empty-message {
+  text-align: center;
+  color: var(--dk-color-role-muted);
+  padding: 24px;
+  font-size: var(--dk-type-scale-md);
+}
+
 .element-item {
   padding: 8px 12px;
-  background: #111827;
-  border-radius: 4px;
+  background: var(--dk-color-background-secondary);
+  border-radius: var(--dk-space-radius-md);
   margin-bottom: 4px;
   cursor: pointer;
   display: flex;
@@ -118,40 +124,40 @@ body {
 }
 
 .element-item:hover {
-  background: #1e293b;
+  background: var(--dk-color-background-row-hover);
 }
 
 .element-item.annotated {
-  border-left-color: #10b981;
+  border-left-color: var(--dk-color-status-annotated);
 }
 
 .element-item.unannotated {
-  border-left-color: #f97316;
+  border-left-color: var(--dk-color-status-unannotated);
 }
 
 .element-id {
-  font-family: monospace;
-  font-size: 12px;
-  color: #f3f4f6;
+  font-family: var(--dk-type-family-mono);
+  font-size: var(--dk-type-scale-sm);
+  color: var(--dk-color-role-text);
 }
 
 .element-type {
-  font-size: 11px;
-  color: #9ca3af;
+  font-size: var(--dk-type-scale-xs);
+  color: var(--dk-color-role-muted);
 }
 
 .element-badge {
-  font-size: 10px;
+  font-size: var(--dk-type-scale-2xs);
   padding: 1px 6px;
-  border-radius: 4px;
+  border-radius: var(--dk-space-radius-md);
 }
 
 .element-badge.has-annotation {
-  background: #064e3b;
-  color: #10b981;
+  background: var(--dk-color-status-annotated-background);
+  color: var(--dk-color-status-annotated);
 }
 
 .element-badge.no-annotation {
-  background: #451a03;
-  color: #f97316;
+  background: var(--dk-color-status-unannotated-background);
+  color: var(--dk-color-status-unannotated);
 }
