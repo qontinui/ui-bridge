@@ -478,8 +478,9 @@ function pyprojectWithVersion(file, version) {
 
 // Markdown blocks a sha must not be appended to: a fence (a backtick fence has no
 // backtick after it, which is what tells it from inline code), a pipe-led table,
-// a quote, a heading, a rule and an HTML block.
-const BLOCKS = String.raw`\x60\x60\x60[^\x60]*$|~~~|\||>|#{1,6}(\s|$)|(\*\s*){3,}$|(_\s*){3,}$|<(!--|(pre|script|style|details|div|table|p|ul|ol)\b)`;
+// a quote, a heading, a rule and an HTML block (any line that opens with a tag;
+// `<https://…>` is an autolink, not a tag).
+const BLOCKS = String.raw`\x60\x60\x60[^\x60]*$|~~~|\||>|#{1,6}(\s|$)|(\*\s*){3,}$|(_\s*){3,}$|<(!|\?|\/?[a-zA-Z][a-zA-Z0-9-]*(\s|\/?>|$))`;
 /** What a body may open with: any list item, or one of the blocks. */
 const OPENS_BLOCK = new RegExp(String.raw`^([-*+] |\d+[.)] |(-\s*){3,}$|${BLOCKS})`);
 // Only what Markdown lets interrupt a paragraph ends one: a number other than 1

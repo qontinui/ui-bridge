@@ -519,6 +519,8 @@ test(
       's-opens-rule.md': '***',
       't-setext.md': 'Title\n---\nDetails.',
       'u-inline-ticks.md': '```x``` is gone.',
+      'v-tag.md': 'Note:\n<Section>\nx',
+      'w-autolink.md': '<https://example.com> documents this.',
     };
     const shas = Object.entries(others).map(([name, body]) =>
       fragment(root, name, ['"@qontinui/ui-bridge": patch'], body).slice(0, 12)
@@ -539,9 +541,11 @@ test(
           `- Note: (${shas[12]})\n  <!--\n  hidden\n  -->\n` +
           `- (${shas[13]})\n\n  ***\n` +
           `- Title (${shas[14]})\n  ---\n  Details.\n` +
-          `- \`\`\`x\`\`\` is gone. (${shas[15]})\n`
+          `- \`\`\`x\`\`\` is gone. (${shas[15]})\n` +
+          `- Note: (${shas[16]})\n  <Section>\n  x\n` +
+          `- <https://example.com> documents this. (${shas[17]})\n`
       ),
-      readFileSync(file, 'utf8').slice(0, 2600)
+      readFileSync(file, 'utf8').slice(0, 3000)
     );
 
     // A shallow clone: `git log --diff-filter=A` would answer the boundary commit.
