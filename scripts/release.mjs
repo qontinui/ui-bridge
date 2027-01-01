@@ -476,18 +476,38 @@ function pyprojectWithVersion(file, version) {
   throw new ReleaseError(2, `${file}: no [project] version line to rewrite`);
 }
 
+// Markdown blocks a sha must not be appended to: a fence (a backtick fence has no
+// backtick after it, which is what tells it from inline code), a pipe-led table,
+// a quote, a heading, a rule and an HTML block.
+const BLOCKS = String.raw`\x60\x60\x60[^\x60]*$|~~~|\||>|#{1,6}(\s|$)|(\*\s*){3,}$|(_\s*){3,}$|<(!--|(pre|script|style|details|div|table|p|ul|ol)\b)`;
+/** What a body may open with: any list item, or one of the blocks. */
+const OPENS_BLOCK = new RegExp(String.raw`^([-*+] |\d+[.)] |(-\s*){3,}$|${BLOCKS})`);
+// Only what Markdown lets interrupt a paragraph ends one: a number other than 1
+// does not. A `---` or `===` line makes the text above it a heading.
+const ENDS_PARAGRAPH = new RegExp(String.raw`^\s*($|[-*+] |1[.)] |(-+|=+)\s*$|${BLOCKS})`);
+/** A table's `--|--` row: it makes the line above it the header, pipes or not. */
+const TABLE_RULE = /^\s*(?=.*\|)\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+
+/** How many lines the opening paragraph has; 0 when the body opens with a block. */
+function openingEnd(lines) {
+  for (let i = 0; i < lines.length; i++) {
+    if (i > 0 && TABLE_RULE.test(lines[i])) return i - 1;
+    if ((i === 0 ? OPENS_BLOCK : ENDS_PARAGRAPH).test(lines[i])) return i;
+  }
+  return lines.length;
+}
+
 function changelogSection(plan, release, shas) {
   const out = [`## ${release.to}`, ''];
   for (const frag of plan.fragments) {
     if (!(release.name in frag.releases)) continue;
     const sha = shas.get(frag.file);
     // The sha closes the opening paragraph, which may wrap over several lines.
-    // Only what Markdown lets interrupt a paragraph ends one: a number other than 1 does not.
+    // A body that opens with a block has none, and takes the sha on its own line.
     const lines = (frag.body || '(no description)').split('\n');
-    const next = lines.findIndex(
-      (line, i) => i > 0 && /^\s*($|[-*+] |1[.)] |```|~~~|\|)/.test(line)
-    );
-    lines[(next === -1 ? lines.length : next) - 1] += ` (${sha})`;
+    const end = openingEnd(lines);
+    if (end === 0) lines.unshift(`(${sha})`, '');
+    else lines[end - 1] += ` (${sha})`;
     const [first, ...rest] = lines;
     out.push(`- ${first}`);
     for (const line of rest) out.push(line.trim() === '' ? '' : `  ${line}`);

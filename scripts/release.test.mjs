@@ -507,6 +507,18 @@ test(
       'g-fence.md': 'Run:\n~~~\ncode\n~~~',
       'h-table.md': 'Cells:\n| a |\n| - |',
       'i-year.md': 'Since\n2025. It works.',
+      'j-heading.md': 'Note:\n## Breaking',
+      'k-quote.md': 'Said:\n> no',
+      'l-rule.md': 'Above\n***\nbelow.',
+      'm-opens-fence.md': '```\ncode\n```',
+      'n-opens-table.md': '| a |\n| - |',
+      'o-opens-list.md': '- one\n- two',
+      'p-bare-table.md': 'Cells:\na | b\n- | -\n1 | 2',
+      'q-opens-bare-table.md': 'a | b\n--|--',
+      'r-comment.md': 'Note:\n<!--\nhidden\n-->',
+      's-opens-rule.md': '***',
+      't-setext.md': 'Title\n---\nDetails.',
+      'u-inline-ticks.md': '```x``` is gone.',
     };
     const shas = Object.entries(others).map(([name, body]) =>
       fragment(root, name, ['"@qontinui/ui-bridge": patch'], body).slice(0, 12)
@@ -516,9 +528,20 @@ test(
       readFileSync(file, 'utf8').startsWith(
         `${HEADER}\n\n## 0.85.2\n\n- Wrapped\n  opening. (${shaD.slice(0, 12)})\n\n  More.\n- Two\n  things: (${shaE.slice(0, 12)})\n  - one\n  - two\n` +
           `- Steps: (${shas[0]})\n  1) one\n- Run: (${shas[1]})\n  ~~~\n  code\n  ~~~\n` +
-          `- Cells: (${shas[2]})\n  | a |\n  | - |\n- Since\n  2025. It works. (${shas[3]})\n`
+          `- Cells: (${shas[2]})\n  | a |\n  | - |\n- Since\n  2025. It works. (${shas[3]})\n` +
+          `- Note: (${shas[4]})\n  ## Breaking\n- Said: (${shas[5]})\n  > no\n` +
+          `- Above (${shas[6]})\n  ***\n  below.\n` +
+          `- (${shas[7]})\n\n  \`\`\`\n  code\n  \`\`\`\n` +
+          `- (${shas[8]})\n\n  | a |\n  | - |\n` +
+          `- (${shas[9]})\n\n  - one\n  - two\n` +
+          `- Cells: (${shas[10]})\n  a | b\n  - | -\n  1 | 2\n` +
+          `- (${shas[11]})\n\n  a | b\n  --|--\n` +
+          `- Note: (${shas[12]})\n  <!--\n  hidden\n  -->\n` +
+          `- (${shas[13]})\n\n  ***\n` +
+          `- Title (${shas[14]})\n  ---\n  Details.\n` +
+          `- \`\`\`x\`\`\` is gone. (${shas[15]})\n`
       ),
-      readFileSync(file, 'utf8').slice(0, 900)
+      readFileSync(file, 'utf8').slice(0, 2600)
     );
 
     // A shallow clone: `git log --diff-filter=A` would answer the boundary commit.

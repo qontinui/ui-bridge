@@ -33,7 +33,9 @@ Add `foo()` to the control API, and serve it from the server's `/foo` route.
   release". The fragment is still consumed by the next release.
 - **Body**: the changelog text. It becomes this package's entry under the new
   version in `packages/<dir>/CHANGELOG.md`, its opening paragraph followed by the
-  12-character sha of the commit that added the fragment. A "Breaking in" note belongs here.
+  12-character sha of the commit that added the fragment (on its own line first, when
+  the body opens with a list, code fence, table, quote, rule, HTML block or `#` heading). A "Breaking in"
+  note belongs here.
 - **Name**: after the branch or topic, e.g. `.changeset/drag-modifiers.md`.
   The name must be unique, which is what keeps concurrent PRs from touching the
   same file. This `README.md` is never read as a fragment.
