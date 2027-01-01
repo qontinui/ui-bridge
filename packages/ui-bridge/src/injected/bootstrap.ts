@@ -19,7 +19,9 @@
  *      provider put one there, so console reads observe from injection onward,
  *      carrying the error snapshot and session state the error reads answer from.
  *      And, unless `metrics: false`, a `MetricsCollector` on the runtime's own
- *      registry for the action history and metrics reads.
+ *      registry for the action history and metrics reads. The relay's network
+ *      tracker starts at injection too, so an idle wait knows the requests the
+ *      page sent before the first command.
  *   5. (Relay variant) `startRelayClient(...)` when the driver injected a
  *      `window.__uiBridgeInjectedConfig.uiBridgeBase`.
  *
@@ -45,7 +47,7 @@ import {
 } from '../core/registry';
 import { ElementEventLog } from '../debug/element-event-log';
 import { enableDevControls } from '../core/dev-controls';
-import { executeCommand } from '../react/commandHandlers';
+import { executeCommand, startRelayNetworkTracking } from '../react/commandHandlers';
 import { BrowserEventCapture } from '../debug/browser-capture';
 import { publishInjectedCapture, retireInjectedCapture } from '../debug/injected-capture';
 import { attachErrorSnapshots, errorStateOf } from '../debug/error-state';
@@ -119,6 +121,12 @@ function isSdkDiagnostic(args: unknown[]): boolean {
     string,
     unknown
   >;
+  // The requests the page sends from here on, for the idle waits. Under the
+  // capture, so retiring that one does not disturb this. It never throws: on a
+  // page whose requests cannot be watched there is nothing to start.
+  if (typeof cfg?.uiBridgeBase === 'string') registerRelayTrafficBase(cfg.uiBridgeBase);
+  const stopNetworkTracking = startRelayNetworkTracking();
+
   // The capture this runtime installed, for `dispose` to retire.
   let ownCapture: BrowserEventCapture | null = null;
   if (!realm.browserCapture) {
@@ -126,10 +134,9 @@ function isSdkDiagnostic(args: unknown[]): boolean {
     // and heartbeats go to `uiBridgeBase` (often `127.0.0.1:9876`, which the
     // capture's default ignore list does not name), so a refused heartbeat
     // must not read as a page network error; and its diagnostics are
-    // `[UIBridge]`- / `[ui-bridge]`-prefixed console calls. The base is
-    // registered here (the relay client registers it again, idempotently) so
+    // `[UIBridge]`- / `[ui-bridge]`-prefixed console calls. The base was
+    // registered above (the relay client registers it again, idempotently) so
     // the exact endpoint predicate holds from the capture's first request.
-    if (typeof cfg?.uiBridgeBase === 'string') registerRelayTrafficBase(cfg.uiBridgeBase);
     const capture = new BrowserEventCapture({
       networkOptions: { ignore: isRelayOwnTraffic }, // on top of the default patterns
       consoleIgnore: isSdkDiagnostic,
@@ -267,6 +274,7 @@ function isSdkDiagnostic(args: unknown[]): boolean {
         if (realm.consoleCapture === capture) delete realm.consoleCapture;
       }
     }
+    stopNetworkTracking(); // after the capture on top of it
     resetGlobalRegistryIfOwnedBy(registry);
     if (window.__uiBridgeInjected === api) delete window.__uiBridgeInjected;
   };

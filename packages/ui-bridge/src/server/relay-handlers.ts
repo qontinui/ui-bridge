@@ -416,6 +416,9 @@ const MAX_SCREENSHOT_RESPONSE_BYTES = 10 * 1024 * 1024;
  */
 const ROOT_WIDTH_RELAY_MARGIN_MS = 1_000;
 
+/** What an idle wait leaves of the relay's command timeout for its answer to travel, at most a quarter of it. */
+const IDLE_WAIT_RELAY_MARGIN_MS = 1_000;
+
 /**
  * Fetch a fallback screenshot from an external screenshot service.
  * Returns null if the service is unavailable or the request fails.
@@ -592,6 +595,21 @@ export function createRelayHandlers(
       return { ...body, budgetMs: Math.min(asked, cap) };
     }
     return body;
+  };
+
+  /**
+   * An idle wait with its `timeout` fitted under the relay's command timeout, so
+   * the page's own answer arrives (the signals, and the requests it waited for)
+   * instead of a bare relay timeout. An absent one is filled and a longer one
+   * lowered: the page's text names the time it waited. Anything else is passed
+   * through for the page to read.
+   */
+  const fitIdleWait = (request: unknown): Record<string, unknown> => {
+    const body = (request ?? {}) as Record<string, unknown>;
+    const budget = relayCommandBudgetMs();
+    const cap = Math.max(1, budget - Math.min(IDLE_WAIT_RELAY_MARGIN_MS, budget / 4));
+    const asked = body.timeout ?? cap;
+    return typeof asked === 'number' ? { ...body, timeout: Math.min(asked, cap) } : body;
   };
 
   // Server-side render log, fed by `__addRenderLogEntry`. Its entries name no
@@ -3591,15 +3609,19 @@ export function createRelayHandlers(
     },
 
     async waitForIdle(request, context) {
-      return relayCommand('waitForIdle', request ?? {}, ctxOpts(context));
+      return relayCommand('waitForIdle', fitIdleWait(request), ctxOpts(context));
     },
 
     async waitForSignalIdle(signal, request, context) {
-      return relayCommand('waitForSignalIdle', { signal, ...request }, ctxOpts(context));
+      return relayCommand(
+        'waitForSignalIdle',
+        { signal, ...fitIdleWait(request) },
+        ctxOpts(context)
+      );
     },
 
     async waitForTargets(request, context) {
-      return relayCommand('waitForTargets', request, ctxOpts(context));
+      return relayCommand('waitForTargets', fitIdleWait(request), ctxOpts(context));
     },
 
     // ========================================================================

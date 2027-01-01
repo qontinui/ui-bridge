@@ -19,6 +19,7 @@ export type {
   IdleSignalSource,
   NetworkSignalStatus,
   PendingRequest,
+  NetworkActivitySource,
   DOMSignalStatus,
   LoadingIndicatorSignalStatus,
   DetectedLoadingIndicator,
@@ -60,3 +61,5 @@ export type { ElementSettlingOptions, ElementSettlingResult } from './element-se
 
 // Stuck screen diagnostic
 export { StuckScreenDetector } from './stuck-screen';
+
+export type { OpenBody, OpenBodySource } from '../network/open-bodies';

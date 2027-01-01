@@ -8,7 +8,15 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -23,6 +31,7 @@ import {
   buildTransportOptions,
   executeActions,
   parseArgs,
+  prepareHarFile,
   selectMode,
   validateFramePlan,
   type ExecLine,
@@ -132,6 +141,43 @@ describe('--screenshot', () => {
         'f.png',
       ])
     ).toThrow(/Variant A/);
+  });
+});
+
+describe('--record-har', () => {
+  it('makes its file private, and keeps an earlier recording until the new one is written', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'har-'));
+    const mode = (path: string) => statSync(path).mode & 0o777;
+    try {
+      const made = join(dir, 'new', 'run.har');
+      prepareHarFile(made);
+      expect(readFileSync(made, 'utf8')).toBe('');
+      const earlier = join(dir, 'run.har');
+      writeFileSync(earlier, 'earlier');
+      chmodSync(earlier, 0o644);
+      prepareHarFile(earlier);
+      expect(readFileSync(earlier, 'utf8')).toBe('earlier');
+      const before = mode(dir);
+      expect(() => prepareHarFile(dir)).toThrow(/is not a file/);
+      expect(mode(dir)).toBe(before);
+      if (process.platform !== 'win32') expect([mode(made), mode(earlier)]).toEqual([0o600, 0o600]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+  it('reaches the transport as its recordHar option, and only when asked for', () => {
+    const args = parseArgs([...exec, '--record-har', './run/page.har']);
+    expect(buildTransportOptions(args).recordHar).toEqual({ path: './run/page.har' });
+    expect('recordHar' in buildTransportOptions(parseArgs(exec))).toBe(false);
+  });
+  it('refuses a missing path, and the capture matrix', () => {
+    expect(() => parseArgs([...exec, '--record-har'])).toThrow(/--record-har/);
+    expect(() =>
+      parseArgs(['--url', URL_, '--capture-matrix', './m', '--record-har', './page.har'])
+    ).toThrow(/Drop --record-har/);
+  });
+  it('says in the help what the file holds', () => {
+    expect(USAGE).toMatch(/--record-har <file>[\s\S]{0,300}cookies, tokens and/);
   });
 });
 
@@ -418,6 +464,39 @@ describe('executeActions', () => {
     });
     // NOT on the `error` key: the snapshot itself succeeded.
     expect('error' in lines[0]!).toBe(false);
+  });
+
+  it('counts a check that did not pass as a failed run, keeps its answer and goes on', async () => {
+    const answers: Record<string, unknown> = {
+      aiAssert: { outcome: 'failed', failureReason: 'no such text' },
+      expectElement: { passed: true },
+    };
+    const lines: ExecLine[] = [];
+    const t: ExecTransport = {
+      ...stubTransport(() => null),
+      dispatch: async (action) => answers[action],
+    };
+    const run = (names: string[]) =>
+      executeActions(
+        t,
+        names.map((action) => ({ action, payload: {} })),
+        () => null,
+        (line) => lines.push(line)
+      );
+    expect(await run(['aiAssert', 'expectElement'])).toBe(true);
+    expect(lines).toEqual([
+      {
+        action: 'aiAssert',
+        result: answers.aiAssert,
+        error: {
+          code: 'ASSERTION_FAILED',
+          message: 'aiAssert: the check failed (no such text)',
+          source: 'returned',
+        },
+      },
+      { action: 'expectElement', result: answers.expectElement },
+    ]);
+    expect(await run(['expectElement'])).toBe(false);
   });
 
   it('puts a thrown capture on the error key, like any thrown action', async () => {

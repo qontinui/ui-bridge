@@ -8,7 +8,7 @@
  * only when the DOM changes, rather than polling.
  */
 
-import { isHiddenVisibility } from '../core/element-state';
+import { isHiddenVisibility, isRenderedForAction } from '../core/element-state';
 import type {
   IdleSignal,
   LoadingIndicatorSignalStatus,
@@ -93,6 +93,11 @@ const LOADING_ANIMATION_KEYWORDS = [
   'indeterminate',
 ];
 
+/** An indicator in words, for a timeout text. */
+export function describeIndicator(indicator: DetectedLoadingIndicator): string {
+  return `${indicator.type} on ${indicator.element ?? 'the page'}`;
+}
+
 export class LoadingIndicatorDetector implements IdleSignal<LoadingIndicatorSignalStatus> {
   readonly name = 'loading-indicators';
   readonly weight: number;
@@ -106,6 +111,7 @@ export class LoadingIndicatorDetector implements IdleSignal<LoadingIndicatorSign
   private scanTimer: ReturnType<typeof setTimeout> | null = null;
   private listeners: Array<SignalTransitionCallback<LoadingIndicatorSignalStatus>> = [];
   private installed = false;
+  private scannedAt = -Infinity;
 
   constructor(config: LoadingIndicatorConfig & { weight?: number } = {}) {
     this.weight = config.weight ?? 0.7;
@@ -163,6 +169,14 @@ export class LoadingIndicatorDetector implements IdleSignal<LoadingIndicatorSign
     return this._isIdle;
   }
 
+  /**
+   * Scan again if the last scan is older than `maxAgeMs`. The observer does not
+   * see an indicator hidden or shown by a style rule or the `hidden` attribute.
+   */
+  refresh(maxAgeMs: number): void {
+    if (this.installed && performance.now() - this.scannedAt >= maxAgeMs) this.scan();
+  }
+
   getStatus(): LoadingIndicatorSignalStatus {
     return {
       idle: this._isIdle,
@@ -198,7 +212,8 @@ export class LoadingIndicatorDetector implements IdleSignal<LoadingIndicatorSign
           return reject(
             new Error(
               `Loading indicator timeout after ${timeout}ms. ` +
-                `${this._indicators.length} indicators still active.`
+                `${this._indicators.length} indicators still active: ` +
+                `${this._indicators.map(describeIndicator).join(', ')}.`
             )
           );
         }
@@ -258,16 +273,18 @@ export class LoadingIndicatorDetector implements IdleSignal<LoadingIndicatorSign
     // watched is gone (a torn-down test environment, a realm unloading).
     // There is then nothing to scan, and no state worth reporting.
     if (typeof document === 'undefined') return;
+    this.scannedAt = performance.now();
     const indicators: DetectedLoadingIndicator[] = [];
 
     // 1. Check CSS selectors
     for (const selector of this.selectors) {
       try {
         const elements = queryIndicatorSelector(selector);
+        const statesBusy = selector.startsWith('[aria-busy');
         for (const el of elements) {
-          if (this.isElementVisible(el)) {
+          if (this.isElementVisible(el) || (statesBusy && this.awaitsContent(el))) {
             indicators.push({
-              type: selector.startsWith('[aria-busy') ? 'aria-busy' : 'selector',
+              type: statesBusy ? 'aria-busy' : 'selector',
               selector,
               element: this.getElementId(el),
             });
@@ -342,8 +359,21 @@ export class LoadingIndicatorDetector implements IdleSignal<LoadingIndicatorSign
     const style = getComputedStyle(el);
     if (style.display === 'none') return false;
     if (isHiddenVisibility(style.visibility)) return false;
-    if (parseFloat(style.opacity) === 0) return false;
-    return true;
+    return parseFloat(style.opacity) !== 0;
+  }
+
+  /**
+   * A rendered element with nothing in it yet: an answer's container before its
+   * first word. It has no height and so is not visible, and its busy mark is
+   * what says that the content is still to come.
+   */
+  private awaitsContent(el: HTMLElement): boolean {
+    return (
+      el.childElementCount === 0 &&
+      !el.textContent?.trim() &&
+      isRenderedForAction(el) &&
+      parseFloat(getComputedStyle(el).opacity) !== 0
+    );
   }
 
   private getElementId(el: HTMLElement): string {

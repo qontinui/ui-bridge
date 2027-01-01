@@ -31,8 +31,8 @@
  * calling `main()`.
  */
 
-import { readdirSync, readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { chmodSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { createTransport } from './create-transport.js';
 import { consumeValue, parseNonNegativeInt, parsePositiveInt } from '@qontinui/ui-bridge-cli-args';
 import { InjectCliArgError } from './inject-cli-errors.js';
@@ -49,9 +49,11 @@ import {
   registerTimelineCapture,
   CAPTURE_TIMELINE_ACTION,
 } from './timeline-capture.js';
-import { returnedFailureError, thrownError, type CliActionError } from './action-outcome.js';
+import { thrownError, type CliActionError } from './action-outcome.js';
+import { actionError } from './returned-verdict.js';
 import {
   captureFrameInLockstep,
+  PRIVATE_FILE_MODE,
   ensurePrivateDir,
   expandFramePath,
   FRAME_INDEX_TOKEN,
@@ -274,9 +276,20 @@ Exec (Variant A — one-shot; presence of any --exec/--exec-stdin selects this m
     ELEMENT_NOT_ENABLED / ...) and "error.details" is its full failureDetails,
     unflattened.
 
+    A CHECK of the page that did not pass is an error too, with its own code, so
+    a script can tell it from a broken step:
+      ASSERTION_FAILED   the page is not what the check expects
+      ASSERTION_UNKNOWN  nothing was compared: element not found, not measurable,
+                         an empty list of checks or spec, or an answer without a
+                         verdict (an element aiAssert, aiAssertBatch or
+                         expectElement cannot find is ASSERTION_FAILED)
+    The checks are aiAssert, aiAssertBatch, assert_element, expectElement and
+    visionAssert. Reports and queries (evaluateQuality, verifyNetworkStub, ...) are
+    not checks: read their "result".
+
     A failed action does NOT abort the actions after it. Every action runs, each
-    gets its line, and the process exits 1 at the end if ANY action failed (0 if
-    all succeeded). This is the pre-existing behaviour of a thrown failure, kept
+    gets its line, and the process exits 1 at the end if ANY action failed or any
+    check did not pass (0 otherwise). This is the pre-existing behaviour of a thrown failure, kept
     for a returned one so there is one convention rather than two — and it is
     what keeps the one-line-per-action contract intact for a caller that pairs
     N actions with N lines. A caller that wants stop-on-first-failure gets it by
@@ -348,6 +361,8 @@ Capture matrix (its own mode):
                                'getControlSnapshot {}'); a frame is captured beside
                                every getControlSnapshot in it. Prints one JSON line
                                per cell; exits 1 if any cell is not "captured".
+                               A check in the plan that does not pass makes its
+                               cell "incomplete".
                                Takes no --relay and no --screenshot. <dir> must be
                                empty or not exist yet: a non-empty one is refused,
                                never cleared. Directories it creates are 0700 and
@@ -362,6 +377,12 @@ Optional:
                                so you can drive a login-walled page (e.g. an /admin
                                wizard) WITHOUT re-driving the hosted-UI login each run.
   --headed                     Launch with a visible window (default: headless)
+  --record-har <file>          Record the page's network traffic to this HAR file, written
+                               when the browser closes. It holds cookies, tokens and
+                               answers in the clear: the file is 0600 and a directory it
+                               creates is 0700. An earlier recording there is
+                               replaced. Keep it out of version control. Not with
+                               --capture-matrix, whose cells would overwrite one file.
   --ready-timeout <ms>         Max wait for the injected runtime ready/settle gate (default 30000)
   --no-settle                  Gate ready on the runtime being live only, NOT on the DOM
                                settling. By default the launcher waits for the page to paint
@@ -487,6 +508,8 @@ export interface InjectCliArgs {
   captureMatrix: string | null;
   /** Path to a Playwright storageState JSON file to seed the context (from --storage-state). */
   storageState: string | null;
+  /** `--record-har` file, or null. */
+  recordHar: string | null;
   /** `--throttle` network profile, or null. */
   throttle: NetworkProfile | null;
   /** `--no-cache`: also disable the HTTP cache. */
@@ -617,6 +640,7 @@ export function parseArgs(argv: string[]): InjectCliArgs {
     screenshot: null,
     captureMatrix: null,
     storageState: null,
+    recordHar: null,
     throttle: null,
     noCache: false,
     launchArgs: [],
@@ -808,6 +832,14 @@ export function parseArgs(argv: string[]): InjectCliArgs {
         args.screenshot = raw;
         break;
       }
+      case '--record-har': {
+        const raw = consumeValue('--record-har', argv[++i], mkError);
+        if (raw === null || raw.length === 0) {
+          throw new InjectCliArgError(`--record-har expects a file path (got <missing>)`);
+        }
+        args.recordHar = raw;
+        break;
+      }
       case '--throttle': {
         const raw = consumeValue('--throttle', argv[++i], mkError);
         if (raw === null)
@@ -876,6 +908,12 @@ export function validateArgs(args: InjectCliArgs): void {
     if (args.screenshot) {
       throw new InjectCliArgError(
         '--capture-matrix names its own frame files (<dir>/<cell>/frame-<n>.png). Drop --screenshot.'
+      );
+    }
+    if (args.recordHar) {
+      throw new InjectCliArgError(
+        '--capture-matrix opens one browser context per cell, and --record-har names one file. ' +
+          'Drop --record-har.'
       );
     }
     return;
@@ -1079,6 +1117,7 @@ export function buildTransportOptions(args: InjectCliArgs): Record<string, unkno
     colorScheme: args.colorSchemes[0] ?? null,
   });
   if (args.storageState) options.storageStatePath = args.storageState;
+  if (args.recordHar) options.recordHar = { path: args.recordHar };
   // --quiet drops forwarded browser console entirely, not just this CLI's logs.
   if (args.quiet) options.forwardConsole = false;
   return options;
@@ -1368,6 +1407,19 @@ function parseStdinActions(raw: string): ExecAction[] {
   return out;
 }
 
+/**
+ * Make the recording's file private before the browser writes cookies into it, which
+ * keeps the mode. An earlier recording stays until then: a run that fails before the
+ * browser closes does not cost it.
+ */
+export function prepareHarFile(path: string): void {
+  ensurePrivateDir(dirname(path));
+  const earlier = statSync(path, { throwIfNoEntry: false });
+  if (!earlier) return writePrivateFile(path, '');
+  if (!earlier.isFile()) throw new Error(`${path} is not a file`);
+  chmodSync(path, PRIVATE_FILE_MODE);
+}
+
 async function main(): Promise<void> {
   let args: InjectCliArgs;
   try {
@@ -1418,6 +1470,13 @@ async function main(): Promise<void> {
         `--disable-features=${LNA_DISABLE_FEATURES.join(',')} ` +
         `(effective launch args: ${JSON.stringify(launchArgs)})`
     );
+  }
+  if (args.recordHar) {
+    try {
+      prepareHarFile(args.recordHar);
+    } catch (err) {
+      die(`--record-har: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
   const transport = createTransport({
     kind: 'injected',
@@ -1515,7 +1574,7 @@ export interface ExecLine {
  * names the frame to pair with an action, or `null` for none.
  *
  * Every action runs whatever happened to the ones before it. Returns `true` if
- * any action failed — thrown or returned — or any requested frame was not
+ * any action failed — thrown, returned, or a check that did not pass — or any requested frame was not
  * produced.
  */
 export async function executeActions(
@@ -1537,7 +1596,7 @@ export async function executeActions(
           payload,
           path: framePath,
         })) as LockstepCapture;
-        const returnedError = returnedFailureError(action, cap.snapshot);
+        const returnedError = actionError(action, cap.snapshot);
         if (returnedError || cap.frameError) anyError = true;
         line = {
           action,
@@ -1554,9 +1613,9 @@ export async function executeActions(
         }
         const result = await transport.dispatch(action, payload);
         // A handler that FAILED but returned (rather than threw) still has to
-        // reach the error channel — see `returnedFailureError`. `result` is
+        // reach the error channel — see `actionError`. `result` is
         // kept verbatim alongside it so this stays additive.
-        const returnedError = returnedFailureError(action, result);
+        const returnedError = actionError(action, result);
         if (returnedError) anyError = true;
         line = returnedError ? { action, result, error: returnedError } : { action, result };
       }

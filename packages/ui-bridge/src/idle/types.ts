@@ -5,6 +5,7 @@
  * independently-accessible detector that also feeds into a composite.
  */
 
+import type { OpenBodySource } from '../network/open-bodies';
 import type { NetworkRequestTracker } from '../network/tracker';
 import type { DetectedAnimation } from './detected-animation';
 
@@ -27,6 +28,11 @@ import type { SignalStatus } from './signal';
 export interface NetworkSignalStatus extends SignalStatus {
   pendingCount: number;
   pendingRequests: PendingRequest[];
+  /**
+   * When watching began (epoch ms). A request the page sent before is unknown.
+   * Where the source does not say, when this detector began.
+   */
+  observedSince?: number;
 }
 
 export interface PendingRequest {
@@ -34,7 +40,22 @@ export interface PendingRequest {
   method: string;
   startedAt: number;
   durationMs: number;
+  /** What the request waits for: its response, or the rest of the response's body. */
+  phase?: 'headers' | 'body';
+  /** How long the body has been arriving. Only with `phase: 'body'`. */
+  bodyOpenMs?: number;
 }
+
+/**
+ * What the network signal reads of a `NetworkRequestTracker`. An app can supply its
+ * own tracker, from an SDK without the optional members: its requests then end at
+ * their headers, and those already running are unknown.
+ */
+export type NetworkActivitySource = Pick<NetworkRequestTracker, 'onEvent'> & {
+  getInFlight?: NetworkRequestTracker['getInFlight'];
+  bodies?: OpenBodySource;
+  observedSince?: number;
+};
 
 /** DOM mutation settling signal status */
 export interface DOMSignalStatus extends SignalStatus {
@@ -181,7 +202,7 @@ export interface NetworkIdleConfig {
    * subscribes to tracker events instead of patching fetch/XHR directly.
    * This avoids redundant fetch interception when a tracker already exists.
    */
-  tracker?: NetworkRequestTracker;
+  tracker?: NetworkActivitySource;
 }
 
 /** DOM settling detector configuration */

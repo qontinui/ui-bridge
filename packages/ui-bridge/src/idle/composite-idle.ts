@@ -19,11 +19,45 @@ import type {
   IdleSignalSource,
   SignalTransitionCallback,
   SignalWaitOptions,
+  DetectedLoadingIndicator,
+  LoadingIndicatorSignalStatus,
+  NetworkSignalStatus,
 } from './types';
-import { NetworkIdleDetector } from './network-idle';
+import { NetworkIdleDetector, describePendingRequest } from './network-idle';
 import { DOMSettlingDetector } from './dom-settling';
-import { LoadingIndicatorDetector } from './loading-indicators';
+import { LoadingIndicatorDetector, describeIndicator } from './loading-indicators';
 import { FormMutationDetector } from './form-mutation';
+
+/** The signal whose `aria-busy` entries are the page's own statement that it is busy. */
+const LOADING_SIGNAL = 'loading-indicators';
+/** How old the indicator scan may be when a stated busy decides. */
+const INDICATOR_SCAN_MAX_AGE_MS = 100;
+/** How many requests or busy elements a timeout text names. */
+const MAX_NAMED_REASONS = 10;
+
+/** The elements the page itself marks busy (`aria-busy="true"`, rendered). */
+function statedBusy(status: SignalStatus): DetectedLoadingIndicator[] {
+  const { indicators } = status as Partial<LoadingIndicatorSignalStatus>;
+  return Array.isArray(indicators) ? indicators.filter((i) => i.type === 'aria-busy') : [];
+}
+
+/** What a busy signal waits for, in words; `null` where its name says it all. */
+function busyReason(name: string, status: SignalStatus): string | null {
+  const { pendingRequests } = status as Partial<NetworkSignalStatus>;
+  const reasons = Array.isArray(pendingRequests)
+    ? pendingRequests.map(describePendingRequest)
+    : statedBusy(status).map(describeIndicator);
+  if (reasons.length === 0) return null;
+  const more = reasons.length - MAX_NAMED_REASONS;
+  const named = reasons.slice(0, MAX_NAMED_REASONS).join(', ');
+  return `${name}: ${named}${more > 0 ? ` and ${more} more` : ''}`;
+}
+
+/** ` Waiting for: …` for a timeout text, or nothing. */
+function busyReasons(busy: ReadonlyArray<readonly [string, SignalStatus]>): string {
+  const reasons = busy.map(([name, status]) => busyReason(name, status)).filter(Boolean);
+  return reasons.length > 0 ? ` Waiting for: ${reasons.join('; ')}.` : '';
+}
 
 export type CompositeTransitionCallback = (status: CompositeIdleStatus) => void;
 
@@ -104,26 +138,32 @@ export class CompositeIdleDetector {
   static create(config: CompositeIdleConfig = {}): CompositeIdleDetector {
     const detector = new CompositeIdleDetector({ minIdleScore: config.minIdleScore });
 
+    let network: NetworkIdleDetector | undefined;
     if (config.network?.enabled !== false) {
-      detector.addSignal(
-        new NetworkIdleDetector({
-          weight: config.network?.weight ?? 0.9,
-          debounceMs: config.network?.debounceMs,
-          ignorePatterns: config.network?.ignorePatterns,
-          trackXHR: config.network?.trackXHR,
-          tracker: config.network?.tracker,
-        })
-      );
+      network = new NetworkIdleDetector({
+        weight: config.network?.weight ?? 0.9,
+        debounceMs: config.network?.debounceMs,
+        ignorePatterns: config.network?.ignorePatterns,
+        trackXHR: config.network?.trackXHR,
+        tracker: config.network?.tracker,
+      });
+      detector.addSignal(network);
     }
 
     if (config.dom?.enabled !== false) {
-      detector.addSignal(
-        new DOMSettlingDetector({
-          weight: config.dom?.weight ?? 0.8,
-          settleMs: config.dom?.settleMs,
-          root: config.dom?.root,
-        })
-      );
+      const dom = new DOMSettlingDetector({
+        weight: config.dom?.weight ?? 0.8,
+        settleMs: config.dom?.settleMs,
+        root: config.dom?.root,
+      });
+      detector.addSignal(dom);
+      // A body that arrives while the page's text grows is an answer being
+      // written; one that arrives in silence is given up sooner.
+      if (network) {
+        const answering = network;
+        dom.onTextChange = () => answering.progressed();
+        answering.watchProgress();
+      }
     }
 
     if (config.loadingIndicators?.enabled !== false) {
@@ -236,10 +276,18 @@ export class CompositeIdleDetector {
 
   /**
    * Get full composite status including per-signal breakdown.
+   *
+   * A visible `aria-busy="true"` (or one on an element still empty) is the page
+   * saying that it is not ready, so it alone makes the page not idle, whatever
+   * the score. The other loading indicators are guesses from names and styles,
+   * and only lower the score. Excluding `loading-indicators` turns both off.
    */
   getStatus(exclude?: string[]): CompositeIdleStatus {
     const signalEntries: Record<string, CompositeSignalEntry> = {};
     const excludeSet = new Set(exclude ?? []);
+
+    const loading = excludeSet.has(LOADING_SIGNAL) ? undefined : this.signals.get(LOADING_SIGNAL);
+    if (loading instanceof LoadingIndicatorDetector) loading.refresh(INDICATOR_SCAN_MAX_AGE_MS);
 
     let totalWeight = 0;
     let idleWeight = 0;
@@ -268,9 +316,11 @@ export class CompositeIdleDetector {
     }
 
     const idleScore = totalWeight > 0 ? idleWeight / totalWeight : 1;
+    const loadingStatus = signalEntries[LOADING_SIGNAL]?.status;
+    const saysBusy = loadingStatus !== undefined && statedBusy(loadingStatus).length > 0;
 
     return {
-      idle: allCriticalIdle && idleScore >= this.minIdleScore,
+      idle: allCriticalIdle && !saysBusy && idleScore >= this.minIdleScore,
       idleScore,
       signals: signalEntries,
       timestamp: Date.now(),
@@ -319,14 +369,14 @@ export class CompositeIdleDetector {
 
         if (Date.now() - startTime > timeout) {
           // Include which signals are still busy in the error
-          const busySignals = Object.values(status.signals)
-            .filter((s) => !s.idle)
-            .map((s) => s.name);
+          const busy = Object.values(status.signals).filter((s) => !s.idle);
+          const busySignals = busy.map((s) => s.name);
           return reject(
             new Error(
               `Idle timeout after ${timeout}ms. ` +
                 `Busy signals: ${busySignals.join(', ') || 'none'}. ` +
-                `Score: ${status.idleScore.toFixed(2)}`
+                `Score: ${status.idleScore.toFixed(2)}.` +
+                busyReasons(busy.map((s) => [s.name, s.status] as const))
             )
           );
         }
@@ -405,11 +455,12 @@ export class CompositeIdleDetector {
         }
 
         if (Date.now() - startTime > timeout) {
-          const busy = Object.entries(results)
-            .filter(([, s]) => !s.idle)
-            .map(([k]) => k);
+          const busy = Object.entries(results).filter(([, s]) => !s.idle);
           return reject(
-            new Error(`Selective wait timeout after ${timeout}ms. Still busy: ${busy.join(', ')}`)
+            new Error(
+              `Selective wait timeout after ${timeout}ms. ` +
+                `Still busy: ${busy.map(([k]) => k).join(', ')}.${busyReasons(busy)}`
+            )
           );
         }
 

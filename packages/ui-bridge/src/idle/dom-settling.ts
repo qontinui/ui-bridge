@@ -28,6 +28,13 @@ export class DOMSettlingDetector implements IdleSignal<DOMSignalStatus> {
   private listeners: Array<SignalTransitionCallback<DOMSignalStatus>> = [];
   private installed = false;
 
+  /**
+   * Called when text on the page changed or nodes were added. It says that
+   * something is happening, not that the page is unsettled: what counts as
+   * settled does not depend on it.
+   */
+  onTextChange?: () => void;
+
   constructor(config: DOMSettlingConfig & { weight?: number } = {}) {
     this.weight = config.weight ?? 0.8;
     this.settleMs = config.settleMs ?? 300;
@@ -49,6 +56,9 @@ export class DOMSettlingDetector implements IdleSignal<DOMSignalStatus> {
       // re-renders) is not page activity: it must not un-settle the page.
       const mutations = withoutInspectorPanelRecords(records);
       if (mutations.length === 0) return;
+      if (mutations.some((m) => m.type === 'characterData' || m.addedNodes.length > 0)) {
+        this.onTextChange?.();
+      }
       const now = Date.now();
       this.lastMutationAt = now;
 

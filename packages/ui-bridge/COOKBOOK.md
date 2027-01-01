@@ -313,6 +313,54 @@ next step. An `<input type="hidden">` advertises no verb, since every verb is
 refused on it as not rendered, and `focus` is advertised only on a node that
 can take focus (refused with the element-kind refusal elsewhere).
 
+### Wait until the page is done: `waitForIdle`
+
+`waitForIdle` answers once nothing is pending, the DOM is quiet and the page does
+not say it is busy. A request is pending until the **end** of its answer, not its
+headers, so a page that writes a streamed answer word by word is not idle before
+the last word.
+
+```bash
+ui-bridge-inject --url http://127.0.0.1:3000/ \
+  --exec 'executeElementAction {"id":"ask","request":{"action":"click"}}' \
+  --exec 'waitForIdle {"timeout":60000}' \
+  --exec 'getElementState {"id":"answer"}'
+```
+
+What counts, and what does not:
+
+- **A visible `aria-busy="true"`** alone keeps the page from being idle, and so
+  does one on a rendered element with nothing in it yet. The other loading
+  indicators (spinners, skeletons, a `loading` class) are guesses and only lower
+  the score.
+- **A GET event stream (`EventSource`, or `fetch` with `text/event-stream`) and a
+  WebSocket are not waited for**: they are usually feeds that never end. If your
+  page's answer comes over one, set `aria-busy="true"` on the answer's element
+  while it is being written.
+- A response the page never reads, one of which it reads only a `clone()`, and one it
+  made itself (`new Response(…)` without an address, a mock), are not waited for.
+- The end of a body is what the browser reports, measured in Chromium. A fetch
+  wrapper of the page **below** the SDK's own can hide it. An answer is then not
+  waited for where the wrapper wraps the body again or repeats the request inside one
+  call, and the page stays busy until the body is given up where it holds the call
+  back for over 2 s or gives one answer to two calls.
+- A body is given up 25 s after the page's text last changed, and after 120 s in
+  any case. Text written into a shadow root or a form field is not seen as a change;
+  mark such an answer with `aria-busy` while it is being written.
+- Ways out of a page that never gets idle: `waitForIdle {"exclude":["loading-indicators"]}`
+  for a busy mark that stays and `{"exclude":["network"]}` for a request that stays
+  open. `waitAfter` takes the signals to wait for instead, such as
+  `["dom","loading-indicators"]`. `executeWithDiff` has no way out: it goes on when
+  its own settle time is over. An app that builds its own detector can name the
+  address, in the network signal's `ignorePatterns`.
+
+A wait that ends unmet names what it waited for, addresses without their query:
+`network: POST http://127.0.0.1:3000/api/ask, body still arriving for 4.2 s`. Over
+the relay a wait's `timeout` is lowered to 1 s less than the relay's own command
+timeout (the shorter of its two, so 7 s by default), so for a longer answer, wait
+again or raise the relay's. The network signal's `pendingRequests` in
+`getIdleStatus` tells the same: `phase` is `headers` or `body`.
+
 ---
 
 ## 4. Invoke a component action

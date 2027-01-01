@@ -187,7 +187,7 @@ it('injection first, provider later: the provider retires the injected capture, 
   console.error = baseError;
   window.fetch = baseFetch;
 
-  await bootInjected(() => import('./bootstrap'));
+  const { api } = await bootInjected(() => import('./bootstrap'));
   const injected = await realmCapture();
   expect(injected).toBeDefined();
   expect(console.error).not.toBe(baseError); // the injected capture wraps it
@@ -211,10 +211,103 @@ it('injection first, provider later: the provider retires the injected capture, 
   } finally {
     teardownProvider(internals);
   }
-  // Undoing the provider's patches restores the ORIGINALS: no injected
-  // wrapper is left underneath it.
+  // Undoing the provider's patches leaves no injected capture underneath it.
+  // The request tracker of the idle waits stays until the runtime is disposed.
   expect(console.error).toBe(baseError);
+  expect(window.fetch).not.toBe(baseFetch);
+  api.dispose();
   expect(window.fetch).toBe(baseFetch);
+});
+
+describe('the request tracker of the idle waits', () => {
+  it('starts at injection, so the first command knows a request the page sent before it', async () => {
+    let answer: (response: Response) => void = () => {};
+    window.fetch = () => new Promise<Response>((resolve) => (answer = resolve));
+    const { api } = await bootInjected(() => import('./bootstrap'));
+
+    const asked = window.fetch('http://app.test/api/ask', { method: 'POST' });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(await api.execute('getIdleSignalStatus', { signal: 'network' })).toMatchObject({
+      pendingCount: 1,
+      pendingRequests: [{ url: 'http://app.test/api/ask', method: 'POST', phase: 'headers' }],
+    });
+    answer(new Response('{}'));
+    await asked;
+    expect(await api.execute('getIdleSignalStatus', { signal: 'network' })).toMatchObject({
+      pendingCount: 0,
+    });
+  });
+
+  it('counts an answer whose body is still arriving', async () => {
+    // jsdom reports no end of a body, and knows no response off the network.
+    const reports: Array<(entry: object) => void> = [];
+    class Timing {
+      static supportedEntryTypes = ['resource'];
+      constructor(callback: (list: { getEntries(): object[] }) => void) {
+        reports.push((entry) => callback({ getEntries: () => [entry] }));
+      }
+      observe(): void {}
+      disconnect(): void {}
+    }
+    vi.stubGlobal('PerformanceObserver', Timing);
+    try {
+      const ask = 'http://app.test/api/ask';
+      let sentAt = 0;
+      window.fetch = async () => {
+        sentAt = performance.now();
+        return Object.defineProperties(new Response(''), {
+          url: { value: ask },
+          bodyUsed: { value: true },
+        });
+      };
+      const { api } = await bootInjected(() => import('./bootstrap'));
+      await window.fetch(ask, { method: 'POST' });
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      expect(await api.execute('getIdleSignalStatus', { signal: 'network' })).toMatchObject({
+        pendingCount: 1,
+        pendingRequests: [{ url: ask, phase: 'body' }],
+      });
+      for (const report of reports) {
+        report({ name: ask, startTime: sentAt, initiatorType: 'fetch' });
+      }
+      expect(await api.execute('getIdleSignalStatus', { signal: 'network' })).toMatchObject({
+        pendingCount: 0,
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('dispose() leaves a wrapper the page put on top, and restores the page’s own fetch otherwise', async () => {
+    const baseFetch: typeof fetch = () => Promise.resolve(new Response('{}'));
+    window.fetch = baseFetch;
+    const baseSend = XMLHttpRequest.prototype.send;
+    const { api } = await bootInjected(() => import('./bootstrap'));
+    const under = window.fetch;
+    const wrapper: typeof fetch = (input, init) => under(input, init);
+    window.fetch = wrapper;
+
+    api.dispose();
+    expect(window.fetch).toBe(wrapper);
+    expect((await window.fetch('http://app.test/data')).ok).toBe(true);
+    expect(XMLHttpRequest.prototype.send).toBe(baseSend);
+  });
+
+  it('a page that locked its fetch still boots', async () => {
+    const locked: typeof fetch = () => Promise.resolve(new Response('{}'));
+    Object.defineProperty(window, 'fetch', { configurable: true, get: () => locked });
+    try {
+      const { api } = await bootInjected(() => import('./bootstrap'));
+      expect(await api.execute('getControlSnapshot', {})).toBeDefined();
+      api.dispose();
+    } finally {
+      Object.defineProperty(window, 'fetch', {
+        configurable: true,
+        writable: true,
+        value: locked,
+      });
+    }
+  });
 });
 
 describe('injection first, then a fetch that cannot be replaced, provider later', () => {

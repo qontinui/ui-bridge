@@ -53,6 +53,8 @@ import {
   normalizeAssertionBatch,
 } from '../ai/nl-assertion-parser';
 import { getGlobalStubRegistry, validateStubRequest, type StubRequestSpec } from '../network/stubs';
+import type { NetworkActivitySource } from '../idle/types';
+import type { OpenBodySource } from '../network/open-bodies';
 import { NetworkRequestTracker } from '../network/tracker';
 import { isRelayOwnTraffic, __clearRelayTrafficForTest } from '../relay/relay-traffic';
 import { getGlobalBookmarkStore } from '../ai/bookmarks';
@@ -1479,7 +1481,7 @@ function elementToFindResult(
  * detector (whether the page is idle is UNKNOWN), and its timeline does not name
  * `network` as observed.
  */
-type RelayNetworkSource = Pick<NetworkRequestTracker, 'onEvent'> | null;
+type RelayNetworkSource = NetworkActivitySource | null;
 
 /**
  * The relay's NetworkRequestTracker: the app's own (`__UI_BRIDGE__.
@@ -1517,7 +1519,28 @@ function resolveRelayNetworkTracker(): RelayNetworkSource {
 }
 
 /**
- * An `onEvent` adapter over `source` that drops the relay's own endpoints
+ * Start watching the page's requests now rather than at the first command that
+ * asks, so a wait knows about the requests the page sent before it. For a runtime
+ * that is in the page before the page's own code. Returns what stops it: the
+ * relay's own tracker then forwards only, and a wrapper the page put on top of it
+ * stays. A no-op where the app has a tracker, or its requests cannot be watched.
+ */
+export function startRelayNetworkTracking(): () => void {
+  const source = resolveRelayNetworkTracker();
+  const tracker = relayNetworkTracker;
+  if (!tracker || source !== tracker) return () => {};
+  return () => {
+    if (relayNetworkTracker === tracker) relayNetworkTracker = null;
+    try {
+      tracker.destroy({ onlyIfOurs: true });
+    } catch {
+      // The page locked its fetch since: the tracker left in place only forwards.
+    }
+  };
+}
+
+/**
+ * An adapter over `source` that drops the relay's own endpoints
  * (`isRelayOwnTraffic`): the transport carrying a command is not page
  * activity. Works for an app-supplied tracker without touching its config.
  */
@@ -1529,6 +1552,21 @@ function withoutRelayTraffic(
       source.onEvent((event) => {
         if (!isRelayOwnTraffic(event.entry.request.url)) callback(event);
       }),
+    getInFlight: () =>
+      (source.getInFlight?.() ?? []).filter((entry) => !isRelayOwnTraffic(entry.request.url)),
+    bodies: source.bodies && withoutRelayBodies(source.bodies),
+    get observedSince() {
+      return source.observedSince;
+    },
+  };
+}
+
+function withoutRelayBodies(bodies: OpenBodySource): OpenBodySource {
+  return {
+    list: () => bodies.list().filter((body) => !isRelayOwnTraffic(body.url)),
+    onChange: (listener) => bodies.onChange(listener),
+    progressed: () => bodies.progressed(),
+    watchProgress: () => bodies.watchProgress(),
   };
 }
 
@@ -1680,7 +1718,7 @@ async function resolveIdleDetector(
       idleDetectorRegistry = null;
     }
     const detector = CompositeIdleDetector.create({
-      network: { tracker: withoutRelayTraffic(source) as NetworkRequestTracker },
+      network: { tracker: withoutRelayTraffic(source) },
     });
     idleDetector = detector;
     idleDetectorSource = source;
@@ -1819,6 +1857,8 @@ function installNetworkInterceptor() {
   if (networkIntercepted) return;
 
   const originalFetch = window.fetch;
+  // A tracker that is there already sits below, where a stubbed request never comes by.
+  const trackerBelow = relayNetworkTracker;
   const interceptedFetch = async function (this: unknown, ...args: Parameters<typeof fetch>) {
     // Extract URL + method WITHOUT constructing a `new Request(...)` because
     // jsdom (and some older runtimes) reject relative URLs there even though
@@ -1857,6 +1897,7 @@ function installNetworkInterceptor() {
         tracked.duration = tracked.endTime - tracked.startTime;
         tracked.inFlight = false;
         tracked.stubId = stubMatch.id;
+        trackerBelow?.recordAnswered({ url: reqUrl, method: reqMethod }, response);
         return response;
       } catch (err) {
         tracked.error = (err as Error).message;

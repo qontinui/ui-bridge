@@ -214,6 +214,20 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('inject-cli frames (real Chromium)', () =
     expect(png.px(Math.round(b.x), Math.round(b.y))).toEqual([0, 0, 0]);
   }, 90_000);
 
+  it('--capture-matrix: a check that does not pass makes its cell incomplete', async () => {
+    const args = parseArgs(['--url', url, '--capture-matrix', join(dir, 'checked'), '--quiet']);
+    const missing = {
+      action: 'expectElement',
+      payload: { id: 'nowhere', request: { state: 'visible', timeout: 200 } },
+    };
+    const { cells } = await captureMatrix(
+      args,
+      [{ action: 'getControlSnapshot', payload: {} }, missing],
+      () => {}
+    );
+    expect(cells.map((cell) => [cell.status, cell.pairs.length])).toEqual([['incomplete', 1]]);
+  }, 90_000);
+
   it('--capture-matrix: one fresh context per cell, each pair stored with its provenance', async () => {
     const out = join(dir, 'matrix');
     const args = parseArgs([

@@ -21,6 +21,7 @@ import {
   __relayTrackerBuildCountForTest,
   __peekRelayNetworkTrackerForTest,
   type BridgeAccess,
+  startRelayNetworkTracking,
 } from './commandHandlers';
 import { CompositeIdleDetector } from '../idle';
 import {
@@ -753,6 +754,69 @@ describe('relay executeWithDiff · inputs: idle detector, network, one tracker, 
     } finally {
       client.stop();
     }
+  });
+
+  it('names a request a stub answered, with the tracker in the page before the stub', async () => {
+    const stop = startRelayNetworkTracking();
+    try {
+      await executeCommand(
+        'registerNetworkStub',
+        { urlPattern: '/api/thing', response: { status: 200, body: { ok: true } } },
+        emptyBridge
+      );
+      getGlobalRegistry().registerElement('asks', host, {
+        type: 'custom',
+        customActions: { go: { id: 'go', handler: () => fetch('/api/thing').then((r) => r.ok) } },
+      });
+      const result = (await executeCommand(
+        'executeWithDiff',
+        {
+          elementAction: { elementId: 'asks', action: 'go' },
+          settleMinStable: 20,
+          timelineInterval: 10,
+        },
+        emptyBridge
+      )) as { timeline: { events: Array<Record<string, unknown>> } };
+      expect(result.timeline.events.map((e) => e.type)).toEqual(
+        expect.arrayContaining(['network-request-started', 'network-request-finished'])
+      );
+    } finally {
+      await executeCommand('clearNetworkStubs', {}, emptyBridge);
+      stop();
+    }
+  });
+
+  it("an app-supplied tracker's running requests and open bodies leave out the relay's own", async () => {
+    registerRelayTrafficBase('/ui-bridge');
+    const urls = ['/ui-bridge/commands/stream?tabId=t', '/api/ask'];
+    const startedAt = Date.now();
+    (globalThis as { __UI_BRIDGE__?: unknown }).__UI_BRIDGE__ = {
+      networkTracker: {
+        onEvent: () => () => undefined,
+        getInFlight: () =>
+          urls.map((url) => ({ request: { id: url, url, method: 'GET', startedAt } })),
+        bodies: {
+          list: () =>
+            urls.map((url) => ({
+              url: `${url}#body`,
+              method: 'POST',
+              calledAt: 0,
+              headersAt: 0,
+              openMs: 1,
+              quietMs: 0,
+            })),
+          onChange: () => () => undefined,
+          progressed: () => undefined,
+          watchProgress: () => () => undefined,
+        },
+      },
+    };
+    const status = (await executeCommand(
+      'getIdleSignalStatus',
+      { signal: 'network' },
+      emptyBridge
+    )) as { pendingRequests: Array<{ url: string }> };
+    expect(status.pendingRequests.map((r) => r.url).sort()).toEqual(['/api/ask', '/api/ask#body']);
   });
 
   it('an app-supplied tracker is filtered by the relay adapters, its config untouched', async () => {

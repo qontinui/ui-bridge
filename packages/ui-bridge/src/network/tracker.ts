@@ -20,11 +20,16 @@ import type {
   NetworkEventCallback,
 } from './types';
 import { putBackMethods, replaceMethod } from '../core/replace-method';
+import type { PutBack, PutBackOptions } from '../core/replace-method';
 import { truncateCodePoints } from '../core/text';
+import { OpenBodies } from './open-bodies';
 
 // ---------------------------------------------------------------------------
 // Constants
 // ---------------------------------------------------------------------------
+
+/** The longest a response is held back from the page for the start of its body. */
+const PREVIEW_MS = 250;
 
 /** Common request ID headers to extract (checked in priority order) */
 const REQUEST_ID_HEADERS = [
@@ -49,7 +54,19 @@ export class NetworkRequestTracker {
   private requestCounter = 0;
 
   /** What puts back each method this tracker replaced. */
-  private readonly replaced: Array<() => void> = [];
+  private readonly replaced: PutBack[] = [];
+
+  /**
+   * The responses whose body is still arriving. An entry completes when its
+   * headers arrive, and so do its events; this says what comes after that.
+   */
+  readonly bodies = new OpenBodies();
+
+  /**
+   * When this tracker began to watch (epoch ms), `undefined` while it does not.
+   * A request the page sent before is unknown to it.
+   */
+  observedSince: number | undefined;
 
   constructor(config?: NetworkTrackerConfig) {
     this.config = {
@@ -91,6 +108,8 @@ export class NetworkRequestTracker {
       putBackMethods(this.replaced);
       throw error;
     }
+    this.bodies.start();
+    this.observedSince = Date.now();
     this.installed = true;
   }
 
@@ -98,17 +117,23 @@ export class NetworkRequestTracker {
    * Restore original fetch/XHR and clear all state. Throws where the page has
    * locked one of them since the install, once the rest is done: the patch left
    * in place then only forwards, until this tracker is installed again.
+   *
+   * With `onlyIfOurs`, a wrapper the page put on top of this tracker's is left in
+   * place, and this tracker's under it only forwards: for an owner that leaves the
+   * page running and does not install this tracker again.
    */
-  destroy(): void {
+  destroy(options?: PutBackOptions): void {
     if (!this.installed) return;
     this.installed = false;
+    this.observedSince = undefined;
+    this.bodies.stop();
 
     this.inFlight.clear();
     this.completed = [];
     this.listeners = [];
     this.requestCounter = 0;
 
-    putBackMethods(this.replaced);
+    putBackMethods(this.replaced, options);
   }
 
   // =========================================================================
@@ -272,8 +297,10 @@ export class NetworkRequestTracker {
         timestamp: Date.now(),
       });
 
+      const body = tracker.bodies.begin({ url, method, signal: getSignal(input, init) });
       try {
         const response = await origFetch.call(globalThis, input, init);
+        body.headersArrived(response);
         const durationMs = Date.now() - entry.request.startedAt;
         const isError = response.status >= 400;
 
@@ -288,48 +315,77 @@ export class NetworkRequestTracker {
         entry.completedAt = Date.now();
         entry.requestId = tracker.extractRequestId(response.headers);
 
-        // Capture response body preview
         // Clone ONLY when the body will be read. An unread clone tees the
         // body and buffers it for as long as the original is consumed — for a
         // long-lived stream, forever.
         if (isError || !tracker.config.errorBodiesOnly) {
-          entry.response.bodyPreview = await tracker.captureResponsePreview(
-            response.clone(),
-            isError
-          );
+          entry.response.bodyPreview = await tracker.captureResponsePreview(response.clone());
         }
-
-        tracker.inFlight.delete(id);
-        tracker.completed.push(entry);
-        tracker.trimCompleted();
-        tracker.emitEvent({
-          type: isError ? 'request-error' : 'request-complete',
-          entry,
-          pendingCount: tracker.inFlight.size,
-          timestamp: Date.now(),
-        });
+        tracker.complete(entry);
 
         return response;
       } catch (err) {
+        body.failed();
         entry.request.status = 'failed';
         entry.error = err instanceof Error ? err.message : String(err);
         entry.isFailure = true;
         entry.completedAt = Date.now();
-
-        tracker.inFlight.delete(id);
-        tracker.completed.push(entry);
-        tracker.trimCompleted();
-        tracker.emitEvent({
-          type: 'request-error',
-          entry,
-          pendingCount: tracker.inFlight.size,
-          timestamp: Date.now(),
-        });
+        tracker.complete(entry);
 
         throw err;
       }
     };
     this.replaced.push(replaceMethod(globalThis, 'fetch', trackedFetch));
+  }
+
+  private complete(entry: NetworkRequestEntry): void {
+    this.inFlight.delete(entry.request.id);
+    this.completed.push(entry);
+    this.trimCompleted();
+    this.emitEvent({
+      type: entry.isFailure ? 'request-error' : 'request-complete',
+      entry,
+      pendingCount: this.inFlight.size,
+      timestamp: Date.now(),
+    });
+  }
+
+  /**
+   * Record a request something above this tracker answered itself (a stub), so it
+   * never came through here. It starts and completes at once.
+   */
+  recordAnswered(request: { url: string; method: string }, response: Response): void {
+    if (!this.installed || this.shouldIgnore(request.url)) return;
+    const now = Date.now();
+    const isFailure = response.status >= 400;
+    const entry: NetworkRequestEntry = {
+      request: {
+        id: this.generateId(),
+        method: request.method,
+        url: request.url,
+        pathname: tryParsePathname(request.url),
+        startedAt: now,
+        status: 'in-flight',
+      },
+      isFailure: false,
+    };
+    this.inFlight.set(entry.request.id, entry);
+    this.emitEvent({
+      type: 'request-start',
+      entry,
+      pendingCount: this.inFlight.size,
+      timestamp: now,
+    });
+    entry.request.status = isFailure ? 'failed' : 'completed';
+    entry.response = {
+      statusCode: response.status,
+      statusText: response.statusText,
+      headers: this.extractHeaders(response.headers, this.config.captureHeaders),
+      durationMs: 0,
+    };
+    entry.isFailure = isFailure;
+    entry.completedAt = now;
+    this.complete(entry);
   }
 
   private installXHRInterceptor(): void {
@@ -510,17 +566,26 @@ export class NetworkRequestTracker {
     return undefined;
   }
 
-  private async captureResponsePreview(
-    response: Response,
-    isError: boolean
-  ): Promise<string | undefined> {
-    if (!isError && this.config.errorBodiesOnly) return undefined;
-
+  /** The start of a body: as much as the preview takes, or what came within {@link PREVIEW_MS}. */
+  private async captureResponsePreview(clone: Response): Promise<string | undefined> {
+    const reader = clone.body?.getReader();
+    if (!reader) return '';
+    const decoder = new TextDecoder();
+    let text = '';
+    const stop = (): void => void reader.cancel().catch(() => {});
+    const timer = setTimeout(stop, PREVIEW_MS);
     try {
-      const text = await response.text();
+      while (text.length <= this.config.maxBodyPreview) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        text += decoder.decode(value, { stream: true });
+      }
+      stop();
       return truncate(text, this.config.maxBodyPreview);
     } catch {
       return undefined;
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -648,17 +713,25 @@ export class NetworkRequestTracker {
 // Standalone helpers
 // ---------------------------------------------------------------------------
 
-function getUrl(input: RequestInfo | URL): string {
+/** The address a `fetch` call names, as the page wrote it. */
+export function getUrl(input: RequestInfo | URL): string {
   if (typeof input === 'string') return input;
   if (input instanceof URL) return input.href;
   if (input instanceof Request) return input.url;
   return String(input);
 }
 
-function getMethod(input: RequestInfo | URL, init?: RequestInit): string {
+/** The method a `fetch` call uses: `init`'s, else the `Request`'s own. */
+export function getMethod(input: RequestInfo | URL, init?: RequestInit): string {
   if (init?.method) return init.method.toUpperCase();
   if (input instanceof Request) return input.method.toUpperCase();
   return 'GET';
+}
+
+/** The signal that aborts a `fetch` call: `init`'s, else the `Request`'s own. */
+export function getSignal(input: RequestInfo | URL, init?: RequestInit): AbortSignal | null {
+  if (init?.signal !== undefined) return init.signal;
+  return input instanceof Request ? input.signal : null;
 }
 
 function tryParsePathname(url: string): string | undefined {

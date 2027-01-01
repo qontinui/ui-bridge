@@ -2,7 +2,8 @@
  * Network Idle Detector
  *
  * Tracks in-flight network requests and reports idle when no requests have
- * been pending for `debounceMs`.
+ * been pending for `debounceMs`. A fetch is pending until its body has arrived,
+ * not only its headers (`../network/open-bodies.ts`).
  *
  * Two modes of operation:
  * 1. **Standalone** (default) — patches fetch/XHR directly.
@@ -11,6 +12,7 @@
  */
 
 import type {
+  NetworkActivitySource,
   IdleSignal,
   NetworkSignalStatus,
   NetworkIdleConfig,
@@ -20,12 +22,27 @@ import type {
 } from './types';
 
 import { putBackMethods, replaceMethod } from '../core/replace-method';
-import type { NetworkRequestTracker } from '../network/tracker';
+import type { PutBack } from '../core/replace-method';
+import { OpenBodies } from '../network/open-bodies';
+import type { OpenBody, OpenBodySource } from '../network/open-bodies';
+import { redactRequestUrl } from '../network/redact-request-url';
+import { getMethod, getSignal, getUrl } from '../network/tracker';
 
 interface TrackedRequest {
   url: string;
   method: string;
   startedAt: number;
+  /** The tracker's own id of the request (tracker-driven mode). */
+  sourceId?: string;
+}
+
+/** What a page that waited in vain was waiting for. Never a query string. */
+export function describePendingRequest(request: PendingRequest): string {
+  const name = `${request.method} ${redactRequestUrl(request.url).url}`;
+  const seconds = (ms: number): string => `${(ms / 1000).toFixed(1)} s`;
+  return request.phase === 'body'
+    ? `${name}, body still arriving for ${seconds(request.bodyOpenMs ?? 0)}`
+    : `${name}, no response for ${seconds(request.durationMs)}`;
 }
 
 export class NetworkIdleDetector implements IdleSignal<NetworkSignalStatus> {
@@ -43,11 +60,22 @@ export class NetworkIdleDetector implements IdleSignal<NetworkSignalStatus> {
   private installed = false;
 
   /** What puts back each method this detector replaced (standalone mode only). */
-  private readonly replaced: Array<() => void> = [];
+  private readonly replaced: PutBack[] = [];
 
   // Tracker-driven mode
-  private tracker: NetworkRequestTracker | null = null;
+  private tracker: NetworkActivitySource | null = null;
   private trackerUnsubscribe: (() => void) | null = null;
+
+  /**
+   * The bodies still arriving: the tracker's, or this detector's own in
+   * standalone mode. `null` for a tracker that does not know them (an app's
+   * own, older one), whose requests then end at their headers.
+   */
+  private bodies: OpenBodySource | null = null;
+  private ownBodies: OpenBodies | null = null;
+  private stopWatchingBodies: () => void = () => {};
+  private stopReportingProgress: (() => void) | null = null;
+  private installedAt: number | undefined;
 
   // Event callbacks for external consumers (e.g., composite emitting bridge events)
   onRequestStart?: (data: { url: string; method: string; pendingCount: number }) => void;
@@ -60,7 +88,7 @@ export class NetworkIdleDetector implements IdleSignal<NetworkSignalStatus> {
   }) => void;
 
   constructor(
-    config: NetworkIdleConfig & { weight?: number; tracker?: NetworkRequestTracker } = {}
+    config: NetworkIdleConfig & { weight?: number; tracker?: NetworkActivitySource } = {}
   ) {
     this.weight = config.weight ?? 0.9;
     this.debounceMs = config.debounceMs ?? 500;
@@ -94,8 +122,27 @@ export class NetworkIdleDetector implements IdleSignal<NetworkSignalStatus> {
         putBackMethods(this.replaced);
         throw error;
       }
+      this.ownBodies = new OpenBodies();
+      this.ownBodies.start();
+      this.bodies = this.ownBodies;
     }
+    this.stopWatchingBodies = this.bodies?.onChange(() => this.bodiesChanged()) ?? (() => {});
+    this.installedAt = Date.now();
     this.installed = true;
+    // Whatever was already running when this detector was made.
+    if (this.pending.size > 0 || this.openBodies().length > 0) this._isIdle = false;
+  }
+
+  /**
+   * Tell the open bodies that the page shows progress, so a silent one can be
+   * given up. Call {@link progressed} on every change of the page from then on.
+   */
+  watchProgress(): void {
+    this.stopReportingProgress ??= this.bodies?.watchProgress() ?? null;
+  }
+
+  progressed(): void {
+    this.bodies?.progressed();
   }
 
   destroy(): void {
@@ -109,6 +156,12 @@ export class NetworkIdleDetector implements IdleSignal<NetworkSignalStatus> {
 
     this.pending.clear();
     this.listeners = [];
+    this.stopWatchingBodies();
+    this.stopReportingProgress?.();
+    this.stopReportingProgress = null;
+    this.ownBodies?.stop();
+    this.ownBodies = null;
+    this.bodies = null;
 
     if (this.trackerUnsubscribe) {
       // Tracker-driven mode: just unsubscribe
@@ -121,7 +174,7 @@ export class NetworkIdleDetector implements IdleSignal<NetworkSignalStatus> {
   }
 
   isIdle(): boolean {
-    return this._isIdle;
+    return this._isIdle && this.openBodies().length === 0;
   }
 
   getStatus(): NetworkSignalStatus {
@@ -134,13 +187,28 @@ export class NetworkIdleDetector implements IdleSignal<NetworkSignalStatus> {
         method: tracked.method,
         startedAt: tracked.startedAt,
         durationMs: now - tracked.startedAt,
+        phase: 'headers',
       });
     }
+    const open = this.openBodies();
+    for (const body of open) {
+      const durationMs = Math.round(performance.now() - body.calledAt);
+      pendingRequests.push({
+        url: body.url,
+        method: body.method,
+        startedAt: now - durationMs,
+        durationMs,
+        phase: 'body',
+        bodyOpenMs: Math.round(body.openMs),
+      });
+    }
+    const observedSince = this.tracker?.observedSince ?? this.installedAt;
 
     return {
-      idle: this._isIdle,
-      pendingCount: this.pending.size,
+      idle: this._isIdle && open.length === 0,
+      pendingCount: pendingRequests.length,
       pendingRequests,
+      ...(observedSince !== undefined ? { observedSince } : {}),
       timestamp: now,
     };
   }
@@ -169,7 +237,10 @@ export class NetworkIdleDetector implements IdleSignal<NetworkSignalStatus> {
           return reject(
             new Error(
               `Network idle timeout after ${timeout}ms. ` +
-                `${this.pending.size} requests still pending.`
+                `${status.pendingCount} requests still pending` +
+                (status.pendingCount > 0
+                  ? `: ${status.pendingRequests.map(describePendingRequest).join('; ')}.`
+                  : '.')
             )
           );
         }
@@ -199,7 +270,18 @@ export class NetworkIdleDetector implements IdleSignal<NetworkSignalStatus> {
    * start/end — not the full request metadata.
    */
   private installTrackerSubscription(): void {
-    this.trackerUnsubscribe = this.tracker!.onEvent((event) => {
+    const tracker = this.tracker!;
+    this.bodies = tracker.bodies ?? null;
+    for (const { request } of tracker.getInFlight?.() ?? []) {
+      if (this.shouldIgnore(request.url)) continue;
+      this.pending.set(this.nextId++, {
+        url: request.url,
+        method: request.method,
+        startedAt: request.startedAt,
+        sourceId: request.id,
+      });
+    }
+    this.trackerUnsubscribe = tracker.onEvent((event) => {
       const url = event.entry.request.url;
       const method = event.entry.request.method;
 
@@ -207,16 +289,12 @@ export class NetworkIdleDetector implements IdleSignal<NetworkSignalStatus> {
       if (this.shouldIgnore(url)) return;
 
       if (event.type === 'request-start') {
-        this.trackRequest(url, method);
+        this.trackRequest(url, method, event.entry.request.id);
       } else {
         // request-complete or request-error
-        // Find the matching pending request by URL+method (since the tracker
-        // uses its own IDs, we match by identity in our pending map).
-        // We use a simple strategy: find the oldest pending request with the
-        // same URL and method.
         let matchedId: number | null = null;
         for (const [id, tracked] of this.pending) {
-          if (tracked.url === url && tracked.method === method) {
+          if (tracked.sourceId === event.entry.request.id) {
             matchedId = id;
             break;
           }
@@ -237,10 +315,18 @@ export class NetworkIdleDetector implements IdleSignal<NetworkSignalStatus> {
     return this.ignorePatterns.some((re) => re.test(url));
   }
 
-  private trackRequest(url: string, method: string): number {
-    const id = this.nextId++;
-    this.pending.set(id, { url, method, startedAt: Date.now() });
+  /** The open bodies this detector waits for. */
+  private openBodies(): OpenBody[] {
+    return this.bodies?.list().filter((body) => !this.shouldIgnore(body.url)) ?? [];
+  }
 
+  private bodiesChanged(): void {
+    if (this.openBodies().length > 0) this.becomeBusy();
+    // A debounce already running goes on: an ignored body's end must not restart it.
+    else if (this.pending.size === 0 && !this._isIdle && !this.idleTimer) this.scheduleIdle();
+  }
+
+  private becomeBusy(): void {
     // Cancel any pending idle timer
     if (this.idleTimer) {
       clearTimeout(this.idleTimer);
@@ -252,6 +338,12 @@ export class NetworkIdleDetector implements IdleSignal<NetworkSignalStatus> {
       this._isIdle = false;
       this.notifyTransition();
     }
+  }
+
+  private trackRequest(url: string, method: string, sourceId?: string): number {
+    const id = this.nextId++;
+    this.pending.set(id, { url, method, startedAt: Date.now(), sourceId });
+    this.becomeBusy();
 
     this.onRequestStart?.({
       url,
@@ -276,7 +368,7 @@ export class NetworkIdleDetector implements IdleSignal<NetworkSignalStatus> {
       pendingCount: this.pending.size,
     });
 
-    if (this.pending.size === 0) {
+    if (this.pending.size === 0 && this.openBodies().length === 0) {
       this.scheduleIdle();
     }
   }
@@ -286,7 +378,7 @@ export class NetworkIdleDetector implements IdleSignal<NetworkSignalStatus> {
 
     this.idleTimer = setTimeout(() => {
       this.idleTimer = null;
-      if (this.pending.size === 0 && !this._isIdle) {
+      if (this.pending.size === 0 && !this._isIdle && this.openBodies().length === 0) {
         this._isIdle = true;
         this.notifyTransition();
       }
@@ -313,21 +405,24 @@ export class NetworkIdleDetector implements IdleSignal<NetworkSignalStatus> {
       input: RequestInfo | URL,
       init?: RequestInit
     ): Promise<Response> {
-      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-      const method = init?.method?.toUpperCase() || 'GET';
+      const url = getUrl(input);
+      const method = getMethod(input, init);
 
       if (!self.installed || self.shouldIgnore(url)) {
         return original.call(globalThis, input, init);
       }
 
       const id = self.trackRequest(url, method);
+      const body = self.ownBodies?.begin({ url, method, signal: getSignal(input, init) });
 
       return original.call(globalThis, input, init).then(
         (response) => {
+          body?.headersArrived(response);
           self.completeRequest(id, response.status);
           return response;
         },
         (error) => {
+          body?.failed();
           self.completeRequest(id, 0);
           throw error;
         }

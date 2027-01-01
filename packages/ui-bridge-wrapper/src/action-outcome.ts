@@ -53,11 +53,11 @@ export interface CliActionError {
 /** Fallback code for a returned failure that named none of its own. */
 export const RETURNED_FAILURE_CODE = 'ACTION_FAILED';
 
-function isRecord(v: unknown): v is Record<string, unknown> {
+export function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
-function nonEmptyString(v: unknown): string | null {
+export function nonEmptyString(v: unknown): string | null {
   return typeof v === 'string' && v.length > 0 ? v : null;
 }
 

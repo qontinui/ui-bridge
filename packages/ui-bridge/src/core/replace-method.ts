@@ -4,6 +4,18 @@
  * requests and for the console do.
  */
 
+/** How {@link replaceMethod}'s undo puts the original back. */
+export interface PutBackOptions {
+  /**
+   * Put it back only while the replacement is still what the page has. A wrapper
+   * the page installed on top since then is left in place, with the replacement
+   * under it, rather than overwritten.
+   */
+  onlyIfOurs?: boolean;
+}
+
+export type PutBack = (options?: PutBackOptions) => void;
+
 /**
  * Replace `target[key]`, and return what puts the original back.
  *
@@ -18,13 +30,15 @@ export function replaceMethod<T extends object, K extends keyof T>(
   target: T,
   key: K,
   replacement: T[K]
-): () => void {
+): PutBack {
   const original = target[key];
   target[key] = replacement;
-  if (target[key] === original) {
+  const installed = target[key];
+  if (installed === original) {
     throw new TypeError(`'${String(key)}' cannot be replaced on this page`);
   }
-  return () => {
+  return (options) => {
+    if (options?.onlyIfOurs && target[key] !== installed) return;
     target[key] = original;
   };
 }
@@ -35,11 +49,11 @@ export function replaceMethod<T extends object, K extends keyof T>(
  * another try; the first such error is thrown at the end. Where the page ignores
  * the write instead, the replacement stays in place and nothing says so.
  */
-export function putBackMethods(undo: Array<() => void>): void {
+export function putBackMethods(undo: PutBack[], options?: PutBackOptions): void {
   const failures: unknown[] = [];
   for (const putBack of undo.splice(0).reverse()) {
     try {
-      putBack();
+      putBack(options);
     } catch (error) {
       undo.unshift(putBack);
       failures.push(error);

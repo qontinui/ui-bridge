@@ -270,6 +270,32 @@ that serves `getElement` and the payload grammar. Against an older one,
 `executeElementAction` throws a `TypeError`, and an `elementId` one answers
 `Element undefined not found`.
 
+**Checks and the exit code.** `aiAssert`, `aiAssertBatch`, `assert_element`,
+`expectElement` and `visionAssert` answer with a verdict on the page. One that does
+not pass puts an `error` beside its unchanged `result`, and the process exits 1:
+
+| `error.code`        | Meaning                                                                                                                       |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `ASSERTION_FAILED`  | The page is not what the check expects.                                                                                       |
+| `ASSERTION_UNKNOWN` | Nothing was compared: element not found or not measurable, an empty list of checks or `spec`, or an answer without a verdict. |
+
+```bash
+ui-bridge-inject --url http://127.0.0.1:3000/ \
+  --exec 'aiAssert {"target":{"idPattern":"send"},"type":"hasText","expected":"Send"}' \
+  || echo 'the page is not as expected'
+```
+
+`aiAssert`, `aiAssertBatch` and `expectElement` answer `failed`, not `unknown`, for
+an element they cannot find. Reports and queries (`evaluateQuality`, `verifyNetworkStub`, …) are
+not checks and never set the exit code by what they find. An idle wait ends after
+a streamed answer's last word; its rules are in the
+[cookbook](../ui-bridge/COOKBOOK.md#wait-until-the-page-is-done-waitforidle).
+
+**Recording the traffic.** `--record-har <file>` writes the page's requests and
+answers to a HAR file when the browser closes. It holds cookies, tokens and answers
+in the clear. The file is `0600` and a directory it creates is `0700`; an earlier
+recording there is replaced. Keep it out of version control.
+
 ### Frames, device pixel ratio and the capture matrix (`ui-bridge-inject`)
 
 `--screenshot <path>` captures a PNG frame **in lockstep** with every
@@ -314,7 +340,8 @@ ui-bridge-inject --url http://127.0.0.1:3000/ --capture-matrix ./matrix \
 writes `<dir>/<cell>/frame-<n>.png`, `snapshot-<n>.json` and `results.ndjson`,
 plus `<dir>/matrix.json`: the URL, the producer and its version, the axes, the
 plan and every cell's requested values, status (`captured` / `incomplete` /
-`failed`) and pairs with their frame provenance. An axis left out stays at the
+`failed`) and pairs with their frame provenance. An action that failed, or a check
+that did not pass, makes its cell `incomplete`, and the run exits 1. An axis left out stays at the
 browser default and says so in the cell id (`390x844_dpr-default_dark`). The
 directory must be empty or not exist yet: a non-empty one is refused before any
 browser launches, and is never cleared. `--viewport` sides are at most 8192 CSS

@@ -8,6 +8,7 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import type { Mock } from 'vitest';
+import { networkResponse, stubResourceTiming } from '../__fixtures__/resource-timing';
 import { NetworkRequestTracker } from '../tracker';
 import type { NetworkEvent, NetworkTrackerConfig } from '../types';
 
@@ -79,6 +80,29 @@ describe('NetworkRequestTracker', () => {
     tracker?.destroy();
     globalThis.fetch = savedFetch;
     vi.useRealTimers();
+  });
+
+  it('completes an entry and emits its events at the headers, as before, while its body is open', async () => {
+    const url = 'https://app.example/api/ask';
+    stubResourceTiming();
+    try {
+      mockFetch.mockResolvedValue(networkResponse(url));
+      tracker = createTracker();
+      const seen: string[] = [];
+      tracker.onEvent((event) => seen.push(`${event.type} ${event.pendingCount}`));
+      await fetch(url, { method: 'POST' });
+
+      expect(seen).toEqual(['request-start 1', 'request-complete 0']);
+      expect(tracker.getInFlight()).toEqual([]);
+      expect(tracker.bodies.list()).toMatchObject([{ url, method: 'POST' }]);
+
+      tracker.destroy();
+      expect(tracker.bodies.list()).toEqual([]);
+      expect(tracker.observedSince).toBeUndefined();
+      expect(seen).toHaveLength(2);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   // ==========================================================================
@@ -1376,6 +1400,20 @@ describe('NetworkRequestTracker', () => {
       tracker = createTracker();
       await fetch('/api/fail');
       expect(clone).toHaveBeenCalledOnce();
+      expect(tracker.getCompleted()[0].response?.bodyPreview).toBe('boom');
+    });
+
+    it('an error response that does not end reaches the page, with what came of its preview', async () => {
+      const endless = new ReadableStream<Uint8Array>({
+        start: (controller) => controller.enqueue(new TextEncoder().encode('boom')),
+      });
+      mockFetch.mockResolvedValueOnce(new Response(endless, { status: 500 }));
+      tracker = createTracker();
+      const asked = fetch('/api/fail');
+      await vi.advanceTimersByTimeAsync(250);
+      const response = await asked;
+      expect(response.status).toBe(500);
+      expect(response.bodyUsed).toBe(false);
       expect(tracker.getCompleted()[0].response?.bodyPreview).toBe('boom');
     });
   });

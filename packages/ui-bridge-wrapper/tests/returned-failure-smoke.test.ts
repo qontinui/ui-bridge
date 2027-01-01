@@ -1,9 +1,10 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { spawn } from 'node:child_process';
 import { createServer, type Server } from 'node:http';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
-import { dirname, resolve } from 'node:path';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { missingOutputMessage } from '../../../test-support/build-if-stale.mjs';
 import { chromiumAvailable } from '../../../test-support/chromium-gate.mjs';
@@ -141,6 +142,66 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)(
       expect(clicked.result?.success).toBe(true);
       expect(state.error).toBeUndefined();
       expect(state.result?.textContent).toBe('CLICKED');
+    }, 180_000);
+
+    it('exits 1 for each check that failed or compared nothing, and 0 when all pass', async () => {
+      const target = { idPattern: 'dom-ok-button' };
+      const text = (expected: string) => ({ target, type: 'hasText', expected });
+      const check = (action: string, payload: object) => [
+        '--exec',
+        `${action} ${JSON.stringify(payload)}`,
+      ];
+      const passing = [
+        ...check('aiAssert', text('Click me')),
+        ...check('aiAssertBatch', { assertions: [text('Click me')] }),
+        ...check('assert_element', { elementId: 'dom-ok-button', spec: { text: 'Click me' } }),
+        ...check('expectElement', { id: 'dom-ok-button', request: { state: 'visible' } }),
+      ];
+      const failing = [
+        ...check('aiAssert', text('Abort')),
+        ...check('aiAssertBatch', { assertions: [text('Click me'), text('Abort')] }),
+        ...check('assert_element', { elementId: 'dom-ok-button', spec: { text: 'Abort' } }),
+        ...check('expectElement', { id: 'nowhere', request: { state: 'visible', timeout: 200 } }),
+        ...check('visionAssert', { assertions: [] }),
+      ];
+      const [good, bad] = await Promise.all([runBin(passing), runBin(failing)]);
+
+      expect(good.status, JSON.stringify(good.lines) + good.stderr).toBe(0);
+      expect(good.lines.map((line) => line.error)).toEqual([
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+      ]);
+
+      expect(bad.status, bad.stderr).toBe(1);
+      expect(bad.lines.map((line) => [line.action, line.error?.code])).toEqual([
+        ['aiAssert', 'ASSERTION_FAILED'],
+        ['aiAssertBatch', 'ASSERTION_FAILED'],
+        ['assert_element', 'ASSERTION_FAILED'],
+        ['expectElement', 'ASSERTION_FAILED'],
+        ['visionAssert', 'ASSERTION_UNKNOWN'],
+      ]);
+      expect(bad.lines.every((line) => line.result !== undefined)).toBe(true);
+    }, 180_000);
+
+    it('--record-har leaves a private file with the page’s requests', async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'inject-har-'));
+      try {
+        const file = join(dir, 'made', 'page.har');
+        const { status, stderr } = await runBin(['--record-har', file, '--exec', STATE_OK]);
+        expect(status, stderr).toBe(0);
+        const har = JSON.parse(readFileSync(file, 'utf8')) as {
+          log: { entries: Array<{ request: { url: string } }> };
+        };
+        expect(har.log.entries.map((entry) => entry.request.url)).toContain(pageUrl);
+        if (process.platform !== 'win32') {
+          expect(statSync(file).mode & 0o777).toBe(0o600);
+          expect(statSync(dirname(file)).mode & 0o777).toBe(0o700);
+        }
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
     }, 180_000);
 
     it('leaves the success path untouched: same shape, no error key, exit 0', async () => {
