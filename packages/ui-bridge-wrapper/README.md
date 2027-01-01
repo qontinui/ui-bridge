@@ -490,21 +490,11 @@ hands back the page's last restore as it is, and another copy of the SDK in the
 same page (an older app bundle beside the injected runtime, say) may have made
 it. Treat a missing field as unknown, not as clear.
 
-#### Sourcing credentials from SSM (qontinui operators)
+#### Where the credentials come from
 
-The bins read credentials from env / flags only — they intentionally do **not**
-embed any SSM lookup, since `@qontinui/ui-bridge-wrapper` is a general-purpose
-package. Operators with access to the operator parameters can populate the env
-vars before invoking a bin. On this fleet `aws` resolves under PowerShell (the
-git-bash profile diverges), so prefer the PowerShell form:
-
-```powershell
-$env:UIB_LOGIN_EMAIL    = (aws ssm get-parameter --name /qontinui/operator/email    --with-decryption --region eu-central-1 --query Parameter.Value --output text)
-$env:UIB_LOGIN_PASSWORD = (aws ssm get-parameter --name /qontinui/operator/password --with-decryption --region eu-central-1 --query Parameter.Value --output text)
-```
-
-```bash
-# bash equivalent (only where `aws` is on PATH for this shell)
-export UIB_LOGIN_EMAIL="$(aws ssm get-parameter --name /qontinui/operator/email --with-decryption --region eu-central-1 --query Parameter.Value --output text)"
-export UIB_LOGIN_PASSWORD="$(aws ssm get-parameter --name /qontinui/operator/password --with-decryption --region eu-central-1 --query Parameter.Value --output text)"
-```
+The bins read credentials from env, flags or stdin only — they intentionally do
+**not** embed a secret-store lookup, since `@qontinui/ui-bridge-wrapper` is a
+general-purpose package. Sign in with a test account, never with a person's.
+Fill `UIB_LOGIN_EMAIL` and `UIB_LOGIN_PASSWORD` from your own secret store. For
+`ui-bridge-login-web` prefer `--password-stdin` (since 0.16.0): it keeps the
+password out of the command line and the environment.

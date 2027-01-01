@@ -2050,79 +2050,25 @@ qontinui-web; it is active when `UI_BRIDGE_REQUIRE_AUTH=1`.) This section
 is the repeatable recipe for driving that relay — it replaces the tribal
 knowledge of hand-minting a JWT and guessing which tab is live.
 
-### 1. Mint a session bearer (Cognito USER_PASSWORD_AUTH)
+### 1. Get a session bearer
 
 The relay accepts an `Authorization: Bearer <jwt>` whose token is verified
 along one of two disjoint paths in `_auth.ts`:
 
-- a **Cognito operator bearer** — verified via the backend
-  `GET /api/v1/auth/users/me`; resolves a `kind:"user"` principal. **This
-  is the path the recipe below uses.**
 - a **coord device-JWT** — verified via `GET /api/v1/devices/me`; resolves
-  a `kind:"device"` principal scoped to the paired operator's tabs.
+  a `kind:"device"` principal scoped to the paired operator's tabs. **Use
+  this path.** You get one by pairing a runner with your account.
+- a **Cognito user bearer** — verified via the backend
+  `GET /api/v1/auth/users/me`; resolves a `kind:"user"` principal. Use it
+  only with a test account of your own, never with a person's sign-in.
 
-Mint the operator bearer with Cognito `USER_PASSWORD_AUTH` in
-**`us-east-1`**, using the runner/CI app-client id and the operator
-credentials stored in SSM:
-
-| Parameter             | Value / source                                                                     |
-| --------------------- | ---------------------------------------------------------------------------------- |
-| Region                | `us-east-1`                                                                        |
-| Cognito app-client id | `67f2a1a0cmgileob23lniud5t7` (the runner/CI client named in the auth-pairing plan) |
-| Auth flow             | `USER_PASSWORD_AUTH`                                                               |
-| Username              | SSM SecureString `/qontinui/operator/email`                                        |
-| Password              | SSM SecureString `/qontinui/operator/password`                                     |
-
-> **Git Bash note.** SSM parameter names start with `/`, which MSYS will
-> rewrite into a Windows path. Prefix the command with `MSYS_NO_PATHCONV=1`
-> so the leading slash survives:
->
-> ```bash
-> MSYS_NO_PATHCONV=1 aws ssm get-parameter \
->   --name /qontinui/operator/email \
->   --with-decryption --query Parameter.Value --output text --region us-east-1
-> ```
-
-Inline boto3 helper — reads the creds from SSM and prints a bearer to
-stdout. The relay's user path verifies against `/auth/users/me`, which
-accepts the Cognito **access token**; print whichever token your backend's
-`users/me` accepts (access by default, swap to `IdToken` if your deployment
-verifies the id token):
-
-```python
-# mint-web-relay-token.py — prints a Cognito bearer for the UI Bridge relay.
-#   python mint-web-relay-token.py            # -> AccessToken
-# Requires: boto3, AWS creds with ssm:GetParameter + cognito-idp:InitiateAuth.
-import boto3
-
-REGION = "us-east-1"
-CLIENT_ID = "67f2a1a0cmgileob23lniud5t7"  # runner/CI app-client (per auth-pairing plan)
-
-ssm = boto3.client("ssm", region_name=REGION)
-def ssm_get(name):
-    return ssm.get_parameter(Name=name, WithDecryption=True)["Parameter"]["Value"]
-
-email = ssm_get("/qontinui/operator/email")
-password = ssm_get("/qontinui/operator/password")
-
-idp = boto3.client("cognito-idp", region_name=REGION)
-resp = idp.initiate_auth(
-    ClientId=CLIENT_ID,
-    AuthFlow="USER_PASSWORD_AUTH",
-    AuthParameters={"USERNAME": email, "PASSWORD": password},
-)
-print(resp["AuthenticationResult"]["AccessToken"])
-```
+Keep the token in a private file and read it from there. Never print it, and
+never put it on a command line, where other processes can read it:
 
 ```bash
-TOKEN="$(python mint-web-relay-token.py)"
+# token.txt: the bearer and nothing else, chmod 600
+(umask 077; { printf 'Authorization: Bearer '; tr -d '\r\n' < token.txt; } > auth-header.txt)
 ```
-
-> **Do not hard-code the client id from this doc into a tenant-specific
-> script without confirming it.** The id above is the value recorded in the
-> `2026-06-13-copilot-manual-test-harness-auth-pairing` plan for the
-> runner/CI client in `us-east-1`. If a deploy rotates it, read the current
-> value from your environment rather than trusting this literal.
 
 ### 2. Send `Authorization: Bearer` on every call
 
@@ -2133,7 +2079,7 @@ signal to an anonymous caller).
 
 ```bash
 BASE="https://qontinui.io/api/ui-bridge"
-AUTH="Authorization: Bearer $TOKEN"
+AUTH=@auth-header.txt   # curl reads the header from the file; delete both files afterwards
 ```
 
 ### 3. `GET /tabs` to find a live co-pilot tab
@@ -2173,10 +2119,10 @@ Response shape (`success:true`, tabs under `data.tabs`):
   a tab that won't be swept out from under the next command.
 - **Per-user scoping caveat.** The relay filters `/tabs` to the tabs
   _owned by the authenticated principal_ (`X-Caller-User-Id`, spliced by
-  the gate from the verified identity). The minted operator MUST be the
-  same operator whose browser session opened the co-pilot tab — otherwise
-  `data.tabs` comes back empty even though the gate accepted the token and
-  a tab is live for a different user.
+  the gate from the verified identity). The token's principal must own
+  the tab: a device token sees the tabs of the user it is paired with, a test
+  account only its own. Otherwise `data.tabs` comes back empty even though
+  the gate accepted the token and a tab is live for a different user.
 
 ### 4. Pin the tab with `?tabId=` on subsequent control calls
 
