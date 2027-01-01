@@ -2,18 +2,33 @@
  * Any CSS included here will be global. The classic template
  * bundles Infima by default. Infima is a CSS framework designed to
  * work well for content-centric websites.
+ *
+ * The values of the light mode live in design/language.dtcg.json, which
+ * `design-kit compile` turns into tokens.css. That source holds one value per
+ * name, so the values of the dark mode stay in this file.
  */
 
+@import '../design/tokens.css';
+
 :root {
-  --ifm-color-primary: #2563eb;
-  --ifm-color-primary-dark: #1d4ed8;
-  --ifm-color-primary-darker: #1e40af;
-  --ifm-color-primary-darkest: #1e3a8a;
-  --ifm-color-primary-light: #3b82f6;
-  --ifm-color-primary-lighter: #60a5fa;
-  --ifm-color-primary-lightest: #93c5fd;
-  --ifm-code-font-size: 95%;
-  --docusaurus-highlighted-code-line-bg: rgba(0, 0, 0, 0.1);
+  --ifm-color-primary: var(--dk-color-primary-base);
+  --ifm-color-primary-dark: var(--dk-color-primary-dark);
+  --ifm-color-primary-darker: var(--dk-color-primary-darker);
+  --ifm-color-primary-darkest: var(--dk-color-primary-darkest);
+  --ifm-color-primary-light: var(--dk-color-primary-light);
+  --ifm-color-primary-lighter: var(--dk-color-primary-lighter);
+  --ifm-color-primary-lightest: var(--dk-color-primary-lightest);
+  --ifm-code-font-size: var(--dk-type-code-size);
+  --docusaurus-highlighted-code-line-bg: var(--dk-color-code-line-highlight);
+
+  /* Infima's own values, stated in the source so that it records what ships. */
+  --ifm-color-white: var(--dk-color-white);
+  --ifm-color-gray-300: var(--dk-color-gray-300);
+  --ifm-color-gray-900: var(--dk-color-gray-900);
+  --ifm-color-secondary: var(--dk-color-secondary);
+  --ifm-color-content-secondary: var(--dk-color-role-muted);
+  --ifm-font-family-base: var(--dk-type-family-sans);
+  --ifm-font-family-monospace: var(--dk-type-family-mono);
 }
 
 [data-theme='dark'] {
