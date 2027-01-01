@@ -1,0 +1,8 @@
+{
+  "name": "ui-bridge-design-kit-tool",
+  "private": true,
+  "description": "The design-kit CLI that scripts/check-app-design.mjs runs, installed on its own for both app roots (docs-site and packages/ui-bridge-extension). Not a dependency of either.",
+  "dependencies": {
+    "@qontinui/design-kit": "github:qontinui/qontinui-design-kit#v0.5.0"
+  }
+}
