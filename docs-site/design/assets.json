@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "title": "UI Bridge",
+  "framework": "docusaurus",
+  "identity": {
+    "logo": "static/media/brand/logo.svg"
+  },
+  "files": [
+    {
+      "path": "static/media/brand/logo.svg",
+      "category": "brand",
+      "title": "UI Bridge logo",
+      "used_for": "The bar at the top of every page of the documentation site.",
+      "alt": "UI Bridge Logo",
+      "sha256": "b8334b67220617dd9188335249dcd73e020be13de463477303d8faf97516f263",
+      "bytes": 574,
+      "origin": "unknown",
+      "licence": "unknown",
+      "ai_generated": null,
+      "source": "Added in commit b50a0c863ccb7e7778694fc8f3b4e4f10fd42412 (2026-01-21). The commit does not say who made it or how."
+    }
+  ],
+  "framework_placed": [],
+  "managed_elsewhere": [],
+  "libraries": [],
+  "excluded": []
+}

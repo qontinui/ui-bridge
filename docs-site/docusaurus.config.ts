@@ -43,7 +43,7 @@ const config: Config = {
       title: 'UI Bridge',
       logo: {
         alt: 'UI Bridge Logo',
-        src: 'img/logo.svg',
+        src: 'media/brand/logo.svg',
       },
       items: [
         {
