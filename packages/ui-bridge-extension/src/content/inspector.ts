@@ -1,3 +1,4 @@
+import { tokens } from '../design/tokens';
 import type { BridgeClient } from './bridge-client';
 
 /**
@@ -146,7 +147,7 @@ export class Inspector {
       style.id = 'uib-page-styles';
       style.textContent = `
         .uib-unannotated-page {
-          outline: 2px dotted #f97316 !important;
+          outline: 2px dotted ${tokens.color.status.unannotated} !important;
           outline-offset: 1px !important;
         }
       `;
