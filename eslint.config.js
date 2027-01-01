@@ -27,6 +27,9 @@ export default tseslint.config(
       // the copy that is linted.
       'packages/ui-bridge-headless/src/density/**',
       'packages/ui-bridge-headless/src/observation/**',
+      // Written by `design-kit compile` from each app's design/language.dtcg.json
+      // and compared with a fresh compile by scripts/check-app-design.mjs.
+      '**/src/design/tokens.ts',
     ],
   },
 

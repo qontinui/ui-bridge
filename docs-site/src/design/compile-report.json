@@ -1,0 +1,293 @@
+{
+  "schema": 1,
+  "name": "ui-bridge-docs",
+  "groups": {
+    "color": {
+      "state": "mixed",
+      "leaves": 23,
+      "counts": {
+        "declared": 0,
+        "resolved": 0,
+        "authored": 0,
+        "derived": 0,
+        "undeclared": 2,
+        "in_use": 21
+      }
+    },
+    "type": {
+      "state": "mixed",
+      "leaves": 4,
+      "counts": {
+        "declared": 0,
+        "resolved": 0,
+        "authored": 0,
+        "derived": 0,
+        "undeclared": 1,
+        "in_use": 3
+      }
+    },
+    "space": {
+      "state": "undeclared",
+      "leaves": 1,
+      "counts": {
+        "declared": 0,
+        "resolved": 0,
+        "authored": 0,
+        "derived": 0,
+        "undeclared": 1
+      }
+    },
+    "layout": {
+      "state": "undeclared",
+      "leaves": 0,
+      "counts": {
+        "declared": 0,
+        "resolved": 0,
+        "authored": 0,
+        "derived": 0,
+        "undeclared": 0
+      }
+    },
+    "motion": {
+      "state": "undeclared",
+      "leaves": 1,
+      "counts": {
+        "declared": 0,
+        "resolved": 0,
+        "authored": 0,
+        "derived": 0,
+        "undeclared": 1
+      }
+    },
+    "states": {
+      "state": "undeclared",
+      "leaves": 0,
+      "counts": {
+        "declared": 0,
+        "resolved": 0,
+        "authored": 0,
+        "derived": 0,
+        "undeclared": 0
+      }
+    },
+    "budgets": {
+      "state": "undeclared",
+      "leaves": 0,
+      "counts": {
+        "declared": 0,
+        "resolved": 0,
+        "authored": 0,
+        "derived": 0,
+        "undeclared": 0
+      }
+    },
+    "thresholds": {
+      "state": "undeclared",
+      "leaves": 0,
+      "counts": {
+        "declared": 0,
+        "resolved": 0,
+        "authored": 0,
+        "derived": 0,
+        "undeclared": 0
+      }
+    },
+    "imagery": {
+      "state": "undeclared",
+      "leaves": 0,
+      "counts": {
+        "declared": 0,
+        "resolved": 0,
+        "authored": 0,
+        "derived": 0,
+        "undeclared": 0
+      }
+    },
+    "exceptions": {
+      "state": "undeclared",
+      "leaves": 0,
+      "counts": {
+        "declared": 0,
+        "resolved": 0,
+        "authored": 0,
+        "derived": 0,
+        "undeclared": 0
+      }
+    }
+  },
+  "identity": {
+    "state": "undeclared",
+    "system_fallbacks": [
+      "color.role.field",
+      "color.role.field-text"
+    ]
+  },
+  "undeclared": [
+    {
+      "path": "budgets.shell.max_pinned_share",
+      "reason": "the kit's `short` condition needs it; conditions.css emits no `short` rule"
+    },
+    {
+      "path": "color.role.field",
+      "reason": "The site has no text field."
+    },
+    {
+      "path": "color.role.field-text",
+      "reason": "The site has no text field."
+    },
+    {
+      "path": "layout.breakpoint.md",
+      "reason": "the kit's `wide` condition needs it; conditions.css emits no `wide` rule"
+    },
+    {
+      "path": "layout.shell.bar",
+      "reason": "the kit's `short` condition needs it; conditions.css emits no `short` rule"
+    },
+    {
+      "path": "motion.duration",
+      "reason": "The Infima framework sets the transition times; the site states none of its own."
+    },
+    {
+      "path": "space.scale",
+      "reason": "The Infima framework sets the spacing; the site states no scale of its own."
+    },
+    {
+      "path": "type.scale",
+      "reason": "The Infima framework sets the text sizes; the site states none of its own."
+    }
+  ],
+  "unverified_provenance": [],
+  "resolved_from": [],
+  "resolved_leaves": [],
+  "derived": [],
+  "imports_shadowed": [],
+  "out_of_band": [],
+  "next_undeclared_group": "space",
+  "conditions": {
+    "wide": {
+      "state": "undeclared",
+      "media": null,
+      "reason": null,
+      "rules": 18,
+      "undeclared": [
+        "layout.breakpoint.md"
+      ]
+    },
+    "short": {
+      "state": "undeclared",
+      "media": null,
+      "reason": null,
+      "rules": 4,
+      "undeclared": [
+        "layout.shell.bar",
+        "budgets.shell.max_pinned_share"
+      ]
+    }
+  },
+  "in_use": [
+    {
+      "path": "color.code.line-highlight",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "color.gray.300",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "color.gray.900",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "color.primary.base",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "color.primary.dark",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "color.primary.darker",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "color.primary.darkest",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "color.primary.light",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "color.primary.lighter",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "color.primary.lightest",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "color.role.accent",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "color.role.accent-text",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "color.role.border",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "color.role.control",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "color.role.control-text",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "color.role.link",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "color.role.muted",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "color.role.surface",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "color.role.text",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "color.secondary",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "color.white",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "type.code.size",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "type.family.mono",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "type.family.sans",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    }
+  ],
+  "main_colours": [
+    {
+      "path": "color.primary.base",
+      "name": "Blue",
+      "used_for": "The banner on the front page, links, and the current page in the menus.",
+      "value": "#2563eb"
+    }
+  ]
+}
