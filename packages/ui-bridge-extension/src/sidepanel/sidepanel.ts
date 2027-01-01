@@ -97,10 +97,7 @@ function renderElements(): void {
 
   if (filtered.length === 0) {
     const emptyEl = document.createElement('div');
-    emptyEl.style.textAlign = 'center';
-    emptyEl.style.color = '#9ca3af';
-    emptyEl.style.padding = '24px';
-    emptyEl.style.fontSize = '13px';
+    emptyEl.className = 'empty-message';
     emptyEl.textContent =
       allElements.length === 0
         ? 'No elements detected. Is the content script active?'

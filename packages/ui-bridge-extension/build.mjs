@@ -22,13 +22,9 @@ function copyStatic() {
   // Manifest
   copyFileSync('manifest.json', `${outdir}/manifest.json`);
 
-  // Popup HTML/CSS
+  // Popup and side panel HTML (their CSS is bundled below)
   copyFileSync('src/popup/popup.html', `${outdir}/popup/popup.html`);
-  copyFileSync('src/popup/popup.css', `${outdir}/popup/popup.css`);
-
-  // Side panel HTML/CSS
   copyFileSync('src/sidepanel/sidepanel.html', `${outdir}/sidepanel/sidepanel.html`);
-  copyFileSync('src/sidepanel/sidepanel.css', `${outdir}/sidepanel/sidepanel.css`);
 
   // Icons
   const iconsDir = 'src/icons';
@@ -129,15 +125,28 @@ const builds = [
     outfile: `${outdir}/sidepanel/sidepanel.js`,
     format: 'iife',
   },
+  // The stylesheets import the compiled design tokens (src/design/tokens.css).
+  // Bundling puts the tokens into each file, so the packed extension holds the
+  // same files as before; no source map, for the same reason.
+  {
+    entryPoints: ['src/popup/popup.css'],
+    outfile: `${outdir}/popup/popup.css`,
+    sourcemap: false,
+  },
+  {
+    entryPoints: ['src/sidepanel/sidepanel.css'],
+    outfile: `${outdir}/sidepanel/sidepanel.css`,
+    sourcemap: false,
+  },
 ];
 
 async function build() {
   for (const config of builds) {
     const { external, ...rest } = config;
     const ctx = await esbuild.context({
+      sourcemap: true,
       ...rest,
       bundle: true,
-      sourcemap: true,
       target: 'es2020',
       external: external ?? [],
       define: {

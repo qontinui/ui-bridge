@@ -1,6 +1,14 @@
+import { tokens } from '../design/tokens';
+
+const { background, danger, field, highlight, role, status, tag, text } = tokens.color;
+const { depth, radius } = tokens.space;
+const { family, scale: size } = tokens.type;
+
 /**
  * CSS styles for the content script shadow DOM.
- * Uses a dark theme consistent with the extension UI.
+ * Uses a dark theme consistent with the extension UI. The values come from
+ * design/language.dtcg.json. They are written into the text, because a custom
+ * property set on the host page's `:root` is not ours to define.
  */
 export const INSPECTOR_STYLES = `
   /* ── Overlay highlight ── */
@@ -8,10 +16,10 @@ export const INSPECTOR_STYLES = `
     position: fixed;
     pointer-events: none;
     z-index: 999999;
-    border: 2px solid #3b82f6;
-    background: rgba(59, 130, 246, 0.08);
+    border: 2px solid ${highlight.base};
+    background: ${highlight.wash};
     transition: all 0.1s ease-out;
-    border-radius: 2px;
+    border-radius: ${radius.sm};
     box-sizing: border-box;
   }
 
@@ -19,13 +27,13 @@ export const INSPECTOR_STYLES = `
     position: absolute;
     top: -24px;
     left: 0;
-    background: #3b82f6;
-    color: #ffffff;
-    font-size: 12px;
-    font-family: 'SF Mono', 'Fira Code', 'Consolas', monospace;
+    background: ${highlight.base};
+    color: ${role['accent-text']};
+    font-size: ${size.sm};
+    font-family: ${family.code};
     line-height: 1;
     padding: 4px 8px;
-    border-radius: 3px 3px 0 0;
+    border-radius: ${radius.tab} ${radius.tab} 0 0;
     white-space: nowrap;
     max-width: 400px;
     overflow: hidden;
@@ -37,7 +45,7 @@ export const INSPECTOR_STYLES = `
 
   /* ── Annotation status indicators ── */
   .uib-unannotated {
-    outline: 2px dotted #f97316;
+    outline: 2px dotted ${status.unannotated};
     outline-offset: 1px;
   }
 
@@ -52,57 +60,57 @@ export const INSPECTOR_STYLES = `
     right: -3px;
     width: 8px;
     height: 8px;
-    border-radius: 50%;
-    background: #10b981;
-    border: 1px solid #1f2937;
+    border-radius: ${radius.round};
+    background: ${status.annotated};
+    border: 1px solid ${role.surface};
   }
 
   .uib-status-dot {
     display: inline-block;
     width: 8px;
     height: 8px;
-    border-radius: 50%;
+    border-radius: ${radius.round};
     flex-shrink: 0;
   }
 
   .uib-status-dot--annotated {
-    background: #10b981;
+    background: ${status.annotated};
   }
 
   .uib-status-dot--unannotated {
-    background: #f97316;
+    background: ${status.unannotated};
   }
 
   /* ── Popover ── */
   .uib-popover {
     position: fixed;
     z-index: 999998;
-    background: #1f2937;
-    border: 1px solid #374151;
-    border-radius: 8px;
-    box-shadow: 0 20px 40px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.05);
+    background: ${role.surface};
+    border: 1px solid ${role.border};
+    border-radius: ${radius.lg};
+    box-shadow: ${depth.popover};
     min-width: 320px;
     max-width: 400px;
-    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-    color: #f3f4f6;
-    font-size: 13px;
+    font-family: ${family['on-page']};
+    color: ${role.text};
+    font-size: ${size.md};
     line-height: 1.4;
     overflow: hidden;
   }
 
   .uib-popover-header {
-    background: #111827;
+    background: ${background.secondary};
     padding: 10px 12px;
     display: flex;
     justify-content: space-between;
     align-items: center;
-    border-bottom: 1px solid #374151;
+    border-bottom: 1px solid ${role.border};
   }
 
   .uib-popover-header-title {
-    font-size: 13px;
+    font-size: ${size.md};
     font-weight: 600;
-    color: #f3f4f6;
+    color: ${role.text};
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -112,15 +120,15 @@ export const INSPECTOR_STYLES = `
   .uib-popover-header-close {
     background: none;
     border: none;
-    color: #9ca3af;
+    color: ${role.muted};
     cursor: pointer;
-    font-size: 18px;
+    font-size: ${size['2xl']};
     line-height: 1;
     padding: 0 4px;
   }
 
   .uib-popover-header-close:hover {
-    color: #f3f4f6;
+    color: ${role.text};
   }
 
   .uib-popover-body {
@@ -138,8 +146,8 @@ export const INSPECTOR_STYLES = `
 
   .uib-label {
     display: block;
-    color: #9ca3af;
-    font-size: 11px;
+    color: ${role.muted};
+    font-size: ${size.xs};
     font-weight: 500;
     text-transform: uppercase;
     letter-spacing: 0.05em;
@@ -149,12 +157,12 @@ export const INSPECTOR_STYLES = `
   .uib-input,
   .uib-textarea {
     width: 100%;
-    background: #374151;
-    border: 1px solid #4b5563;
-    color: #f3f4f6;
-    border-radius: 4px;
+    background: ${role.field};
+    border: 1px solid ${field.border};
+    color: ${role['field-text']};
+    border-radius: ${radius.md};
     padding: 6px 8px;
-    font-size: 13px;
+    font-size: ${size.md};
     font-family: inherit;
     line-height: 1.4;
     box-sizing: border-box;
@@ -164,7 +172,7 @@ export const INSPECTOR_STYLES = `
 
   .uib-input:focus,
   .uib-textarea:focus {
-    border-color: #3b82f6;
+    border-color: ${highlight.base};
   }
 
   .uib-textarea {
@@ -174,12 +182,12 @@ export const INSPECTOR_STYLES = `
 
   .uib-select {
     width: 100%;
-    background: #374151;
-    border: 1px solid #4b5563;
-    color: #f3f4f6;
-    border-radius: 4px;
+    background: ${role.field};
+    border: 1px solid ${field.border};
+    color: ${role['field-text']};
+    border-radius: ${radius.md};
     padding: 6px 8px;
-    font-size: 13px;
+    font-size: ${size.md};
     font-family: inherit;
     box-sizing: border-box;
     outline: none;
@@ -189,7 +197,7 @@ export const INSPECTOR_STYLES = `
   }
 
   .uib-select:focus {
-    border-color: #3b82f6;
+    border-color: ${highlight.base};
   }
 
   /* ── Tags ── */
@@ -197,9 +205,9 @@ export const INSPECTOR_STYLES = `
     display: flex;
     flex-wrap: wrap;
     gap: 4px;
-    background: #374151;
-    border: 1px solid #4b5563;
-    border-radius: 4px;
+    background: ${role.field};
+    border: 1px solid ${field.border};
+    border-radius: ${radius.md};
     padding: 4px 6px;
     min-height: 32px;
     align-items: center;
@@ -208,14 +216,14 @@ export const INSPECTOR_STYLES = `
   }
 
   .uib-tag-input:focus-within {
-    border-color: #3b82f6;
+    border-color: ${highlight.base};
   }
 
   .uib-tag-input input {
     background: none;
     border: none;
-    color: #f3f4f6;
-    font-size: 13px;
+    color: ${role['field-text']};
+    font-size: ${size.md};
     font-family: inherit;
     outline: none;
     flex: 1;
@@ -226,11 +234,11 @@ export const INSPECTOR_STYLES = `
   .uib-tag {
     display: inline-flex;
     align-items: center;
-    background: #1e3a5f;
-    color: #93c5fd;
+    background: ${tag.background};
+    color: ${tag.text};
     padding: 2px 8px;
-    border-radius: 4px;
-    font-size: 11px;
+    border-radius: ${radius.md};
+    font-size: ${size.xs};
     cursor: pointer;
     gap: 4px;
     white-space: nowrap;
@@ -238,11 +246,11 @@ export const INSPECTOR_STYLES = `
   }
 
   .uib-tag:hover {
-    background: #1e40af;
+    background: ${tag['background-hover']};
   }
 
   .uib-tag-remove {
-    font-size: 14px;
+    font-size: ${size.lg};
     line-height: 1;
     opacity: 0.7;
   }
@@ -254,8 +262,8 @@ export const INSPECTOR_STYLES = `
   /* ── Buttons ── */
   .uib-btn {
     padding: 6px 16px;
-    border-radius: 4px;
-    font-size: 13px;
+    border-radius: ${radius.md};
+    font-size: ${size.md};
     font-family: inherit;
     font-weight: 500;
     cursor: pointer;
@@ -274,30 +282,30 @@ export const INSPECTOR_STYLES = `
   }
 
   .uib-btn-primary {
-    background: #3b82f6;
-    color: #ffffff;
+    background: ${role.accent};
+    color: ${role['accent-text']};
   }
 
   .uib-btn-primary:hover {
-    background: #2563eb;
+    background: ${role['accent-hover']};
   }
 
   .uib-btn-secondary {
-    background: #374151;
-    color: #f3f4f6;
+    background: ${role.control};
+    color: ${role['control-text']};
   }
 
   .uib-btn-secondary:hover {
-    background: #4b5563;
+    background: ${role['control-hover']};
   }
 
   .uib-btn-danger {
-    background: #ef4444;
-    color: #ffffff;
+    background: ${danger.base};
+    color: ${role['accent-text']};
   }
 
   .uib-btn-danger:hover {
-    background: #dc2626;
+    background: ${danger.hover};
   }
 
   .uib-btn-group {
@@ -309,8 +317,8 @@ export const INSPECTOR_STYLES = `
 
   /* ── Flash animation for highlight ── */
   @keyframes uib-flash {
-    0%, 100% { border-color: #3b82f6; background: rgba(59, 130, 246, 0.08); }
-    50% { border-color: #60a5fa; background: rgba(59, 130, 246, 0.2); }
+    0%, 100% { border-color: ${highlight.base}; background: ${highlight.wash}; }
+    50% { border-color: ${text.accent}; background: ${highlight.flash}; }
   }
 
   .uib-overlay--flash {

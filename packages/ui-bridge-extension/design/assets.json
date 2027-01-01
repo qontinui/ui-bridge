@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "title": "UI Bridge Annotator",
+  "framework": "browser-extension",
+  "identity": {
+    "logo": "undecided",
+    "stands_in": "The words \"UI Bridge Annotator\" in the header of the popup"
+  },
+  "files": [],
+  "framework_placed": [
+    {
+      "path": "src/icons/icon-16.png",
+      "category": "icons",
+      "title": "Extension icon, 16 pixels",
+      "used_for": "The extension's button in the browser's toolbar.",
+      "alt": "A white letter A on a blue square with rounded corners",
+      "required_by": "manifest.json names it as an icon of the extension, and build.mjs copies it from src/icons.",
+      "sha256": "3706484589805918b4b7eda6a08ef4e898b6ad0dc0e14a97b6fb09874a890af9",
+      "bytes": 204,
+      "origin": "unknown",
+      "licence": "unknown",
+      "ai_generated": null,
+      "source": "Added in commit 9822dcd6012c053fedfeb251edd4fd3754dc812e (2026-02-06). The commit does not say who made it or how."
+    },
+    {
+      "path": "src/icons/icon-48.png",
+      "category": "icons",
+      "title": "Extension icon, 48 pixels",
+      "used_for": "The extension on the browser's page of installed extensions.",
+      "alt": "A white letter A on a blue square with rounded corners",
+      "required_by": "manifest.json names it as an icon of the extension, and build.mjs copies it from src/icons.",
+      "sha256": "169bbc6b9a2c0d54995832bd787de55430542730dcf6750dd5a85c7e16c71dd5",
+      "bytes": 337,
+      "origin": "unknown",
+      "licence": "unknown",
+      "ai_generated": null,
+      "source": "Added in commit 9822dcd6012c053fedfeb251edd4fd3754dc812e (2026-02-06). The commit does not say who made it or how."
+    },
+    {
+      "path": "src/icons/icon-128.png",
+      "category": "icons",
+      "title": "Extension icon, 128 pixels",
+      "used_for": "The extension in the browser's install dialog.",
+      "alt": "A white letter A on a blue square with rounded corners",
+      "required_by": "manifest.json names it as an icon of the extension, and build.mjs copies it from src/icons.",
+      "sha256": "206e8c9ed304c39cb4108838c423feeaec869df7e2bb183bb71a27e4be97cbc7",
+      "bytes": 1091,
+      "origin": "unknown",
+      "licence": "unknown",
+      "ai_generated": null,
+      "source": "Added in commit 9822dcd6012c053fedfeb251edd4fd3754dc812e (2026-02-06). The commit does not say who made it or how."
+    }
+  ],
+  "managed_elsewhere": [],
+  "libraries": [],
+  "excluded": []
+}
