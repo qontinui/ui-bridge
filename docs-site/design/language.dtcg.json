@@ -1,0 +1,297 @@
+{
+  "$extensions": {
+    "qontinui": {
+      "name": "ui-bridge-docs",
+      "main_colours": [
+        {
+          "path": "color.primary.base",
+          "name": "Blue",
+          "used_for": "The banner on the front page, links, and the current page in the menus."
+        }
+      ]
+    }
+  },
+  "$description": "The look of the documentation site in its light mode, which is the one it opens in. A leaf holds one value, so the dark mode keeps its own values: the site's in src/css/custom.css, the rest in the Infima framework.",
+  "color": {
+    "primary": {
+      "base": {
+        "$type": "color",
+        "$value": "#2563eb",
+        "$description": "Infima reads the seven shades of this group as --ifm-color-primary and its variants.",
+        "$extensions": {
+          "qontinui": {
+            "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+          }
+        }
+      },
+      "dark": {
+        "$type": "color",
+        "$value": "#1d4ed8",
+        "$extensions": {
+          "qontinui": {
+            "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+          }
+        }
+      },
+      "darker": {
+        "$type": "color",
+        "$value": "#1e40af",
+        "$extensions": {
+          "qontinui": {
+            "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+          }
+        }
+      },
+      "darkest": {
+        "$type": "color",
+        "$value": "#1e3a8a",
+        "$extensions": {
+          "qontinui": {
+            "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+          }
+        }
+      },
+      "light": {
+        "$type": "color",
+        "$value": "#3b82f6",
+        "$extensions": {
+          "qontinui": {
+            "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+          }
+        }
+      },
+      "lighter": {
+        "$type": "color",
+        "$value": "#60a5fa",
+        "$extensions": {
+          "qontinui": {
+            "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+          }
+        }
+      },
+      "lightest": {
+        "$type": "color",
+        "$value": "#93c5fd",
+        "$extensions": {
+          "qontinui": {
+            "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+          }
+        }
+      }
+    },
+    "white": {
+      "$type": "color",
+      "$value": "#fff",
+      "$description": "Infima's --ifm-color-white, the same in both modes.",
+      "$extensions": {
+        "qontinui": {
+          "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+        }
+      }
+    },
+    "gray": {
+      "300": {
+        "$type": "color",
+        "$value": "#dadde1",
+        "$description": "Infima's --ifm-color-gray-300, the same in both modes.",
+        "$extensions": {
+          "qontinui": {
+            "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+          }
+        }
+      },
+      "900": {
+        "$type": "color",
+        "$value": "#1c1e21",
+        "$description": "Infima's --ifm-color-gray-900, the same in both modes.",
+        "$extensions": {
+          "qontinui": {
+            "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+          }
+        }
+      }
+    },
+    "secondary": {
+      "$type": "color",
+      "$value": "#ebedf0",
+      "$description": "Infima's --ifm-color-secondary, the same in both modes.",
+      "$extensions": {
+        "qontinui": {
+          "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+        }
+      }
+    },
+    "code": {
+      "line-highlight": {
+        "$type": "color",
+        "$value": "rgba(0, 0, 0, 0.1)",
+        "$description": "Behind a highlighted line of a code block.",
+        "$extensions": {
+          "qontinui": {
+            "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+          }
+        }
+      }
+    },
+    "role": {
+      "surface": {
+        "$value": "{color.white}",
+        "$description": "The bar at the top and every raised surface. The page itself is transparent over the browser's white.",
+        "$extensions": {
+          "qontinui": {
+            "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+          }
+        }
+      },
+      "text": {
+        "$value": "{color.gray.900}",
+        "$extensions": {
+          "qontinui": {
+            "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+          }
+        }
+      },
+      "muted": {
+        "$type": "color",
+        "$value": "#525860",
+        "$description": "The table of contents and other secondary text.",
+        "$extensions": {
+          "qontinui": {
+            "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+          }
+        }
+      },
+      "accent": {
+        "$value": "{color.primary.base}",
+        "$extensions": {
+          "qontinui": {
+            "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+          }
+        }
+      },
+      "accent-text": {
+        "$value": "{color.white}",
+        "$description": "Text on the banner of the front page.",
+        "$extensions": {
+          "qontinui": {
+            "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+          }
+        }
+      },
+      "control": {
+        "$value": "{color.secondary}",
+        "$description": "The buttons on the front page.",
+        "$extensions": {
+          "qontinui": {
+            "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+          }
+        }
+      },
+      "control-text": {
+        "$value": "{color.gray.900}",
+        "$extensions": {
+          "qontinui": {
+            "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+          }
+        }
+      },
+      "border": {
+        "$value": "{color.gray.300}",
+        "$description": "Lines of tables and of the table of contents.",
+        "$extensions": {
+          "qontinui": {
+            "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+          }
+        }
+      },
+      "field": {
+        "$extensions": {
+          "qontinui": {
+            "source": "undeclared",
+            "reason": "The site has no text field."
+          }
+        }
+      },
+      "field-text": {
+        "$extensions": {
+          "qontinui": {
+            "source": "undeclared",
+            "reason": "The site has no text field."
+          }
+        }
+      },
+      "link": {
+        "$value": "{color.primary.base}",
+        "$extensions": {
+          "qontinui": {
+            "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+          }
+        }
+      }
+    }
+  },
+  "type": {
+    "family": {
+      "sans": {
+        "$type": "fontFamily",
+        "$value": "system-ui, -apple-system, Segoe UI, Roboto, Ubuntu, Cantarell, Noto Sans, sans-serif, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol'",
+        "$description": "The stack of the Infima framework.",
+        "$extensions": {
+          "qontinui": {
+            "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+          }
+        }
+      },
+      "mono": {
+        "$type": "fontFamily",
+        "$value": "SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace",
+        "$description": "The stack of the Infima framework.",
+        "$extensions": {
+          "qontinui": {
+            "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+          }
+        }
+      }
+    },
+    "code": {
+      "size": {
+        "$type": "dimension",
+        "$value": "95%",
+        "$description": "Code, relative to the text around it.",
+        "$extensions": {
+          "qontinui": {
+            "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+          }
+        }
+      }
+    },
+    "scale": {
+      "$extensions": {
+        "qontinui": {
+          "source": "undeclared",
+          "reason": "The Infima framework sets the text sizes; the site states none of its own."
+        }
+      }
+    }
+  },
+  "space": {
+    "scale": {
+      "$extensions": {
+        "qontinui": {
+          "source": "undeclared",
+          "reason": "The Infima framework sets the spacing; the site states no scale of its own."
+        }
+      }
+    }
+  },
+  "motion": {
+    "duration": {
+      "$extensions": {
+        "qontinui": {
+          "source": "undeclared",
+          "reason": "The Infima framework sets the transition times; the site states none of its own."
+        }
+      }
+    }
+  }
+}
