@@ -451,6 +451,34 @@ jobs:
         # turns it QUIET, not red.
         run: npm run src:check-declarations-below-imports:test
 
+      - name: App style and media check self-test
+        # Pins scripts/check-app-design.mjs with a stubbed command runner: which
+        # runs get a base, and that a failed fetch or a failed kit command never
+        # ends as a pass. It runs BEFORE the two checks below for the reason the
+        # self-tests above do: a pull request checked without its base is QUIET
+        # about a new picture nobody knows the origin of.
+        run: npm run design:check:test
+
+      - name: Install the design kit
+        # The kit the two checks below run, pinned by
+        # design/kit/package-lock.json and installed on its own: it is a tool of
+        # this job, and no workspace resolves it.
+        run: npm ci --prefix design/kit --no-audit --no-fund
+
+      - name: Docs site style and media
+        # `design-kit compile --check`, then `design-kit assets check`, on
+        # docs-site. Fails when docs-site/src/design or
+        # docs-site/design/compiled.json is not what docs-site/design/ compiles
+        # to, or when git tracks a picture that docs-site/design/assets.json
+        # does not name. On a pull request and a merge candidate the script
+        # fetches the base branch (this checkout is shallow) and also refuses a
+        # NEW picture whose origin, licence or AI mark is not known.
+        run: npm run design:check -- docs-site
+
+      - name: Extension style and media
+        # The same check on packages/ui-bridge-extension.
+        run: npm run design:check -- packages/ui-bridge-extension
+
       - name: Lint
         run: npm run lint
 

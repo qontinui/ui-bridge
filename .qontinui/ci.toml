@@ -433,6 +433,42 @@ name = "declarations-below-imports-self-test"
 command = ["npm", "run", "src:check-declarations-below-imports:test"]
 
 [[steps]]
+name = "app-design-check-self-test"
+# parity: ci.yml lint-and-test "App style and media check self-test"
+# ci.yml "App style and media check self-test" → `design:check:test` =
+# `node scripts/check-app-design.test.mjs`. Pins the script the two checks below
+# run through, with a stubbed command runner, and runs BEFORE them: a check that
+# loses its base or an exit status turns QUIET rather than red.
+command = ["npm", "run", "design:check:test"]
+
+[[steps]]
+name = "design-kit-install"
+# parity: ci.yml lint-and-test "Install the design kit"
+# ci.yml "Install the design kit". The kit comes from GitHub, pinned to a commit
+# by design/kit/package-lock.json, so this step needs github.com beside the npm
+# registry. It installs into design/kit/node_modules of this checkout only.
+command = ["npm", "ci", "--prefix", "design/kit", "--no-audit", "--no-fund"]
+
+[[steps]]
+name = "docs-site-style-and-media"
+# parity: ci.yml lint-and-test "Docs site style and media"
+# ci.yml "Docs site style and media" → `design:check` =
+# `node scripts/check-app-design.mjs`, on docs-site: `design-kit compile
+# --check`, then `design-kit assets check`. This lane sets no GITHUB_EVENT_*, so
+# the script has no base and the rule for NEW pictures of unknown origin is
+# Actions-only; everything else is the same check. `assets check` reads the list
+# of files from git, so this step and the next need `git` on PATH and a real work
+# tree; without them it exits 3.
+command = ["npm", "run", "design:check", "--", "docs-site"]
+
+[[steps]]
+name = "extension-style-and-media"
+# parity: ci.yml lint-and-test "Extension style and media"
+# ci.yml "Extension style and media": the same check on
+# packages/ui-bridge-extension.
+command = ["npm", "run", "design:check", "--", "packages/ui-bridge-extension"]
+
+[[steps]]
 name = "lint"
 # parity: ci.yml lint-and-test "Lint"
 # ci.yml "Lint" → `lint` = `eslint "packages/*/src/**/*.{ts,tsx}"
