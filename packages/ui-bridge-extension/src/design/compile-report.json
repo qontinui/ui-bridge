@@ -1,0 +1,413 @@
+{
+  "schema": 1,
+  "name": "ui-bridge-annotator",
+  "groups": {
+    "color": {
+      "state": "mixed",
+      "leaves": 34,
+      "counts": {
+        "declared": 0,
+        "resolved": 0,
+        "authored": 0,
+        "derived": 0,
+        "undeclared": 1,
+        "in_use": 33
+      }
+    },
+    "type": {
+      "state": "mixed",
+      "leaves": 13,
+      "counts": {
+        "declared": 0,
+        "resolved": 0,
+        "authored": 0,
+        "derived": 0,
+        "undeclared": 2,
+        "in_use": 11
+      }
+    },
+    "space": {
+      "state": "mixed",
+      "leaves": 8,
+      "counts": {
+        "declared": 0,
+        "resolved": 0,
+        "authored": 0,
+        "derived": 0,
+        "undeclared": 1,
+        "in_use": 7
+      }
+    },
+    "layout": {
+      "state": "undeclared",
+      "leaves": 0,
+      "counts": {
+        "declared": 0,
+        "resolved": 0,
+        "authored": 0,
+        "derived": 0,
+        "undeclared": 0
+      }
+    },
+    "motion": {
+      "state": "undeclared",
+      "leaves": 1,
+      "counts": {
+        "declared": 0,
+        "resolved": 0,
+        "authored": 0,
+        "derived": 0,
+        "undeclared": 1
+      }
+    },
+    "states": {
+      "state": "undeclared",
+      "leaves": 0,
+      "counts": {
+        "declared": 0,
+        "resolved": 0,
+        "authored": 0,
+        "derived": 0,
+        "undeclared": 0
+      }
+    },
+    "budgets": {
+      "state": "undeclared",
+      "leaves": 0,
+      "counts": {
+        "declared": 0,
+        "resolved": 0,
+        "authored": 0,
+        "derived": 0,
+        "undeclared": 0
+      }
+    },
+    "thresholds": {
+      "state": "undeclared",
+      "leaves": 0,
+      "counts": {
+        "declared": 0,
+        "resolved": 0,
+        "authored": 0,
+        "derived": 0,
+        "undeclared": 0
+      }
+    },
+    "imagery": {
+      "state": "undeclared",
+      "leaves": 0,
+      "counts": {
+        "declared": 0,
+        "resolved": 0,
+        "authored": 0,
+        "derived": 0,
+        "undeclared": 0
+      }
+    },
+    "exceptions": {
+      "state": "undeclared",
+      "leaves": 0,
+      "counts": {
+        "declared": 0,
+        "resolved": 0,
+        "authored": 0,
+        "derived": 0,
+        "undeclared": 0
+      }
+    }
+  },
+  "identity": {
+    "state": "undeclared",
+    "system_fallbacks": [
+      "color.role.link"
+    ]
+  },
+  "undeclared": [
+    {
+      "path": "budgets.shell.max_pinned_share",
+      "reason": "the kit's `short` condition needs it; conditions.css emits no `short` rule"
+    },
+    {
+      "path": "color.role.link",
+      "reason": "The extension shows no link."
+    },
+    {
+      "path": "layout.breakpoint.md",
+      "reason": "the kit's `wide` condition needs it; conditions.css emits no `wide` rule"
+    },
+    {
+      "path": "layout.shell.bar",
+      "reason": "the kit's `short` condition needs it; conditions.css emits no `short` rule"
+    },
+    {
+      "path": "motion.duration",
+      "reason": "The stylesheets write each transition time where it is used; no scale is stated."
+    },
+    {
+      "path": "space.scale",
+      "reason": "The stylesheets write paddings and gaps where they are used; no scale is stated."
+    },
+    {
+      "path": "type.leading",
+      "reason": "The stylesheets write each line height where it is used; no scale is stated."
+    },
+    {
+      "path": "type.weight",
+      "reason": "The stylesheets write each weight where it is used; no scale is stated."
+    }
+  ],
+  "unverified_provenance": [],
+  "resolved_from": [],
+  "resolved_leaves": [],
+  "derived": [],
+  "imports_shadowed": [],
+  "out_of_band": [],
+  "next_undeclared_group": "layout",
+  "conditions": {
+    "wide": {
+      "state": "undeclared",
+      "media": null,
+      "reason": null,
+      "rules": 18,
+      "undeclared": [
+        "layout.breakpoint.md"
+      ]
+    },
+    "short": {
+      "state": "undeclared",
+      "media": null,
+      "reason": null,
+      "rules": 4,
+      "undeclared": [
+        "layout.shell.bar",
+        "budgets.shell.max_pinned_share"
+      ]
+    }
+  },
+  "in_use": [
+    {
+      "path": "color.background.primary",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "color.background.row-hover",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "color.background.secondary",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "color.background.tertiary",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "color.danger.base",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "color.danger.hover",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "color.field.border",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "color.highlight.base",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "color.highlight.flash",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "color.highlight.wash",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "color.role.accent",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "color.role.accent-hover",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "color.role.accent-text",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "color.role.border",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "color.role.control",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "color.role.control-hover",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "color.role.control-text",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "color.role.field",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "color.role.field-text",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "color.role.muted",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "color.role.surface",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "color.role.text",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "color.status.annotated",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "color.status.annotated-background",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "color.status.connected",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "color.status.connecting",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "color.status.disconnected",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "color.status.unannotated",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "color.status.unannotated-background",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "color.tag.background",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "color.tag.background-hover",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "color.tag.text",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "color.text.accent",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "space.depth.label",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "space.depth.popover",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "space.radius.lg",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "space.radius.md",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "space.radius.round",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "space.radius.sm",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "space.radius.tab",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "type.family.code",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "type.family.mono",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "type.family.on-page",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "type.family.sans",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "type.scale.2xl",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "type.scale.2xs",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "type.scale.lg",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "type.scale.md",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "type.scale.sm",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "type.scale.xl",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    },
+    {
+      "path": "type.scale.xs",
+      "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
+    }
+  ],
+  "main_colours": [
+    {
+      "path": "color.highlight.base",
+      "name": "Blue",
+      "used_for": "The frame around the selected element, the main button, and the field being edited.",
+      "value": "#3b82f6"
+    },
+    {
+      "path": "color.status.unannotated",
+      "name": "Orange",
+      "used_for": "Marks an element that has no annotation yet.",
+      "value": "#f97316"
+    },
+    {
+      "path": "color.status.annotated",
+      "name": "Green",
+      "used_for": "Marks an element that has an annotation, and a working connection.",
+      "value": "#10b981"
+    }
+  ]
+}
