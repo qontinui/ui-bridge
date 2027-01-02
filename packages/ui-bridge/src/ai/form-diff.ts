@@ -36,6 +36,8 @@ export interface FormSnapshot {
  * Describes how a single form field changed between two snapshots.
  */
 export interface FormFieldDiff {
+  /** The ID of the form the field is in */
+  formId: string;
   /** The field ID */
   fieldId: string;
   /** The field label (human-readable name) */
@@ -94,14 +96,14 @@ export function captureFormSnapshot(): FormSnapshot {
 
   // Collect all form elements
   const formElements = document.querySelectorAll('form');
-  const allInputs = document.querySelectorAll<HTMLElement>('input, textarea, select');
+  const allInputs = document.querySelectorAll<FormControl>('input, textarea, select');
 
   // Track which inputs belong to a form
-  const inputsInForms = new Set<HTMLElement>();
+  const inputsInForms = new Set<FormControl>();
 
   // Process explicit <form> elements
   formElements.forEach((formEl) => {
-    const formInputs: HTMLElement[] = [];
+    const formInputs: FormControl[] = [];
     allInputs.forEach((input) => {
       if (formEl.contains(input)) {
         formInputs.push(input);
@@ -126,7 +128,7 @@ export function captureFormSnapshot(): FormSnapshot {
   });
 
   // Process orphan inputs (not inside any <form>)
-  const orphanInputs: HTMLElement[] = [];
+  const orphanInputs: FormControl[] = [];
   allInputs.forEach((input) => {
     if (!inputsInForms.has(input)) {
       orphanInputs.push(input);
@@ -157,7 +159,7 @@ export function captureFormSnapshot(): FormSnapshot {
 /**
  * Compare two form snapshots and return the differences.
  *
- * Matches forms by ID and fields by field ID. Detects value changes,
+ * Matches forms by ID and fields by form and field ID. Detects value changes,
  * validation state changes, dirty state changes, and added/removed
  * forms and fields.
  */
@@ -169,7 +171,6 @@ export function diffFormSnapshots(before: FormSnapshot, after: FormSnapshot): Fo
 
   const formsRemoved = before.forms.filter((f) => !afterFormIds.has(f.id)).map((f) => f.id);
 
-  // Build field maps across all forms
   const beforeFields = buildFieldMap(before.forms);
   const afterFields = buildFieldMap(after.forms);
 
@@ -179,14 +180,14 @@ export function diffFormSnapshots(before: FormSnapshot, after: FormSnapshot): Fo
   const addedFields: string[] = [];
   afterFieldIds.forEach((id) => {
     if (!beforeFieldIds.has(id)) {
-      addedFields.push(id);
+      addedFields.push(afterFields.get(id)!.field.id);
     }
   });
 
   const removedFields: string[] = [];
   beforeFieldIds.forEach((id) => {
     if (!afterFieldIds.has(id)) {
-      removedFields.push(id);
+      removedFields.push(beforeFields.get(id)!.field.id);
     }
   });
 
@@ -195,11 +196,10 @@ export function diffFormSnapshots(before: FormSnapshot, after: FormSnapshot): Fo
   beforeFieldIds.forEach((id) => {
     if (!afterFieldIds.has(id)) return;
 
-    const beforeField = beforeFields.get(id)!;
-    const afterField = afterFields.get(id)!;
-    const diff = diffFields(beforeField, afterField);
+    const { formId, field } = afterFields.get(id)!;
+    const diff = diffFields(beforeFields.get(id)!.field, field);
     if (diff) {
-      changedFields.push(diff);
+      changedFields.push({ formId, ...diff });
     }
   });
 
@@ -308,23 +308,67 @@ export function summarizeFormDiff(diff: FormDiff): string {
 // Internal Helpers
 // ============================================================================
 
-/**
- * Build a flat map of fieldId -> FormFieldState across all forms.
- */
-function buildFieldMap(forms: FormState[]): Map<string, FormFieldState> {
-  const map = new Map<string, FormFieldState>();
+/** Every form's fields, keyed by form and field: two forms can hold fields of one ID. */
+function buildFieldMap(forms: FormState[]): Map<string, { formId: string; field: FormFieldState }> {
+  const map = new Map<string, { formId: string; field: FormFieldState }>();
   for (const form of forms) {
     for (const field of form.fields) {
-      map.set(field.id, field);
+      map.set(JSON.stringify([form.id, field.id]), { formId: form.id, field });
     }
   }
   return map;
 }
 
+/** An `<input>`, `<select>` or `<textarea>`. */
+export type FormControl = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
+
+/** One field of a form snapshot. */
+export interface SnapshotField {
+  /** What the field is addressed by: no other field of the form has it. */
+  key: string;
+  /** The field's control: in a radio group the chosen radio, else the first. */
+  element: FormControl;
+  /** The radios of the group, when the field is one. */
+  radioGroup?: HTMLInputElement[];
+}
+
+/**
+ * The fields a form's controls make up, each keyed by what `identify` answers
+ * (a name or an id), else by its position. Radios that share a name are one
+ * field. Fields that would share a key are told apart by their order.
+ */
+export function snapshotFields(
+  controls: FormControl[],
+  identify: (element: FormControl) => string | undefined
+): SnapshotField[] {
+  const groups = new Map<string, HTMLInputElement[]>();
+  const taken = new Set<string>();
+  const fields: SnapshotField[] = [];
+  const radioName = (el: FormControl) => (el.type === 'radio' ? el.name : '');
+  controls.forEach((el, position) => {
+    const name = radioName(el);
+    if (name && groups.has(name)) return;
+    const radioGroup = name
+      ? controls.filter((c): c is HTMLInputElement => radioName(c) === name)
+      : undefined;
+    if (radioGroup) groups.set(name, radioGroup);
+
+    const base = (radioGroup && nameOutsideBoundary(el)) || identify(el) || `field-${position}`;
+    let key = base;
+    for (let n = 2; taken.has(key); n++) key = `${base}#${n}`;
+    taken.add(key);
+    fields.push({ key, element: radioGroup?.find((r) => r.checked) ?? el, radioGroup });
+  });
+  return fields;
+}
+
 /**
  * Compare two field states and return a diff if they differ, or null if identical.
  */
-function diffFields(before: FormFieldState, after: FormFieldState): FormFieldDiff | null {
+function diffFields(
+  before: FormFieldState,
+  after: FormFieldState
+): Omit<FormFieldDiff, 'formId'> | null {
   const changes: FormFieldDiff['changes'] = {};
 
   // Value change
@@ -405,8 +449,9 @@ function arraysEqual(a: string[] | undefined, b: string[] | undefined): boolean 
 /**
  * Build FormFieldState[] from raw DOM elements.
  */
-function buildFieldStates(inputs: HTMLElement[]): FormFieldState[] {
-  return inputs.map((el, position) => {
+function buildFieldStates(inputs: FormControl[]): FormFieldState[] {
+  const fields = snapshotFields(inputs, (el) => el.id || nameOutsideBoundary(el));
+  return fields.map(({ key, element: el, radioGroup }) => {
     const isInput = el instanceof HTMLInputElement;
     const isTextarea = el instanceof HTMLTextAreaElement;
     const isSelect = el instanceof HTMLSelectElement;
@@ -418,7 +463,10 @@ function buildFieldStates(inputs: HTMLElement[]): FormFieldState[] {
 
     if (isInput) {
       inputType = el.type || 'text';
-      if (inputType === 'checkbox' || inputType === 'radio') {
+      if (radioGroup) {
+        // The group's state is the value chosen in it.
+        value = el.checked ? el.value : '';
+      } else if (inputType === 'checkbox' || inputType === 'radio') {
         checked = el.checked;
         value = el.value;
       } else {
@@ -440,6 +488,8 @@ function buildFieldStates(inputs: HTMLElement[]): FormFieldState[] {
 
     // Label resolution
     const label =
+      // A radio's own label names one choice, not the group.
+      (radioGroup && el.name) ||
       readAriaLabelAttr(el) ||
       getLabelText(el) ||
       readPlaceholderAttr(el) ||
@@ -449,13 +499,15 @@ function buildFieldStates(inputs: HTMLElement[]): FormFieldState[] {
 
     // Dirty state
     const defaultValue = el.getAttribute('value') ?? '';
-    const isDirty = value !== defaultValue;
+    const isDirty = radioGroup
+      ? radioGroup.some((radio) => radio.checked !== radio.defaultChecked)
+      : value !== defaultValue;
 
     // §4.6: this producer reads raw `el.value` + DOM label/placeholder. VALUE
     // axis for value/selectedOptions; CONTENT axis for label/placeholder/error.
     const verdict = verdictOf(el);
     return {
-      id: el.id || nameOutsideBoundary(el) || `field-${position}`,
+      id: key,
       label: scrubContentRequired(label, verdict),
       type: inputType,
       value: scrubValueRequired(value, verdict),

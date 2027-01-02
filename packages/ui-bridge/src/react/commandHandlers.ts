@@ -118,13 +118,20 @@ import {
 } from '../control/forced-hover';
 import { captureStateVariations, INTERACTION_STATES } from '../ai/design-inspector';
 import { invalidStatesMessage } from '../ai/interaction-states';
-import type { ActionActuation, GeometryPointerVerb, InteractionStateName } from '../core/types';
+import type {
+  ActionActuation,
+  FillResult,
+  GeometryPointerVerb,
+  InteractionStateName,
+} from '../core/types';
+import { snapshotFields, type FormControl } from '../ai/form-diff';
 import { inertAbortSignal } from '../core/abortable';
 import type {
   AutocompleteAction,
   ComponentActionRequest,
   ComponentActionResponse,
   DragAction,
+  FillFormRequest,
   MouseAction,
   SetFilesResult,
 } from '../control/types';
@@ -133,6 +140,7 @@ import { autocompleteSelect, comboboxSelect } from '../control/combobox-select';
 import { ActuationRecorder } from '../control/actuation';
 import { gatedPrimaryClick } from '../control/gated-click';
 import { selectNativeOptions } from '../control/native-select';
+import { fillControls } from '../control/fill-form';
 import { findScrollToElement } from '../control/scroll-to-element';
 import {
   checkArm,
@@ -183,7 +191,13 @@ import {
   noScrollIntoViewMessage,
 } from '../control/scroll-visibility';
 import { findElementByIdentifier } from '../core/element-identifier';
-import { EMPTY_WAIT_PREDICATE_MESSAGE, predicateNamesAField } from '../core/wait-predicate';
+import {
+  EMPTY_WAIT_PREDICATE_MESSAGE,
+  EMPTY_WAIT_SELECTOR_MESSAGE,
+  WAIT_SELECTOR_FIELDS,
+  predicateNamesAField,
+  unknownMatchModeMessage,
+} from '../core/wait-predicate';
 import { getEventStack } from '../debug/shared-utils';
 import { createStableRef, resolveStableRef } from '../core/stable-ref';
 import type { StableElementRef } from '../core/stable-ref';
@@ -485,6 +499,12 @@ function relayAcceptedVerbs(
   return own.length > 0 ? own : [...RELAY_ELEMENT_ACTIONS, ...custom];
 }
 /** Browser-side global __UI_BRIDGE__ */
+/** One form of `snapshotForms`, as `diffForms` takes it back. */
+interface RelayFormSnapshot {
+  id: string;
+  fields: Record<string, { value: string; checked?: boolean }>;
+}
+
 interface UIBridgeGlobal {
   browserCapture?: BrowserCapture;
   consoleCapture?: BrowserCapture;
@@ -4871,8 +4891,9 @@ export async function executeCommand(
         context?: import('../ai/find').FindContext;
         confidenceThreshold?: number;
         debug?: boolean;
+        strict?: boolean;
       };
-      const { query, type, context: ctx, confidenceThreshold, debug } = payloadObj;
+      const { query, type, context: ctx, confidenceThreshold, debug, strict } = payloadObj;
       // Some legacy callers still send `{query, type}` as a structured
       // shorthand. Promote that to a SearchCriteria so `find()` can dispatch
       // through its structured-query path; otherwise treat the input as a
@@ -4889,6 +4910,7 @@ export async function executeCommand(
         confidenceThreshold,
         pickFirst: true,
         debug: debug === true,
+        strict: strict === true,
       });
       return result;
     }
@@ -5618,6 +5640,9 @@ export async function executeCommand(
         condition?: 'present' | 'visible' | 'clickable' | 'text-matches';
         text_match?: string;
       };
+      if (!predicateNamesAField(req.selector, WAIT_SELECTOR_FIELDS)) {
+        return sharedRouteFailure(EMPTY_WAIT_SELECTOR_MESSAGE, 'VALIDATION_ERROR');
+      }
       const selector = req.selector ?? {};
       const condition = req.condition ?? 'present';
       const text_match = req.text_match;
@@ -5782,6 +5807,8 @@ export async function executeCommand(
         timeoutMs?: number;
       };
       const matchMode = req.matchMode ?? 'exact';
+      const badMatchMode = unknownMatchModeMessage(matchMode);
+      if (badMatchMode) return sharedRouteFailure(badMatchMode, 'VALIDATION_ERROR');
       const timeoutMs = Math.min(
         Math.max(typeof req.timeoutMs === 'number' ? req.timeoutMs : 5000, 100),
         60_000
@@ -5801,11 +5828,10 @@ export async function executeCommand(
           try {
             re = new RegExp(needle);
           } catch (err) {
-            return {
-              success: false,
-              error: `Invalid regex toRoute: ${(err as Error).message}`,
-              code: 'VALIDATION_ERROR',
-            };
+            return sharedRouteFailure(
+              `Invalid regex toRoute: ${(err as Error).message}`,
+              'VALIDATION_ERROR'
+            );
           }
           toMatcher = (c) => re.test(c);
         }
@@ -6308,11 +6334,13 @@ export async function executeCommand(
       return { tables, lists, timestamp: Date.now() };
     }
 
-    case 'crossAppCompare':
-      return {
-        comparison: 'Cross-app comparison requires snapshots from both apps',
-        timestamp: Date.now(),
-      };
+    case 'crossAppCompare': {
+      const { compareAppSnapshots } = await import('../ai');
+      const compared = compareAppSnapshots(payload);
+      return compared.ok
+        ? compared.report
+        : sharedRouteFailure(compared.message, 'VALIDATION_ERROR');
+    }
 
     // ======================================================================
     // Page Navigation
@@ -7125,7 +7153,7 @@ export async function executeCommand(
     case 'getNetworkRequest': {
       if (!interceptsNetwork()) return noNetworkCapture();
       const req = networkRequests.find((r) => r.id === (payload.id as string));
-      return req ?? { error: `Request ${payload.id} not found` };
+      return req ?? sharedRouteFailure(`Request not found: ${String(payload.id)}`, 'NOT_FOUND');
     }
 
     case 'getNetworkChains': {
@@ -7312,7 +7340,7 @@ export async function executeCommand(
       if (invalid) return sharedRouteFailure(invalid, 'VALIDATION_ERROR');
       const states = requested ?? INTERACTION_STATES.filter((s) => s !== 'disabled');
       const el = getElement(id);
-      if (!el) return { error: `Element ${id} not found` };
+      if (!el) return sharedRouteFailure(`Element not found: ${id}`, 'ELEMENT_NOT_FOUND');
       // A geometry element has no CSS interaction states: forcing `:hover`
       // on its host would read the canvas's styles.
       if (isGeometryElement(el)) {
@@ -7540,58 +7568,108 @@ export async function executeCommand(
     }
 
     case 'fillForm': {
-      const { formId, fields } = payload as { formId?: string; fields: Record<string, string> };
-      const form = formId
-        ? (document.getElementById(formId) as HTMLFormElement)
-        : document.querySelector('form');
-      if (!form) return { success: false, error: 'Form not found' };
-      const filled: string[] = [];
-      for (const [name, value] of Object.entries(fields)) {
-        const field = form.querySelector(`[name="${cssStringBody(name)}"]`) as HTMLInputElement;
-        if (field) {
-          const proto =
-            field instanceof HTMLTextAreaElement
-              ? HTMLTextAreaElement.prototype
-              : HTMLInputElement.prototype;
-          const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
-          if (setter) setter.call(field, value);
-          else field.value = value;
-          field.dispatchEvent(new Event('input', { bubbles: true }));
-          field.dispatchEvent(new Event('change', { bubbles: true }));
-          filled.push(name);
+      const { formId, fields, triggerValidation } = (payload ?? {}) as Partial<FillFormRequest> & {
+        formId?: string;
+      };
+      if (!fields || typeof fields !== 'object') {
+        return sharedRouteFailure('fillForm: `fields` must be an object', 'VALIDATION_ERROR');
+      }
+      // `form-<n>` is the id getForms and snapshotForms give a form without one.
+      const named = formId
+        ? (document.getElementById(formId) ??
+          Array.from(document.querySelectorAll('form')).find((_f, i) => `form-${i}` === formId))
+        : undefined;
+      if (formId && !(named instanceof HTMLFormElement)) {
+        return sharedRouteFailure(`Form not found: ${formId}`, 'NOT_FOUND');
+      }
+      const controlsFor = (key: string): Element[] => {
+        const byName = (named ?? document.querySelector('form') ?? document).querySelectorAll(
+          ['input', 'select', 'textarea']
+            .map((tag) => `${tag}[name="${cssStringBody(key)}"]`)
+            .join(', ')
+        );
+        if (byName.length > 0) return Array.from(byName);
+        const registered = getElement(key);
+        if (isGeometryElement(registered)) return [];
+        const el =
+          (registered && ownNodeOf(registered)) ?? findElementByIdentifier(key, named ?? document);
+        return el && (!named || named.contains(el)) ? [el] : [];
+      };
+
+      const results: FillResult['fields'] = {};
+      const filledFields: string[] = [];
+      for (const [key, value] of Object.entries(fields)) {
+        try {
+          const controls = controlsFor(key);
+          if (controls.length === 0) throw new Error(`Field not found: ${key}`);
+          const control = fillControls(controls as Array<HTMLElement | SVGElement>, value);
+          let validationError: string | undefined;
+          if (
+            triggerValidation !== false &&
+            'reportValidity' in control &&
+            !(control as HTMLInputElement).reportValidity()
+          ) {
+            validationError = scrubContent(
+              (control as HTMLInputElement).validationMessage || 'Validation failed',
+              control
+            );
+          }
+          results[key] = { success: true, validationError };
+          filledFields.push(key);
+        } catch (err) {
+          results[key] = { success: false, error: (err as Error).message };
         }
       }
+      const failed = Object.entries(results).filter(([, field]) => !field.success);
+      const result: FillResult = {
+        success: failed.length === 0,
+        filledCount: filledFields.length,
+        errorCount: failed.length,
+        fields: results,
+      };
       return {
-        success: true,
-        filledFields: filled,
+        ...result,
+        filledFields,
         totalFields: Object.keys(fields).length,
         timestamp: Date.now(),
+        ...(failed.length > 0
+          ? {
+              error: `Fields not filled: ${failed.map(([key, f]) => `${key} (${f.error})`).join('; ')}`,
+              code: mapInternalErrorCode('COMMAND_FAILED'),
+            }
+          : {}),
       };
     }
 
     case 'snapshotForms': {
       const forms = Array.from(document.querySelectorAll('form')).map((f, i) => ({
         id: f.id || `form-${i}`,
-        fields: Array.from(f.querySelectorAll('input, select, textarea')).reduce<
-          Record<string, unknown>
-        >((acc, inp, position) => {
-          const el = inp as HTMLInputElement;
-          acc[nameOutsideBoundary(el) || el.id || `field-${position}`] = {
-            // §4.6 VALUE axis — same leak class as `getForms` above.
-            value: readScrubbedValue(el) ?? '',
-            checked: el.checked,
-            type: el.type,
-          };
-          return acc;
-        }, {}),
+        fields: Object.fromEntries(
+          snapshotFields(
+            Array.from(f.querySelectorAll<FormControl>('input, select, textarea')),
+            (el) => nameOutsideBoundary(el) || el.id
+          ).map(({ key, element, radioGroup }) => [
+            key,
+            {
+              // §4.6 VALUE axis — same leak class as `getForms` above.
+              value:
+                radioGroup && !(element as HTMLInputElement).checked && !isContentRedacted(element)
+                  ? ''
+                  : (readScrubbedValue(element) ?? ''),
+              // A radio group's state is the value chosen in it.
+              checked: radioGroup ? undefined : (element as HTMLInputElement).checked,
+              type: element.type,
+            },
+          ])
+        ),
       }));
       return { forms, timestamp: Date.now() };
     }
 
     case 'diffForms': {
       const { before, after } = payload as {
-        before: { forms: Array<{ id: string; fields: Record<string, { value: string }> }> };
-        after: { forms: Array<{ id: string; fields: Record<string, { value: string }> }> };
+        before: { forms: RelayFormSnapshot[] };
+        after: { forms: RelayFormSnapshot[] };
       };
       const changes: Array<{ formId: string; field: string; before: unknown; after: unknown }> = [];
       if (before?.forms && after?.forms) {
@@ -7600,8 +7678,11 @@ export async function executeCommand(
           if (!af) continue;
           for (const [name, bv] of Object.entries(bf.fields)) {
             const av = af.fields[name];
-            if (av && bv.value !== av.value)
+            if (!av) continue;
+            if (bv.value !== av.value)
               changes.push({ formId: bf.id, field: name, before: bv.value, after: av.value });
+            if (bv.checked !== av.checked)
+              changes.push({ formId: bf.id, field: name, before: bv.checked, after: av.checked });
           }
         }
       }
@@ -7617,7 +7698,7 @@ export async function executeCommand(
         const text = await navigator.clipboard.readText();
         return { text, timestamp: Date.now() };
       } catch {
-        return { error: 'Clipboard access denied', timestamp: Date.now() };
+        return sharedRouteFailure('Clipboard access denied', 'CLIPBOARD_DENIED');
       }
 
     case 'setClipboard': {
