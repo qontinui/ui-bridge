@@ -39,8 +39,22 @@
  *                  the other tags are pushed. Rerun to continue. If that
  *                  dependency version will never publish and no later one is in
  *                  range, push the held tag by hand: its publish fails at the
- *                  gate, and the rerun goes on to the next version
+ *                  gate, and the rerun goes on to the next version. A tag is
+ *                  held the same way while npm does not answer its package's
+ *                  previous version: each publish sets `latest`, so they must
+ *                  finish in order. Before a rerun, check that version's
+ *                  publish.yml run: the rerun waits for it once more, then
+ *                  pushes the next version anyway, and npm then refuses the
+ *                  older one unless it was already uploaded. Also 5 when
+ *                  `latest` could not be checked, or may still move to a
+ *                  version overtaken that way: a rerun does not check it
+ *                  again once every tag is pushed, so run the `npm view`
+ *                  command the summary prints. Only the package's highest
+ *                  earlier tag is asked about, so a later release does not
+ *                  report an older version still unanswered
  *                  · 6 nothing to tag
+ *                  · 7 npm's `latest` is below the highest version this run
+ *                  pushed for a package: stderr names both and the repair
  *                  A package npm has never held is reported as
  *                  `first-publish-pending` and not tagged: OIDC publishing
  *                  cannot create a name, so its tag would only burn the version.
@@ -55,12 +69,15 @@
  *   RELEASE_NPM_VIEW    a command run as `<cmd> <name>@<version> version`
  *                       instead of `npm view`; answered when stdout is <version>.
  *                       Also run as `<cmd> <name> name`: exit 0 means npm holds
- *                       the name, an E404 in the output that it never has
+ *                       the name, an E404 in the output that it never has.
+ *                       Also run as `<cmd> <name> dist-tags.latest`: the version
+ *                       npm's `latest` names, on stdout
  *   RELEASE_PYPI_VIEW   a command run as `<cmd> <name> <version>` instead of the
  *                       PyPI JSON API; exit 0 means published
  *   RELEASE_WAIT_SECS   the bounded wait per dependency / read-back (default 3600:
  *                       publish.yml's run plus npm's own processing of the
- *                       upload can take over 20 minutes)
+ *                       upload can take over 20 minutes). The wait for `latest`
+ *                       to follow is this long too, but at most 300
  *   RELEASE_POLL_SECS   the poll interval (default 15)
  *
  * `check` resolves its own base (see resolveBase); `--base <rev>` overrides it.
@@ -646,11 +663,20 @@ function npmView(...args) {
   return r;
 }
 
+/** The one value a successful `npm view <spec> <field>` printed. */
+function printedValue(r) {
+  return r.stdout.trim().split('\n').pop().trim().replace(/^'|'$/g, '');
+}
+
 function npmAnswers(name, version) {
   const r = npmView(`${name}@${version}`, 'version');
-  return (
-    r.status === 0 && r.stdout.trim().split('\n').pop().trim().replace(/^'|'$/g, '') === version
-  );
+  return r.status === 0 && printedValue(r) === version;
+}
+
+/** The version npm's `latest` names for `name`, or null (UNKNOWN). */
+function npmLatest(name) {
+  const r = npmView(name, 'dist-tags.latest');
+  return r.status === 0 ? semver.valid(printedValue(r)) : null;
 }
 
 /** Does npm hold any version of `name`? true, false (E404), or null (UNKNOWN). */
@@ -741,6 +767,9 @@ function versionAt(root, commit, pkg) {
   }
   return manifestAt(root, commit, pkg.dir)?.version ?? null;
 }
+
+/** How long `latest` may lag a version npm already answers before it is wrong. */
+const LATEST_WAIT_SECS = 300;
 
 /** Order entries so each package's runtime dependencies are pushed first. */
 export function dependencyOrder(entries, depsOf) {
@@ -1034,20 +1063,31 @@ export async function tagReleases(root, opts) {
       throw err;
     }
   };
-  // Entries not pushed because the registry did not answer a dependency. Only
-  // they, their dependents and later versions of the same package are held
-  // back: the rest still goes out, which is how a newer release of a
-  // dependency whose publish failed for good gets tagged.
+  // Entries not pushed because the registry did not answer a dependency, or the
+  // version of the same package pushed before it. Only they, their dependents
+  // and later versions of the same package are held back: the rest still goes
+  // out, which is how a newer release of a dependency whose publish failed for
+  // good gets tagged.
   const stalled = new Set();
   const stall = (e, why) => {
     stalled.add(e);
     console.error(`${why}, so ${e.tag} was not pushed (UNKNOWN)`);
   };
-  /** Why `e` cannot be pushed yet, or null once npm can satisfy its dependencies. */
+  // npm package -> the tagged version npm never answered before a newer one was
+  // pushed. Should it still publish, it takes `latest` from the newer one.
+  const overtaken = new Map();
+  /** Why `e` cannot be pushed yet, or null once npm is ready for it. */
   const unmetDependency = async (e) => {
     // Tagging a later version first would put this one below the highest tag.
     const earlier = [...stalled].find((x) => x.dir === e.dir);
     if (earlier) return `held: ${earlier.tag} was not pushed`;
+    // Every tag starts its own publish run, and every `npm publish` moves
+    // `latest` to its version, whichever finishes last. So a version goes out
+    // only once npm answers the one before it. (PyPI orders versions itself.)
+    const previous = e.python ? undefined : dependencyOf(e, e.name);
+    if (previous && !(await waitOrReport(previous))) {
+      return `timed out: ${e.name}@${previous.version}, its previous version, was not answered by npm within ${opts.waitSecs}s (check its publish.yml run)`;
+    }
     for (const { dep, range } of runtimeDepsOf(e)) {
       const d = dependencyOf(e, dep);
       if (d && stalled.has(d)) return `held: ${d.tag} was not pushed`;
@@ -1065,6 +1105,18 @@ export async function tagReleases(root, opts) {
       if (versions.length === 0) continue;
       if (!(await waitOrReport(d ?? { name: dep, python: p.python }, versions))) {
         return `timed out: ${dep}@${versions.join(' or ')} was not answered by the registry within ${opts.waitSecs}s (check its publish.yml run)`;
+      }
+    }
+    // The previous version may be one an earlier run tagged. It may also never
+    // publish, and only a newer version repairs that, so this wait never holds
+    // `e` back. Last, so that an entry held above does not wait here.
+    if (!e.python && !previous) {
+      const version = taggedVersions(e.dir).sort(semver.rcompare)[0];
+      if (version && !(await waitOrReport({ name: e.name, python: false }, [version]))) {
+        overtaken.set(e.name, version);
+        console.error(
+          `${e.name}@${version}, tagged by an earlier run, was not answered by npm within ${opts.waitSecs}s; pushing ${e.tag} anyway, since ${version} may never publish (npm refuses it once ${e.version} is there, unless it was already uploaded)`
+        );
       }
     }
     return null;
@@ -1089,6 +1141,7 @@ export async function tagReleases(root, opts) {
 
   const summary = [];
   let unknown = stalled.size > 0;
+  const newest = new Map(); // npm package -> { version, ok } of its highest pushed version
   for (const e of ordered) {
     if (stalled.has(e)) {
       summary.push(`${e.tag}: NOT PUSHED, held back (see above; rerun release:tag)`);
@@ -1100,6 +1153,44 @@ export async function tagReleases(root, opts) {
       `${e.tag} at ${e.sha.slice(0, 12)}: ${e.name}@${e.version} ${ok ? `read back on ${where}` : `NOT answered by ${where} within ${opts.waitSecs}s (UNKNOWN)`}`
     );
     if (!ok) unknown = true;
+    if (!e.python && !(newest.has(e.name) && semver.gt(newest.get(e.name).version, e.version)))
+      newest.set(e.name, { version: e.version, ok });
+  }
+
+  // Installs follow `latest`, so a pushed version is not released until it is there.
+  const wrongLatest = []; // { name, version, latest }
+  const checkLatest = (name, { version, ok }) => {
+    const unsure = (state) => {
+      unknown = true;
+      return `${name} latest: ${state}; expected ${version}, check it with "npm view ${name} dist-tags.latest" (a rerun does not check it again once every tag is pushed)`;
+    };
+    if (!ok) return unsure(`not checked, npm did not answer ${version}`);
+    // Ask before reading `latest`: if it has published by now, that read is final.
+    const older = overtaken.get(name);
+    const mayMove = older !== undefined && !npmAnswers(name, older);
+    const deadline = Date.now() + Math.min(LATEST_WAIT_SECS, opts.waitSecs) * 1000;
+    let latest = npmLatest(name);
+    while ((latest === null || semver.lt(latest, version)) && Date.now() < deadline) {
+      sleep(Math.min(opts.pollSecs, Math.max(0, (deadline - Date.now()) / 1000)));
+      latest = npmLatest(name);
+    }
+    if (latest !== null && semver.lt(latest, version)) {
+      wrongLatest.push({ name, version, latest });
+      return `${name} latest: WRONG, it is ${latest} and must be ${version} (see below)`;
+    }
+    if (mayMove) {
+      return unsure(
+        `UNKNOWN, ${older} may still publish and take it (now ${latest ?? 'unanswered'}; check the publish.yml run of ${older})`
+      );
+    }
+    if (latest === null) return unsure('UNKNOWN, npm did not answer');
+    return `${name} latest: ${latest}`;
+  };
+  try {
+    for (const [name, top] of newest) summary.push(checkLatest(name, top));
+  } catch (err) {
+    reportPushed();
+    throw err;
   }
   console.log('\nsummary (paste into the package-publish notification):');
   for (const s of summary) console.log(`  ${s}`);
@@ -1109,8 +1200,14 @@ export async function tagReleases(root, opts) {
   for (const r of standing) console.log(`  ${r.tag}: REFUSED (unreproducible release commit)`);
   for (const h of held) console.log(`  ${h.tag}: HELD (${h.reason})`);
   reportRefusals();
-  // A read-back UNKNOWN outranks a refusal: it is the state that needs a look first.
-  return unknown ? 5 : refusing ? 4 : 0;
+  for (const { name, version, latest } of wrongLatest) {
+    console.error(
+      `wrong latest: npm's latest for ${name} is ${latest}, below ${version}, which this run published. Recover: add a .changeset fragment naming "${name}" (a patch is enough), cut a release with "npm run release:apply" on current main, and tag it once it lands; its publish moves latest`
+    );
+  }
+  // A wrong `latest` is what users install now, and a read-back UNKNOWN outranks
+  // a refusal: it is the state that needs a look first.
+  return wrongLatest.length > 0 ? 7 : unknown ? 5 : refusing ? 4 : 0;
 }
 
 // ---------------------------------------------------------------- check

@@ -457,12 +457,12 @@ A feature PR never sets a version. To release:
 1. **Add a fragment.** Every PR that changes a published package adds `.changeset/<topic>.md`, naming each package it changes at `patch`, `minor` or `major` (format: [`.changeset/README.md`](.changeset/README.md)). CI's `Release fragments and version cells` step refuses a PR that writes a version cell (a `"version"`, its lockfile entry, or `ui-bridge-python`'s `pyproject.toml` version) or changes a package with no fragment naming it. A floor raised to a version not yet released comes from a co-release (name both packages in the fragment), never from a hand edit.
 2. **Cut the release** on a current `main` with `npm run release:apply`. It writes every version, co-release floor, lockfile entry and `CHANGELOG.md` section, and consumes the fragments. Commit the result as `chore(release): <name>@<version>, …` and open the PR. CI accepts it only when the commit equals `release:apply` run on its own parent, so do not edit it by hand.
 3. **Land it.** If `main` gains a fragment first, cut it again.
-4. **Tag and notify.** Run `npm run release:tag`. It finds the landed release commit by content, pushes each `<pkg>-v<version>` tag there in dependency order, and reads every version back from the registry. Paste its summary into the package-publish notification.
+4. **Tag and notify.** Run `npm run release:tag`. It finds the landed release commit by content, pushes each `<pkg>-v<version>` tag there in dependency order, one version of an npm package at a time (a rerun goes past a version npm still does not answer), and reads every version back from the registry. It fails when npm's `latest` ends below the highest version it pushed. Paste its summary into the package-publish notification.
 
 Publishing, once a tag is pushed:
 
 - The `publish.yml` workflow (npm packages) or `publish-pypi.yml` workflow (PyPI) fires automatically, runs tests + typecheck + build, and publishes via OIDC. SLSA provenance is generated on every npm publish.
-- `release:tag` verifies via `npm view`; check by hand with `npm view @qontinui/<pkg>@<version>` and `npm audit signatures` (npm) or `pip index versions <pkg>` (PyPI).
+- `release:tag` verifies via `npm view`; check by hand with `npm view @qontinui/<pkg>@<version>`, `npm view @qontinui/<pkg> dist-tags.latest` and `npm audit signatures` (npm) or `pip index versions <pkg>` (PyPI).
 
 If a publish workflow fails, **fix the workflow**, not the local fallback. Manual publish is not a sanctioned recovery path — it is intentionally blocked at the registry layer by trusted-publisher policy.
 

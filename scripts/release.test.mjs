@@ -47,8 +47,8 @@ const HEADER =
   '<!-- Written by scripts/release.mjs from .changeset fragments; do not edit by hand. -->';
 
 /**
- * The plan's Phase 2 and Phase 3 case lists (9b is a Phase 2 follow-up fix's
- * case). A case missing from the run fails it.
+ * The plan's Phase 2 and Phase 3 case lists (9b to 9f are follow-up fixes'
+ * cases). A case missing from the run fails it.
  */
 const CASES = [
   '1',
@@ -64,6 +64,8 @@ const CASES = [
   '9b',
   '9c',
   '9d',
+  '9e',
+  '9f',
   '10',
   '11',
   '11b',
@@ -601,6 +603,29 @@ test('8', 'apply deletes exactly the consumed fragments; README.md and other fil
 });
 
 /**
+ * What every registry stub answers for `<name> dist-tags.latest`: the highest
+ * version tagged on the fixture's `origin`, as if each publish had finished in
+ * order. The stub runs in the fixture's root, and has no node_modules.
+ */
+const LATEST_TAG = path.join(TMP, 'latest-tag.mjs');
+writeFileSync(
+  LATEST_TAG,
+  [
+    "import { execFileSync } from 'node:child_process';",
+    'export function answerLatest(name) {',
+    "  const prefix = `refs/tags/${name.slice(name.lastIndexOf('/') + 1)}-v`;",
+    "  const out = execFileSync('git', ['ls-remote', '--tags', 'origin'], { encoding: 'utf8' });",
+    "  const versions = out.split('\\n').map((l) => l.split('\\t')[1] ?? '').filter((t) => t.startsWith(prefix)).map((t) => t.slice(prefix.length));",
+    "  const key = (v) => v.split('.').map(Number);",
+    '  versions.sort((a, b) => { const [x, y] = [key(a), key(b)]; return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]; });',
+    '  console.log(versions.pop());',
+    '  process.exit(0);',
+    '}',
+    '',
+  ].join('\n')
+);
+
+/**
  * A tag fixture: a bare `origin`, tags for the pre-cutover versions, a
  * feature commit with three fragments, a release PR (head H) and its
  * rebase-land on main (L != H, after an unrelated commit).
@@ -653,7 +678,7 @@ function tagFixture(name, { extraTags = [], lateFragment = false, extraEdit = fa
   const fake = path.join(TMP, 'fake-view.mjs');
   writeFileSync(
     fake,
-    "const a = process.argv.slice(2); if (a[1] === 'version') console.log(a[0].slice(a[0].lastIndexOf('@') + 1)); process.exit(0);\n"
+    "import { answerLatest } from './latest-tag.mjs'; const a = process.argv.slice(2); if (a[1] === 'dist-tags.latest') answerLatest(a[0]); if (a[1] === 'version') console.log(a[0].slice(a[0].lastIndexOf('@') + 1)); process.exit(0);\n"
   );
   const env = {
     RELEASE_NPM_VIEW: `node ${fake}`,
@@ -876,7 +901,9 @@ test(
       byTag,
       [
         "import { execFileSync } from 'node:child_process';",
+        "import { answerLatest } from './latest-tag.mjs';",
         'const a = process.argv.slice(2);',
+        "if (a[1] === 'dist-tags.latest') answerLatest(a[0]);",
         "if (a[1] === 'name') process.exit(0); // npm holds every name here",
         "const [name, version] = a[1] === 'version' ? [a[0].slice(0, a[0].lastIndexOf('@')), a[0].slice(a[0].lastIndexOf('@') + 1)] : [a[0], a[1]];",
         "const tags = execFileSync('git', ['ls-remote', '--tags', process.env.STUB_REMOTE], { encoding: 'utf8' });",
@@ -919,7 +946,9 @@ test(
     writeFileSync(
       view,
       [
+        "import { answerLatest } from './latest-tag.mjs';",
         'const [spec, field] = process.argv.slice(2);',
+        "if (field === 'dist-tags.latest') answerLatest(spec);",
         "if (field === 'version') { console.log(spec.slice(spec.lastIndexOf('@') + 1)); process.exit(0); }",
         // Like npm, a silent loglevel (in any case) fails without printing why.
         "const silent = Object.entries(process.env).some(([k, v]) => k.toLowerCase() === 'npm_config_loglevel' && v === 'silent');",
@@ -1009,7 +1038,9 @@ test('9d', 'tag: a rerun waits for a dependency an earlier run tagged but npm la
   writeFileSync(
     view,
     [
+      "import { answerLatest } from './latest-tag.mjs';",
       'const [spec, field] = process.argv.slice(2);',
+      "if (field === 'dist-tags.latest') answerLatest(spec);",
       "if (field === 'name') process.exit(0);",
       'if (spec === process.env.STUB_ABSENT) process.exit(1);',
       "console.log(spec.slice(spec.lastIndexOf('@') + 1));",
@@ -1049,6 +1080,241 @@ test('9d', 'tag: a rerun waits for a dependency an earlier run tagged but npm la
   const after = release(fx.root, ['tag'], env);
   assert.equal(after.status, 0, `after: exit ${after.status}: ${after.stderr}${after.stdout}`);
   assert.equal(remoteTags(fx.remote).get('ui-bridge-server-v0.10.1'), fx.landed);
+});
+
+const SERVER = '@qontinui/ui-bridge-server';
+const pushedTags = (r) => [...r.stdout.matchAll(/^pushed {2}(\S+)/gm)].map((m) => m[1]);
+/** The summary's lines on `name`'s `latest`. */
+const latestLines = (r, name) =>
+  r.stdout.split('\n').filter((l) => l.startsWith(`  ${name} latest: `));
+
+/** Land one more release commit per entry of `releases`, each from one fragment. */
+function landReleases(fx, releases) {
+  releases.forEach((lines, i) => {
+    fragment(fx.root, `more-${i}.md`, lines);
+    apply(fx.root);
+    commitAll(fx.root, `chore(release): more ${i}`);
+  });
+  sh(fx.root, 'git', ['push', '-q', 'origin', 'main']);
+}
+
+test('9e', "tag: a package's next version is pushed once npm answers its previous one", () => {
+  // The stub logs, for each version asked, the tags on the remote at that
+  // moment, and answers every version but STUB_ABSENT, which it answers once the
+  // tag STUB_UNTIL is there. 0.10.1, 0.10.2 and
+  // 0.10.3 of ui-bridge-server are pending.
+  const view = path.join(TMP, 'order-view.mjs');
+  writeFileSync(
+    view,
+    [
+      "import { execFileSync } from 'node:child_process';",
+      "import { appendFileSync } from 'node:fs';",
+      "import { answerLatest } from './latest-tag.mjs';",
+      'const [spec, field] = process.argv.slice(2);',
+      "if (field === 'dist-tags.latest') answerLatest(spec);",
+      "if (field === 'name') process.exit(0);",
+      "const tags = execFileSync('git', ['ls-remote', '--tags', 'origin'], { encoding: 'utf8' });",
+      "const names = tags.split('\\n').filter(Boolean).map((l) => l.split('refs/tags/')[1]);",
+      'if (spec === process.env.STUB_ABSENT && !names.includes(process.env.STUB_UNTIL)) process.exit(1);',
+      'if (process.env.STUB_LOG) appendFileSync(process.env.STUB_LOG, `${JSON.stringify({ spec, names })}\\n`);',
+      "console.log(spec.slice(spec.lastIndexOf('@') + 1));",
+      '',
+    ].join('\n')
+  );
+  const pending = (name) => {
+    const fx = tagFixture(name);
+    landReleases(fx, [[`"${SERVER}": patch`], [`"${SERVER}": patch`]]);
+    const env = { ...fx.env, RELEASE_NPM_VIEW: `node ${view}`, RELEASE_WAIT_SECS: '0' };
+    return { ...fx, env };
+  };
+  const three = ['0.10.1', '0.10.2', '0.10.3'].map((v) => `ui-bridge-server-v${v}`);
+  const serverTags = (r) => pushedTags(r).filter((t) => t.startsWith('ui-bridge-server-'));
+
+  const fx = pending('case9e');
+  const log = path.join(TMP, 'case9e.log');
+  const r = release(fx.root, ['tag'], { ...fx.env, STUB_LOG: log });
+  assert.equal(r.status, 0, `tag exited ${r.status}: ${r.stderr}${r.stdout}`);
+  assert.deepEqual(serverTags(r), three);
+  const asked = readFileSync(log, 'utf8')
+    .trim()
+    .split('\n')
+    .map((l) => JSON.parse(l));
+  for (const [version, next] of [
+    ['0.10.1', three[1]],
+    ['0.10.2', three[2]],
+  ]) {
+    const first = asked.find((a) => a.spec === `${SERVER}@${version}`);
+    assert.ok(first, `${version} was never asked`);
+    assert.equal(first.names.includes(next), false, `${next} was pushed before npm had ${version}`);
+  }
+  assert.deepEqual(latestLines(r, SERVER), [`  ${SERVER} latest: 0.10.3`]);
+
+  // npm never answers 0.10.1: no later version may overtake it in this run.
+  for (const name of ['case9e-silent', 'case9e-late', 'case9e-between']) {
+    const silent = pending(name);
+    const env = { ...silent.env, STUB_ABSENT: `${SERVER}@0.10.1` };
+    const s = release(silent.root, ['tag'], env);
+    assert.equal(s.status, 5, `${name}: exit ${s.status}: ${s.stderr}${s.stdout}`);
+    assert.deepEqual(serverTags(s), three.slice(0, 1));
+    assert.match(
+      s.stderr,
+      /timed out: @qontinui\/ui-bridge-server@0\.10\.1, its previous version, was not answered by npm/
+    );
+    assert.match(s.stderr, /held: ui-bridge-server-v0\.10\.2 was not pushed/);
+    const [line, ...rest] = latestLines(s, SERVER);
+    assert.deepEqual(rest, []);
+    assert.match(line, /not checked, npm did not answer 0\.10\.1; expected 0\.10\.1/);
+
+    if (name === 'case9e-late') {
+      // It published in the meantime: the rerun goes on, and is clean.
+      const late = release(silent.root, ['tag'], silent.env);
+      assert.equal(late.status, 0, `late: exit ${late.status}: ${late.stderr}${late.stdout}`);
+      assert.deepEqual(serverTags(late), three.slice(1));
+      assert.deepEqual(latestLines(late, SERVER), [`  ${SERVER} latest: 0.10.3`]);
+      continue;
+    }
+    if (name === 'case9e-between') {
+      // It publishes after it was overtaken, but before `latest` is read, so
+      // that read is final.
+      const mid = release(silent.root, ['tag'], { ...env, STUB_UNTIL: three[2] });
+      assert.equal(mid.status, 0, `between: exit ${mid.status}: ${mid.stderr}${mid.stdout}`);
+      assert.match(mid.stderr, /pushing ui-bridge-server-v0\.10\.2 anyway/);
+      assert.deepEqual(latestLines(mid, SERVER), [`  ${SERVER} latest: 0.10.3`]);
+      continue;
+    }
+    // It may never publish, so the rerun goes on without it, and says that
+    // `latest` can still move back.
+    const again = release(silent.root, ['tag'], env);
+    assert.equal(again.status, 5, `again: exit ${again.status}: ${again.stderr}${again.stdout}`);
+    assert.deepEqual(serverTags(again), three.slice(1));
+    assert.match(
+      again.stderr,
+      /ui-bridge-server@0\.10\.1, tagged by an earlier run, .* pushing ui-bridge-server-v0\.10\.2 anyway/
+    );
+    const [moved, ...more] = latestLines(again, SERVER);
+    assert.deepEqual(more, []);
+    assert.match(moved, /UNKNOWN, 0\.10\.1 may still publish and take it/);
+    assert.match(moved, /npm view @qontinui\/ui-bridge-server dist-tags\.latest/);
+  }
+
+  // PyPI orders versions itself, so a Python version waits for nothing.
+  const py = tagFixture('case9e-python');
+  landReleases(py, [['"ui-bridge-python": patch'], ['"ui-bridge-python": patch']]);
+  const pypi = path.join(TMP, 'no-pypi-view.mjs');
+  writeFileSync(pypi, 'process.exit(1);\n');
+  const p = release(py.root, ['tag'], {
+    ...py.env,
+    RELEASE_NPM_VIEW: `node ${view}`,
+    RELEASE_PYPI_VIEW: `node ${pypi}`,
+    RELEASE_WAIT_SECS: '0',
+    STUB_ABSENT: 'ui-bridge-python@0.5.0',
+  });
+  assert.equal(p.status, 5, `python: exit ${p.status}: ${p.stderr}${p.stdout}`);
+  assert.deepEqual(
+    pushedTags(p).filter((t) => t.startsWith('ui-bridge-python-')),
+    ['ui-bridge-python-v0.5.1', 'ui-bridge-python-v0.5.2']
+  );
+  assert.doesNotMatch(p.stderr, /tagged by an earlier run/, 'npm was asked about a PyPI package');
+  assert.deepEqual(latestLines(p, 'ui-bridge-python'), []);
+});
+
+test('9f', "tag: npm's `latest` below the highest pushed version fails the run", () => {
+  // STUB_LATEST maps a package to what `latest` answers, one value per call and
+  // the last one for good; 'FAIL' exits 1. Any other package is as it should be.
+  // Every version is answered but STUB_ABSENT.
+  const view = path.join(TMP, 'latest-view.mjs');
+  writeFileSync(
+    view,
+    [
+      "import { existsSync, readFileSync, writeFileSync } from 'node:fs';",
+      "import { answerLatest } from './latest-tag.mjs';",
+      'const [spec, field] = process.argv.slice(2);',
+      "if (field === 'name') process.exit(0);",
+      'if (spec === process.env.STUB_ABSENT) process.exit(1);',
+      "if (field === 'version') { console.log(spec.slice(spec.lastIndexOf('@') + 1)); process.exit(0); }",
+      "const answers = JSON.parse(process.env.STUB_LATEST ?? '{}')[spec];",
+      'if (!answers) answerLatest(spec);',
+      "const count = `${process.env.STUB_COUNT}-${spec.slice(spec.lastIndexOf('/') + 1)}`;",
+      "const n = existsSync(count) ? Number(readFileSync(count, 'utf8')) : 0;",
+      'writeFileSync(count, String(n + 1));',
+      'const answer = answers[Math.min(n, answers.length - 1)];',
+      "if (answer === 'FAIL') process.exit(1);",
+      'console.log(answer);',
+      '',
+    ].join('\n')
+  );
+  const tag = (name, latest, { waitSecs = '0', absent = '' } = {}) => {
+    const fx = tagFixture(`case9f-${name}`);
+    return release(fx.root, ['tag'], {
+      ...fx.env,
+      RELEASE_NPM_VIEW: `node ${view}`,
+      RELEASE_WAIT_SECS: waitSecs,
+      STUB_LATEST: JSON.stringify(latest),
+      STUB_ABSENT: absent,
+      STUB_COUNT: path.join(TMP, `case9f-${name}-count`),
+    });
+  };
+  const SDK = '@qontinui/ui-bridge';
+  const wrongServer = new RegExp(
+    `wrong latest: npm's latest for ${SERVER} is 0\\.10\\.0, below 0\\.10\\.1, .*fragment naming "${SERVER}"`
+  );
+
+  const low = tag('low', { [SERVER]: ['0.10.0'] });
+  assert.equal(low.status, 7, `low: exit ${low.status}: ${low.stderr}${low.stdout}`);
+  assert.match(low.stderr, wrongServer);
+  assert.equal(latestLines(low, SERVER).length, 1);
+  assert.match(latestLines(low, SERVER)[0], /WRONG, it is 0\.10\.0 and must be 0\.10\.1/);
+  assert.deepEqual(latestLines(low, SDK), [`  ${SDK} latest: 0.85.0`]);
+
+  // A `latest` that lags the version is asked again.
+  const lag = tag('lag', { [SERVER]: ['0.10.0', 'FAIL', '0.10.1'] }, { waitSecs: '30' });
+  assert.equal(lag.status, 0, `lag: exit ${lag.status}: ${lag.stderr}${lag.stdout}`);
+  assert.deepEqual(latestLines(lag, SERVER), [`  ${SERVER} latest: 0.10.1`]);
+
+  const high = tag('high', { [SERVER]: ['0.11.0'] });
+  assert.equal(high.status, 0, `high: exit ${high.status}: ${high.stderr}${high.stdout}`);
+
+  for (const [name, answer] of [
+    ['fails', 'FAIL'],
+    ['empty', ''],
+  ]) {
+    const r = tag(name, { [SERVER]: [answer] });
+    assert.equal(r.status, 5, `${name}: exit ${r.status}: ${r.stderr}${r.stdout}`);
+    assert.doesNotMatch(`${r.stdout}${r.stderr}`, /WRONG|wrong latest/);
+    assert.equal(latestLines(r, SERVER).length, 1);
+    assert.match(
+      latestLines(r, SERVER)[0],
+      /UNKNOWN.*expected 0\.10\.1, check it with "npm view @qontinui\/ui-bridge-server dist-tags\.latest"/
+    );
+  }
+
+  // Nor does an overtaken version that may still publish hide a wrong `latest`.
+  const passed = tag('passed', { [SERVER]: ['0.9.0'] }, { absent: `${SERVER}@0.10.0` });
+  assert.equal(passed.status, 7, `passed: exit ${passed.status}: ${passed.stderr}`);
+  assert.match(passed.stderr, /pushing ui-bridge-server-v0\.10\.1 anyway/);
+  assert.match(latestLines(passed, SERVER)[0], /WRONG, it is 0\.9\.0 and must be 0\.10\.1/);
+
+  // A wrong `latest` outranks an UNKNOWN one, and both are reported.
+  const both = tag('both', { [SERVER]: ['0.10.0'], [SDK]: ['FAIL'] });
+  assert.equal(both.status, 7, `both: exit ${both.status}: ${both.stderr}${both.stdout}`);
+  assert.match(both.stderr, wrongServer);
+  assert.match(latestLines(both, SERVER)[0], /WRONG/);
+  assert.match(latestLines(both, SDK)[0], /UNKNOWN/);
+
+  // It outranks a standing refusal too.
+  const HEADLESS = '@qontinui/ui-bridge-headless';
+  const refused = tagFixture('case9f-refused', { lateFragment: true });
+  landReleases(refused, [[`"${HEADLESS}": patch`]]);
+  const f = release(refused.root, ['tag'], {
+    ...refused.env,
+    RELEASE_NPM_VIEW: `node ${view}`,
+    RELEASE_WAIT_SECS: '0',
+    STUB_LATEST: JSON.stringify({ [HEADLESS]: ['0.9.0'] }),
+    STUB_COUNT: path.join(TMP, 'case9f-refused-count'),
+  });
+  assert.equal(f.status, 7, `refused: exit ${f.status}: ${f.stderr}${f.stdout}`);
+  assert.match(f.stderr, /refused: ui-bridge-v0\.85\.0 /);
+  assert.match(f.stderr, /wrong latest: npm's latest for @qontinui\/ui-bridge-headless is 0\.9\.0/);
 });
 
 // ---------------------------------------------------------------- check (Phase 3)
