@@ -1,3 +1,4 @@
+import { availableParallelism } from 'node:os';
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
@@ -15,7 +16,10 @@ export default defineConfig({
     // job's `ram-*` class allows. Set here and not through VITEST_MAX_WORKERS,
     // which would also replace the lower limits in packages/ui-bridge and
     // ui-bridge-scene's smoke config.
-    maxWorkers: process.env.CI ? 3 : undefined,
+    // Outside CI at most 8, because several sessions run tests on one machine at
+    // once: 9.2 instead of 12.4 GiB on 128 CPUs, in the same 29 s. Under 16 CPUs
+    // vitest's default stands.
+    maxWorkers: process.env.CI ? 3 : availableParallelism() >= 16 ? 8 : undefined,
     // Builds @qontinui/ui-bridge and this package once, before any worker
     // starts: the tests read core's dist, and the production-exclusion test
     // bundles this package's dist.

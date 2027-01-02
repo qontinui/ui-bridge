@@ -1,3 +1,4 @@
+import { availableParallelism } from 'node:os';
 import { defineConfig } from 'vitest/config';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -17,7 +18,10 @@ export default defineConfig({
     // job's `ram-*` class allows. Set here and not through VITEST_MAX_WORKERS,
     // which would also replace the lower limits in packages/ui-bridge and
     // ui-bridge-scene's smoke config.
-    maxWorkers: process.env.CI ? 3 : undefined,
+    // Outside CI at most 8, because several sessions run tests on one machine at
+    // once: 1.7 instead of 3.9 GiB on 128 CPUs, in 10 instead of 11 s. Under 16
+    // CPUs vitest's default stands.
+    maxWorkers: process.env.CI ? 3 : availableParallelism() >= 16 ? 8 : undefined,
     include: ['src/**/*.test.ts', 'src/**/*.test.tsx'],
   },
 });

@@ -35,6 +35,8 @@ const NEVER_TESTED = ['node_modules', '.worktrees', 'dist'];
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const pkg = require('./package.json') as { version: string };
 
+const cpus = availableParallelism();
+
 export default defineConfig({
   // Mirror the tsup build-time constant so files that reference
   // `__SDK_VERSION__` (e.g. UIBridgeProviderInit) compile cleanly under
@@ -42,6 +44,23 @@ export default defineConfig({
   define: {
     __SDK_VERSION__: JSON.stringify(pkg.version),
   },
+  plugins: [
+    {
+      // Outside CI half the CPUs and at most 16, because several sessions run this
+      // suite on one machine at once. Under 16 CPUs vitest's default stands. One
+      // run each of the whole suite on a busy 128-CPU machine, 2027-01-02:
+      //    12 workers  194 s   4.0 GiB       32 workers  161 s   6.6 GiB
+      //    16 workers  159 s   4.5 GiB      127 workers  192 s  17.3 GiB
+      // Set here, on the root only: `test.maxWorkers` is inherited by the project
+      // `unit`, which would then no longer follow a `--maxWorkers` of the caller.
+      name: 'local-worker-limit',
+      configureVitest({ vitest }) {
+        if (!process.env.CI && cpus >= 16) {
+          vitest.config.maxWorkers ??= Math.min(16, Math.floor(cpus / 2));
+        }
+      },
+    },
+  ],
   test: {
     environment: 'jsdom',
     globals: true,
@@ -64,7 +83,9 @@ export default defineConfig({
     // `build` job into its 75-minute limit. Set here and not through
     // VITEST_MAX_WORKERS, which would also replace the lower limits of
     // `injected-cold-boot` below and of ui-bridge-scene's smoke config.
-    maxWorkers: process.env.CI ? Math.min(12, Math.max(1, availableParallelism() - 1)) : undefined,
+    //
+    // Outside CI the plugin `local-worker-limit` above sets the limit.
+    maxWorkers: process.env.CI ? Math.min(12, Math.max(1, cpus - 1)) : undefined,
     // No root include/exclude: `extends: true` CONCATENATES array options, so
     // a root include would be added to each project's own and every project
     // would run every file. Each project names its files.
