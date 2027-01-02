@@ -1,5 +1,16 @@
 <!-- Written by scripts/release.mjs from .changeset fragments; do not edit by hand. -->
 
+## 0.22.0
+
+- The optional `@qontinui/ui-bridge` peer is now bundled by Metro. The build turned `require('@qontinui/ui-bridge/specs')` into a `__require` shim that Metro does not follow, so `/design/audit`, `/design/evaluate` and the other routes backed by the peer answered as if it were not installed, even when it was. (7c6de62c3306)
+
+  What an app with the peer installed needs:
+
+  - Metro must resolve package exports (`/specs` is a subpath export).
+  - Metro's `transformer.allowOptionalDependencies` must be `true`. Without it the bundle fails to build, because `specs` holds a guarded `import('crypto')`. It also must be `true` for an app that does not install the peer.
+  - The app bundle grows by about 1 MB, now that the peer is really in it.
+- `peerDependencies` `@qontinui/ui-bridge` is now `>=0.96.0 <1` (co-release).
+
 ## 0.21.0
 
 - `UIBridgeProvider`, `UIBridgeNativeProvider`, `UIBridgeComponentScope` and `UIBridgeWindowProvider` now work in React 18. Both packages allow React 18, but they rendered their contexts as `<Context value>` and read them with `use()`, which only React 19 has. An app on React 18 that rendered a provider failed with `render is not a function` (`d is not a function` in React's production build) and lost its page. (5cbb4d8ee886)

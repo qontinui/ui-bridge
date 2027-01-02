@@ -1,5 +1,31 @@
 <!-- Written by scripts/release.mjs from .changeset fragments; do not edit by hand. -->
 
+## 0.21.0
+
+- `ui-bridge-inject` exits 1 after a wait that ended without what it waited for. `waitForChange`, `waitForElementByCondition`, `waitForElementRegistered`, `waitForNetworkRequest` and `waitForRouteChange` answer a timeout as an ordinary result, so a script that read only the exit code took it for a met wait. The `result` is unchanged and gains an `error` with the code `WAIT_NOT_MET` beside it, or `WAIT_UNKNOWN` when visibility could not be measured. In a capture matrix the cell is `incomplete`. The `during` action of `captureTimeline` is now read the same way, so a check that did not pass or a wait that was not met fails the step there too. A script that used such a wait to learn that something does not happen now has to expect 1. (f49cdbf15e2d)
+- `waitForIdle` no longer says idle while an answer is still arriving. A `fetch` was pending only until its headers came, so a page that writes a streamed answer word by word was idle before the first word. It is now pending until its body ended, which the browser reports itself (Resource Timing), so the response is neither cloned nor wrapped for it. An error answer whose body does not end now reaches the page after 250 ms; the network tracker used to hold it back until its preview was complete. `waitAfter` `idle`, the settle of `executeWithDiff` and the pending count of the stuck-screen check change with it. The rules: (83c76e1add00)
+
+  - Not waited for: a GET event stream, a WebSocket, a body the page never reads or reads only through a `clone()`, and a response the page made itself. A body is given up 25 s after the page's text last changed and after 120 s in any case.
+  - `aria-busy="true"` on a visible element, or on a rendered one that is still empty, keeps the page from being idle by itself. It used to lower the score only. A page that leaves one standing is never idle; `exclude: ["loading-indicators"]` is the way out. For a request that stays open it is `exclude: ["network"]` of `waitForIdle`, a list of signals for `waitAfter`, or `ignorePatterns` in an app that builds its own detector.
+  - A detector made over a tracker while requests are running counts them, and the injected runtime watches requests from the start instead of from the first idle command.
+  - A timed-out wait names the requests and busy elements it waited for. Over the relay, `waitForIdle`, `waitForSignalIdle` and `waitForTargets` have their `timeout` filled or lowered to fit the relay's command timeout, so that text arrives.
+  - `PendingRequest` has `phase` and `bodyOpenMs`, `NetworkSignalStatus` has `observedSince`, and `NetworkRequestTracker` has `bodies`, `observedSince` and `recordAnswered()` (for a request something above it answered, as the relay's stubs do). The idle configuration's `tracker` is typed `NetworkActivitySource`, the part of a tracker it reads. Network events and entries are unchanged, but for the `bodyPreview` of a slow error answer: it holds what came within those 250 ms.
+
+  A wait shorter than the answer now times out where it used to pass.
+
+  `ui-bridge-inject` exits 1 after a check that did not pass: `aiAssert`, `aiAssertBatch`, `assert_element`, `expectElement` and `visionAssert`. Their `result` is unchanged and gains an `error` beside it, `ASSERTION_FAILED` or, where nothing was compared, `ASSERTION_UNKNOWN`. In a capture matrix such a check makes its cell `incomplete`. A script that relied on exit 0 and read the verdict itself has to expect exit 1.
+
+  New: `ui-bridge-inject --record-har <file>` records the page's traffic to an owner-only file.
+- The injected runtime's `settled` and `elementCount` now describe the registry that commands read. When a page's own `UIBridgeProvider` installed its registry after the runtime had settled, they went on describing the one seeded from the DOM, so a driver could take a snapshot of 0 elements from a page reported as settled with 23. (aa286615ebf3)
+
+  `settled` now returns to `false` when the page's registry takes over, until that registry holds elements and has gone quiet. The hard cap is not restarted. A page whose provider registers nothing settles at the cap with `expectSatisfied: false`, and `InjectedTransport` then reports that instead of handing back an empty page: `ready()` can now reject a page it used to accept. A `whenSettled()` promise that already resolved is unchanged.
+
+  New: `registrySource` (`'injected'` or `'page'`) on the runtime API and in what `whenSettled()` resolves to, and the opt-in `expectPageRegistry` in `window.__uiBridgeInjectedConfig`, which keeps the runtime from settling before the page's provider has mounted. `InjectedTransport` takes the same `expectPageRegistry` option, and `ui-bridge-inject` takes `--expect-page-registry`.
+- `InjectedContext.settleState()` now reports `registrySource` (`'injected'` or `'page'`), and the `InjectedSettleState` type declares it, so a driver can tell which registry `whenSettled()` or `settleState()` counted. The field is absent when the injected runtime is too old to report it. `InjectedSettleState` is now exported. (62599c1a81e3)
+- README: the login helper signs in with a test account from your own secret store, preferably with `--password-stdin`. (4ac70d6d11cb)
+- `peerDependencies` `@qontinui/ui-bridge` is now `>=0.96.0 <1` (co-release).
+- `peerDependencies` `@qontinui/ui-bridge-headless` is now `>=0.9.3 <1` (co-release).
+
 ## 0.20.0
 
 - Relayed error reads answer the declared shapes, and the injected runtime records action history and metrics. (50101eedbf5b)

@@ -1,5 +1,9 @@
 <!-- Written by scripts/release.mjs from .changeset fragments; do not edit by hand. -->
 
+## 0.9.3
+
+- A launch with `waitForUiBridgeMs` no longer outlasts that wait when the relay accepts the registration poll and never answers it, or never finishes its answer. The request is aborted when the wait runs out, and the launch reports `uiBridgeRegistered: false` as it does for a tab that never registered. (e65eb4569d8e)
+
 ## 0.9.2
 
 - Changelog only: this entry changes no code. It lists the `ui-bridge-density` changes that shipped in 0.9.1 but are missing from that version's notes. (360b24b0bd83)

@@ -1,5 +1,67 @@
 <!-- Written by scripts/release.mjs from .changeset fragments; do not edit by hand. -->
 
+## 0.96.0
+
+- `GET /control/changes/since` answers what each action run with a diff changed, over the relay and in process: the entries recorded at or after `since`, at most `limit` (default 100) of the newest, left in the buffer. `omitted` counts the older entries that `limit` left out. Two entries can share a millisecond, so pass the newest `recordedAt` you have as `since` and drop an entry when both its `recordedAt` and its `sequence` match one you have. (8eae7f9562f9)
+
+  Only `POST /ai/execute-with-diff`, an AI action with `withDiff: true` and, in process, `POST /ai/wait-for-change` are recorded. An action run without a diff leaves no entry. While the buffer is not enabled the read is refused `UB-OBS-PRODUCER-NOT-RUN` instead of answering an empty list. Over the relay it reads the caller's own tab, so a caller scoped by `X-Caller-User-Id` is served.
+
+  Over the relay the page keeps two buffers, and `POST /ai/change-buffer/enable` starts both. `GET /control/changes/since` reads the changes of the actions. `POST /ai/change-buffer/drain` and `GET /ai/change-buffer/size` read the page's own mutations, as before, and leave the other buffer as it is. In process there is one buffer: a drain takes the entries that `GET /control/changes/since` answers.
+
+  The page's own mutation buffer keeps the newest 1,000 entries, where it grew until it was drained.
+
+  `GET /capabilities` lists every route in the route table, with the same categories over either transport.
+
+  Breaking in this release:
+
+  - The `events` of `GET /control/changes/since` are change buffer entries (`diff`, `category`, `recordedAt`, `sequence`), no longer single DOM events.
+  - The relay handlers no longer attach `__pushChangeEvent` and `__subscribeChanges`, and `CommandRelay` no longer has `pushChangeEvent`, `subscribeChanges` and `getChangeEventsSince`. Nothing in the SDK called them.
+- The interactive auto-registration gate refuses an excluded element (`excludeSelectors`, `data-bridge-invisible`) or a non-interactive one before it reads computed style and layout, so an excluded subtree's re-renders no longer cost that gate a layout read per element. Content discovery has its own gate and still reads the content candidates it finds there. (0df0debd54b1)
+- `waitForIdle` no longer says idle while an answer is still arriving. A `fetch` was pending only until its headers came, so a page that writes a streamed answer word by word was idle before the first word. It is now pending until its body ended, which the browser reports itself (Resource Timing), so the response is neither cloned nor wrapped for it. An error answer whose body does not end now reaches the page after 250 ms; the network tracker used to hold it back until its preview was complete. `waitAfter` `idle`, the settle of `executeWithDiff` and the pending count of the stuck-screen check change with it. The rules: (83c76e1add00)
+
+  - Not waited for: a GET event stream, a WebSocket, a body the page never reads or reads only through a `clone()`, and a response the page made itself. A body is given up 25 s after the page's text last changed and after 120 s in any case.
+  - `aria-busy="true"` on a visible element, or on a rendered one that is still empty, keeps the page from being idle by itself. It used to lower the score only. A page that leaves one standing is never idle; `exclude: ["loading-indicators"]` is the way out. For a request that stays open it is `exclude: ["network"]` of `waitForIdle`, a list of signals for `waitAfter`, or `ignorePatterns` in an app that builds its own detector.
+  - A detector made over a tracker while requests are running counts them, and the injected runtime watches requests from the start instead of from the first idle command.
+  - A timed-out wait names the requests and busy elements it waited for. Over the relay, `waitForIdle`, `waitForSignalIdle` and `waitForTargets` have their `timeout` filled or lowered to fit the relay's command timeout, so that text arrives.
+  - `PendingRequest` has `phase` and `bodyOpenMs`, `NetworkSignalStatus` has `observedSince`, and `NetworkRequestTracker` has `bodies`, `observedSince` and `recordAnswered()` (for a request something above it answered, as the relay's stubs do). The idle configuration's `tracker` is typed `NetworkActivitySource`, the part of a tracker it reads. Network events and entries are unchanged, but for the `bodyPreview` of a slow error answer: it holds what came within those 250 ms.
+
+  A wait shorter than the answer now times out where it used to pass.
+
+  `ui-bridge-inject` exits 1 after a check that did not pass: `aiAssert`, `aiAssertBatch`, `assert_element`, `expectElement` and `visionAssert`. Their `result` is unchanged and gains an `error` beside it, `ASSERTION_FAILED` or, where nothing was compared, `ASSERTION_UNKNOWN`. In a capture matrix such a check makes its cell `incomplete`. A script that relied on exit 0 and read the verdict itself has to expect exit 1.
+
+  New: `ui-bridge-inject --record-har <file>` records the page's traffic to an owner-only file.
+- The injected runtime's `settled` and `elementCount` now describe the registry that commands read. When a page's own `UIBridgeProvider` installed its registry after the runtime had settled, they went on describing the one seeded from the DOM, so a driver could take a snapshot of 0 elements from a page reported as settled with 23. (aa286615ebf3)
+
+  `settled` now returns to `false` when the page's registry takes over, until that registry holds elements and has gone quiet. The hard cap is not restarted. A page whose provider registers nothing settles at the cap with `expectSatisfied: false`, and `InjectedTransport` then reports that instead of handing back an empty page: `ready()` can now reject a page it used to accept. A `whenSettled()` promise that already resolved is unchanged.
+
+  New: `registrySource` (`'injected'` or `'page'`) on the runtime API and in what `whenSettled()` resolves to, and the opt-in `expectPageRegistry` in `window.__uiBridgeInjectedConfig`, which keeps the runtime from settling before the page's provider has mounted. `InjectedTransport` takes the same `expectPageRegistry` option, and `ui-bridge-inject` takes `--expect-page-registry`.
+- Page commands say what they did, and what they could not do. Each refusal named here has the same code over the relay and in process. (aa795131fd7f)
+
+  - `getNetworkRequest`, `getElementStateStyles` and `getClipboard` answer `success: false` with a code when the request or element does not exist or the clipboard is denied (`UB-ACTION-REJECTED`), not a success that holds an `error`. `setClipboard` uses the same codes. A page without a clipboard answers `UB-UNSUPPORTED-ACTION`.
+  - `fillForm` fills checkboxes, radios and selects, finds a field by its registered id, its name or its element id, and answers a `FillResult`. `formId` names the form to stay inside. The answer is a failure when a field could not be filled, and its `error` names every such field. A value that a `<select>`, a checkbox or a radio group does not offer is refused, and so is a list that does not hold exactly one value for a single `<select>`, or any list for a text field; the field keeps what it held. An empty `fields` map is refused (`UB-VALIDATION-ERROR`). Checkboxes and radios are clicked, so a field that React controls follows.
+  - `snapshotForms` and `diffForms` tell fields apart by form and field, count a radio group as one field that holds the chosen value, and report a ticked box. Forms that share an id are told apart by their order (`x`, `x#2`), in `getForms` over the relay too, and `formId` takes these ids. A snapshot that does not say whether a box is ticked gives no `checked` change. A changed field of the server's diff carries its `formId`.
+  - `waitForRouteChange` refuses an unknown `matchMode`, and `waitForElementByCondition` refuses a `selector` that names nothing. Before, the first ended on any route change and the second on any element.
+  - `aiFind` honours `strict` over the relay.
+  - `crossAppCompare` compares the two snapshots over the relay, and a request without both is refused.
+
+  Breaking in this release:
+
+  - `fillForm` in process answers `success: false` with `UB-ACTION-FAILED` when a field could not be filled. It used to answer a success whose `data.success` was `false`; `data` still holds the `FillResult`.
+  - `fillForm` over the relay takes a registered id before a field's name, as in process.
+  - `fillForm` refuses a list for a text field and a list of several values, or none, for a single `<select>`. It used to write the list as one comma-joined text, or to select its first value, and report the field as filled.
+  - `FormFieldDiff.formId` is required.
+  - A radio group is one entry of a form snapshot, keyed by its `name`, that has the chosen value and no `checked`. In process it used to be one entry for each radio, keyed by the radio's `id`. Over the relay the entry held the last radio of the group.
+- The `name` of a form or a field inside a `data-bridge-redact="true"` region is redacted in the answers that report forms, as its value and label already were. This holds for each name that the page can place: by the element of the field, by an element of one of its parts, or by its form. `analyzePageData` sends `[REDACTED]` as the name. In a private region, `snapshotForms`, the server's form snapshot and the Formik and React Hook Form adapters key a field by the element's `id`, else by its position in the form (`field-0`), and leave out the `checked` of a checkbox. The validation message that `fillForm` reports for a private field is redacted too. A field without a name or an id now has that same stable position as its key instead of a random one. (2fba0b49c553)
+
+  In a form outside private regions, a Formik or React Hook Form field with no element of its own keeps its name: one that is not mounted, and an object or a list whose parts have the elements. When an element of one of its parts (`address.city`, `address[0]`) is in a private region, the field is keyed by its position instead, and so is every field without an element in a form that is itself in a private region. Its value is redacted in all cases, as before.
+
+  Breaking in this release:
+
+  - A private field's key in a form snapshot is no longer its `name`. `fillForm` does not take a position key such as `field-0`: it finds a field by its registered id, its name or its element `id`.
+- First published version that exports the page's error reads (`pageHealthReport` and the others listed under 0.95.0) from the package root and the debug entry. 0.95.0 itself was never published. (163003e38324)
+- `waitForTargets` and `CompositeIdleDetector.waitFor` reject a signal name that is not registered when the wait starts with `Signal not found: <name>`, as `waitForSignalIdle` does. It used to skip the name, so a wait on a misspelt signal answered as settled. A `waitAfter` array still drops a signal the action itself unregistered and waits on the rest. (888b3161020b)
+- `peerDependencies` `@qontinui/ui-bridge-headless` is now `>=0.9.3 <1` (co-release).
+
 ## 0.95.0
 
 - Export the page's error reads from the debug entry and so the package root (`pageHealthReport`, (c731eab0441e)
