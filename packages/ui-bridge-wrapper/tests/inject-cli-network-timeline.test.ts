@@ -447,12 +447,17 @@ describe('captureTimeline', () => {
   });
 
   it('a during action that fails (returned or thrown) fails the step', async () => {
-    for (const execute of [
-      async () => ({ success: false, code: 'DECODE_FAILED' }),
-      async () => {
-        throw new Error('boom');
-      },
-    ]) {
+    for (const [action, execute] of [
+      ['mediaOverride', async () => ({ success: false, code: 'DECODE_FAILED' })],
+      [
+        'mediaOverride',
+        async () => {
+          throw new Error('boom');
+        },
+      ],
+      ['waitForChange', async () => ({ changed: false, timedOut: true })],
+      ['aiAssert', async () => ({ outcome: 'failed' })],
+    ] as const) {
       const { page } = timelinePage();
       const res = await captureTimeline(
         page,
@@ -462,14 +467,14 @@ describe('captureTimeline', () => {
           intervalMs: 0,
           reload: false,
           readyTimeoutMs: 1,
-          during: { action: 'mediaOverride', payload: {} },
+          during: { action, payload: {} },
         },
         Date.now,
         execute
       );
       expect(res.success).toBe(false);
       expect(res.during?.failed).toBe(true);
-      expect(res.error).toBe('the concurrent mediaOverride failed');
+      expect(res.error).toBe(`the concurrent ${action} failed`);
     }
   });
 
