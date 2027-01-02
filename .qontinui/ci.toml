@@ -135,7 +135,8 @@
 #    that installs system packages. What this lane loses is only the browser
 #    half of the suite: the real-Chromium smokes skip themselves without a
 #    Playwright Chromium, so the `test` step below runs them skipping, exactly
-#    as ci.yml's `lint-and-test` does; they EXECUTE in `browser-smokes`. On a
+#    as ci.yml's `lint-and-test` does (ui-bridge-scene's it does not run at all,
+#    item 11); they EXECUTE in `browser-smokes`. On a
 #    first attempt of a push, a dispatch or a same-repo pull_request that runs
 #    where the lane variable and `route` say (item 10); a fork pull_request or a
 #    re-run goes to GitHub's hosted runners.
@@ -149,6 +150,32 @@
 #    self-hosted setup it causes in `lint-and-test` and `docs` is a `uses:` step
 #    (.github/actions/self-hosted-job-env), which carries no command and so has
 #    no step to mirror here either.
+#
+# Items 11-13 are pull-request workflows of their own. This file mirrors only
+# jobs of ci.yml (a `# parity:` citation can name nothing else), and
+# scripts/check-ci-manifest.cjs reads no other workflow, so no parity check
+# fails when one of these changes.
+#
+# 11. scene-bridge.yml. Its `unit` and `smoke` jobs build four packages and run
+#    packages/ui-bridge-scene's tests with floors on how many passed, plus
+#    mutation checks and the floor counter's self-test. The `test` step below
+#    runs that package's unit tests, without the floor or the mutation check.
+#    Its smokes do not run on this lane at all (its vitest.config.ts excludes
+#    them), and `smoke` installs Chromium with `--with-deps`, item 9's
+#    host-damage reason. The floor counter's self-test has no step here.
+#
+# 12. vision-conformance.yml. It compares the vendored vision fixture with
+#    qontinui-schemas: on a pull request or push, at the commit the fixture's
+#    sidecar records; on a schedule or dispatch, at the default branch. This
+#    lane has no such checkout. That the copy matches its sidecar is still
+#    checked here, by assertion-eval.conformance.test.ts in the `test` step.
+#
+# 13. runner-contract.yml. It checks the route contract and the action-vocabulary
+#    doc against a qontinui-runner checkout fetched by a `uses:` action (the
+#    .github/sibling-pins.conf pin, a declared adaptation PR, or on a schedule or
+#    dispatch the default branch). This lane has no such checkout (no
+#    [[siblings]], below). Its self-test, check-runner-contract.test.mjs, needs
+#    no checkout and has no step here either.
 # ===========================================================================
 
 version = 1
