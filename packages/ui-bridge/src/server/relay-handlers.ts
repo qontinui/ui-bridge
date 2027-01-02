@@ -11,6 +11,7 @@
 
 import type { CommandRelay, QueueCommandOptions } from './command-relay';
 import { buildCapabilities } from './capabilities';
+import { SDK_VERSION } from './sdk-version';
 import { diagnosticCatalog, mapInternalErrorCode, type UiBridgeErrorCode } from '../diagnostics';
 import { diagnosticCodeResponse } from './diagnostic-code';
 import { EMPTY_WAIT_PREDICATE_MESSAGE, predicateNamesAField } from '../core/wait-predicate';
@@ -475,7 +476,7 @@ async function fetchFallbackScreenshot(
 // ============================================================================
 
 export interface RelayHandlersOptions {
-  /** SDK version string for capabilities endpoint (default: '0.1.0') */
+  /** SDK version string for capabilities endpoint (default: this package's version) */
   version?: string;
   /**
    * URL of an external screenshot endpoint to call when the relay cannot
@@ -564,7 +565,7 @@ export function createRelayHandlers(
   relay: CommandRelay,
   options?: RelayHandlersOptions
 ): UIBridgeServerHandlers {
-  const version = options?.version ?? '0.1.0';
+  const version = options?.version ?? SDK_VERSION;
   const screenshotFallbackUrl = options?.screenshotFallbackUrl;
   const injectedSpecs = options?.specs ?? [];
 
