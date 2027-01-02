@@ -23,5 +23,11 @@ export default defineConfig({
     // CPUs vitest's default stands.
     maxWorkers: process.env.CI ? 3 : availableParallelism() >= 16 ? 8 : undefined,
     include: ['src/**/*.test.ts', 'src/**/*.test.tsx'],
+    // Same ceilings as packages/ui-bridge, for the same reason: on a loaded CI
+    // runner vitest's 5 s default fails a slow test on timing, not behavior. The
+    // pairing tests that fill the 4096-entry nonce cache took up to 9.2 s there.
+    // They only bound a genuinely hung test.
+    testTimeout: 120_000,
+    hookTimeout: 30_000,
   },
 });

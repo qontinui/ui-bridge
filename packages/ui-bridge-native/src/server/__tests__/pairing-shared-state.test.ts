@@ -15,11 +15,10 @@ const registry = globalThis as Record<symbol, unknown>;
 /**
  * Every test here re-imports `pairing.ts` after `vi.resetModules()`. The first
  * import transforms the module cold, which on a loaded CI runner has taken
- * longer than the 5 s default test timeout. Warm the transform once, under a
- * generous hook timeout, so the tests themselves only re-evaluate it; and give
- * each test headroom beyond the default.
+ * longer than 5 s. Warm the transform once, under a hook limit above the
+ * suite's, so the tests themselves only re-evaluate it.
  */
-const IMPORT_TIMEOUT_MS = 30_000;
+const WARM_IMPORT_TIMEOUT_MS = 60_000;
 
 async function freshCopy(): Promise<PairingModule> {
   vi.resetModules();
@@ -51,7 +50,7 @@ describe('pairing state shared across module copies', () => {
   beforeAll(async () => {
     await import('../pairing');
     original = registry[REGISTRY_KEY];
-  }, IMPORT_TIMEOUT_MS * 2);
+  }, WARM_IMPORT_TIMEOUT_MS);
 
   // Restore the registry in a hook rather than the test's own `finally`: a
   // test that times out is abandoned while its `finally` is still pending, and
@@ -61,53 +60,41 @@ describe('pairing state shared across module copies', () => {
     vi.resetModules();
   });
 
-  it(
-    'refuses to load over a registry that is not a WeakMap',
-    async () => {
-      registry[REGISTRY_KEY] = { has: () => false };
-      vi.resetModules();
-      await expect(import('../pairing')).rejects.toThrow(/other than a WeakMap/);
-    },
-    IMPORT_TIMEOUT_MS
-  );
+  it('refuses to load over a registry that is not a WeakMap', async () => {
+    registry[REGISTRY_KEY] = { has: () => false };
+    vi.resetModules();
+    await expect(import('../pairing')).rejects.toThrow(/other than a WeakMap/);
+  });
 
-  it(
-    'agrees on the identity symbol',
-    async () => {
-      const first = await freshCopy();
-      const second = await freshCopy();
-      expect(second.PairingAuthority).not.toBe(first.PairingAuthority);
-      expect(second.PAIRING_STORE_IDENTITY).toBe(first.PAIRING_STORE_IDENTITY);
-    },
-    IMPORT_TIMEOUT_MS
-  );
+  it('agrees on the identity symbol', async () => {
+    const first = await freshCopy();
+    const second = await freshCopy();
+    expect(second.PairingAuthority).not.toBe(first.PairingAuthority);
+    expect(second.PAIRING_STORE_IDENTITY).toBe(first.PAIRING_STORE_IDENTITY);
+  });
 
-  it(
-    'sees a suspicion one copy set, and clears it when the other revokes',
-    { timeout: IMPORT_TIMEOUT_MS },
-    async () => {
-      const first = await freshCopy();
-      const second = await freshCopy();
-      const store = unreadableStore();
+  it('sees a suspicion one copy set, and clears it when the other revokes', async () => {
+    const first = await freshCopy();
+    const second = await freshCopy();
+    const store = unreadableStore();
 
-      await expect(new first.PairingAuthority(store).revoke()).rejects.toMatchObject({
-        code: 'PAIRING_UNAVAILABLE',
-      });
-      store.readable = true;
+    await expect(new first.PairingAuthority(store).revoke()).rejects.toMatchObject({
+      code: 'PAIRING_UNAVAILABLE',
+    });
+    store.readable = true;
 
-      const other = new second.PairingAuthority(store);
-      await expect(
-        other.pair({ trustedLoopback: true, peer: undefined, body: undefined })
-      ).resolves.toMatchObject({ ok: false, error: second.PAIRING_SUSPENDED_MESSAGE });
+    const other = new second.PairingAuthority(store);
+    await expect(
+      other.pair({ trustedLoopback: true, peer: undefined, body: undefined })
+    ).resolves.toMatchObject({ ok: false, error: second.PAIRING_SUSPENDED_MESSAGE });
 
-      await other.revoke();
-      await expect(
-        new first.PairingAuthority(store).pair({
-          trustedLoopback: true,
-          peer: undefined,
-          body: undefined,
-        })
-      ).resolves.toMatchObject({ ok: true, token: '42'.repeat(32) });
-    }
-  );
+    await other.revoke();
+    await expect(
+      new first.PairingAuthority(store).pair({
+        trustedLoopback: true,
+        peer: undefined,
+        body: undefined,
+      })
+    ).resolves.toMatchObject({ ok: true, token: '42'.repeat(32) });
+  });
 });
