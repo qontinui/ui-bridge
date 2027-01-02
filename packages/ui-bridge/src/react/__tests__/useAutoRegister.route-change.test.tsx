@@ -435,6 +435,30 @@ describe('useAutoRegister: a client route change hands a shared id to the live n
     expect(registry.getElement('shell.nav.link-products')).toBeUndefined();
   });
 
+  it('a hidden holder keeps its id from a card that became data-bridge-invisible', async () => {
+    const holder = header('Old');
+    const holderPage = page(holder);
+    document.body.appendChild(holderPage);
+    registry.registerElement('shell.header.product', holder, { origin: 'auto' });
+    const live = header('New');
+    document.body.appendChild(page(live));
+    render(<Harness />);
+    // No observable: the card waits while the holder holds the id.
+    await flush();
+    live.setAttribute('data-bridge-invisible', 'true');
+    const released = vi.spyOn(registry, 'unregisterElement');
+    // How React hides a cached route.
+    holderPage.style.setProperty('display', 'none', 'important');
+    // A new control makes a pass run, which offers the awaited ids.
+    const other = document.createElement('button');
+    other.setAttribute('data-ui-bridge-test-id', 'shell.other');
+    document.body.appendChild(other);
+    await waitForScan(() => expect(registry.getElement('shell.other')).toBeDefined());
+    // The holder is never released, not even to be handed the id back.
+    expect(released).not.toHaveBeenCalled();
+    expect(registry.getElement('shell.header.product')?.element).toBe(holder);
+  });
+
   it('T6e an identical sibling appended in a later flush is indistinguishable from a swap: it takes the plain id', async () => {
     const list = document.createElement('div');
     const first = navLink('Edit');

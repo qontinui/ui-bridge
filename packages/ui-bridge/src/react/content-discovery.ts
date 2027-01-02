@@ -12,7 +12,7 @@ import type { ContentType, ContentRole, ContentMetadata } from '../core/types';
 import { classString } from '../core/class-name';
 import { truncateCodePoints } from '../core/text';
 import { isContentRedacted, textExcludingBoundaries } from '../core/redaction';
-import type { UIBridgeRegistry } from '../core/registry';
+import { isBridgeInvisible, type UIBridgeRegistry } from '../core/registry';
 import { isGeometryElement } from '../core/geometry-element';
 import { explicitAriaRole, hasExplicitAriaRole } from '../core/aria-role';
 import { INTERACTIVE_ROLES, queryByNonRoleOrRole } from '../core/interactive';
@@ -267,7 +267,13 @@ function passesContentGate(
     }
   }
 
-  // Must be visible
+  // `data-bridge-invisible="true"` keeps a whole subtree out of the registry.
+  if (isBridgeInvisible(element)) {
+    return false;
+  }
+
+  // Must be visible. Before the text and noise checks: those can change without
+  // a rescan, and this read is what notes a faded ancestor for the watch.
   if (!isContentVisible(element, readOwnOpacity)) {
     return false;
   }

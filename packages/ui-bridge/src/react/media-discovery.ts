@@ -21,7 +21,7 @@ import {
   matchesNonRoleOrRole,
   queryByNonRoleOrRole,
 } from '../core/interactive';
-import type { UIBridgeRegistry } from '../core/registry';
+import { isBridgeInvisible, type UIBridgeRegistry } from '../core/registry';
 import {
   backgroundImageUrl,
   captureBackgroundImageMetadata,
@@ -196,6 +196,11 @@ function passesMediaGate(
     if (element.matches(sel)) {
       return false;
     }
+  }
+
+  // `data-bridge-invisible="true"` keeps a whole subtree out of the registry.
+  if (isBridgeInvisible(element)) {
+    return false;
   }
 
   // Must be visible (with exceptions for loading images)
