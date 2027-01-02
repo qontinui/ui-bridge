@@ -435,7 +435,7 @@ describe('useAutoRegister: a client route change hands a shared id to the live n
     expect(registry.getElement('shell.nav.link-products')).toBeUndefined();
   });
 
-  it('a semantic card that became data-bridge-invisible does not take the id when it frees', async () => {
+  it('a hidden holder keeps its id from a card that became data-bridge-invisible', async () => {
     const holder = header('Old');
     const holderPage = page(holder);
     document.body.appendChild(holderPage);
@@ -446,12 +446,17 @@ describe('useAutoRegister: a client route change hands a shared id to the live n
     // No observable: the card waits while the holder holds the id.
     await flush();
     live.setAttribute('data-bridge-invisible', 'true');
-    holderPage.remove();
-    registry.unregisterElement('shell.header.product', undefined, holder);
-    document.body.appendChild(document.createElement('span'));
-    // Stays put: still not registered once the passes have run.
-    await flush();
-    expect(registry.getElement('shell.header.product')).toBeUndefined();
+    const released = vi.spyOn(registry, 'unregisterElement');
+    // How React hides a cached route.
+    holderPage.style.setProperty('display', 'none', 'important');
+    // A new control makes a pass run, which offers the awaited ids.
+    const other = document.createElement('button');
+    other.setAttribute('data-ui-bridge-test-id', 'shell.other');
+    document.body.appendChild(other);
+    await waitForScan(() => expect(registry.getElement('shell.other')).toBeDefined());
+    // The holder is never released, not even to be handed the id back.
+    expect(released).not.toHaveBeenCalled();
+    expect(registry.getElement('shell.header.product')?.element).toBe(holder);
   });
 
   it('T6e an identical sibling appended in a later flush is indistinguishable from a swap: it takes the plain id', async () => {
