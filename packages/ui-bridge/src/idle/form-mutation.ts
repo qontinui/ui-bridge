@@ -15,6 +15,7 @@ import type {
   SignalWaitOptions,
   SignalTransitionCallback,
 } from './types';
+import { scrubContent } from '../core/redaction';
 
 export class FormMutationDetector implements IdleSignal<FormMutationSignalStatus> {
   readonly name = 'form-mutation';
@@ -178,7 +179,7 @@ export class FormMutationDetector implements IdleSignal<FormMutationSignalStatus
   private onFocusIn(e: FocusEvent): void {
     if (!this.isFormElement(e.target)) return;
     const el = e.target as HTMLElement;
-    this.activeFieldId = el.id || el.getAttribute('name') || undefined;
+    this.activeFieldId = el.id || scrubContent(el.getAttribute('name') || undefined, el);
   }
 
   private onFocusOut(e: FocusEvent): void {

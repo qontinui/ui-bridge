@@ -117,9 +117,12 @@ describe('executeCommand · §4.6 inline-channel redaction', () => {
     const pwField = login.fields.find((f) => f.name === 'pw')!;
     expect(pwField.value).toBe(REDACTED_VALUE);
 
-    // Named assertion: the boundary form's text field value is the sentinel.
+    // Named assertion: the boundary form's text field keeps its type only; its
+    // name and its value are the sentinel.
     const secretForm = result.forms.find((f) => f.id === 'secretForm')!;
-    expect(secretForm.fields.find((f) => f.name === 'cc')!.value).toBe(REDACTED_VALUE);
+    expect(secretForm.fields).toEqual([
+      { name: REDACTED_VALUE, type: 'text', value: REDACTED_VALUE },
+    ]);
 
     // [negative control] the non-redacted username value survives.
     expect(login.fields.find((f) => f.name === 'user')!.value).toBe(PUBLIC_USER);
