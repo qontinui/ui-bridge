@@ -590,7 +590,7 @@ describe('the signature', () => {
     } finally {
       vi.useRealTimers();
     }
-  }, 30_000);
+  });
 
   it('keeps refusing a nonce the expiry sweep forgot, on a runtime that cannot see a step', async () => {
     const now = Date.now();
@@ -613,7 +613,7 @@ describe('the signature', () => {
       vi.unstubAllGlobals();
       vi.useRealTimers();
     }
-  }, 30_000);
+  });
 
   it.each([
     ['another method', { method: 'POST' }],
