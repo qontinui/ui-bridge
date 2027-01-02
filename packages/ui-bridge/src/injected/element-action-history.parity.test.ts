@@ -120,7 +120,7 @@ describe('executeWithDiff records its action once', () => {
     })) as { actionSuccess: boolean };
     expect(answer.actionSuccess).toBe(true);
     expect(eventTypes(await history(api, 'dom-go'))).toEqual(PAIR);
-  }, 30_000);
+  });
 
   it('in-process (the change tracker action dependency)', async ({ api, handlers }) => {
     const answer = await handlers.executeWithDiff({
@@ -129,7 +129,7 @@ describe('executeWithDiff records its action once', () => {
     });
     expect((answer.data as { actionSuccess: boolean }).actionSuccess).toBe(true);
     expect(eventTypes(await history(api, 'dom-go'))).toEqual(PAIR);
-  }, 30_000);
+  });
 });
 
 describe('the in-process NL executor records the action it ran', () => {
@@ -139,7 +139,7 @@ describe('the in-process NL executor records the action it ran', () => {
     const entries = await history(api, 'dom-go');
     expect(eventTypes(entries)).toEqual(PAIR);
     expect(entries[1].data).toMatchObject({ elementId: 'dom-go', action: 'click' });
-  }, 30_000);
+  });
 });
 
 describe('a request naming no action records nothing', () => {

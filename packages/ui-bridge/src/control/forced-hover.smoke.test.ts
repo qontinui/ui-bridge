@@ -305,7 +305,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('forcePseudoState (real Chromium)', () =>
       expect(await rewritesLeft(page)).toBe(0);
       expect(await marksLeft(page)).toBe(0);
       await page.close();
-    }, 30_000);
+    });
   }
 
   it('the hovered target itself takes its hover:* and [&:hover]:* styles; escaped class names are untouched', async () => {
@@ -349,7 +349,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('forcePseudoState (real Chromium)', () =>
     expect(rewritten.map(norm).join(' ')).not.toContain('only-a-name');
     await page.evaluate(() => window.FH.releaseForcedPseudoState());
     await page.close();
-  }, 30_000);
+  });
 
   it('a top-level `.a:hover .b` rule', async () => {
     const page = await openPage(
@@ -364,7 +364,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('forcePseudoState (real Chromium)', () =>
     await page.evaluate(() => window.FH.releaseForcedPseudoState());
     expect((await read(page, '#b')).opacity).toBe('0');
     await page.close();
-  }, 30_000);
+  });
 
   it('a nested :hover rule whose own child also contains :hover: both rewritten in place, once each', async () => {
     const page = await openPage(`<div class="p" id="p"><i class="c" id="c">c</i></div>`);
@@ -400,7 +400,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('forcePseudoState (real Chromium)', () =>
     expect(await read(page, '#c')).toEqual({ opacity: '0', pe: 'none' });
     expect(await rewritesLeft(page)).toBe(0);
     await page.close();
-  }, 30_000);
+  });
 
   it(':active via forcePseudoState(target, "active")', async () => {
     const page = await openPage(`<button id="btn">b</button>`);
@@ -417,7 +417,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('forcePseudoState (real Chromium)', () =>
     expect(rel.restore).toBe('verified');
     expect((await read(page, '#btn')).opacity).toBe('0.5');
     await page.close();
-  }, 30_000);
+  });
 
   it('@supports', async () => {
     const page = await openPage(`<div class="a" id="a"><i class="b" id="b">b</i></div>`);
@@ -429,7 +429,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('forcePseudoState (real Chromium)', () =>
     await page.evaluate(() => window.FH.releaseForcedPseudoState());
     expect((await read(page, '#b')).opacity).toBe('0');
     await page.close();
-  }, 30_000);
+  });
 
   it('an @import-ed sheet', async () => {
     const page = await openPage(
@@ -452,7 +452,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('forcePseudoState (real Chromium)', () =>
     expect((await read(page, '#b')).opacity).toBe('0');
     expect(await rewritesLeft(page)).toBe(0);
     await page.close();
-  }, 30_000);
+  });
 
   it('an adoptedStyleSheets rule', async () => {
     const page = await openPage(`<div class="a" id="a"><i class="b" id="b">b</i></div>`);
@@ -470,7 +470,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('forcePseudoState (real Chromium)', () =>
     expect((await read(page, '#b')).opacity).toBe('0');
     expect(await rewritesLeft(page)).toBe(0);
     await page.close();
-  }, 30_000);
+  });
 
   it('a shadow-root rule (:host(:hover) and an inner :hover), with the chain marked across the boundary', async () => {
     const page = await openPage(`<div id="host"></div>`);
@@ -495,7 +495,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('forcePseudoState (real Chromium)', () =>
     expect(await shadowOpacity()).toEqual(['0', '0']);
     expect(await rewritesLeft(page)).toBe(0);
     await page.close();
-  }, 30_000);
+  });
 
   it(':not(:hover) is inverted correctly: the rest style stops applying while forced', async () => {
     const page = await openPage(`<div class="c" id="c">c</div>`);
@@ -511,7 +511,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('forcePseudoState (real Chromium)', () =>
     await page.evaluate(() => window.FH.releaseForcedPseudoState());
     expect((await read(page, '#c')).opacity).toBe('0.5');
     await page.close();
-  }, 30_000);
+  });
 
   it('the target is a shadow HOST: its own :host(:hover) rule is forced', async () => {
     const page = await openPage(`<div id="host"></div>`);
@@ -533,7 +533,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('forcePseudoState (real Chromium)', () =>
     await page.evaluate(() => window.FH.releaseForcedPseudoState());
     expect(await x()).toBe('0');
     await page.close();
-  }, 30_000);
+  });
 
   it('a SLOTTED target: the chain runs through its slot, so a hover rule on the slot wrapper fires', async () => {
     const page = await openPage(`<div id="host"><span id="light">light</span></div>`);
@@ -562,7 +562,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('forcePseudoState (real Chromium)', () =>
     await page.evaluate(() => window.FH.releaseForcedPseudoState());
     expect(await badge()).toBe('0');
     await page.close();
-  }, 30_000);
+  });
 
   it('a pseudo-element-scoped :hover is not applicable and leaves the report complete', async () => {
     const page = await openPage(`<div class="a" id="a"><i class="b" id="b">b</i></div>`);
@@ -581,7 +581,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('forcePseudoState (real Chromium)', () =>
     expect((await read(page, '#b')).opacity).toBe('1');
     await page.evaluate(() => window.FH.releaseForcedPseudoState());
     await page.close();
-  }, 30_000);
+  });
 
   it('an index-addressed CSS-in-JS insert during the hold lands where the app meant it', async () => {
     const page = await openPage(`<div class="a" id="a"><i class="b" id="b">b</i></div>`);
@@ -598,7 +598,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('forcePseudoState (real Chromium)', () =>
     const rel = await page.evaluate(() => window.FH.releaseForcedPseudoState());
     expect(rel).toMatchObject({ rulesRestored: 1, restore: 'verified' });
     await page.close();
-  }, 30_000);
+  });
 
   it('a sheet removed or un-adopted during the hold counts its rewritten rules as already gone', async () => {
     const page = await openPage(`<div class="a" id="a"><i class="b" id="b">b</i></div>`);
@@ -637,7 +637,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('forcePseudoState (real Chromium)', () =>
     // Re-adopted after the release: not red, because it is not forced.
     expect(rel.readopted).not.toBe('rgb(255, 0, 0)');
     await page.close();
-  }, 30_000);
+  });
 
   it('a cross-origin sheet is counted in unreadableSheets and makes the report incomplete', async () => {
     foreignFiles.set('/x.css', { type: 'text/css', body: `.zz:hover{color:red}` });
@@ -653,7 +653,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('forcePseudoState (real Chromium)', () =>
     expect(r.complete).toBe(false);
     await page.evaluate(() => window.FH.releaseForcedPseudoState());
     await page.close();
-  }, 30_000);
+  });
 
   it('a second apply releases the first', async () => {
     const page = await openPage(
@@ -672,7 +672,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('forcePseudoState (real Chromium)', () =>
     await page.evaluate(() => window.FH.releaseForcedPseudoState());
     expect(await rewritesLeft(page)).toBe(0);
     await page.close();
-  }, 30_000);
+  });
 
   it('the TTL releases the hold by itself', async () => {
     const page = await openPage(`<div class="a" id="a"><i class="b" id="b">b</i></div>`);
@@ -699,7 +699,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('forcePseudoState (real Chromium)', () =>
     expect(await rewritesLeft(page)).toBe(0);
     expect(await marksLeft(page)).toBe(0);
     await page.close();
-  }, 30_000);
+  });
 
   it('a page rule changed during the hold reports restored_with_drift, naming the element', async () => {
     const page = await openPage(
@@ -719,7 +719,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('forcePseudoState (real Chromium)', () =>
       { id: 'b', property: 'effective-opacity', before: '0', after: '0.5' },
     ]);
     await page.close();
-  }, 30_000);
+  });
 
   it('settle waits out a delayed transition (transition-opacity duration-200 delay-150)', async () => {
     const page = await openPage(
@@ -748,7 +748,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('forcePseudoState (real Chromium)', () =>
     const rel = await page.evaluate(() => window.FH.releaseForcedPseudoState());
     expect(rel).toMatchObject({ settled: true, restore: 'verified' });
     await page.close();
-  }, 30_000);
+  });
 
   it('executeAction("hover") end to end: the registry flips the revealed control visible, and a write-class click releases it', async () => {
     const page = await openPage(GROUP_HTML);
@@ -794,7 +794,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('forcePseudoState (real Chromium)', () =>
     expect(out.afterVisible).toBe(false);
     expect(out.held).toBeNull();
     await page.close();
-  }, 30_000);
+  });
 });
 
 /** `transition-opacity duration-150`: the fixture CSS ships `duration-200` only. */
@@ -884,7 +884,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)(
         expect(await read(page, '#schedule')).toEqual({ opacity: '1', pe: 'auto' });
         await page.evaluate(() => window.FH.releaseForcedPseudoState());
         await page.close();
-      }, 30_000);
+      });
 
       it(`${variant}: hover, then click the revealed button by its new id: dispatched, released, verified`, async () => {
         const page = await openQueueRow(transition);
@@ -921,7 +921,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)(
         expect(out.held).toBeNull();
         expect(out.opacity).toBe('0');
         await page.close();
-      }, 30_000);
+      });
 
       it(`${variant}: hover, then unhover: verified, and checked names the button`, async () => {
         const page = await openQueueRow(transition);
@@ -960,7 +960,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)(
         expect(out.held).toBeNull();
         expect(await read(page, '#schedule')).toEqual({ opacity: '0', pe: 'auto' });
         await page.close();
-      }, 30_000);
+      });
     }
   }
 );
@@ -1052,7 +1052,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)(
       expect(out.held).toBeNull();
       expect((await read(page, '#reveal')).opacity).toBe('0');
       await page.close();
-    }, 30_000);
+    });
 
     it('(e2) a wrapper with transition: opacity 150ms, revealed by a class change, registers its child once the fade ends', async () => {
       const page = await openWithDiscovery(
@@ -1079,7 +1079,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)(
       expect(await registered(page, '#kid')).toBe(true);
       expect((await read(page, '#fade')).opacity).toBe('1');
       await page.close();
-    }, 30_000);
+    });
 
     it('(e3) a button in a showModal() dialog inside an opacity-0 container IS registered; its sibling outside the dialog is not', async () => {
       const page = await openWithDiscovery(
@@ -1103,7 +1103,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)(
       expect(await registered(page, '#inside')).toBe(true);
       expect(await registered(page, '#outside')).toBe(false);
       await page.close();
-    }, 30_000);
+    });
 
     it('(e4) a button under a display: contents; opacity: 0 wrapper IS registered: the wrapper has no box, so its opacity fades nothing', async () => {
       const page = await openWithDiscovery(
@@ -1126,7 +1126,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)(
         )
       ).toBe(true);
       await page.close();
-    }, 30_000);
+    });
 
     it('(e5) a button slotted under a faded shadow-internal wrapper registers once the wrapper fade ends inside the shadow tree', async () => {
       const page = await openWithDiscovery(
@@ -1164,7 +1164,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)(
         false
       );
       await page.close();
-    }, 30_000);
+    });
 
     it('(e6) a button slotted under a shadow-internal wrapper a :host([open]) rule reveals registers once the host gains open', async () => {
       const page = await openWithDiscovery(
@@ -1194,7 +1194,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)(
         { timeout: 8_000 }
       );
       await page.close();
-    }, 30_000);
+    });
   }
 );
 
@@ -1254,7 +1254,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)(
         );
         expect(await visible()).toBe(false);
         await page.close();
-      }, 30_000);
+      });
     }
 
     it('own-hidden control inside an opacity-0 container: appeared, with opacity and effective-opacity both null -> 1; one under a container the hover never reveals is dropped', async () => {
@@ -1298,6 +1298,6 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)(
         expect.arrayContaining([{ id: 'own', appeared: true, verdict: 'pass' }])
       );
       await page.close();
-    }, 30_000);
+    });
   }
 );

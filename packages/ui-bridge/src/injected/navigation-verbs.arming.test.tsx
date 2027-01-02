@@ -92,7 +92,7 @@ describe('injected execute("getRoutes")', () => {
       source: 'window-location',
       complete: false,
     });
-  }, 30_000);
+  });
 
   it('a React Router adapter with routes: the flattened table, complete true', async () => {
     slots.navigationAdapter = createReactRouterAdapter({
@@ -112,7 +112,7 @@ describe('injected execute("getRoutes")', () => {
       source: 'adapter',
       complete: true,
     });
-  }, 30_000);
+  });
 
   it('a React Router adapter with no routes: the current page, complete false', async () => {
     slots.navigationAdapter = createReactRouterAdapter({
@@ -125,7 +125,7 @@ describe('injected execute("getRoutes")', () => {
       source: 'adapter',
       complete: false,
     });
-  }, 30_000);
+  });
 
   it('a Next.js-shaped adapter: the current page, source adapter, complete false', async () => {
     slots.navigationAdapter = createNextjsAdapter({ push: () => {} });
@@ -135,7 +135,7 @@ describe('injected execute("getRoutes")', () => {
       source: 'adapter',
       complete: false,
     });
-  }, 30_000);
+  });
 
   it('a custom adapter declaring its table complete: complete true', async () => {
     slots.navigationAdapter = {
@@ -150,7 +150,7 @@ describe('injected execute("getRoutes")', () => {
       source: 'adapter',
       complete: true,
     });
-  }, 30_000);
+  });
 
   it('the in-process getRoutes answers the same builder (and the Next.js adapter is incomplete)', async () => {
     const registry = new UIBridgeRegistry();
@@ -186,7 +186,7 @@ describe('injected execute("navigateByAdapter")', () => {
     expect(navigateHandler).toHaveBeenCalledTimes(1);
     expect(navigateHandler).toHaveBeenCalledWith('/settings');
     expect(answer).toEqual({ navigated: true, route: { name: 'Fleet', path: '/settings' } });
-  }, 30_000);
+  });
 
   it("{page:'settings'}, an adapter: adapter.navigate('settings'), answered with its current route", async () => {
     const navigate = vi.fn(async (_target: string) => {});
@@ -202,7 +202,7 @@ describe('injected execute("navigateByAdapter")', () => {
     expect(navigate).toHaveBeenCalledWith('settings');
     expect(navigateHandler).not.toHaveBeenCalled();
     expect(answer).toEqual({ navigated: true, route: { name: 'Settings', path: '/app/settings' } });
-  }, 30_000);
+  });
 
   it('a missing page is a returned INVALID_REQUEST', async () => {
     const api = await bootRuntime();
@@ -211,7 +211,7 @@ describe('injected execute("navigateByAdapter")', () => {
       error: 'navigateByAdapter: "page" must be a non-empty string',
       failureDetails: { errorCode: 'INVALID_REQUEST' },
     });
-  }, 30_000);
+  });
 
   it("{page:'javascript:alert(1)'}: INVALID_URL_PROTOCOL on both sides, and nothing navigates", async () => {
     const message =
@@ -254,7 +254,7 @@ describe('injected execute("navigateByAdapter")', () => {
     expect(navigate).not.toHaveBeenCalled();
     expect(navigateHandler).not.toHaveBeenCalled();
     expect(window.location.pathname).toBe('/fleet');
-  }, 30_000);
+  });
 
   it('the browser pageNavigate refusal now carries its code under failureDetails', async () => {
     const api = await bootRuntime();
@@ -271,7 +271,7 @@ describe('injected execute("navigateByAdapter")', () => {
       success: false,
       failureDetails: { errorCode: 'INVALID_URL_FORMAT' },
     });
-  }, 30_000);
+  });
 
   it('the in-process navigateByAdapter with no adapter goes through its own pageNavigate', async () => {
     const navigateHandler = vi.fn();

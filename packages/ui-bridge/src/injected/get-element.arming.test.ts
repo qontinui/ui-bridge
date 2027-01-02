@@ -82,31 +82,27 @@ describe('injected execute("getElement") · reads one element', () => {
   it.each([
     ['{"id":"dom-go"}', { id: GO }],
     ['{"elementId":"dom-go"}', { elementId: GO }],
-  ])(
-    '%s answers the element: identity, state, box and actions',
-    async (_label, payload) => {
-      const api = await bootRuntime();
-      const el = (await api.execute('getElement', payload)) as SerializedElement;
+  ])('%s answers the element: identity, state, box and actions', async (_label, payload) => {
+    const api = await bootRuntime();
+    const el = (await api.execute('getElement', payload)) as SerializedElement;
 
-      expect(el.id).toBe(GO);
-      expect(el.tagName).toBe('button');
-      expect(el.label).toBe('Toggle');
-      expect(el.state.ariaPressed).toBe(false);
-      expect(el.state.enabled).toBe(true);
-      expect(el.bbox).toEqual(BOX);
-      expect(el.actions).toContain('click');
-      // An element, not an envelope: nothing here reports a failure.
-      expect(el).not.toHaveProperty('success');
-    },
-    30_000
-  );
+    expect(el.id).toBe(GO);
+    expect(el.tagName).toBe('button');
+    expect(el.label).toBe('Toggle');
+    expect(el.state.ariaPressed).toBe(false);
+    expect(el.state.enabled).toBe(true);
+    expect(el.bbox).toEqual(BOX);
+    expect(el.actions).toContain('click');
+    // An element, not an envelope: nothing here reports a failure.
+    expect(el).not.toHaveProperty('success');
+  });
 
   it('a disabled button reads state.enabled === false', async () => {
     const api = await bootRuntime();
     const el = (await api.execute('getElement', { id: BUSY })) as SerializedElement;
     expect(el.id).toBe(BUSY);
     expect(el.state.enabled).toBe(false);
-  }, 30_000);
+  });
 
   it.each([[true], [false]])(
     'the WebSocket protocol\'s own field {"includeState":%s} is accepted, and the state is always included',
@@ -116,8 +112,7 @@ describe('injected execute("getElement") · reads one element', () => {
       expect(el.id).toBe(GO);
       expect(el.state.ariaPressed).toBe(false);
       expect(el.state.enabled).toBe(true);
-    },
-    30_000
+    }
   );
 
   it('answers the label the DOM carries NOW: an aria-label changed after boot is read fresh', async () => {
@@ -131,7 +126,7 @@ describe('injected execute("getElement") · reads one element', () => {
     document.querySelector('[data-testid="go"]')!.setAttribute('aria-label', 'Pause playback');
     const el = (await api.execute('getElement', { id: GO })) as SerializedElement;
     expect(el.label).toBe('Pause playback');
-  }, 30_000);
+  });
 
   it('parity: the answer deep-equals the matching getControlSnapshot element taken in the same tick', async () => {
     const api = await bootRuntime();
@@ -142,7 +137,7 @@ describe('injected execute("getElement") · reads one element', () => {
     const fromSnapshot = snapshot.elements.find((e) => e.id === GO);
     expect(fromSnapshot).toBeDefined();
     expect(one).toEqual(fromSnapshot);
-  }, 30_000);
+  });
 });
 
 describe('injected execute("getElement") · returned refusals, never null and never a throw', () => {
@@ -153,7 +148,7 @@ describe('injected execute("getElement") · returned refusals, never null and ne
     expect(result.failureDetails.errorCode).toBe('ELEMENT_NOT_FOUND');
     expect(result.failureDetails.elementId).toBe('dom-nope');
     expect(result.error).toBe('Element dom-nope not found');
-  }, 30_000);
+  });
 
   it('a registered element whose DOM node is gone answers ELEMENT_NOT_FOUND', async () => {
     const api = await bootRuntime();
@@ -163,7 +158,7 @@ describe('injected execute("getElement") · returned refusals, never null and ne
     const result = (await api.execute('getElement', { id: GO })) as Failure;
     expect(result.success).toBe(false);
     expect(result.failureDetails.errorCode).toBe('ELEMENT_NOT_FOUND');
-  }, 30_000);
+  });
 
   it.each([
     ['{}', {}, 'names no element'],
@@ -172,17 +167,13 @@ describe('injected execute("getElement") · returned refusals, never null and ne
       { id: GO, includeStates: true },
       '"includeStates" is not read by getElement',
     ],
-  ])(
-    '%s answers INVALID_REQUEST naming the read payload',
-    async (_label, payload, problem) => {
-      const api = await bootRuntime();
-      const result = (await api.execute('getElement', payload)) as Failure;
-      expect(result.success).toBe(false);
-      expect(result.failureDetails.errorCode).toBe('INVALID_REQUEST');
-      expect(result.error).toContain(problem);
-      expect(result.error).toContain('{"id":"<elementId>"}');
-      expect(result.failureDetails.expectedPayload).toBe('{"id":"<elementId>"}');
-    },
-    30_000
-  );
+  ])('%s answers INVALID_REQUEST naming the read payload', async (_label, payload, problem) => {
+    const api = await bootRuntime();
+    const result = (await api.execute('getElement', payload)) as Failure;
+    expect(result.success).toBe(false);
+    expect(result.failureDetails.errorCode).toBe('INVALID_REQUEST');
+    expect(result.error).toContain(problem);
+    expect(result.error).toContain('{"id":"<elementId>"}');
+    expect(result.failureDetails.expectedPayload).toBe('{"id":"<elementId>"}');
+  });
 });
