@@ -151,7 +151,7 @@ const all = await loadDiscoveredSpecs();
 const exact = await loadDiscoveredSpec('login-form');
 ```
 
-Both paths share a module-singleton cache. The hook subscribes to `/spec/subscribe` (Server-Sent Events) on first call; on every `spec.changed` broadcast it invalidates the cache and notifies subscribers — components re-render with new data automatically.
+Both paths share a module-singleton cache that a window or tab fills once (the web app: once per runner). An open page is not told about a change: it keeps its list until it calls `refresh()` or is reloaded.
 
 `DiscoveredSpec` is a wrapper: `{ specId, config, appName? }`. Unwrap `.config` before passing to `usePageSpecs`.
 
@@ -161,7 +161,7 @@ Decision: [ADR-013](../../qontinui-dev-notes/ui-bridge-redesign/section-13-spec-
 
 ## 5. Author programmatically
 
-`POST /spec/author` is the single write path. The runner persists the IR document, regenerates the projection, and broadcasts `spec.changed` over SSE. Every `useDiscoveredSpecs()` consumer in both the runner and qontinui-web re-renders with the new data — no rebuild, no restart, no regen step.
+`POST /spec/author` is the single write path. The runner persists the IR document, regenerates the projection, and announces it as `spec-changed` over SSE (`/spec/subscribe`). A window or tab of the runner or of qontinui-web shows the new data after a reload or its own `refresh()` — no rebuild, no restart, no regen step.
 
 ```typescript
 import type { IrDocument } from '@qontinui/shared-types/ui-bridge-ir';
