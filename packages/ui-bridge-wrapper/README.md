@@ -346,8 +346,8 @@ ui-bridge-inject --url http://127.0.0.1:3000/ --capture-matrix ./matrix \
 writes `<dir>/<cell>/frame-<n>.png`, `snapshot-<n>.json` and `results.ndjson`,
 plus `<dir>/matrix.json`: the URL, the producer and its version, the axes, the
 plan and every cell's requested values, status (`captured` / `incomplete` /
-`failed`) and pairs with their frame provenance. An action that failed, or a check
-that did not pass, makes its cell `incomplete`, and the run exits 1. An axis left out stays at the
+`failed`) and pairs with their frame provenance. An action that failed, a check
+that did not pass, or a wait that was not met, makes its cell `incomplete`, and the run exits 1. An axis left out stays at the
 browser default and says so in the cell id (`390x844_dpr-default_dark`). The
 directory must be empty or not exist yet: a non-empty one is refused before any
 browser launches, and is never cleared. `--viewport` sides are at most 8192 CSS
