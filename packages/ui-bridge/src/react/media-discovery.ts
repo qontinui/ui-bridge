@@ -21,7 +21,7 @@ import {
   matchesNonRoleOrRole,
   queryByNonRoleOrRole,
 } from '../core/interactive';
-import type { UIBridgeRegistry } from '../core/registry';
+import { isBridgeInvisible, type UIBridgeRegistry } from '../core/registry';
 import {
   backgroundImageUrl,
   captureBackgroundImageMetadata,
@@ -198,8 +198,8 @@ function passesMediaGate(
     }
   }
 
-  // Must be visible (with exceptions for loading images)
-  if (!isMediaVisible(element, readOwnOpacity)) {
+  // `data-bridge-invisible="true"` keeps a whole subtree out of the registry.
+  if (isBridgeInvisible(element)) {
     return false;
   }
 
@@ -217,7 +217,13 @@ function passesMediaGate(
     }
   }
 
-  return !isRegistered(element);
+  if (isRegistered(element)) {
+    return false;
+  }
+
+  // Must be visible (with exceptions for loading images). Last, because it
+  // reads computed style and layout: an element refused above must not cost that.
+  return isMediaVisible(element, readOwnOpacity);
 }
 
 /** Whether `element` paints a CSS `url(...)` background image. */

@@ -24,7 +24,7 @@
  * (find / act / snapshot / state-read) work on uninstrumented pages.
  */
 
-import type { UIBridgeRegistry } from '../core/registry';
+import { isBridgeInvisible, type UIBridgeRegistry } from '../core/registry';
 import type { RegisteredElement } from '../core/types';
 import {
   scanDOMForInteractiveElementRefs,
@@ -252,7 +252,7 @@ function seedWithIndex(
       if (heldId !== undefined) tracked?.delete(item.element);
       if (rowHolding(item.element) !== undefined) continue;
     }
-    if (!isActionable(item)) continue;
+    if (isBridgeInvisible(item.element) || !isActionable(item)) continue;
 
     // A promoted row keeps an id its author chose: an assertion may name it. Only
     // a promoted row: a content row under an authored id holds exactly that id

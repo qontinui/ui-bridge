@@ -1323,7 +1323,8 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
    * term:
    *
    * - interactive: {@link passesRegistrationGate}.
-   * - semantic content (`data-ui-bridge-content`): always registrable.
+   * - semantic content (`data-ui-bridge-content`): registrable unless
+   *   `data-bridge-invisible`.
    * - discovered content: `shouldRegisterContent`.
    * - media: `shouldRegisterMedia`, and for a background-image row the
    *   background option and a painted `url()`.
@@ -1401,7 +1402,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
             registeredContentElementsRef,
             (element, id) =>
               stillHolds(element, id) &&
-              (isSemantic(element) ||
+              ((isSemantic(element) && !isBridgeInvisible(element)) ||
                 (contentEnabled && shouldRegisterContent(element, contentDiscovery)))
           ),
           refusedBy(
@@ -1828,6 +1829,9 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
         return;
       }
 
+      // The author opt-in does not override `data-bridge-invisible`.
+      if (isBridgeInvisible(element)) return;
+
       const rawId = element.getAttribute(UI_BRIDGE_CONTENT_ATTR);
       if (!rawId) return; // scanner checked this already, defense in depth
       const id = rawId.trim();
@@ -1973,6 +1977,7 @@ export function useAutoRegister(options: AutoRegisterOptions = {}): void {
         // registered whose attribute still names this id.
         return (
           !registeredContentElementsRef.current.has(element) &&
+          !isBridgeInvisible(element) &&
           element.getAttribute(UI_BRIDGE_CONTENT_ATTR)?.trim() === id
         );
       }

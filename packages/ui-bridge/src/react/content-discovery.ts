@@ -12,7 +12,7 @@ import type { ContentType, ContentRole, ContentMetadata } from '../core/types';
 import { classString } from '../core/class-name';
 import { truncateCodePoints } from '../core/text';
 import { isContentRedacted, textExcludingBoundaries } from '../core/redaction';
-import type { UIBridgeRegistry } from '../core/registry';
+import { isBridgeInvisible, type UIBridgeRegistry } from '../core/registry';
 import { isGeometryElement } from '../core/geometry-element';
 import { explicitAriaRole, hasExplicitAriaRole } from '../core/aria-role';
 import { INTERACTIVE_ROLES, queryByNonRoleOrRole } from '../core/interactive';
@@ -267,8 +267,8 @@ function passesContentGate(
     }
   }
 
-  // Must be visible
-  if (!isContentVisible(element, readOwnOpacity)) {
+  // `data-bridge-invisible="true"` keeps a whole subtree out of the registry.
+  if (isBridgeInvisible(element)) {
     return false;
   }
 
@@ -296,7 +296,9 @@ function passesContentGate(
     }
   }
 
-  return true;
+  // Must be visible. Last, because it is the one check that reads computed
+  // style and layout: an element refused above must not cost that read.
+  return isContentVisible(element, readOwnOpacity);
 }
 
 /**
