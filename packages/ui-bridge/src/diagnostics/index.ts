@@ -256,6 +256,12 @@ export const INTERNAL_CODE_TO_CANONICAL: Readonly<Record<string, UiBridgeErrorCo
   QUERY_ERROR: 'UB-VALIDATION-ERROR',
   CDP_DISABLED: 'UB-ACTION-REJECTED',
   CLIPBOARD_DENIED: 'UB-ACTION-REJECTED',
+  // The in-process clipboard routes' codes. A browser that denies the clipboard
+  // does it by making the call fail.
+  CLIPBOARD_PERMISSION_DENIED: 'UB-ACTION-REJECTED',
+  CLIPBOARD_READ_ERROR: 'UB-ACTION-REJECTED',
+  CLIPBOARD_WRITE_ERROR: 'UB-ACTION-REJECTED',
+  CLIPBOARD_UNAVAILABLE: 'UB-UNSUPPORTED-ACTION',
   UNAUTHORIZED: 'UB-ACTION-REJECTED',
   INTERNAL_ERROR: 'UB-UNKNOWN-ERROR',
   // A transport-level failure carried as a typed code (see `codeOfThrown`).

@@ -113,6 +113,33 @@ describe.each(Object.entries(DOORS))('%s · forms snapshot and diff', (_door, op
     expect(changesOf(diff.data)).toEqual([]);
   });
 
+  it('two forms with the same id are told apart', async () => {
+    const html = '<form id="x"><input name="email"></form><form id="x"><input name="email"></form>';
+    expect(await changesAfter(html, () => void (inputs()[0].value = '1'))).toEqual([
+      { form: 'x', field: 'email', before: '', after: '1' },
+    ]);
+    expect(await changesAfter(html, () => void (inputs()[1].value = '2'))).toEqual([
+      { form: 'x#2', field: 'email', before: '', after: '2' },
+    ]);
+  });
+
+  it('a box in a private region does not show whether it is ticked', async () => {
+    const html = `<form id="f" data-bridge-redact="true">
+      <input type="checkbox" id="b" value="yes"></form>`;
+    expect(await changesAfter(html, () => void (inputs()[0].checked = true))).toEqual([]);
+    const ticked = JSON.stringify((await handlers.snapshotForms()).data);
+    expect(ticked).not.toContain('"checked"');
+  });
+
+  it('a snapshot that does not say whether a box is ticked gives no change', async () => {
+    document.body.innerHTML = '<form id="f"><input type="checkbox" name="a"></form>';
+    const after = (await handlers.snapshotForms()).data as FormSnapshot;
+    const before = JSON.parse(
+      JSON.stringify(after, (key, value: unknown) => (key === 'checked' ? undefined : value))
+    );
+    expect(changesOf((await handlers.diffForms({ before, after })).data)).toEqual([]);
+  });
+
   it('nothing changed is no change', async () => {
     expect(
       await changesAfter('<form><input><input type="radio" name="r" value="1"></form>', () => {})

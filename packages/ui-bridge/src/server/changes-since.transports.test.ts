@@ -24,11 +24,14 @@ const DOORS: Record<string, () => UIBridgeServerHandlers> = {
 /** How many elements the next action adds. */
 let adds: number;
 let added: number;
+/** What else happens while the action runs. */
+let duringAction: () => Promise<void>;
 
 beforeEach(() => {
   __resetRelayForTest();
   adds = 1;
   added = 0;
+  duringAction = async () => undefined;
   const pane = document.body.appendChild(document.createElement('div'));
   Object.defineProperty(pane, 'offsetParent', { get: () => document.body });
   getGlobalRegistry().registerElement('pane', pane, {
@@ -36,7 +39,8 @@ beforeEach(() => {
     customActions: {
       add: {
         id: 'add',
-        handler: () => {
+        handler: async () => {
+          await duringAction();
           for (let i = 0; i < adds; i++) {
             const button = document.body.appendChild(document.createElement('button'));
             button.textContent = `Row ${added}`;
@@ -99,10 +103,14 @@ describe.each(Object.entries(DOORS))('%s · getChangesSince', (_door, open) => {
     await act(handlers);
     const all = await changes(handlers);
     expect(all.map(appeared)).toEqual([['row-0'], ['row-1']]);
-    expect((await changes(handlers, { since: all[0].recordedAt })).map(appeared)).toEqual([
-      ['row-1'],
-    ]);
-    expect((await changes(handlers, { limit: 1 })).map(appeared)).toEqual([['row-1']]);
+    // `since` takes the entry of its own millisecond again: another may share it.
+    const { recordedAt } = all[1];
+    expect((await changes(handlers, { since: recordedAt })).map(appeared)).toEqual([['row-1']]);
+    expect(await changes(handlers, { since: recordedAt + 1 })).toEqual([]);
+    expect(all[1].sequence).toBeGreaterThan(all[0].sequence);
+    const limited = (await handlers.getChangesSince({ limit: 1 })).data!;
+    expect(limited).toMatchObject({ count: 1, omitted: 1 });
+    expect((await handlers.getChangesSince()).data).toMatchObject({ count: 2, omitted: 0 });
     expect(await changes(handlers)).toHaveLength(2);
   }, 30_000);
 
@@ -128,6 +136,28 @@ describe('relay · the change buffer', () => {
     });
     await act(handlers);
     expect((await changes(handlers)).map(appeared)).toEqual([['row-0'], ['row-1']]);
+  }, 30_000);
+
+  it('keeps what an action found while the change tracker was replaced', async () => {
+    const handlers = relayIntoListener();
+    await handlers.enableChangeBuffer();
+    duringAction = async () => {
+      Reflect.set(globalThis, '__UI_BRIDGE__', {
+        networkTracker: { onEvent: () => () => undefined },
+      });
+      await listener('saveBookmark', { name: 'mid-action' });
+    };
+    await act(handlers);
+    expect((await changes(handlers)).map(appeared)).toEqual([['row-0']]);
+  }, 30_000);
+
+  it('drains the page mutations, and leaves what since answers', async () => {
+    const handlers = relayIntoListener();
+    await handlers.enableChangeBuffer();
+    await act(handlers);
+    const drained = (await handlers.drainChangeBuffer()).data!.changes;
+    expect(drained[0]).toHaveProperty('detail');
+    expect(await changes(handlers)).toHaveLength(1);
   }, 30_000);
 
   it('keeps the newest 1,000 page mutations', async () => {
