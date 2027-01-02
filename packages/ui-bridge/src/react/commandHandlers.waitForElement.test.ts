@@ -504,7 +504,7 @@ describe('executeCommand · waitForRouteChange (browser-side)', () => {
     )) as { success?: boolean; error?: string; code?: string };
 
     expect(result.success).toBe(false);
-    expect(result.code).toBe('VALIDATION_ERROR');
+    expect(result.code).toBe('UB-VALIDATION-ERROR');
     expect(result.error).toMatch(/Invalid regex/);
   });
 });
