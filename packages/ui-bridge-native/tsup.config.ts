@@ -3,6 +3,8 @@ import { defineConfig } from 'tsup';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const pkg = require('./package.json') as { version: string };
 
+const OPTIONAL_PEER_SPECS = '@qontinui/ui-bridge/specs';
+
 export default defineConfig({
   entry: {
     index: 'src/index.ts',
@@ -29,4 +31,19 @@ export default defineConfig({
   define: {
     __SDK_VERSION__: JSON.stringify(pkg.version),
   },
+  // esbuild rewrites `require(peer)` into a `__require(peer)` shim. Metro only
+  // bundles a literal `require('...')` call, so the shimmed form leaves the
+  // optional peer out of every React Native app and the audit and evaluate
+  // routes answer *_NOT_AVAILABLE with the peer installed. Put the literal
+  // call back; scripts/check-peer-require.cjs verifies the output.
+  plugins: [
+    {
+      name: 'literal-optional-peer-require',
+      renderChunk(code) {
+        const shimmed = `__require("${OPTIONAL_PEER_SPECS}")`;
+        if (!code.includes(shimmed)) return;
+        return { code: code.split(shimmed).join(`require("${OPTIONAL_PEER_SPECS}")`) };
+      },
+    },
+  ],
 });
