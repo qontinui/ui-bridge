@@ -218,7 +218,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)(
           outline: expected ? KEYBOARD_OUTLINE : POINTER_OUTLINE,
         });
         await page.close();
-      }, 30_000);
+      });
     }
   }
 );
@@ -266,7 +266,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('design inspector focus states (real Chro
     }));
     expect(after).toEqual({ marks: 0, active: 'other' });
     await page.close();
-  }, 30_000);
+  });
 
   it('with no prior input: the focus entry reports focusVisible=true and already draws the keyboard appearance', async () => {
     const page = await openPage();
@@ -276,7 +276,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('design inspector focus states (real Chro
     expect(focus?.outline).toBe('rgb(255, 0, 0) dashed 5px');
     expect(focus?.boxShadow).toBe('none');
     await page.close();
-  }, 30_000);
+  });
 
   it('forcing focus-visible marks the target only: an ancestor :focus-visible rule does not apply', async () => {
     const page = await openPage();
@@ -308,7 +308,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('design inspector focus states (real Chro
     });
     expect(await rewritesLeft(page)).toBe(0);
     await page.close();
-  }, 30_000);
+  });
 
   it("a non-focusable element: focus reports 'not_focused', focus-visible reports focused=false and forces nothing", async () => {
     const page = await openPage();
@@ -346,7 +346,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('design inspector focus states (real Chro
     });
     expect(await rewritesLeft(page)).toBe(0);
     await page.close();
-  }, 30_000);
+  });
 
   it('an element inside an open shadow root holds focus, and focus returns to the previous element after', async () => {
     const page = await openPage();
@@ -388,7 +388,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('design inspector focus states (real Chro
       shadowActive: null,
     });
     await page.close();
-  }, 30_000);
+  });
 
   it('a non-focusable shadow host whose inner input has focus does not hold focus, and the input keeps it', async () => {
     const page = await openPage();
@@ -433,7 +433,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('design inspector focus states (real Chro
       innerStillFocused: true,
     });
     await page.close();
-  }, 30_000);
+  });
 
   it('an element in a same-origin iframe holds focus, and focus returns to its previous element there', async () => {
     const page = await openPage();
@@ -475,7 +475,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('design inspector focus states (real Chro
       frameActive: 'iprev',
     });
     await page.close();
-  }, 30_000);
+  });
 
   it('an element inside a CLOSED shadow root holds focus, and focus returns to the previous element after', async () => {
     const page = await openPage();
@@ -518,7 +518,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('design inspector focus states (real Chro
       closedActive: null,
     });
     await page.close();
-  }, 30_000);
+  });
 
   it('a delegatesFocus host: el.focus() delegates inside, the host holds focus and its ring is forced', async () => {
     const page = await openPage();
@@ -563,7 +563,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('design inspector focus states (real Chro
       shadowActive: null,
     });
     await page.close();
-  }, 30_000);
+  });
 
   it('a previous focus inside a delegatesFocus host is kept by the restore', async () => {
     const page = await openPage();
@@ -594,7 +594,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('design inspector focus states (real Chro
     });
     expect(await rewritesLeft(page)).toBe(0);
     await page.close();
-  }, 30_000);
+  });
 
   it('an element already focused before the read is still focused after it', async () => {
     const page = await openPage();
@@ -609,7 +609,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('design inspector focus states (real Chro
     expect(read).toEqual({ forced: true, focused: true, active: 't' });
     expect(await rewritesLeft(page)).toBe(0);
     await page.close();
-  }, 30_000);
+  });
 
   it('inside one CLOSED shadow root, the previous focus in that root comes back and the inspected element is left unfocused', async () => {
     const page = await openPage();
@@ -638,7 +638,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('design inspector focus states (real Chro
     });
     expect(await rewritesLeft(page)).toBe(0);
     await page.close();
-  }, 30_000);
+  });
 
   it('a focus in a CLOSED tree enclosing the element, outside its own root, comes back and the element is left unfocused', async () => {
     const page = await openPage();
@@ -676,7 +676,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('design inspector focus states (real Chro
     });
     expect(await rewritesLeft(page)).toBe(0);
     await page.close();
-  }, 30_000);
+  });
 
   it("inspecting inside a frame while a parent input holds the focus: the parent's input is focused again after", async () => {
     const page = await openPage();
@@ -711,7 +711,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('design inspector focus states (real Chro
       target: 'not_focused',
     });
     await page.close();
-  }, 30_000);
+  });
 
   it('inspecting inside a frame when nothing had focus: the frame is blurred out of the parent again', async () => {
     const page = await openPage();
@@ -733,7 +733,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('design inspector focus states (real Chro
     });
     expect(read).toEqual({ before: true, after: 'body', target: 'not_focused' });
     await page.close();
-  }, 30_000);
+  });
 
   it('a frame inside a CLOSED shadow root, nothing focused: the frame is blurred out of the page again', async () => {
     const page = await openPage();
@@ -758,7 +758,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('design inspector focus states (real Chro
     });
     expect(read).toEqual({ before: true, after: 'body', closedActive: null });
     await page.close();
-  }, 30_000);
+  });
 
   it('nested frames: a read two frames down gives the page focus back to the top input', async () => {
     // Chromium clears a frame's activeElement to its body as soon as the page
@@ -809,7 +809,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('design inspector focus states (real Chro
       f2: 'body',
     });
     await page.close();
-  }, 30_000);
+  });
 
   it('a frame inside a focusable CLOSED host, already holding the focus: the focus stays in the frame', async () => {
     const page = await openPage();
@@ -845,7 +845,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('design inspector focus states (real Chro
       frameActive: 'fi',
     });
     await page.close();
-  }, 30_000);
+  });
 
   it('the ancestor restore does not scroll the page back to the restored element', async () => {
     const page = await openPage();
@@ -876,7 +876,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('design inspector focus states (real Chro
     });
     expect(read).toEqual({ scrolled: true, scrollKept: true, active: 'scroll-outside' });
     await page.close();
-  }, 30_000);
+  });
 
   it('an ancestor focus inside a NON-focusable closed host beside the frame: the frame does not keep the page focus', async () => {
     const page = await openPage();
@@ -909,7 +909,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('design inspector focus states (real Chro
     // must not stay in the frame.
     expect(read).toEqual({ before: 'closed-input-host', frameActive: false, after: 'body' });
     await page.close();
-  }, 30_000);
+  });
 
   it('an ancestor focus inside a CLOSED delegatesFocus host that encloses the frame: the input that had the focus gets it back', async () => {
     const page = await openPage();
@@ -954,7 +954,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('design inspector focus states (real Chro
       innerAfter: 'di',
     });
     await page.close();
-  }, 30_000);
+  });
 
   it('an ancestor focus inside a NON-focusable CLOSED host that encloses the frame: the input that had the focus gets it back', async () => {
     const page = await openPage();
@@ -985,7 +985,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('design inspector focus states (real Chro
     // which takes no focus, so the input's focus would be lost to the body.
     expect(read).toEqual({ before: 'pi', after: 'closed-plain-host', innerAfter: 'pi' });
     await page.close();
-  }, 30_000);
+  });
 
   it('a target below the fold: the read does not scroll the page', async () => {
     const page = await openPage();
@@ -1006,7 +1006,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('design inspector focus states (real Chro
     });
     expect(read).toEqual({ before: 0, offscreen: true, after: 0, forced: true });
     await page.close();
-  }, 30_000);
+  });
 
   it("a focus whose :focus-visible match cannot be read is 'unknown', never false", async () => {
     const page = await openPage();
@@ -1040,5 +1040,5 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('design inspector focus states (real Chro
     });
     expect(read).toEqual({ direct: 'unknown', entry: 'unknown' });
     await page.close();
-  }, 30_000);
+  });
 });

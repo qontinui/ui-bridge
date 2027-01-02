@@ -156,7 +156,7 @@ describe('the native type gate reports a deliberate error', () => {
     // the nawa pool (job 126192584585), and 6219 ms — over the limit — on the pool
     // at host load average ~200-270 on 128 CPUs (job 126218742172, a trial run
     // with vitest capped at 3 workers).
-  }, 30_000);
+  });
 });
 
 describe('the native type gate can see the files it is meant to gate', () => {

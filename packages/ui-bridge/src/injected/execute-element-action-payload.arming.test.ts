@@ -73,26 +73,22 @@ describe('injected execute("executeElementAction") · the accepted spellings act
       '{"id":"dom-query","request":{"action":"focus"}}',
       { id: QUERY, request: { action: 'focus' } },
     ],
-  ])(
-    '%s succeeds, and getElementState then reads focused: true',
-    async (_label, payload) => {
-      const api = await bootRuntime();
-      await expect(api.execute('getElementState', { id: QUERY })).resolves.toMatchObject({
-        id: QUERY,
-        focused: false,
-      });
+  ])('%s succeeds, and getElementState then reads focused: true', async (_label, payload) => {
+    const api = await bootRuntime();
+    await expect(api.execute('getElementState', { id: QUERY })).resolves.toMatchObject({
+      id: QUERY,
+      focused: false,
+    });
 
-      await expect(api.execute('executeElementAction', payload)).resolves.toMatchObject({
-        success: true,
-      });
+    await expect(api.execute('executeElementAction', payload)).resolves.toMatchObject({
+      success: true,
+    });
 
-      await expect(api.execute('getElementState', { id: QUERY })).resolves.toMatchObject({
-        id: QUERY,
-        focused: true,
-      });
-    },
-    30_000
-  );
+    await expect(api.execute('getElementState', { id: QUERY })).resolves.toMatchObject({
+      id: QUERY,
+      focused: true,
+    });
+  });
 });
 
 describe('injected execute("executeElementAction") · a malformed payload resolves to INVALID_REQUEST', () => {
@@ -126,8 +122,7 @@ describe('injected execute("executeElementAction") · a malformed payload resolv
       expect(result.failureDetails.elementId).toBe(elementId);
       // Nothing was looked up, so no selector was tried.
       expect(result.failureDetails.selectorsTried).toEqual([]);
-    },
-    30_000
+    }
   );
 
   it('a request field beside "request" is refused instead of silently dropped', async () => {
@@ -143,5 +138,5 @@ describe('injected execute("executeElementAction") · a malformed payload resolv
     expect(result.error).toContain('"text" is at the top level beside "request"');
     // The refused action never ran: the field it would have typed is untouched.
     expect((document.querySelector('[data-testid="query"]') as HTMLInputElement).value).toBe('');
-  }, 30_000);
+  });
 });

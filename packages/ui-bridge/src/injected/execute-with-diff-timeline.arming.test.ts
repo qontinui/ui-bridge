@@ -83,4 +83,4 @@ it('injected execute("executeWithDiff") answers timeline.summary as Observations
     unknown: { code: 'performance_observer_unsupported' },
   });
   expect(summary.expectedStates).toEqual([]);
-}, 30_000);
+});

@@ -75,5 +75,5 @@ describe('injected execute("getElementState") · ariaBusy', () => {
     };
     expect(after.id).toBe(BUSY);
     expect(after.ariaBusy).toBe(false);
-  }, 30_000);
+  });
 });

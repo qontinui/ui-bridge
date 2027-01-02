@@ -574,8 +574,7 @@ describe.each(FIXTURES)('$name', (fixture) => {
     'the %s performs every advertised verb and refuses every other with the element-kind marker',
     async (via) => {
       expect(await violations(fixture, via)).toEqual([]);
-    },
-    30_000
+    }
   );
 });
 

@@ -243,7 +243,7 @@ afterEach(async () => {
 });
 
 describe('controlBatch · one contract on the page and in-process', () => {
-  it.for(CASES)('%s', { timeout: 30_000 }, async ([, request, expected], { api, handlers }) => {
+  it.for(CASES)('%s', async ([, request, expected], { api, handlers }) => {
     const page = (await api.execute('controlBatch', request)) as ControlBatchResponse;
     expect(contract(page)).toEqual(expected);
 
@@ -559,24 +559,20 @@ describe('controlBatch componentAction step · one contract on the page and in-p
     world = registerWorld();
   });
 
-  it.for(COMPONENT_CASES)(
-    '%s',
-    { timeout: 30_000 },
-    async ([, request, expected, expectedCalls], { api, handlers }) => {
-      const page = (await api.execute('controlBatch', request)) as ControlBatchResponse;
-      expect(contract(page)).toEqual(expected);
-      expect(world.calls).toEqual(expectedCalls);
+  it.for(COMPONENT_CASES)('%s', async ([, request, expected, expectedCalls], { api, handlers }) => {
+    const page = (await api.execute('controlBatch', request)) as ControlBatchResponse;
+    expect(contract(page)).toEqual(expected);
+    expect(world.calls).toEqual(expectedCalls);
 
-      world.reset();
-      const envelope = await handlers.controlBatch(request);
-      expect(envelope.success).toBe(expected.success);
-      expect(envelope.code).toBe(expected.code);
-      const inProcess = envelope.data as ControlBatchResponse;
-      expect(contract(inProcess)).toEqual(expected);
-      if (!expected.success) expect(envelope.error).toBe(inProcess.error);
-      expect(world.calls).toEqual(expectedCalls);
-    }
-  );
+    world.reset();
+    const envelope = await handlers.controlBatch(request);
+    expect(envelope.success).toBe(expected.success);
+    expect(envelope.code).toBe(expected.code);
+    const inProcess = envelope.data as ControlBatchResponse;
+    expect(contract(inProcess)).toEqual(expected);
+    if (!expected.success) expect(envelope.error).toBe(inProcess.error);
+    expect(world.calls).toEqual(expectedCalls);
+  });
 
   it('an unknown action on a known component fails its step and stops the batch', async ({
     api,

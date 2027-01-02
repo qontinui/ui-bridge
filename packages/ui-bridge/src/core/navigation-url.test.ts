@@ -368,36 +368,32 @@ describe("the page's navigateByAdapter (exec mode) and the in-process handler", 
     setGlobalRegistry(new UIBridgeRegistry());
   });
 
-  it.each(TABLE)(
-    'page: $url → $gate',
-    async ({ url, gate, gateMessage, withAdapter }) => {
-      const { adapter, navigate } = stubAdapter();
-      setBridgeGlobal({
-        navigationAdapter: adapter,
+  it.each(TABLE)('page: $url → $gate', async ({ url, gate, gateMessage, withAdapter }) => {
+    const { adapter, navigate } = stubAdapter();
+    setBridgeGlobal({
+      navigationAdapter: adapter,
+    });
+    vi.resetModules();
+    const { api } = await bootInjected(() => import('../injected/bootstrap'));
+    const answer = await api.execute('navigateByAdapter', { page: url });
+    if (withAdapter !== undefined) {
+      expect(answer).toMatchObject({
+        success: false,
+        failureDetails: { errorCode: withAdapter },
       });
-      vi.resetModules();
-      const { api } = await bootInjected(() => import('../injected/bootstrap'));
-      const answer = await api.execute('navigateByAdapter', { page: url });
-      if (withAdapter !== undefined) {
-        expect(answer).toMatchObject({
-          success: false,
-          failureDetails: { errorCode: withAdapter },
-        });
-        expect(navigate).not.toHaveBeenCalled();
-      } else if (gate === 'ok') {
-        expect(answer).toEqual(NAVIGATED);
-        expect(navigate).toHaveBeenCalledWith(url.trim()); // cleaned as gated, unprefixed
-      } else {
-        expect(answer).toMatchObject({
-          success: false,
-          error: gateMessage,
-          failureDetails: { errorCode: gate, message: gateMessage },
-        });
-        expect(navigate).not.toHaveBeenCalled();
-      }
-    },
-    30_000
-  );
+      expect(navigate).not.toHaveBeenCalled();
+    } else if (gate === 'ok') {
+      expect(answer).toEqual(NAVIGATED);
+      expect(navigate).toHaveBeenCalledWith(url.trim()); // cleaned as gated, unprefixed
+    } else {
+      expect(answer).toMatchObject({
+        success: false,
+        error: gateMessage,
+        failureDetails: { errorCode: gate, message: gateMessage },
+      });
+      expect(navigate).not.toHaveBeenCalled();
+    }
+  });
 
   it.each(TABLE)('in-process: $url → $gate', async ({ url, gate, gateMessage, withAdapter }) => {
     const { adapter, navigate } = stubAdapter();
@@ -493,26 +489,22 @@ describe('pageNavigate on the page (exec mode) and in-process: one gate', () => 
     return createHandlers(registry, new DefaultActionExecutor(registry));
   }
 
-  it.each(TABLE)(
-    'page: $url → $gate',
-    async ({ url, gate, gateMessage }) => {
-      location = stubLocation();
-      const answer = await pageExecute(url);
-      if (gate === 'ok') {
-        expect(answer).toMatchObject({ success: true, hard: true, mode: 'hard' });
-        // A bare name as its root-relative path form, anything else cleaned.
-        expect(location.assigned).toEqual([navigationPathForm(url)]);
-      } else {
-        expect(answer).toMatchObject({
-          success: false,
-          error: gateMessage,
-          failureDetails: { errorCode: gate, message: gateMessage },
-        });
-        expect(location.assigned).toEqual([]);
-      }
-    },
-    30_000
-  );
+  it.each(TABLE)('page: $url → $gate', async ({ url, gate, gateMessage }) => {
+    location = stubLocation();
+    const answer = await pageExecute(url);
+    if (gate === 'ok') {
+      expect(answer).toMatchObject({ success: true, hard: true, mode: 'hard' });
+      // A bare name as its root-relative path form, anything else cleaned.
+      expect(location.assigned).toEqual([navigationPathForm(url)]);
+    } else {
+      expect(answer).toMatchObject({
+        success: false,
+        error: gateMessage,
+        failureDetails: { errorCode: gate, message: gateMessage },
+      });
+      expect(location.assigned).toEqual([]);
+    }
+  });
 
   it.each(TABLE)('in-process: $url → $gate', async ({ url, gate, gateMessage }) => {
     location = stubLocation();
@@ -545,8 +537,7 @@ describe('pageNavigate on the page (exec mode) and in-process: one gate', () => 
         failureDetails: { errorCode: 'INVALID_URL_PROTOCOL', message: DANGEROUS('javascript:') },
       });
       expect(location.assigned).toEqual(['/settings']);
-    },
-    30_000
+    }
   );
 
   it.each(NON_HTTP_BASES)(
@@ -675,8 +666,7 @@ describe('navigateByAdapter with no adapter, on a non-http base', () => {
         failureDetails: { errorCode: 'INVALID_URL_PROTOCOL' },
       });
       expect(location.assigned).toEqual(['/settings']);
-    },
-    30_000
+    }
   );
 
   it.each(NON_HTTP_BASES)(
@@ -715,8 +705,7 @@ describe('navigateByAdapter with no adapter, on a non-http base', () => {
         data: { navigated: true },
       });
       expect(location.assigned).toEqual(['/httpbin', '/httpbin']);
-    },
-    30_000
+    }
   );
 
   it.each([...NON_HTTP_BASES, 'http://localhost:3000/some/page'])(
@@ -733,8 +722,7 @@ describe('navigateByAdapter with no adapter, on a non-http base', () => {
       }
       // A same-origin path each time — never `//evil.test/x`, never `/%20/settings`.
       expect(location.assigned).toEqual(['/evil.test/x', '/evil.test/x', '/settings', '/settings']);
-    },
-    30_000
+    }
   );
 
   it.each(NON_HTTP_BASES)(
@@ -768,8 +756,7 @@ describe('navigateByAdapter with no adapter, on a non-http base', () => {
       });
       expect(navigate.mock.calls).toEqual([['settings'], ['settings']]);
       expect(location.assigned).toEqual([]);
-    },
-    30_000
+    }
   );
 
   it('the relay pre-check relays a bare name, and refuses a real scheme before any tab sees it', async () => {
@@ -804,19 +791,15 @@ describe('navigateByAdapter: a whitespace-only page is the payload error, on eve
     for (const relay of relays.splice(0)) relay.destroy();
   });
 
-  it.each(pages)(
-    'page (exec mode): %j',
-    async (page) => {
-      vi.resetModules();
-      const { api } = await bootInjected(() => import('../injected/bootstrap'));
-      expect(await api.execute('navigateByAdapter', { page })).toMatchObject({
-        success: false,
-        error: PAGE_REFUSAL,
-        failureDetails: { errorCode: 'INVALID_REQUEST', message: PAGE_REFUSAL },
-      });
-    },
-    30_000
-  );
+  it.each(pages)('page (exec mode): %j', async (page) => {
+    vi.resetModules();
+    const { api } = await bootInjected(() => import('../injected/bootstrap'));
+    expect(await api.execute('navigateByAdapter', { page })).toMatchObject({
+      success: false,
+      error: PAGE_REFUSAL,
+      failureDetails: { errorCode: 'INVALID_REQUEST', message: PAGE_REFUSAL },
+    });
+  });
 
   it.each(pages)('in-process: %j', async (page) => {
     const registry = new UIBridgeRegistry();
@@ -903,7 +886,7 @@ describe('pageNavigate never hands on a derived path that changes origin', () =>
     expect((pushed as { mode?: string }).mode).toBe('soft');
     expect((pushed as { hard?: boolean }).hard).toBe(false);
     expect(handler.mock.calls).toEqual([['/settings?x=1']]);
-  }, 30_000);
+  });
 
   it('page, soft mode: refused, nothing pushed', async () => {
     const handler = vi.fn();
@@ -919,7 +902,7 @@ describe('pageNavigate never hands on a derived path that changes origin', () =>
     } finally {
       pushState.mockRestore();
     }
-  }, 30_000);
+  });
 
   it('in-process, soft mode: refused, nothing pushed', async () => {
     const registry = new UIBridgeRegistry();
@@ -942,7 +925,7 @@ describe('pageNavigate never hands on a derived path that changes origin', () =>
     const api = await boot();
     expect(await api.execute('pageNavigate', { url: EVIL })).toMatchObject({ success: true });
     expect(location.assigned).toEqual([EVIL]);
-  }, 30_000);
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -998,7 +981,7 @@ describe('the adapter gets the target as gated: cleaned, unprefixed', () => {
       })
     ).navigateByAdapter({ page });
     expect(navigate.mock.calls).toEqual([['settings'], ['settings']]);
-  }, 30_000);
+  });
 });
 
 describe('softNavigationPath', () => {
@@ -1048,7 +1031,7 @@ describe('soft pageNavigate refuses another origin (page and in-process)', () =>
     } finally {
       pushState.mockRestore();
     }
-  }, 30_000);
+  });
 
   it('in-process: nothing pushed', async () => {
     const registry = new UIBridgeRegistry();
@@ -1078,20 +1061,16 @@ describe('pageNavigate: a whitespace-only url is INVALID_REQUEST (page and in-pr
     setGlobalRegistry(new UIBridgeRegistry());
   });
 
-  it.each(urls)(
-    'page: %j',
-    async (url) => {
-      location = stubLocation();
-      vi.resetModules();
-      const { api } = await bootInjected(() => import('../injected/bootstrap'));
-      expect(await api.execute('pageNavigate', { url })).toMatchObject({
-        success: false,
-        failureDetails: { errorCode: 'INVALID_REQUEST' },
-      });
-      expect(location.assigned).toEqual([]);
-    },
-    30_000
-  );
+  it.each(urls)('page: %j', async (url) => {
+    location = stubLocation();
+    vi.resetModules();
+    const { api } = await bootInjected(() => import('../injected/bootstrap'));
+    expect(await api.execute('pageNavigate', { url })).toMatchObject({
+      success: false,
+      failureDetails: { errorCode: 'INVALID_REQUEST' },
+    });
+    expect(location.assigned).toEqual([]);
+  });
 
   it.each(urls)('in-process: %j', async (url) => {
     location = stubLocation();
@@ -1203,8 +1182,7 @@ describe('an adapter is a soft navigator: only a same-origin path (or a bare nam
         delete window.__uiBridgeInjected;
       }
       expect(location.assigned).toEqual([]);
-    },
-    30_000
+    }
   );
 
   it('a bare name still reaches each adapter unprefixed; a same-origin path as its path', async () => {
@@ -1220,7 +1198,7 @@ describe('an adapter is a soft navigator: only a same-origin path (or a bare nam
       expect(navigate.mock.calls).toEqual([['settings'], ['/fleet']]);
       delete window.__uiBridgeInjected;
     }
-  }, 30_000);
+  });
 });
 
 describe('soft navigation resolves against the origin root', () => {
@@ -1251,7 +1229,7 @@ describe('soft navigation resolves against the origin root', () => {
       url: '/settings',
     });
     expect(handler.mock.calls).toEqual([['/settings']]);
-  }, 30_000);
+  });
 
   it('page, handler (non-hard) mode on /app/page: "settings" → /settings', async () => {
     window.history.pushState(null, '', '/app/page');
@@ -1261,7 +1239,7 @@ describe('soft navigation resolves against the origin root', () => {
     const { api } = await bootInjected(() => import('../injected/bootstrap'));
     await api.execute('pageNavigate', { url: 'settings' });
     expect(handler.mock.calls).toEqual([['/settings']]);
-  }, 30_000);
+  });
 
   it('in-process, soft mode on /app/page: "settings" is pushed as /settings', async () => {
     window.history.pushState(null, '', '/app/page');
@@ -1420,7 +1398,7 @@ describe('a router adapter gets relative references unchanged (page and in-proce
       ['./x'],
       ['./x'],
     ]);
-  }, 30_000);
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -1492,8 +1470,7 @@ describe('an adapter target with an empty path segment is refused at any depth',
         delete window.__uiBridgeInjected;
       }
       expect(location.assigned).toEqual([]);
-    },
-    30_000
+    }
   );
 
   it('on /a/b/c, ../x, ./x and ?q=1 still reach the router unchanged (page and in-process)', async () => {
@@ -1515,7 +1492,7 @@ describe('an adapter target with an empty path segment is refused at any depth',
       expect(await handlers.navigateByAdapter({ page })).toMatchObject({ success: true });
     }
     expect(navigate.mock.calls).toEqual([['../x'], ['../x'], ['./x'], ['./x'], ['?q=1'], ['?q=1']]);
-  }, 30_000);
+  });
 
   it('only the path part counts: a query or fragment may hold //', () => {
     const base = 'http://localhost:3000/a/b/c';
@@ -1623,7 +1600,7 @@ describe('with a navigateHandler on /app/page, non-bare targets resolve against 
       expect(await api.execute('navigateByAdapter', { page })).toMatchObject({ navigated: true });
     }
     expect(handler.mock.calls).toEqual(EXPECTED.map(([, path]) => [path]));
-  }, 30_000);
+  });
 
   it('via pageNavigate soft', async () => {
     const { api, handler } = await bootWithHandler();
@@ -1633,7 +1610,7 @@ describe('with a navigateHandler on /app/page, non-bare targets resolve against 
       });
     }
     expect(handler.mock.calls).toEqual(EXPECTED.map(([, path]) => [path]));
-  }, 30_000);
+  });
 
   it('in-process pageNavigate soft pushes the same paths', async () => {
     window.history.pushState(null, '', '/app/page');
@@ -1682,20 +1659,16 @@ describe('page pageNavigate, hard, no navigateHandler, on /app/page', () => {
     ['?q=1', '?q=1'],
     ['#h', '#h'],
     [' /fleet', '/fleet'],
-  ])(
-    '%j assigns %j',
-    async (url, assigned) => {
-      location = stubLocation('http://localhost:3000/app/page');
-      vi.resetModules();
-      const { api } = await bootInjected(() => import('../injected/bootstrap'));
-      expect(await api.execute('pageNavigate', { url })).toMatchObject({
-        success: true,
-        hard: true,
-      });
-      expect(location.assigned).toEqual([assigned]);
-    },
-    30_000
-  );
+  ])('%j assigns %j', async (url, assigned) => {
+    location = stubLocation('http://localhost:3000/app/page');
+    vi.resetModules();
+    const { api } = await bootInjected(() => import('../injected/bootstrap'));
+    expect(await api.execute('pageNavigate', { url })).toMatchObject({
+      success: true,
+      hard: true,
+    });
+    expect(location.assigned).toEqual([assigned]);
+  });
 
   it('where they land against /app/page', () => {
     const land = (a: string) => {
