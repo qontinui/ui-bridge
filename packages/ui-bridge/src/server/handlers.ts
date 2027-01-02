@@ -68,6 +68,7 @@ import {
   type ElementProjectionRequest,
 } from '../core/element-projection';
 import { isPageSentinelId, pageSentinelState, resolvePageSentinel } from '../core/page-sentinel';
+import { readPageWords } from '../ai/page-texts';
 import { diagnoseSnapshotPageHealth } from './page-health';
 import {
   type RunnerRunPayload,
@@ -6362,7 +6363,12 @@ export function createHandlers(
      * `status: "unknown"` with a typed `unknown.code` — never a CRITICAL
      * report over zero elements, and never an `error(...)`.
      */
-    pageHealth: async () => success(diagnoseSnapshotPageHealth(() => registry.createSnapshot())),
+    pageHealth: async () =>
+      success(
+        diagnoseSnapshotPageHealth(() => registry.createSnapshot(), {
+          readPageWords: () => readPageWords(registry.getAllElements()),
+        })
+      ),
 
     /**
      * `/control/visibility` — WHAT IS COVERING WHAT, page-wide.

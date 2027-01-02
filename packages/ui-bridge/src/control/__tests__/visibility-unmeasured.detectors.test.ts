@@ -18,13 +18,13 @@ import { computeDiff, describeDiff } from '../../ai/semantic-diff';
 import type { SemanticSnapshot } from '../../ai/types';
 import * as elementState from '../../core/element-state';
 import { makeElementState } from '../../core/__fixtures__/element-builders';
-import { trustDeveloperContent } from '../../core/redaction';
 import type { ElementState } from '../../core/types';
 import { InfoPanel } from '../../debug/inspector';
 import { fakeRegistryLike } from '../../server/__fixtures__/registry-like';
 import { CommandRelay } from '../../server/command-relay';
 import { createHandlers } from '../../server/handlers';
 import { diagnosePageHealth } from '../../server/page-health';
+import { collectPageWords, type PageWords } from '../../server/page-words';
 import { createRelayHandlers } from '../../server/relay-handlers';
 import { buildVisibilityReport } from '../../server/visibility-report';
 import { makeControlSnapshot } from '../__fixtures__/control-snapshot';
@@ -402,9 +402,14 @@ describe('page health', () => {
 describe('page health severity', () => {
   const rect = (x: number, y: number, width: number, height: number) => ({ x, y, width, height });
   const header = discovered('h', { ...VISIBLE, normalizedRect: rect(0.4, 0.01, 0.1, 0.02) });
-  const read = (normalizedRect?: ReturnType<typeof rect>, extra: DiscoveredElement[] = []) => {
-    const elements = [header, discovered('c', { ...UNMEASURED, normalizedRect }), ...extra];
-    const obs = diagnosePageHealth({ elements, registeredComponents: 0, observedAt: 1 });
+  const read = (normalizedRect?: ReturnType<typeof rect>, pageWords?: PageWords) => {
+    const elements = [header, discovered('c', { ...UNMEASURED, normalizedRect })];
+    const obs = diagnosePageHealth({
+      elements,
+      registeredComponents: 0,
+      observedAt: 1,
+      pageWords,
+    });
     return obs.status === 'measured'
       ? obs.value.summary
       : obs.status === 'unknown' && obs.unknown.code;
@@ -417,16 +422,8 @@ describe('page health severity', () => {
   });
 
   it('26: another CRITICAL check still stands', () => {
-    const error = discovered(
-      'e',
-      {
-        ...VISIBLE,
-        normalizedRect: rect(0.4, 0.01, 0.1, 0.02),
-        textContent: trustDeveloperContent('An error occurred'),
-      },
-      'paragraph'
-    );
-    expect(read(undefined, [error])).toBe('CRITICAL');
+    const pageWords = collectPageWords([{ text: 'An error occurred', sign: 'alert' }]);
+    expect(read(undefined, pageWords)).toBe('CRITICAL');
   });
 });
 

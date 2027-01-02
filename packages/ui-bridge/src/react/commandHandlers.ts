@@ -198,6 +198,7 @@ import {
 } from '../server/component-action-invocation';
 import { selectorTypeMatches } from '../server/selector-match';
 import { materializeSelectorMatch } from '../server/materialize-elements';
+import { readPageWords } from '../ai/page-texts';
 import { diagnoseSnapshotPageHealth } from '../server/page-health';
 import {
   readValuePrimitive,
@@ -2848,7 +2849,14 @@ export async function executeCommand(
   // `getAllElements` & co. would otherwise reject the command. The snapshot,
   // the producer's only input, is taken inside the producer's guard.
   if (action === 'pageHealth') {
-    return diagnoseSnapshotPageHealth(() => getGlobalRegistry().createSnapshot());
+    return diagnoseSnapshotPageHealth(() => getGlobalRegistry().createSnapshot(), {
+      readPageWords: () => readPageWords(getGlobalRegistry().getAllElements()),
+    });
+  }
+
+  // What page health asks the page over the relay, which has only a snapshot.
+  if (action === 'readPageWords') {
+    return readPageWords(getGlobalRegistry().getAllElements());
   }
 
   // Read elements, components, and workflows from the live global registry

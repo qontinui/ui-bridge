@@ -19,6 +19,7 @@
     "packages/ui-bridge/src/ai/design-paint.ts",
     "packages/ui-bridge/src/ai/design-row-space.ts",
     "packages/ui-bridge/src/ai/design-structure.ts",
+    "packages/ui-bridge/src/ai/page-texts.ts",
     "packages/ui-bridge/src/ai/search-engine.ts",
     "packages/ui-bridge/src/ai/semantic-snapshot.ts",
     "packages/ui-bridge/src/control/action-executor.ts",

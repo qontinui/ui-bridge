@@ -75,3 +75,5 @@ export * from './artifacts';
 
 // Observation module - the measured/absent/unknown envelope + SDK producers
 export * from './observation';
+export { readPageWords } from './ai/page-texts';
+export type { PageWords } from './server/page-words';

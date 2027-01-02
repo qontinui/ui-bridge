@@ -12,7 +12,13 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { diagnosePageHealth, type PageHealthValue } from './page-health';
+import {
+  diagnosePageHealth,
+  diagnoseSnapshotPageHealth,
+  type PageHealthInput,
+  type PageHealthValue,
+} from './page-health';
+import { collectPageWords } from './page-words';
 import type { DiscoveredElement } from '../control';
 import { makeElementState } from '../core/__fixtures__/element-builders';
 import { scrubContentRequired, verdictOf } from '../core/redaction';
@@ -27,8 +33,16 @@ const OBSERVED_AT = Date.UTC(2026, 8, 30, 12, 0, 0);
  * an empty element list is a MEASURED empty page, not `producer_not_run`)
  * and return the report inside the `measured` envelope.
  */
-function report(elements: DiscoveredElement[]): PageHealthValue {
-  const obs = diagnosePageHealth({ elements, registeredComponents: 1, observedAt: OBSERVED_AT });
+function report(
+  elements: DiscoveredElement[],
+  pageWords?: PageHealthInput['pageWords']
+): PageHealthValue {
+  const obs = diagnosePageHealth({
+    elements,
+    registeredComponents: 1,
+    observedAt: OBSERVED_AT,
+    pageWords,
+  });
   if (obs.status !== 'measured') {
     throw new Error(`expected a measured observation, got ${JSON.stringify(obs)}`);
   }
@@ -168,29 +182,67 @@ describe('diagnosePageHealth', () => {
     expect(layout.data.content).toBe(0);
   });
 
-  it('flags CRITICAL on error text signals and ignores skip-text types', () => {
-    const elements: DiscoveredElement[] = [
-      el({
-        id: 'err',
-        type: 'paragraph',
-        category: 'content',
-        text: 'An error occurred while loading data',
-        rect: { x: 0.3, y: 0.3, width: 0.3, height: 0.1 },
-      }),
-      // A button with error-phrase text — must be SKIPPED by the scanner
-      // (buttons/links/tabs/menuitem don't count as error signals).
-      el({
-        id: 'btn',
-        type: 'button',
-        text: 'Retry — failed to load',
-        rect: { x: 0.3, y: 0.5, width: 0.2, height: 0.05 },
-      }),
-    ];
-    const r = report(elements);
-    const text = r.findings.find((f) => f.check === 'text_signals')!;
-    expect(text.severity).toBe('CRITICAL');
-    expect((text.data.errors as string[]).length).toBe(1);
-    expect((text.data.errors as string[])[0]).toContain('error occurred');
+  describe('text_signals', () => {
+    const paragraph = (id: string, text: string, more: Overrides = {}) =>
+      el({ id, type: 'paragraph', category: 'content', text, ...more });
+    const textFinding = (elements: DiscoveredElement[], pageWords?: PageHealthInput['pageWords']) =>
+      report(elements, pageWords).findings.find((f) => f.check === 'text_signals')!;
+
+    it("takes what the page says, not the registered elements' texts", () => {
+      const rows = [paragraph('row', 'The supplier could not deliver')];
+      const calm = collectPageWords([{ text: 'The supplier could not deliver', sign: 'data' }]);
+      expect(textFinding(rows, calm)).toMatchObject({
+        severity: 'OK',
+        data: { errors: [], seen_counts: { errors: 1 }, not_told: null },
+      });
+
+      const broken = collectPageWords([{ text: "We couldn't load it.", sign: 'alert' }]);
+      expect(textFinding(rows, broken)).toMatchObject({
+        severity: 'CRITICAL',
+        data: { errors: ["We couldn't load it."], not_told: null },
+      });
+    });
+
+    it('without the page, a registered text with such words is a warning that says why', () => {
+      // `status-message` is no sign: any class with "status" in it gives that type.
+      const found = textFinding([
+        paragraph('err', 'An error occurred while loading data', { type: 'status-message' }),
+        paragraph('hidden', 'An error occurred before', { visible: false }),
+        el({ id: 'btn', type: 'button', text: 'Retry — failed to load' }),
+      ]);
+      expect(found).toMatchObject({
+        severity: 'WARNING',
+        data: {
+          errors: [],
+          seen: { errors: ['An error occurred while loading data'] },
+          seen_counts: { errors: 1 },
+          not_told: 'only the registered elements were given, not the page',
+        },
+      });
+    });
+
+    it('without the page and without such words it stays OK', () => {
+      expect(textFinding([paragraph('p', 'Order 1')]).severity).toBe('OK');
+    });
+
+    it('says when reading the page failed', () => {
+      const obs = diagnoseSnapshotPageHealth(
+        () => ({ elements: [paragraph('p', 'An error occurred')], components: [] }),
+        {
+          readPageWords: () => {
+            throw new Error('no style');
+          },
+        }
+      );
+      const found =
+        obs.status === 'measured'
+          ? obs.value.findings.find((f) => f.check === 'text_signals')
+          : undefined;
+      expect(found).toMatchObject({
+        severity: 'WARNING',
+        data: { not_told: 'the page could not be read: no style' },
+      });
+    });
   });
 
   it('flags WARNING on CSS class loading signals (scanned on all types)', () => {

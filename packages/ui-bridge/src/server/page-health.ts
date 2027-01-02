@@ -63,7 +63,6 @@
 
 import type { DiscoveredElement } from '../control';
 import { isVisibilityUnmeasured } from '../core/element-state';
-import { truncateCodePoints } from '../core/text';
 import {
   Observation,
   type ObservationProducer,
@@ -71,6 +70,7 @@ import {
   type ObservationTime,
   type UnmeasuredDimension,
 } from '../observation/observation';
+import { collectPageWords, textSignals, type PageWords } from './page-words';
 
 declare const __SDK_VERSION__: string;
 
@@ -137,6 +137,17 @@ export interface PageHealthInput {
   observedAt: ObservationTime | null;
   /** Source attribution to carry in `provenance.source` (e.g. a snapshot id). */
   source?: Record<string, unknown> | null;
+  /**
+   * What the page says about itself (`readPageWords` in `../ai/page-texts`), or
+   * why that is not known. The elements cannot answer it: an alert seldom has an
+   * entry, and a text without one is not among them.
+   */
+  pageWords?: PageWords | PageWordsNotTold;
+}
+
+/** Nobody could read the page, and why. */
+export interface PageWordsNotTold {
+  notTold: string;
 }
 
 /** Options for {@link diagnosePageHealth}. */
@@ -270,27 +281,6 @@ const NAV_TYPES = new Set(['button', 'heading', 'badge', 'status-message']);
 
 const SKIP_TEXT_TYPES = new Set(['button', 'link', 'tab', 'menuitem']);
 
-const ERROR_PHRASES = [
-  'error occurred',
-  'failed to',
-  'exception',
-  'crash',
-  'unavailable',
-  'something went wrong',
-  'could not',
-];
-
-const LOADING_PHRASES = [
-  'loading',
-  'starting',
-  'connecting',
-  'please wait',
-  'initializing',
-  'fetching',
-];
-
-const EMPTY_PHRASES = ['no data', 'no results', 'nothing here', 'empty', 'no items', 'get started'];
-
 const CSS_SIGNALS = ['spin', 'pulse', 'skeleton', 'loading', 'shimmer'];
 
 // ============================================================================
@@ -363,7 +353,8 @@ export function diagnosePageHealth(
  * command (`react/commandHandlers.ts`). Exported from the package root and
  * `@qontinui/ui-bridge/observation` so a host answering page health over its
  * own transport (the qontinui-runner webview's `pageHealth` IPC) calls this
- * step instead of restating it. (`ui-bridge-native`
+ * step instead of restating it, with its own `readPageWords()` as `pageWords`:
+ * without it nobody can say who speaks (`text_signals`). (`ui-bridge-native`
  * carries its own analyzer.) A missing `elements` key reaches the producer
  * as missing, never as `[]` (`?? []` is how "could not see" turns into "saw
  * nothing"), and a missing `components` array is a `null` count, not zero.
@@ -386,13 +377,14 @@ export function pageHealthInputFromSnapshot(snapshot: unknown): PageHealthInput 
 }
 
 /**
- * Take a registry snapshot and run the page-health producer over it. Never
+ * Take a registry snapshot and run the page-health producer over it. In the page,
+ * `readPageWords` tells who speaks. Never
  * throws: a snapshot that could not be taken is `unknown{producer_failed}`,
  * an answer rather than a transport error.
  */
 export function diagnoseSnapshotPageHealth(
   takeSnapshot: () => unknown,
-  options: PageHealthOptions = {}
+  options: PageHealthOptions & { readPageWords?: () => PageWords | null } = {}
 ): PageHealthObservation {
   let snapshot: unknown;
   try {
@@ -404,7 +396,34 @@ export function diagnoseSnapshotPageHealth(
       options
     );
   }
-  return diagnosePageHealth(pageHealthInputFromSnapshot(snapshot), options);
+  return diagnosePageHealth(
+    { ...pageHealthInputFromSnapshot(snapshot), pageWords: wordsOf(options.readPageWords) },
+    options
+  );
+}
+
+const NO_PAGE = 'only the registered elements were given, not the page';
+
+function wordsOf(read: (() => PageWords | null) | undefined): PageWords | PageWordsNotTold {
+  try {
+    return read?.() ?? { notTold: NO_PAGE };
+  } catch (err) {
+    return {
+      notTold: `the page could not be read: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
+}
+
+/** The words of the registered texts, whose speaker nobody knows. */
+function registeredWords(elements: DiscoveredElement[]): PageWords {
+  return collectPageWords(
+    elements
+      .filter((el) => isVisible(el) || !visibilityStated(el) || visibilityUnmeasured(el))
+      .map((el) => ({
+        text: (el.state as { textContent?: string } | undefined)?.textContent ?? null,
+        control: SKIP_TEXT_TYPES.has(el.type ?? ''),
+      }))
+  );
 }
 
 function observe(
@@ -440,7 +459,7 @@ function observe(
     );
   }
 
-  return analyze(elements, base);
+  return analyze(elements, base, input.pageWords ?? { notTold: NO_PAGE });
 }
 
 /** The {@link GRID_SIZE} grid the placed elements fill, whole and by half. */
@@ -516,7 +535,8 @@ function layoutRegions(placed: DiscoveredElement[]): {
 
 function analyze(
   elements: DiscoveredElement[],
-  base: ObservationProvenanceInit
+  base: ObservationProvenanceInit,
+  pageWords: PageWords | PageWordsNotTold
 ): PageHealthObservation {
   const findings: PageHealthFinding[] = [];
 
@@ -630,63 +650,17 @@ function analyze(
   });
 
   // --- Step 5: Text + CSS class signal scanning ------------------------------
-  const detectedErrors: string[] = [];
-  const detectedLoading: string[] = [];
-  const detectedEmpty: string[] = [];
   const detectedCss: string[] = [];
-
   for (const el of elements) {
-    const elType = el.type ?? '';
-    const text = ((el.state as { textContent?: string } | undefined)?.textContent ?? '').toString();
-    const classes = (el.classes ?? []) as string[];
-    const classesStr = classes.join(' ').toLowerCase();
-
-    // CSS-class signals scanned on ALL elements (matches runner)
-    for (const sig of CSS_SIGNALS) {
-      if (classesStr.includes(sig)) {
-        detectedCss.push(`class contains '${sig}' on ${elType}`);
-        break;
-      }
-    }
-
-    if (SKIP_TEXT_TYPES.has(elType)) continue;
-
-    const textLower = text.toLowerCase();
-    for (const p of ERROR_PHRASES) {
-      if (textLower.includes(p)) {
-        detectedErrors.push(truncateCodePoints(text, 120));
-        break;
-      }
-    }
-    for (const p of LOADING_PHRASES) {
-      if (textLower.includes(p)) {
-        detectedLoading.push(truncateCodePoints(text, 120));
-        break;
-      }
-    }
-    for (const p of EMPTY_PHRASES) {
-      if (textLower.includes(p)) {
-        detectedEmpty.push(truncateCodePoints(text, 120));
-        break;
-      }
-    }
+    const classes = ((el.classes ?? []) as string[]).join(' ').toLowerCase();
+    const signal = CSS_SIGNALS.find((sig) => classes.includes(sig));
+    if (signal) detectedCss.push(`class contains '${signal}' on ${el.type ?? ''}`);
   }
-
-  let textSeverity: PageHealthSeverity = 'OK';
-  if (detectedErrors.length > 0) textSeverity = 'CRITICAL';
-  else if (detectedLoading.length > 0 || detectedCss.length > 0 || detectedEmpty.length > 0)
-    textSeverity = 'WARNING';
-
+  const told = 'notTold' in pageWords ? null : pageWords;
+  const notTold = 'notTold' in pageWords ? pageWords.notTold : null;
   findings.push({
     check: 'text_signals',
-    severity: textSeverity,
-    detail: `errors=${detectedErrors.length}, loading=${detectedLoading.length}, empty=${detectedEmpty.length}, css_signals=${detectedCss.length}`,
-    data: {
-      errors: detectedErrors,
-      loading: detectedLoading,
-      empty: detectedEmpty,
-      css_signals: detectedCss,
-    },
+    ...textSignals(told ?? registeredWords(elements), detectedCss, notTold),
   });
 
   // --- Step 6: Interactive readiness ----------------------------------------

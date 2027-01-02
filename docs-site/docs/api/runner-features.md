@@ -1491,9 +1491,29 @@ transport error:
 | `spatial_coverage`      | CRITICAL when coverage < 15% OR right < 5% with left > 20%; WARNING when coverage < 30%; otherwise OK             |
 | `layout_regions`        | CRITICAL when content region is empty; WARNING when < 3 elements there                                            |
 | `element_diversity`     | WARNING when > 5 elements present and _all_ types are navigation-only (button / heading / badge / status-message) |
-| `text_signals`          | CRITICAL on any error-phrase match; WARNING on loading / empty-state / CSS-class signal matches                   |
+| `text_signals`          | See below                                                                                                         |
 | `interactive_readiness` | WARNING when > 50% of `category: "interactive"` elements are disabled                                             |
 | `visual_anomalies`      | WARNING on any zero-size or off-viewport visible element                                                          |
+
+**`text_signals` asks who speaks.** Words such as "could not" stand in the content of healthy
+pages too. So only the page's own word counts (`sdk/page-health` and `sdk-native/page-health`):
+
+| The text stands                                             | Counts as the page's word                                                      |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| in `role="alert"`, or in a live region with at most 3 texts | always                                                                         |
+| in a list item, a table row, an article, a log, a quote     | never                                                                          |
+| anywhere else                                               | when the page shows nothing else, or is an error page with a few lines of help |
+
+An error is CRITICAL when the page shows nothing else, and WARNING above content that is still
+there. Two exceptions: a full statement such as "Something went wrong" stays CRITICAL beside a few
+lines of help, and a sentence whose subject is not the page ("The supplier could not deliver") is
+WARNING when it stands alone without an alert. Loading is WARNING. Empty is WARNING when the page shows nothing else, otherwise it is only
+listed. A CSS-class signal is WARNING.
+
+`data.errors`, `data.loading` and `data.empty` hold the page's own word only, and `data.evidence`
+says why each text counts. Other texts with such words are in `data.seen` (at most 20 per kind)
+and `data.seen_counts`. They change nothing. When nobody could say who speaks, for example because
+the tab runs an older SDK, `data.not_told` says why, and such a text makes the check WARNING.
 
 Smoke test:
 

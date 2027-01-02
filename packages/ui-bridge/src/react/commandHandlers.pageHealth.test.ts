@@ -94,6 +94,34 @@ describe('executeCommand · pageHealth', () => {
     vi.restoreAllMocks();
   });
 
+  it('reads the page itself: an alert without an entry is found, a row is content', async () => {
+    populate(container);
+    const alert = document.createElement('div');
+    alert.setAttribute('role', 'alert');
+    alert.textContent = 'We couldn’t load the orders.';
+    const list = document.createElement('ul');
+    list.innerHTML = '<li>The supplier could not deliver</li>';
+    container.append(alert, list);
+    for (const el of [alert, list, ...list.children])
+      vi.spyOn(el, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 40));
+
+    const obs = await pageHealth();
+    const found =
+      obs.status === 'measured' && obs.value.findings.find((f) => f.check === 'text_signals');
+    expect(found).toMatchObject({
+      severity: 'WARNING',
+      data: {
+        errors: ['We couldn’t load the orders.'],
+        seen: { errors: ['The supplier could not deliver'] },
+        not_told: null,
+      },
+    });
+    expect(await executeCommand('readPageWords', {}, emptyBridge)).toMatchObject({
+      own: [{ kind: 'error', text: 'We couldn’t load the orders.' }],
+      seen: { error: { count: 1 } },
+    });
+  });
+
   it('a populated registry answers measured with a PageHealthValue under sdk/page-health', async () => {
     populate(container);
 

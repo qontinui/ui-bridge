@@ -64,7 +64,13 @@ import type {
   EffectRecordEntry,
 } from '../control';
 import { matchesElementSelector, type MatchableElement } from './selector-match';
-import { diagnosePageHealth, pageHealthInputFromSnapshot, pageHealthUnknown } from './page-health';
+import {
+  diagnosePageHealth,
+  pageHealthInputFromSnapshot,
+  pageHealthUnknown,
+  type PageWordsNotTold,
+} from './page-health';
+import { isPageWords, type PageWords } from './page-words';
 import { buildVisibilityReport, countLaidOutUnmeasured } from './visibility-report';
 import type { SemanticSnapshot } from '../ai';
 import { invalidStatesMessage } from '../ai/interaction-states';
@@ -747,6 +753,29 @@ export function createRelayHandlers(
   ): { targetTabId?: string; ownerCheck?: { userId: string } } | undefined {
     if (tabId === undefined) return ownedBy(userId);
     return { targetTabId: tabId, ...ownedBy(userId) };
+  }
+
+  /**
+   * What the page of the cached snapshot says about itself. Asked of the tab
+   * that gave the snapshot and of no other: a tab with an older SDK refuses the
+   * command, and another tab's texts are another page's.
+   */
+  async function relayedPageWords(scope: CallerScope): Promise<PageWords | PageWordsNotTold> {
+    const tab = scope.cache.controlSnapshotAnsweredBy;
+    if (tab === null) return { notTold: 'the relay does not know which tab to ask' };
+    try {
+      const words = await relay.queueCommand<unknown>(
+        'readPageWords',
+        {},
+        routedTo(scope.userId, tab)
+      );
+      if (isPageWords(words)) return words;
+      return { notTold: 'the tab answered something else; its SDK may be older' };
+    } catch (err) {
+      return {
+        notTold: `the tab did not answer; its SDK may be older (${err instanceof Error ? err.message : String(err)})`,
+      };
+    }
   }
 
   /**
@@ -3583,7 +3612,11 @@ export function createRelayHandlers(
             staleMeta(scope)
           );
         }
-        return success(diagnosePageHealth(pageHealthInputFromSnapshot(raw)), staleMeta(scope));
+        const pageWords = await relayedPageWords(scope);
+        return success(
+          diagnosePageHealth({ ...pageHealthInputFromSnapshot(raw), pageWords }),
+          staleMeta(scope)
+        );
       } catch (err) {
         // An unknown is an answer: never let a malformed cache turn into a
         // rejected handler.

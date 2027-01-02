@@ -407,6 +407,9 @@ export default tseslint.config(
           // two ask only whether a text is there, never which.
           'packages/ui-bridge/src/ai/design-paint.ts',
           'packages/ui-bridge/src/ai/design-row-space.ts',
+          // Page health's read of the page: text only through scrubContent, and
+          // nothing below a redaction boundary.
+          'packages/ui-bridge/src/ai/page-texts.ts',
         ],
         // redaction-surface:projection-modules:end
         // redaction-surface:projection-module-ignores:start
