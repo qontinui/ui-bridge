@@ -101,7 +101,6 @@ class RemoteScreen:
         self.height = 0
         self.name = ""
         self._error: str | None = None
-        self._closing = False
         self._fb: Picture = np.zeros((0, 0, 4), np.uint8)
         self._missing: Picture = np.ones((0, 0), bool)  # no pixel has arrived here yet
         self._shape: _PointerShape | None = None
@@ -147,7 +146,6 @@ class RemoteScreen:
 
     def close(self) -> None:
         """End the connection. Every later call raises :class:`ScreenLostError`."""
-        self._closing = True
         with contextlib.suppress(OSError):
             self._socket.shutdown(socket.SHUT_RDWR)
         self._socket.close()
@@ -253,7 +251,6 @@ class RemoteScreen:
 
     def _read_update(self) -> None:
         (count,) = self._unpack(">xH")
-        now = time.monotonic()
         boxes: list[Box] = []
         resized = False
         for _ in range(count):
@@ -281,6 +278,9 @@ class RemoteScreen:
             else:
                 raise ValueError(f"unknown encoding {encoding}")
         with self._changed:
+            # The time at which all of it is in the picture: an update can take long to arrive,
+            # and a picture taken meanwhile does not show it.
+            now = time.monotonic()
             if self._first.is_set():
                 self._changes.extend(Change(now, box) for box in boxes)
             self._changed.notify_all()

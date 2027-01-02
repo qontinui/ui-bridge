@@ -179,8 +179,7 @@ class Session:
 
     def _show(self, before: Picture | None, text: str = "") -> dict[str, Any]:
         """Give the model a new picture with a new code, and write down what it shows."""
-        # A little early, for a change that has arrived but is not in the picture yet.
-        shown_at = time.monotonic() - 0.1
+        shown_at = time.monotonic()  # first: a change that is older is in the picture
         picture = self._screen.picture(pointer=True)
         bare = self._screen.picture()
         image = io.BytesIO()

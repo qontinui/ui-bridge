@@ -254,6 +254,18 @@ def test_a_place_that_changed_once_is_not_moving_by_itself(
     assert screen.wait_for_change(shown, most=10) is not None
 
 
+def test_an_update_that_arrives_slowly_is_a_change_after_the_picture(
+    imitation: Imitation, screen: RemoteScreen
+) -> None:
+    update = struct.pack(">BxHHHHHi", 0, 1, 0, 0, 320, 100, 0) + bytes((0, 0, 200, 0)) * 32_000
+    imitation.send(update[:5000])
+    time.sleep(0.3)
+    shown = time.monotonic()
+    assert (screen.picture() == 90).all()
+    imitation.send(update[5000:])
+    assert screen.wait_for_change(shown, most=10) is not None
+
+
 def test_a_screen_that_first_sends_no_pixels_is_waited_for(imitation: Imitation) -> None:
     half = bytes((90, 90, 90, 0)) * (320 * 100)
     imitation.first_updates = [

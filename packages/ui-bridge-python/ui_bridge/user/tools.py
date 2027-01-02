@@ -96,7 +96,8 @@ def tools(width: int, height: int) -> list[dict[str, Any]]:
         ),
         _tool(
             "type",
-            "Type text on the keyboard. A newline presses Enter.",
+            "Type text on the keyboard. A newline presses Enter and a tab presses Tab. All of it is "
+            "typed before you see the next picture.",
             {"text": {"type": "string", "maxLength": 2000}, **_EXPECT},
         ),
         _tool(

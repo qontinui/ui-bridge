@@ -21,7 +21,7 @@ LOG = "log.jsonl"
 FRAMES = "frames"
 _HASH_KEY = "hash.key"
 
-#: What each tool's arguments may show. Typed text and keys are added as length and hash.
+#: What each tool's arguments may show. Typed text and keys are added as a length, long texts with a hash.
 _SHOWN_ARGS: dict[str, tuple[str, ...]] = {
     "look": (),
     "click": ("x", "y", "button", "double", "hold"),
@@ -33,6 +33,7 @@ _SHOWN_ARGS: dict[str, tuple[str, ...]] = {
     "wait": ("seconds", "until_screen_changes"),
     "report": ("outcome",),
 }
+_SHORTEST_HASHED = 8
 _HIDDEN_ARGS = {"type": "text", "key": "keys"}
 _SHOWN_FIELDS: dict[str, tuple[str, ...]] = {
     "start": ("event", "t", "width", "height"),
@@ -108,16 +109,23 @@ def published(folder: str | os.PathLike[str]) -> list[dict[str, Any]]:
     """
     The record of a run that may leave its folder.
 
-    Tool, place, times, how much of the screen changed, and refusals. Of typed text and keys only the
-    length and a hash, made with a random key that stays in the folder: two equal texts
-    of a run can be recognised, and nobody can find a text by trying. Never in it: free
+    Tool, place, times, how much of the screen changed, and refusals. Of typed text and keys
+    only the length. A typed text of 8 signs or more also has a hash, made with a random key
+    that stays in the folder: two equal texts of a run can be recognised, and nobody can find
+    a text by trying. Shorter ones have none, and after typing it is not said how much of the
+    screen changed: text entered sign by sign could be worked out from both. Never in it: free
     text, pictures, where on the screen something changed, or anything a refused call said.
     """
     key = (Path(folder) / _HASH_KEY).read_bytes()
     record = []
+    tool_of: dict[int, str] = {}
     for line in read_log(folder):
         shown = {name: line[name] for name in _SHOWN_FIELDS[line["event"]] if name in line}
         tool = line.get("tool")
+        if line["event"] == "call":
+            tool_of[line["n"]] = line["tool"]
+        elif tool_of.get(line.get("n", 0)) in _HIDDEN_ARGS:
+            shown.pop("changed", None)
         if tool in _SHOWN_ARGS:
             shown["tool"] = tool
             if line["event"] == "call":
@@ -125,7 +133,9 @@ def published(folder: str | os.PathLike[str]) -> list[dict[str, Any]]:
                 shown["args"] = {name: args[name] for name in _SHOWN_ARGS[tool] if name in args}
                 if tool in _HIDDEN_ARGS:
                     hidden: str = args[_HIDDEN_ARGS[tool]]
-                    digest = hmac.new(key, f"{tool}:{hidden}".encode(), hashlib.sha256)
-                    shown["args"] |= {"length": len(hidden), "hash": digest.hexdigest()}
+                    shown["args"]["length"] = len(hidden)
+                    if tool == "type" and len(hidden) >= _SHORTEST_HASHED:
+                        digest = hmac.new(key, hidden.encode(), hashlib.sha256)
+                        shown["args"]["hash"] = digest.hexdigest()
         record.append(shown)
     return record

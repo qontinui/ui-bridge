@@ -427,7 +427,8 @@ ui-bridge-user serve --socket /path/to/screen.sock --run /path/to/new-folder
 `serve` is an MCP server over stdio for a model session. It has nine tools: `look`, `click`,
 `move`, `drag`, `scroll`, `type`, `key`, `wait` and `report`. Every picture comes with a short
 code, and every input must name the code of the newest one. Otherwise it is refused and
-nothing is sent, so a model cannot send its next input before it has seen what the last one did.
+nothing is sent, so each input is chosen after a picture of what the last one did. One `type` can
+hold several lines and tabs, and all of it is typed before the next picture.
 
 - It runs on Linux and connects to a socket file only, never to a network address. Who may
   open the socket file decides who may use the screen.
@@ -436,7 +437,7 @@ nothing is sent, so a model cannot send its next input before it has seen what t
 - The run folder holds the pictures, the typed text and the model's own words. Only you can
   read it, and a folder inside a git checkout is refused. `ui_bridge.user.record.published(folder)`
   returns the record that may leave it: tools, places, times and how much of the screen changed,
-  with typed text and keys only as a length and a keyed hash.
+  with typed text and keys only as a length, and for a text of 8 signs or more a keyed hash.
 - There is no way to type a secret without writing it down. Do not let a model type one.
 
 Repeat the inputs of a run without a model. It stops, with exit code 3, when the screen does not
