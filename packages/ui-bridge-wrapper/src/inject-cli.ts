@@ -287,9 +287,14 @@ Exec (Variant A — one-shot; presence of any --exec/--exec-stdin selects this m
     visionAssert. Reports and queries (evaluateQuality, verifyNetworkStub, ...) are
     not checks: read their "result".
 
+    A WAIT that ended without what it waited for is an error too, with the code
+    WAIT_NOT_MET: waitForChange, waitForElementByCondition,
+    waitForElementRegistered, waitForNetworkRequest and waitForRouteChange.
+    (The idle waits and waitForSelector throw instead.)
+
     A failed action does NOT abort the actions after it. Every action runs, each
-    gets its line, and the process exits 1 at the end if ANY action failed or any
-    check did not pass (0 otherwise). This is the pre-existing behaviour of a thrown failure, kept
+    gets its line, and the process exits 1 at the end if ANY action failed, any
+    check did not pass or any wait was not met (0 otherwise). This is the pre-existing behaviour of a thrown failure, kept
     for a returned one so there is one convention rather than two — and it is
     what keeps the one-line-per-action contract intact for a caller that pairs
     N actions with N lines. A caller that wants stop-on-first-failure gets it by
@@ -361,8 +366,8 @@ Capture matrix (its own mode):
                                'getControlSnapshot {}'); a frame is captured beside
                                every getControlSnapshot in it. Prints one JSON line
                                per cell; exits 1 if any cell is not "captured".
-                               A check in the plan that does not pass makes its
-                               cell "incomplete".
+                               A check in the plan that does not pass, or a wait
+                               that is not met, makes its cell "incomplete".
                                Takes no --relay and no --screenshot. <dir> must be
                                empty or not exist yet: a non-empty one is refused,
                                never cleared. Directories it creates are 0700 and
@@ -1574,8 +1579,8 @@ export interface ExecLine {
  * names the frame to pair with an action, or `null` for none.
  *
  * Every action runs whatever happened to the ones before it. Returns `true` if
- * any action failed — thrown, returned, or a check that did not pass — or any requested frame was not
- * produced.
+ * any action failed — thrown, returned, a check that did not pass, or a wait
+ * that was not met — or any requested frame was not produced.
  */
 export async function executeActions(
   transport: ExecTransport,

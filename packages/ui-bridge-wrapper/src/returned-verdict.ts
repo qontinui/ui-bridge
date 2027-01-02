@@ -99,9 +99,46 @@ export function verdictError(action: string, result: unknown): CliActionError | 
 }
 
 /**
+ * The waits that answer a timeout as an ordinary result, each with how it says
+ * that what it waited for happened. `waitForIdle`, `waitForSignalIdle` and
+ * `waitForTargets` are not in it: they throw.
+ */
+const WAIT_MET: ReadonlyMap<string, (result: Record<string, unknown>) => boolean> = new Map([
+  ['waitForChange', (r) => r['changed'] === true],
+  ['waitForElementByCondition', (r) => r['matched'] === true],
+  ['waitForElementRegistered', (r) => isRecord(r['element'])],
+  ['waitForNetworkRequest', (r) => isRecord(r['request'])],
+  // A route change answers where it went; a timeout answers a `reason`.
+  ['waitForRouteChange', (r) => typeof r['to'] === 'string'],
+]);
+
+export const WAIT_ACTIONS: ReadonlySet<string> = new Set(WAIT_MET.keys());
+
+export const WAIT_NOT_MET_CODE = 'WAIT_NOT_MET';
+
+/** The error envelope of a wait that ended without what it waited for, or `null`. */
+export function waitError(action: string, result: unknown): CliActionError | null {
+  const met = WAIT_MET.get(action);
+  if (!met || (isRecord(result) && met(result))) return null;
+  const answer = isRecord(result) ? result : {};
+  const reason =
+    nonEmptyString(answer['reason']) ?? (answer['timedOut'] === true ? 'timeout' : null);
+  return {
+    code: WAIT_NOT_MET_CODE,
+    message: `${action}: the wait ended without what it waited for${reason ? ` (${reason})` : ''}`,
+    source: 'returned',
+  };
+}
+
+/**
  * The error of an action that came back without throwing, or `null`: it failed
- * (`success: false`), or it is a check of the page that did not pass.
+ * (`success: false`), it is a check of the page that did not pass, or it is a
+ * wait that ended without what it waited for.
  */
 export function actionError(action: string, result: unknown): CliActionError | null {
-  return returnedFailureError(action, result) ?? verdictError(action, result);
+  return (
+    returnedFailureError(action, result) ??
+    verdictError(action, result) ??
+    waitError(action, result)
+  );
 }

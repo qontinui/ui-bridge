@@ -185,6 +185,32 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)(
       expect(bad.lines.every((line) => line.result !== undefined)).toBe(true);
     }, 180_000);
 
+    it('exits 1 for each wait that ended without what it waited for, and 0 when all are met', async () => {
+      const wait = (action: string, payload: object) => [
+        '--exec',
+        `${action} ${JSON.stringify(payload)}`,
+      ];
+      const met = [
+        ...wait('waitForElementRegistered', { predicate: { id: 'dom-ok-button' } }),
+        ...wait('waitForElementByCondition', { selector: { id: 'dom-ok-button' } }),
+      ];
+      const notMet = [
+        ...wait('waitForChange', { timeout: 200 }),
+        ...wait('waitForElementByCondition', { selector: { id: 'nowhere' }, timeout_ms: 200 }),
+        ...wait('waitForElementRegistered', { predicate: { id: 'nowhere' }, timeoutMs: 200 }),
+        ...wait('waitForNetworkRequest', { url: '/never-requested', timeout: 200 }),
+        ...wait('waitForRouteChange', { toRoute: '/nowhere', timeoutMs: 200 }),
+      ];
+      const [good, bad] = await Promise.all([runBin(met), runBin(notMet)]);
+
+      expect(good.status, JSON.stringify(good.lines) + good.stderr).toBe(0);
+      expect(good.lines.map((line) => line.error)).toEqual([undefined, undefined]);
+
+      expect(bad.status, bad.stderr).toBe(1);
+      expect(bad.lines.map((line) => line.error?.code)).toEqual(Array(5).fill('WAIT_NOT_MET'));
+      expect(bad.lines.every((line) => line.result !== undefined)).toBe(true);
+    }, 180_000);
+
     it('--record-har leaves a private file with the page’s requests', async () => {
       const dir = mkdtempSync(join(tmpdir(), 'inject-har-'));
       try {
