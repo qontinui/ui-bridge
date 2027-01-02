@@ -4,6 +4,8 @@ import {
   actionError,
   returnedVerdict,
   VERDICT_ACTIONS,
+  WAIT_ACTIONS,
+  WAIT_NOT_MET_CODE,
   verdictError,
 } from '../src/returned-verdict.js';
 
@@ -147,6 +149,38 @@ describe('actionError', () => {
   });
 });
 
+describe('a wait that returns instead of throwing', () => {
+  const element = { id: 'save' };
+  it.each([
+    ['waitForChange', { changed: true, timestamp: 1 }],
+    ['waitForElementByCondition', { matched: true, element, waited_ms: 5 }],
+    ['waitForElementRegistered', { element, elapsedMs: 5 }],
+    ['waitForNetworkRequest', { request: { url: '/a' }, timestamp: 1 }],
+    ['waitForRouteChange', { from: '/', to: '/a', elapsedMs: 5 }],
+  ])('%s: nothing to report when it happened', (action, result) => {
+    expect(actionError(action, result)).toBeNull();
+  });
+  it.each([
+    ['waitForChange', { changed: false, timedOut: true }, 'timeout'],
+    ['waitForElementByCondition', { matched: false, waited_ms: 100 }, null],
+    ['waitForElementRegistered', { reason: 'timeout', elapsedMs: 100 }, 'timeout'],
+    ['waitForNetworkRequest', { timedOut: true, timestamp: 1 }, 'timeout'],
+    ['waitForRouteChange', { reason: 'timeout', elapsedMs: 100 }, 'timeout'],
+    ['waitForChange', undefined, null],
+  ])('%s: reports %j', (action, result, reason) => {
+    const suffix = reason ? ` (${reason})` : '';
+    expect(actionError(action, result)).toEqual({
+      code: WAIT_NOT_MET_CODE,
+      message: `${action}: the wait ended without what it waited for${suffix}`,
+      source: 'returned',
+    });
+  });
+  it('keeps the error of a wait that was refused', () => {
+    const refused = { success: false, error: 'predicate is required' };
+    expect(actionError('waitForElementRegistered', refused)?.message).toBe('predicate is required');
+  });
+});
+
 describe('the list of checks', () => {
   /** Named like a check, and not one: what they answer is not a verdict on the page. */
   const NOT_A_CHECK = new Set(['verifyNetworkStub']);
@@ -165,6 +199,16 @@ describe('the list of checks', () => {
       named.filter((action) => !VERDICT_ACTIONS.has(action) && !NOT_A_CHECK.has(action)),
       'a new command named like a check belongs in VERDICT_ACTIONS or in NOT_A_CHECK'
     ).toEqual([]);
+  });
+  it('decides about every page command that waits', () => {
+    /** These throw when what they wait for does not happen. */
+    const THROWING_WAITS = ['waitForIdle', 'waitForSignalIdle', 'waitForTargets'];
+    const source = readFileSync(
+      new URL('../../ui-bridge/src/react/commandHandlers.ts', import.meta.url),
+      'utf8'
+    );
+    const waits = [...source.matchAll(/^ {4}case '(waitFor\w*)'/gm)].map((match) => match[1]!);
+    expect(waits.sort()).toEqual([...WAIT_ACTIONS, ...THROWING_WAITS].sort());
   });
   it('leaves out commands that take expectations and answer no verdict', () => {
     expect(returnedVerdict('executeWithDiff', { expectStates: [{ outcome: {} }] })).toBeNull();
