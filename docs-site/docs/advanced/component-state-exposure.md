@@ -209,7 +209,12 @@ mechanism:
   `X-Caller-User-Id` reaches only its own tabs. So pin `?tabId=` on a polling diff, on a diff
   that passes `since`, and on the `GET /ai/snapshot` whose id you pass.
 
-- **`GET /control/changes/since`** — the push-based change log.
+- **`GET /control/changes/since`** — what each action changed, from the change
+  buffer: the entries recorded after `?since=` (ms), at most `?limit=` (default
+  100) of the newest. Start the buffer first with
+  `POST /ai/change-buffer/enable`; until then the read is refused
+  `UB-OBS-PRODUCER-NOT-RUN`. Over the relay, each tab's page keeps its own
+  buffer, so pin `?tabId=`.
 
 - **WebSocket events** — subscribe to `element:stateChanged`,
   `action:completed` and the rest. Note that there is **no**

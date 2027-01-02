@@ -559,20 +559,17 @@ describe('relay pageHealth handler', () => {
   });
 
   // These snapshots carry `timestamp: Date.now()` so the cache is INSIDE its
-  // 5 s TTL: only the stale flag, not age, can force the second fetch.
+  // 5 s TTL until `ageCache` is called.
   const freshSnap = () => ({
     timestamp: Date.now(),
     elements: [visibleEl('a', { x: 0.3, y: 0.3, width: 0.3, height: 0.3 })],
     components: [],
     workflows: [],
   });
-  const pushChange = (handlers: unknown) =>
-    (handlers as { __pushChangeEvent: (e: unknown) => void }).__pushChangeEvent({
-      type: 'mutation',
-      timestamp: Date.now(),
-    });
+  /** Moves the clock past the cache's 5 s TTL, which forces the second fetch. */
+  const ageCache = () => vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 6000);
 
-  it('within the cache TTL and with no change event, a second call does not refetch (control)', async () => {
+  it('within the cache TTL, a second call does not refetch (control)', async () => {
     const queue = vi.spyOn(relay, 'queueCommand').mockResolvedValue(freshSnap());
     const handlers = createRelayHandlers(relay);
     await handlers.pageHealth();
@@ -581,11 +578,11 @@ describe('relay pageHealth handler', () => {
     expect(res.data?.status).toBe('measured');
   });
 
-  it('a DOM change event within the cache TTL forces a refresh: a good one answers measured, not stale_input', async () => {
+  it('past the cache TTL a second call refetches: a good answer is measured, not stale_input', async () => {
     const queue = vi.spyOn(relay, 'queueCommand').mockResolvedValue(freshSnap());
     const handlers = createRelayHandlers(relay);
     await handlers.pageHealth();
-    pushChange(handlers);
+    ageCache();
     const res = await handlers.pageHealth();
     expect(queue).toHaveBeenCalledTimes(2);
     expect(res.data?.status).toBe('measured');
@@ -596,7 +593,7 @@ describe('relay pageHealth handler', () => {
     const handlers = createRelayHandlers(relay);
     await handlers.pageHealth();
     queue.mockResolvedValue({ timestamp: Date.now() });
-    pushChange(handlers);
+    ageCache();
     const res = await handlers.pageHealth();
     expect(queue).toHaveBeenCalledTimes(2);
     expect(res.data?.status === 'unknown' && res.data.unknown.code).toBe('stale_input');
