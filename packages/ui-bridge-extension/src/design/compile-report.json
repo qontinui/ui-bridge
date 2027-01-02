@@ -3,14 +3,14 @@
   "name": "ui-bridge-annotator",
   "groups": {
     "color": {
-      "state": "mixed",
-      "leaves": 34,
+      "state": "in_use",
+      "leaves": 33,
       "counts": {
         "declared": 0,
         "resolved": 0,
         "authored": 0,
         "derived": 0,
-        "undeclared": 1,
+        "undeclared": 0,
         "in_use": 33
       }
     },
@@ -117,7 +117,7 @@
     }
   },
   "identity": {
-    "state": "undeclared",
+    "state": "in_use",
     "system_fallbacks": [
       "color.role.link"
     ]
@@ -126,10 +126,6 @@
     {
       "path": "budgets.shell.max_pinned_share",
       "reason": "the kit's `short` condition needs it; conditions.css emits no `short` rule"
-    },
-    {
-      "path": "color.role.link",
-      "reason": "The extension shows no link."
     },
     {
       "path": "layout.breakpoint.md",
@@ -412,5 +408,8 @@
       "state": "in_use",
       "value": "#10b981"
     }
-  ]
+  ],
+  "without": {
+    "color.role.link": "The extension shows no link."
+  }
 }

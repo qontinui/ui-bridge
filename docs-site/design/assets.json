@@ -3,7 +3,8 @@
   "title": "UI Bridge",
   "framework": "docusaurus",
   "identity": {
-    "logo": "static/media/brand/logo.svg"
+    "logo": "static/media/brand/logo.svg",
+    "state": "in_use"
   },
   "files": [
     {
