@@ -289,6 +289,16 @@ export function readScrubbedText(
   return scrubContentByVerdict(raw, v);
 }
 
+/**
+ * The `name` attribute of a form or a field, for an answer that uses it as a
+ * key or an id. Inside a boundary it is `undefined`, not the sentinel: two
+ * private fields would share the sentinel as their key. The caller falls back
+ * to the element's id or its position.
+ */
+export function nameOutsideBoundary(el: HTMLElement | SVGElement): string | undefined {
+  return isContentRedacted(el) ? undefined : el.getAttribute('name') || undefined;
+}
+
 const REDACTION_BOUNDARY_SELECTOR = `[${BRIDGE_REDACT_ATTR}="true"]`;
 
 /**

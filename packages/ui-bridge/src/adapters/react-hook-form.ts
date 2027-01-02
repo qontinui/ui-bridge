@@ -46,6 +46,7 @@ import {
   scrubValueRequired,
   scrubContentByVerdict,
   closestRedactionBoundary,
+  nameOutsideBoundary,
   textExcludingBoundaries,
   REDACTED_VALUE,
 } from '../core/redaction';
@@ -244,7 +245,7 @@ export class ReactHookFormAdapter implements FormFrameworkAdapter {
       for (const form of forms) {
         const instance = this.findRHFInstanceInFiber(form);
         if (instance) {
-          const id = form.id || form.getAttribute('name') || `rhf-form-${idx}`;
+          const id = form.id || nameOutsideBoundary(form) || `rhf-form-${idx}`;
           instances.set(id, instance);
         }
         idx++;
@@ -335,7 +336,7 @@ export class ReactHookFormAdapter implements FormFrameworkAdapter {
 
     const fields: FormFieldState[] = [];
 
-    for (const [name, value] of Object.entries(values)) {
+    for (const [position, [name, value]] of Object.entries(values).entries()) {
       const error = errors[name];
       const touched = touchedFields[name] ?? false;
       const dirty = dirtyFields[name] ?? false;
@@ -351,7 +352,7 @@ export class ReactHookFormAdapter implements FormFrameworkAdapter {
       // CLOSED when `domField` is null (registered-but-unmounted).
       const verdict = domField ? verdictOf(domField) : verdictFailClosed();
       const fieldState: FormFieldState = {
-        id: name,
+        id: verdict.content ? domField?.id || `field-${position}` : name,
         label: scrubContentRequired(this.getFieldLabel(name, domField), verdict),
         type: domField?.type || 'text',
         value: scrubValueRequired(this.stringifyValue(value), verdict),

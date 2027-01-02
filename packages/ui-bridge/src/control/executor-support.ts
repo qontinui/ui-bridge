@@ -28,6 +28,7 @@ import {
 } from './action-wait';
 import type { ElementState, RegisteredElement } from '../core/types';
 import { isInteractionBlocked, readInteractionBlockers } from '../core/a11y';
+import { nameOutsideBoundary } from '../core/redaction';
 // Phase 2: the executor validates action params against the action's published
 // `paramSchema` before the handler runs. See `core/param-schema.ts` for the
 // documented subset and for why `warn` is the default mode.
@@ -196,7 +197,7 @@ export function requestFormSubmit(
         (el): el is ValidatableControl =>
           'validity' in el && !(el as ValidatableControl).validity.valid
       )
-      .map((el) => el.name || el.id || el.tagName.toLowerCase());
+      .map((el) => nameOutsideBoundary(el) || el.id || el.tagName.toLowerCase());
     return `form failed constraint validation (${invalid.join(', ') || 'unnamed field'}); submit was not dispatched`;
   }
   // The browser fires the TRUSTED `submit` synchronously inside
