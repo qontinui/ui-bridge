@@ -393,7 +393,7 @@ describe('executor: an id a scan dropped is stale, not never-registered', () => 
       errorCode: 'UB-STALE-ELEMENT',
       staleReason: 'detached',
     });
-  }, 60_000);
+  });
 
   it('an id no find handed out keeps UB-ELEM-NOT-FOUND, with the hint naming the rescan', async () => {
     const executor = createActionExecutor(getGlobalRegistry());
