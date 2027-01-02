@@ -118,7 +118,7 @@ describe('createUIBridgeHandler in a server runtime (no DOM, no XMLHttpRequest)'
     }
     expect(leaks).toEqual([]);
     expect(globalThis.fetch).toBe(originalFetch);
-  }, 60_000);
+  });
 });
 
 describe('network interceptors in a server runtime', () => {

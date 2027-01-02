@@ -586,7 +586,7 @@ describe('discardRest', () => {
         );
       }
       expect(outcomes.filter((o) => o !== '413')).toEqual([]);
-    }, 60_000);
+    });
   });
 
   describe('through an Express adapter, a client that reads its 413 and drops', () => {

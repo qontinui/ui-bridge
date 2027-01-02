@@ -84,7 +84,7 @@ describe('relay-handlers · a delivered command no result came back for', () => 
     expect((result as { suggestions?: string[] }).suggestions).toContain(
       'Ensure the app is open in a browser tab'
     );
-  }, 10_000);
+  });
 
   it('does not classify a command evicted from a full queue as a timeout', async () => {
     const relay = new CommandRelay({
