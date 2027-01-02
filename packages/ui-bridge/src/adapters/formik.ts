@@ -38,6 +38,7 @@
 
 import type { FormFieldState, FormState } from '../ai/types';
 import type { AdapterFieldError, FormFrameworkAdapter } from './types';
+import { adapterFieldId } from './field-id';
 import {
   verdictOf,
   verdictFailClosed,
@@ -345,7 +346,7 @@ export class FormikAdapter implements FormFrameworkAdapter {
       // element to test, so redact rather than ship a store value un-gated.
       const verdict = domField ? verdictOf(domField) : verdictFailClosed();
       const fieldState: FormFieldState = {
-        id: verdict.content ? domField?.id || `field-${position}` : name,
+        id: adapterFieldId(name, position, domField, verdict),
         label: scrubContentRequired(this.getFieldLabel(name, domField), verdict),
         type: domField?.type || 'text',
         value: scrubValueRequired(this.stringifyValue(value), verdict),
@@ -358,7 +359,8 @@ export class FormikAdapter implements FormFrameworkAdapter {
       };
 
       if (domField instanceof HTMLInputElement) {
-        if (domField.type === 'checkbox' || domField.type === 'radio') {
+        // Whether a private box is ticked is as private as its value.
+        if (!verdict.content && (domField.type === 'checkbox' || domField.type === 'radio')) {
           fieldState.checked = domField.checked;
         }
       }

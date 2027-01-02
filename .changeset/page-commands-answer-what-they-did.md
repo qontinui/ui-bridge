@@ -2,11 +2,18 @@
 '@qontinui/ui-bridge': minor
 ---
 
-Page commands answered over the relay say what they did, and what they could not do, as the in-process handlers already said.
+Page commands say what they did, and what they could not do. Each refusal named here has the same code over the relay and in process.
 
-- `getNetworkRequest`, `getElementStateStyles` and `getClipboard` answer `success: false` with a code when the request or element does not exist or the clipboard is denied (`UB-ACTION-REJECTED`), not a success that holds an `error`.
-- `fillForm` fills checkboxes, radios and selects, finds a field by its name or its id, and answers a `FillResult`. It is a failure when a field could not be filled, and its `error` names every such field. A value that a `<select>`, a checkbox or a radio group does not offer is refused, and the field keeps what it held. Checkboxes and radios are clicked, so a field that React controls follows.
-- `snapshotForms` and `diffForms` tell fields apart by form and field, count a radio group as one field that holds the chosen value, and report a ticked box. A changed field of the server's diff carries its `formId`.
+- `getNetworkRequest`, `getElementStateStyles` and `getClipboard` answer `success: false` with a code when the request or element does not exist or the clipboard is denied (`UB-ACTION-REJECTED`), not a success that holds an `error`. `setClipboard` uses the same codes. A page without a clipboard answers `UB-UNSUPPORTED-ACTION`.
+- `fillForm` fills checkboxes, radios and selects, finds a field by its registered id, its name or its element id, and answers a `FillResult`. `formId` names the form to stay inside. The answer is a failure when a field could not be filled, and its `error` names every such field. A value that a `<select>`, a checkbox or a radio group does not offer is refused, and so is a list that does not hold exactly one value for a single `<select>`; the field keeps what it held. An empty `fields` map is refused (`UB-VALIDATION-ERROR`). Checkboxes and radios are clicked, so a field that React controls follows.
+- `snapshotForms` and `diffForms` tell fields apart by form and field, count a radio group as one field that holds the chosen value, and report a ticked box. Forms that share an id are told apart by their order (`x`, `x#2`). A snapshot that does not say whether a box is ticked gives no `checked` change. A changed field of the server's diff carries its `formId`.
 - `waitForRouteChange` refuses an unknown `matchMode`, and `waitForElementByCondition` refuses a `selector` that names nothing. Before, the first ended on any route change and the second on any element.
 - `aiFind` honours `strict` over the relay.
 - `crossAppCompare` compares the two snapshots over the relay, and a request without both is refused.
+
+Breaking in this release:
+
+- `fillForm` in process answers `success: false` with `UB-ACTION-FAILED` when a field could not be filled. It used to answer a success whose `data.success` was `false`; `data` still holds the `FillResult`.
+- `fillForm` over the relay takes a registered id before a field's name, as in process.
+- `FormFieldDiff.formId` is required.
+- A radio group is one entry of a form snapshot, keyed by its `name`, that has the chosen value and no `checked`. In process it used to be one entry for each radio, keyed by the radio's `id`. Over the relay the entry held the last radio of the group.

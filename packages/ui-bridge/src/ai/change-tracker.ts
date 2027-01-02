@@ -272,6 +272,9 @@ export class ChangeTracker {
   private routeChangeListeners: Set<(event: { from: string; to: string; at: number }) => void> =
     new Set();
 
+  /** The tracker that carries on this one's change buffer, once it is replaced. */
+  private successor: ChangeTracker | undefined;
+
   // Last diff for categorization
   private lastDiff: SemanticDiff | null = null;
 
@@ -516,7 +519,7 @@ export class ChangeTracker {
 
     // 7. Store in buffer if enabled
     this.lastDiff = diff;
-    if (this.bufferEnabled) {
+    if (this.recordsChanges()) {
       this.appendToBuffer(diff, categorized?.category ?? this.categorizeChanges(diff).category);
     }
 
@@ -615,7 +618,7 @@ export class ChangeTracker {
           this.reachedVisible(baselineSnapshot, current, predicate, options?.scope)
         ) {
           this.lastDiff = diff;
-          if (this.bufferEnabled) {
+          if (this.recordsChanges()) {
             this.appendToBuffer(diff, this.categorizeChanges(diff).category);
           }
           return this.answer(diff);
@@ -649,7 +652,7 @@ export class ChangeTracker {
         this.reachedVisible(baselineSnapshot, current, predicate, options?.scope)
       ) {
         this.lastDiff = diff;
-        if (this.bufferEnabled) {
+        if (this.recordsChanges()) {
           this.appendToBuffer(diff, this.categorizeChanges(diff).category);
         }
         return this.answer(diff);
@@ -1850,9 +1853,11 @@ export class ChangeTracker {
 
   /**
    * Carry on the change buffer of the tracker this one replaces: its entries,
-   * and its recording if it was. The replaced tracker records no more.
+   * and its recording if it was. What the replaced tracker still has to record
+   * is recorded here.
    */
   continueBufferOf(previous: ChangeTracker): void {
+    previous.successor = this;
     this.changeBuffer = [...previous.changeBuffer, ...this.changeBuffer];
     this.bufferSequence = Math.max(this.bufferSequence, previous.bufferSequence);
     this.evictIfOverLimit();
@@ -1951,8 +1956,15 @@ export class ChangeTracker {
     return this.recentRouteChanges.filter((entry) => entry.at >= sinceMs);
   }
 
+  /** Whether a diff this tracker computes now is recorded, here or in the tracker that replaced it. */
+  private recordsChanges(): boolean {
+    return this.successor ? this.successor.recordsChanges() : this.bufferEnabled;
+  }
+
   /** Append a diff to the buffer */
   private appendToBuffer(diff: SemanticDiff, category: ChangeCategory): void {
+    // An action can still be running when its tracker is replaced.
+    if (this.successor) return this.successor.appendToBuffer(diff, category);
     if (!this.bufferEnabled) return;
 
     const entry: BufferedChange = {
