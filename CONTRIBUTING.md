@@ -325,6 +325,92 @@ still looks healthy — so before this check an `@example` importing one was
 reported as _verified_. `@qontinui/ui-bridge` shipped `"./discovery"` in
 precisely that state.
 
+### Adding a picture or changing a colour: docs site and extension
+
+`docs-site` and `packages/ui-bridge-extension` each have a `design/` folder:
+
+- `design/assets.json` lists the app's pictures, videos and fonts.
+- `design/language.dtcg.json` holds the named colours and typefaces, and some sizes.
+
+CI fails when a picture is not listed, or when a file generated from `design/`
+is out of date. Install the tool once, from the repository root. All commands
+below run from there too:
+
+```bash
+npm ci --prefix design/kit
+```
+
+**A new picture, or a new version of one**
+
+1. Put the file in the app's media folder, in `brand/`, `icons/`, `images/`,
+   `video/` or `fonts/`. A new version replaces the file at the same path.
+
+   | app       | media folder                              |
+   | --------- | ----------------------------------------- |
+   | docs site | `docs-site/static/media/`                 |
+   | extension | `packages/ui-bridge-extension/src/media/` |
+
+   The extension's own icons are the exception: they stay in
+   `packages/ui-bridge-extension/src/icons/`, where `manifest.json` names them.
+   `build.mjs` packs only those, so a picture in `src/media/` also needs a line
+   in its `copyStatic()`.
+
+2. Describe the file in the app's `design/assets.json`. A new file gets an entry
+   in `files` (an extension icon: in `framework_placed`, with `required_by`).
+   After replacing a picture, correct its entry too. `origin`, `licence` and
+   `ai_generated` must be true of this file, and CI refuses a new file while one
+   of them is not known. The path starts at the app's folder:
+
+   ```json
+   {
+     "path": "static/media/images/registry.png",
+     "category": "images",
+     "title": "Element registry",
+     "used_for": "Shows the registry in the getting started guide.",
+     "alt": "A list of registered elements",
+     "origin": "created",
+     "licence": "own",
+     "ai_generated": false
+   }
+   ```
+
+3. Run these in order. The tool reads only files git knows, so `git add` comes
+   first. `sync` fills in the hash and the size. For the docs site:
+
+   ```bash
+   git add docs-site/static/media
+   design/kit/node_modules/.bin/design-kit assets sync --root docs-site
+   design/kit/node_modules/.bin/design-kit compile --root docs-site
+   git add docs-site/design docs-site/src/design
+   npm run design:check -- docs-site
+   ```
+
+   For the extension:
+
+   ```bash
+   git add packages/ui-bridge-extension/src
+   design/kit/node_modules/.bin/design-kit assets sync --root packages/ui-bridge-extension
+   design/kit/node_modules/.bin/design-kit compile --root packages/ui-bridge-extension
+   git add packages/ui-bridge-extension/design packages/ui-bridge-extension/src/design
+   npm run design:check -- packages/ui-bridge-extension
+   ```
+
+**A colour, a typeface or a size**
+
+1. Look for the value in the app's `design/language.dtcg.json`. If it is there,
+   change its `$value`, and set its `source` to `declared` once the project's
+   owner has decided it. An old `in_use(<repository>@<commit>)` must not stay
+   beside a new value: it says that this value shipped at that commit, and no
+   check notices when that is false.
+2. Run the last three commands of the list above for that app: `compile`,
+   `git add`, `design:check`.
+
+Not every value is in that file. The docs site's dark mode colours are in
+`docs-site/src/css/custom.css`, and its theme (Infima) brings the rest. The
+extension's spacing, font weights and transition times are in its stylesheets
+and in `packages/ui-bridge-extension/src/content/styles.ts`. Change those where
+they are.
+
 ### PR Description
 
 - Clearly describe what the PR does
