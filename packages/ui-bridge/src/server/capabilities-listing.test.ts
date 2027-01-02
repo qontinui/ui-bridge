@@ -93,6 +93,15 @@ describe.each([
     }
   });
 
+  it('says what each read of the change buffer reads', async () => {
+    const endpoints = Object.values((await readListing()).categories).flatMap((c) => c.endpoints);
+    const text = (path: string) => endpoints.find((e) => e.path === path)!.description;
+    expect(text('/control/changes/since')).toContain('execute-with-diff');
+    for (const read of ['drain', 'size']) {
+      expect(text(`/ai/change-buffer/${read}`)).toMatch(/over the relay.*page mutations/i);
+    }
+  });
+
   it('describes POST /control/batch-execute with every step kind it runs', async () => {
     const listing = await readListing();
     const batch = Object.values(listing.categories)

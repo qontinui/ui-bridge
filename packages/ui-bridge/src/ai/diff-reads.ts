@@ -170,25 +170,28 @@ export async function structuredChangesRead(
 const DEFAULT_CHANGES_LIMIT = 100;
 
 /**
- * The newest `limit` changes the tracker's buffer recorded after `since`, left
- * in the buffer, each diff capped as a drain caps it. While the buffer is not
+ * The newest `limit` changes the tracker's buffer recorded at or after `since`,
+ * left in the buffer, each diff capped as a drain caps it, and how many older
+ * ones `limit` left out. `since` is inclusive: two changes can share a
+ * millisecond, so a caller that passes its newest `recordedAt` loses none, and
+ * drops the ones it has by `sequence`. While the buffer is not
  * enabled nothing records, so the answer is UNKNOWN.
  */
 export function changesSinceRead(
   tracker: ChangeTracker | null,
   { since = 0, limit = DEFAULT_CHANGES_LIMIT }: { since?: number; limit?: number }
-): { events: BufferEntry[]; count: number } | InstrumentUnavailable {
+): { events: BufferEntry[]; count: number; omitted: number } | InstrumentUnavailable {
   if (!tracker?.isBufferEnabled()) return noChangeBuffer();
-  const events = tracker
-    .peekBuffer()
-    .filter((entry) => entry.recordedAt > since)
-    .slice(-limit)
+  const recorded = tracker.peekBuffer().filter((entry) => entry.recordedAt >= since);
+  const omitted = Math.max(0, recorded.length - limit);
+  const events = recorded
+    .slice(omitted)
     .map((entry) =>
       'diff' in entry
         ? { ...entry, diff: capDiff(entry.diff, DEFAULT_DIFF_CONFIG.maxModifications) }
         : entry
     );
-  return { events, count: events.length };
+  return { events, count: events.length, omitted };
 }
 
 /** A registry element as a scope lookup reads it: its id and its host node. */

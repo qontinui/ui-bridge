@@ -1,7 +1,7 @@
 /**
  * The `GET /capabilities` listing: what a caller can ask of the SDK. Built from
- * the route table, so a route cannot be served without being advertised, nor
- * advertised without being served. Both handler sets answer it.
+ * the route table: every route in the route table is listed, and no other.
+ * Both handler sets answer it.
  */
 
 import { UI_BRIDGE_ROUTES } from './types';
@@ -113,11 +113,14 @@ const CATEGORIES: Record<string, CategoryEntry> = {
       getScopedDiff: 'Get diff scoped to element/region',
       summarizeDiff: 'Summarize diff within token budget',
       analyzeStructuredChanges: 'Analyze structured changes (tables, lists)',
-      enableChangeBuffer: 'Enable change buffer',
+      enableChangeBuffer:
+        'Enable the change buffer: record what each action run with a diff changed (see `GET /control/changes/since`) and, over the relay, the page mutations too (see drain)',
       disableChangeBuffer: 'Disable change buffer',
-      drainChangeBuffer: 'Drain buffered changes',
-      getChangeBufferSize: 'Get change buffer size',
-      getChangesSince: 'Get buffered changes since timestamp, without draining them',
+      drainChangeBuffer:
+        'Take the buffered changes out of the buffer. Over the relay these are the page mutations, and the entries that `GET /control/changes/since` answers stay',
+      getChangeBufferSize: 'Count what drain would answer: over the relay, the page mutations',
+      getChangesSince:
+        'Get what execute-with-diff actions changed since a timestamp (in process, wait-for-change too), without draining. An action run without a diff is not recorded',
       saveBookmark: 'Save snapshot bookmark',
       listBookmarks: 'List all bookmarks',
       getBookmark: 'Get bookmark by name',
@@ -353,8 +356,10 @@ const QUERY_PARAMS: Partial<Record<keyof UIBridgeServerHandlers, Record<string, 
     groupBy: "'fingerprint' | 'message' | 'source' (default 'fingerprint') — grouping strategy",
   },
   getChangesSince: {
-    since: 'number (epoch ms) — only changes recorded after this timestamp',
-    limit: 'number (default 100) — the newest changes to return',
+    since:
+      'number (epoch ms) — only changes recorded at or after this timestamp; drop the ones you have by `sequence`',
+    limit:
+      'number (default 100) — the newest changes to return; `omitted` counts the older ones left out',
   },
 };
 
