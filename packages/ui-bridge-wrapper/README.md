@@ -291,6 +291,12 @@ not checks and never set the exit code by what they find. An idle wait ends afte
 a streamed answer's last word; its rules are in the
 [cookbook](../ui-bridge/COOKBOOK.md#wait-until-the-page-is-done-waitforidle).
 
+**Waits and the exit code.** `waitForChange`, `waitForElementByCondition`,
+`waitForElementRegistered`, `waitForNetworkRequest` and `waitForRouteChange` answer
+a timeout as an ordinary `result`. One that ends without what it waited for puts an
+`error` with the code `WAIT_NOT_MET` beside it, and the process exits 1. The idle
+waits and `waitForSelector` throw instead.
+
 **Recording the traffic.** `--record-har <file>` writes the page's requests and
 answers to a HAR file when the browser closes. It holds cookies, tokens and answers
 in the clear. The file is `0600` and a directory it creates is `0700`; an earlier
