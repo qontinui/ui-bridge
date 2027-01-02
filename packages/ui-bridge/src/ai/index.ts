@@ -421,7 +421,11 @@ export { compareContent, DEFAULT_CONTENT_COMPARISON_CONFIG } from './content-com
 export type { ContentComparisonConfig } from './content-comparison';
 
 // Comparison Report
-export { generateComparisonReport, DEFAULT_COMPARISON_REPORT_CONFIG } from './comparison-report';
+export {
+  compareAppSnapshots,
+  generateComparisonReport,
+  DEFAULT_COMPARISON_REPORT_CONFIG,
+} from './comparison-report';
 export type { ComparisonReportConfig } from './comparison-report';
 
 // Design Inspector
