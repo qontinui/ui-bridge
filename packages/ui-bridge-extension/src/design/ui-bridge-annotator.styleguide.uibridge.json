@@ -79,18 +79,21 @@
         "path": "color.highlight.base",
         "name": "Blue",
         "used_for": "The frame around the selected element, the main button, and the field being edited.",
+        "state": "in_use",
         "value": "rgb(59, 130, 246)"
       },
       {
         "path": "color.status.unannotated",
         "name": "Orange",
         "used_for": "Marks an element that has no annotation yet.",
+        "state": "in_use",
         "value": "rgb(249, 115, 22)"
       },
       {
         "path": "color.status.annotated",
         "name": "Green",
         "used_for": "Marks an element that has an annotation, and a working connection.",
+        "state": "in_use",
         "value": "rgb(16, 185, 129)"
       }
     ],
