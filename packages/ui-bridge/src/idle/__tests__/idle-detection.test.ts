@@ -1363,6 +1363,14 @@ describe('CompositeIdleDetector', () => {
         /Signal not found: nope/
       );
 
+      // A signal unregistered while the wait runs is no longer counted.
+      composite.addSignal(createMockSignal('scene', 0.5, false));
+      const pending = composite.waitFor(['network', 'scene'], { timeout: 1000 });
+      await vi.advanceTimersByTimeAsync(60);
+      composite.removeSignal('scene');
+      await vi.advanceTimersByTimeAsync(60);
+      await expect(pending).resolves.toEqual({ network: expect.anything() });
+
       const result = await composite.waitFor(['network'], { timeout: 1000 });
       expect(result.network.idle).toBe(true);
     });
