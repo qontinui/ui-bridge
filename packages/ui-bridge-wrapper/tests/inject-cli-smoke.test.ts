@@ -61,50 +61,46 @@ afterAll(async () => {
 });
 
 describe.skipIf(!PLAYWRIGHT_AVAILABLE)('inject-cli smoke (real Chromium, injected runtime)', () => {
-  it(
-    'surfaces the login controls on a UI-Bridge-free page via the injected transport',
-    async () => {
-      // Build options exactly as the CLI would for a Variant-A exec run.
-      const args = parseArgs([
-        '--url',
-        baseUrl,
-        '--exec',
-        'getControlSnapshot {}',
-        '--ready-timeout',
-        '30000',
-      ]);
-      const options = buildTransportOptions(args);
-      expect(options.targetUrl).toBe(baseUrl);
+  it('surfaces the login controls on a UI-Bridge-free page via the injected transport', async () => {
+    // Build options exactly as the CLI would for a Variant-A exec run.
+    const args = parseArgs([
+      '--url',
+      baseUrl,
+      '--exec',
+      'getControlSnapshot {}',
+      '--ready-timeout',
+      '30000',
+    ]);
+    const options = buildTransportOptions(args);
+    expect(options.targetUrl).toBe(baseUrl);
 
-      const transport = createTransport({ kind: 'injected', options });
+    const transport = createTransport({ kind: 'injected', options });
 
-      // Mirror the CLI's passthrough registration for exec actions.
-      const passthrough = (action: string) => {
-        if (!transport.handlerRegistry.has(action)) {
-          transport.register(action, (params: unknown, ctx: unknown) =>
-            (ctx as { execute(a: string, p?: unknown): Promise<unknown> }).execute(action, params)
-          );
-        }
-      };
-
-      try {
-        await transport.ready();
-
-        passthrough('getControlSnapshot');
-        const snapshot = (await transport.dispatch('getControlSnapshot', {})) as unknown;
-        const snapText = JSON.stringify(snapshot).toLowerCase();
-        // The injected runtime should see the password field and the submit
-        // control on the page (goal confirmed ON THE PAGE).
-        expect(snapText).toContain('password');
-        expect(snapText).toContain('sign in');
-
-        passthrough('find');
-        const found = (await transport.dispatch('find', { text: 'Sign in' })) as unknown;
-        expect(JSON.stringify(found).toLowerCase()).toContain('sign in');
-      } finally {
-        await transport.close().catch(() => {});
+    // Mirror the CLI's passthrough registration for exec actions.
+    const passthrough = (action: string) => {
+      if (!transport.handlerRegistry.has(action)) {
+        transport.register(action, (params: unknown, ctx: unknown) =>
+          (ctx as { execute(a: string, p?: unknown): Promise<unknown> }).execute(action, params)
+        );
       }
-    },
-    60_000
-  );
+    };
+
+    try {
+      await transport.ready();
+
+      passthrough('getControlSnapshot');
+      const snapshot = (await transport.dispatch('getControlSnapshot', {})) as unknown;
+      const snapText = JSON.stringify(snapshot).toLowerCase();
+      // The injected runtime should see the password field and the submit
+      // control on the page (goal confirmed ON THE PAGE).
+      expect(snapText).toContain('password');
+      expect(snapText).toContain('sign in');
+
+      passthrough('find');
+      const found = (await transport.dispatch('find', { text: 'Sign in' })) as unknown;
+      expect(JSON.stringify(found).toLowerCase()).toContain('sign in');
+    } finally {
+      await transport.close().catch(() => {});
+    }
+  }, 60_000);
 });
