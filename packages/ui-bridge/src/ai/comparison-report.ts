@@ -353,3 +353,37 @@ export function generateComparisonReport(
 
   return report;
 }
+
+/** What `POST /ai/cross-app-compare` asks for. */
+export interface CompareAppSnapshotsRequest {
+  sourceSnapshot?: SemanticSnapshot;
+  targetSnapshot?: SemanticSnapshot;
+  sourceComponents?: ComponentInfo[];
+  targetComponents?: ComponentInfo[];
+}
+
+/**
+ * The cross-app comparison a request asks for, or why it asks for none: the
+ * answer of both transports. Component lists are compared when both are given.
+ */
+export function compareAppSnapshots(
+  request: CompareAppSnapshotsRequest
+): { ok: true; report: CrossAppComparisonReport } | { ok: false; message: string } {
+  const { sourceSnapshot, targetSnapshot, sourceComponents, targetComponents } = request ?? {};
+  if (!Array.isArray(sourceSnapshot?.elements) || !Array.isArray(targetSnapshot?.elements)) {
+    return {
+      ok: false,
+      message: 'crossAppCompare: sourceSnapshot and targetSnapshot must both be semantic snapshots',
+    };
+  }
+  return {
+    ok: true,
+    report: generateComparisonReport(
+      sourceSnapshot,
+      targetSnapshot,
+      sourceComponents && targetComponents
+        ? { config: { includeComponents: true }, sourceComponents, targetComponents }
+        : undefined
+    ),
+  };
+}

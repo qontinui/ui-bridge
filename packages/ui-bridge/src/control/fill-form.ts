@@ -8,6 +8,7 @@
 
 import type { FillResult, FillFieldResult } from '../core/types';
 import { findElementByIdentifier } from '../core/element-identifier';
+import { sdkDispatch } from '../core/sdk-dispatch';
 import { applyValueMutation } from './value-mutation';
 
 /**
@@ -113,14 +114,23 @@ export function fillSingleField(
   // Kept in the signature for call-site stability; prefixed `_` to satisfy lint.
   _clearFirst: boolean
 ): void {
-  // Handle checkboxes and radios with boolean values
-  if (
-    element instanceof HTMLInputElement &&
-    (element.type === 'checkbox' || element.type === 'radio')
-  ) {
-    const checked = typeof value === 'boolean' ? value : value === 'true';
+  if (isCheckable(element)) {
+    const checked = checkedStateFor(element, value);
     if (element.checked !== checked) {
       element.focus();
+      // React reads a checkbox or radio from its click, so press it where a
+      // press reaches the asked state: a press never unticks a radio, and a
+      // disabled control takes none.
+      if (!element.matches(':disabled') && (checked || element.type === 'checkbox')) {
+        sdkDispatch(() => element.click());
+        element.blur();
+        if (element.checked !== checked) {
+          throw new Error(
+            `The page did not let the ${element.type} be ${checked ? '' : 'un'}ticked`
+          );
+        }
+        return;
+      }
       element.checked = checked;
       element.dispatchEvent(new Event('input', { bubbles: true }));
       element.dispatchEvent(new Event('change', { bubbles: true }));
@@ -131,6 +141,12 @@ export function fillSingleField(
 
   // Handle select elements
   if (element instanceof HTMLSelectElement) {
+    const wanted = Array.isArray(value) ? value : [String(value)];
+    const offered = new Set(Array.from(element.options, (option) => option.value));
+    const unknown = wanted.filter((v) => !offered.has(v));
+    if (unknown.length > 0) {
+      throw new Error(`No option has the value ${unknown.map((v) => `"${v}"`).join(', ')}`);
+    }
     element.focus();
 
     if (element.multiple && Array.isArray(value)) {
@@ -160,4 +176,62 @@ export function fillSingleField(
   }
 
   throw new Error(`Unsupported element type for fill: ${element.tagName.toLowerCase()}`);
+}
+
+function isCheckable(element: Element): element is HTMLInputElement {
+  return (
+    element instanceof HTMLInputElement && (element.type === 'checkbox' || element.type === 'radio')
+  );
+}
+
+/**
+ * The ticked state `value` asks of a checkbox or radio: a boolean (or its
+ * spelling), or the control's own value, which ticks it.
+ */
+function checkedStateFor(element: HTMLInputElement, value: string | boolean | string[]): boolean {
+  if (typeof value === 'boolean') return value;
+  if (Array.isArray(value)) {
+    if (value.every((v) => v === element.value)) return value.length > 0;
+  } else {
+    if (value === element.value || value === 'true') return true;
+    if (value === 'false') return false;
+  }
+  throw new Error(
+    `The ${element.type} takes true, false or its own value, not ${JSON.stringify(value)}`
+  );
+}
+
+/**
+ * Fill the control(s) one field of a form consists of: a single control, the
+ * radio that has the value, or the boxes of a checkbox group whose values are
+ * listed. Returns the control that holds the field's validity.
+ */
+export function fillControls(
+  controls: Array<HTMLElement | SVGElement>,
+  value: string | boolean | string[]
+): HTMLElement | SVGElement {
+  // A hidden input beside a box of the same name is the value sent when the box
+  // is not ticked; the field the user fills is the box.
+  const visible = controls.filter((c) => !(c instanceof HTMLInputElement && c.type === 'hidden'));
+  const [first, ...rest] = visible.length > 0 ? visible : controls;
+  if (rest.length === 0 || !isCheckable(first)) {
+    fillSingleField(first, value, true);
+    return first;
+  }
+
+  const group = visible.filter(isCheckable);
+  const wanted = Array.isArray(value) ? value : [String(value)];
+  const unknown = wanted.filter((v) => !group.some((box) => box.value === v));
+  if (unknown.length > 0 || (first.type === 'radio' && wanted.length !== 1)) {
+    throw new Error(`The ${first.type} group has no choice ${JSON.stringify(value)}`);
+  }
+  for (const box of group) {
+    const chosen = wanted.includes(box.value);
+    // A radio is released by the choice of another, and one value given alone
+    // ticks its box without clearing the rest.
+    if (chosen || (box.type === 'checkbox' && Array.isArray(value))) {
+      fillSingleField(box, chosen, true);
+    }
+  }
+  return first;
 }
