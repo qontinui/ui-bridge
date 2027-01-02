@@ -287,6 +287,7 @@
       "path": "color.primary.base",
       "name": "Blue",
       "used_for": "The banner on the front page, links, and the current page in the menus.",
+      "state": "in_use",
       "value": "#2563eb"
     }
   ]
