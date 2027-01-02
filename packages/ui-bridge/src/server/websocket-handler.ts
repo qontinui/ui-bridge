@@ -27,6 +27,7 @@ import {
   type AwaitWorkflowVerdictOptions,
 } from '../control/workflow-command-answer';
 import { eventSubject } from './event-subject';
+import { SDK_VERSION } from './sdk-version';
 
 /**
  * WebSocket-like interface for compatibility
@@ -65,11 +66,6 @@ interface ConnectedClient {
 function generateId(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 11)}`;
 }
-
-/**
- * UI Bridge server version
- */
-const VERSION = '0.1.0';
 
 /**
  * WebSocket handler for UI Bridge server
@@ -189,7 +185,7 @@ export class UIBridgeWSHandler {
       type: 'welcome',
       timestamp: Date.now(),
       payload: {
-        version: VERSION,
+        version: SDK_VERSION,
         features: {
           renderLog: true,
           control: true,

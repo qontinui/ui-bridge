@@ -74,6 +74,7 @@ import {
   type ElementProjectionRequest,
 } from '../core/element-projection';
 import { buildCapabilities } from './capabilities';
+import { SDK_VERSION } from './sdk-version';
 import { isPageSentinelId, pageSentinelState, resolvePageSentinel } from '../core/page-sentinel';
 import { diagnoseSnapshotPageHealth } from './page-health';
 import {
@@ -6441,7 +6442,7 @@ export function createHandlers(
     // =========================================================================
 
     getCapabilities: async (): Promise<APIResponse<CapabilitiesResponse>> =>
-      success(buildCapabilities('0.3.0')),
+      success(buildCapabilities(SDK_VERSION)),
 
     // =========================================================================
     // Specs

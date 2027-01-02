@@ -1616,7 +1616,7 @@ export interface FillFormRequest {
   formId?: string;
   /** Whether to trigger validation after filling (default: true) */
   triggerValidation?: boolean;
-  /** Whether to clear existing values first (default: true) */
+  /** Whether a text field is cleared before it is filled (default: true) */
   clearFirst?: boolean;
 }
 

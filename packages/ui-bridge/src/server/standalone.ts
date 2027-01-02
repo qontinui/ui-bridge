@@ -28,6 +28,7 @@ import {
 } from './request-body';
 import { queryValue, readRouteQuery } from './request-query';
 import type { BridgeEvent } from '../core';
+import { SDK_VERSION } from './sdk-version';
 
 /**
  * Standalone server configuration
@@ -342,7 +343,7 @@ export class StandaloneServer {
       // Include UI Bridge metadata for app discovery
       if (this.config.appInfo) {
         const uiBridge: Record<string, unknown> = {
-          version: '0.3.0',
+          version: SDK_VERSION,
           ...this.config.appInfo,
           capabilities: this.getCapabilities(),
         };
