@@ -282,7 +282,10 @@ function controlsOfField(
   const standsForGroup = own && isCheckable(own) && own.name === key && typeof value !== 'boolean';
   if (own && !standsForGroup) return [own];
 
-  const scope = form ?? (own ? document : (document.querySelector('form') ?? document));
+  // The rest of a group is in the same root as the registered control, which can
+  // be a shadow root. A connected element's root is a document or a shadow root.
+  const ownRoot = own?.getRootNode() as Document | ShadowRoot | undefined;
+  const scope = form ?? ownRoot ?? document.querySelector('form') ?? document;
   const byName = scope.querySelectorAll<FormControl>(
     ['input', 'select', 'textarea'].map((tag) => `${tag}[name="${cssStringBody(key)}"]`).join(', ')
   );
