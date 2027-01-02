@@ -2,10 +2,9 @@
  * @vitest-environment jsdom
  *
  * Content and media discovery have their own gates. Both must keep a
- * `data-bridge-invisible` subtree out of the registry, and refuse an element
- * before they read its style or layout. jsdom lays out nothing, so each element
- * gets a box from a stubbed `getBoundingClientRect`; that stub and a
- * `getComputedStyle` spy record every element read.
+ * `data-bridge-invisible` subtree out of the registry. jsdom lays out nothing,
+ * so each element gets a box from a stubbed `getBoundingClientRect`; that stub
+ * and a `getComputedStyle` spy record every element the gates read.
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
@@ -67,33 +66,20 @@ afterEach(() => {
   document.body.innerHTML = '';
 });
 
-describe('the discovery gates refuse before they read layout', () => {
-  it.each([
-    ['content under data-bridge-invisible', () => hidden(make('p', {}, 'Banner text'))],
-    ['a text-less content candidate', () => make('p')],
-    ['a control that is also a content candidate', () => make('li', { role: 'button' }, 'Go')],
-  ])('content: %s', (_name, build) => {
-    const root = build();
-    document.body.append(root);
-    const el = root.matches('div') ? (root.firstElementChild as HTMLElement) : root;
+describe('the discovery gates refuse a data-bridge-invisible element before reading it', () => {
+  it('content', () => {
+    const p = make('p', {}, 'Banner text');
+    document.body.append(hidden(p));
 
-    expect(shouldRegisterContent(el)).toBe(false);
-    expect(read.has(el)).toBe(false);
+    expect(shouldRegisterContent(p)).toBe(false);
+    expect(read.has(p)).toBe(false);
   });
 
-  it('media: under data-bridge-invisible', () => {
+  it('media', () => {
     const img = make('img', { alt: 'Banner' });
     document.body.append(hidden(img));
 
     expect(shouldRegisterMedia(img, {}, () => false)).toBe(false);
-    expect(read.has(img)).toBe(false);
-  });
-
-  it('media: already registered', () => {
-    const img = make('img', { alt: 'Logo' });
-    document.body.append(img);
-
-    expect(shouldRegisterMedia(img, {}, () => true)).toBe(false);
     expect(read.has(img)).toBe(false);
   });
 });
@@ -106,8 +92,12 @@ describe('a data-bridge-invisible subtree gets no row', () => {
       make('button', {}, 'Dismiss'),
     ];
     for (const el of invisible) document.body.append(hidden(el));
-    const shown = make('p', {}, 'Page text');
-    document.body.append(shown);
+    const shown = [
+      make('p', {}, 'Page text'),
+      make('img', { alt: 'Page image' }),
+      make('button', {}, 'Save'),
+    ];
+    document.body.append(...shown);
     return { invisible, shown };
   };
 
@@ -117,9 +107,13 @@ describe('a data-bridge-invisible subtree gets no row', () => {
     document.body.append(hidden(card));
     render(<Harness />);
 
-    await vi.waitFor(() => expect(rowOf(shown)).toBeDefined(), { timeout: 3000 });
-    // Media registers on its own debounce.
-    await new Promise((resolve) => setTimeout(resolve, 400));
+    // One visible element of each kind proves each scanner has run.
+    await vi.waitFor(
+      () => {
+        for (const el of shown) expect(rowOf(el)).toBeDefined();
+      },
+      { timeout: 3000 }
+    );
     for (const el of [...invisible, card]) expect(rowOf(el)).toBeUndefined();
   });
 
@@ -128,7 +122,7 @@ describe('a data-bridge-invisible subtree gets no row', () => {
 
     seedRegistryFromDom(mockRegistry);
 
-    expect(rowOf(shown)).toBeDefined();
+    for (const el of shown) expect(rowOf(el)).toBeDefined();
     for (const el of invisible) expect(rowOf(el)).toBeUndefined();
   });
 });

@@ -272,6 +272,12 @@ function passesContentGate(
     return false;
   }
 
+  // Must be visible. Before the text and noise checks: those can change without
+  // a rescan, and this read is what notes a faded ancestor for the watch.
+  if (!isContentVisible(element, readOwnOpacity)) {
+    return false;
+  }
+
   // Must have text content meeting minimum length
   const text = element.textContent?.trim() || '';
   if (text.length < minTextLength) {
@@ -296,9 +302,7 @@ function passesContentGate(
     }
   }
 
-  // Must be visible. Last, because it is the one check that reads computed
-  // style and layout: an element refused above must not cost that read.
-  return isContentVisible(element, readOwnOpacity);
+  return true;
 }
 
 /**

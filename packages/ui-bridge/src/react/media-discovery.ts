@@ -203,6 +203,11 @@ function passesMediaGate(
     return false;
   }
 
+  // Must be visible (with exceptions for loading images)
+  if (!isMediaVisible(element, readOwnOpacity)) {
+    return false;
+  }
+
   // Skip interactive elements — they're handled by interactive discovery
   if (isInteractiveElement(element)) {
     return false;
@@ -217,13 +222,7 @@ function passesMediaGate(
     }
   }
 
-  if (isRegistered(element)) {
-    return false;
-  }
-
-  // Must be visible (with exceptions for loading images). Last, because it
-  // reads computed style and layout: an element refused above must not cost that.
-  return isMediaVisible(element, readOwnOpacity);
+  return !isRegistered(element);
 }
 
 /** Whether `element` paints a CSS `url(...)` background image. */

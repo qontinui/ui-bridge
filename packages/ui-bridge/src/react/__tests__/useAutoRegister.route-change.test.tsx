@@ -435,6 +435,25 @@ describe('useAutoRegister: a client route change hands a shared id to the live n
     expect(registry.getElement('shell.nav.link-products')).toBeUndefined();
   });
 
+  it('a semantic card that became data-bridge-invisible does not take the id when it frees', async () => {
+    const holder = header('Old');
+    const holderPage = page(holder);
+    document.body.appendChild(holderPage);
+    registry.registerElement('shell.header.product', holder, { origin: 'auto' });
+    const live = header('New');
+    document.body.appendChild(page(live));
+    render(<Harness />);
+    // No observable: the card waits while the holder holds the id.
+    await flush();
+    live.setAttribute('data-bridge-invisible', 'true');
+    holderPage.remove();
+    registry.unregisterElement('shell.header.product', undefined, holder);
+    document.body.appendChild(document.createElement('span'));
+    // Stays put: still not registered once the passes have run.
+    await flush();
+    expect(registry.getElement('shell.header.product')).toBeUndefined();
+  });
+
   it('T6e an identical sibling appended in a later flush is indistinguishable from a swap: it takes the plain id', async () => {
     const list = document.createElement('div');
     const first = navLink('Edit');

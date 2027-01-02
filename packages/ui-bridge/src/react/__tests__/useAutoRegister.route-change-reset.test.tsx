@@ -388,6 +388,19 @@ describe('useAutoRegister: a route-change reset re-evaluates only its own rows',
     expect(registry.getElement('page.classed')).toBeUndefined();
   });
 
+  it('a semantic card that became data-bridge-invisible is released by the reset', async () => {
+    const card = document.createElement('div');
+    card.setAttribute('data-ui-bridge-content', 'page.card');
+    card.textContent = 'Card';
+    document.body.appendChild(card);
+    render(<AutoHarness />);
+    await waitForScan(() => expect(registry.getElement('page.card')?.element).toBe(card));
+
+    card.setAttribute('data-bridge-invisible', 'true');
+    routeChange();
+    expect(registry.getElement('page.card')).toBeUndefined();
+  });
+
   it('R10 a heading re-texted in place is re-registered under its current id', async () => {
     const heading = document.createElement('h1');
     heading.textContent = 'Products';
