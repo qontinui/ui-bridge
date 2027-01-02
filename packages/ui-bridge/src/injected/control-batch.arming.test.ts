@@ -96,7 +96,7 @@ describe('injected execute("controlBatch") · runs the batch in the page', () =>
     // The snapshot step is the dispatcher's own `getControlSnapshot`.
     const snapshot = batch.results[2].data as { elements: Array<{ id: string }> };
     expect(snapshot.elements.map((e) => e.id)).toContain(GO);
-  }, 30_000);
+  });
 
   it('a step on an unknown id answers ELEMENT_NOT_FOUND inside the step, and the batch fails', async () => {
     const api = await bootRuntime();
@@ -120,7 +120,7 @@ describe('injected execute("controlBatch") · runs the batch in the page', () =>
     expect(answer.success).toBe(false);
     expect(answer.failureDetails.errorCode).toBe('ELEMENT_NOT_FOUND');
     expect(clicks).toBe(0);
-  }, 30_000);
+  });
 });
 
 /**
@@ -221,7 +221,7 @@ describe('injected execute("controlBatch") · runs component actions in the page
     expect(batch.results[2].data).toMatchObject({
       scenes: [{ sceneId: 'city', provenance: { frame: 4 } }],
     });
-  }, 30_000);
+  });
 
   it('a refused action fails its step with its own code, and the batch stops there', async () => {
     const injected = await bootScene();
@@ -250,7 +250,7 @@ describe('injected execute("controlBatch") · runs component actions in the page
     });
     // The step after the refusal never ran.
     expect(calls).toEqual([{ action: 'time.step', params: { n: 1 } }]);
-  }, 30_000);
+  });
 
   it('a step on an unknown component answers inside the step, and the batch fails', async () => {
     const injected = await bootScene();
@@ -268,7 +268,7 @@ describe('injected execute("controlBatch") · runs component actions in the page
       code: 'UB-ELEM-NOT-FOUND',
     });
     expect(calls).toEqual([]);
-  }, 30_000);
+  });
 
   it.each([
     [
@@ -294,8 +294,7 @@ describe('injected execute("controlBatch") · runs component actions in the page
       ]);
       expect(batch.results[0].error).toContain(problem);
       expect(calls).toEqual([{ action: 'time.freeze', params: {} }]);
-    },
-    30_000
+    }
   );
 
   it('a step with no componentId fails as that step, and the batch stops there by default', async () => {
@@ -319,7 +318,7 @@ describe('injected execute("controlBatch") · runs component actions in the page
     expect(batch.results[0].error).toContain('"componentId" is missing');
     // The step after the malformed one never ran, and the malformed one ran nothing.
     expect(calls).toEqual([]);
-  }, 30_000);
+  });
 
   it('requestId and timeoutMs reach the executor, which is their one validator', async () => {
     const injected = await bootScene();
@@ -335,7 +334,7 @@ describe('injected execute("controlBatch") · runs component actions in the page
     // A negative timeout is the executor's refusal: it ran nothing.
     expect(batch.results[1]).toMatchObject({ success: false, code: 'UB-VALIDATION-ERROR' });
     expect(calls).toEqual([{ action: 'time.freeze', params: {} }]);
-  }, 30_000);
+  });
 
   /**
    * A drawer whose actions each reveal a panel and DECLARE that they do. The
@@ -399,5 +398,5 @@ describe('injected execute("controlBatch") · runs component actions in the page
     expect(document.querySelector('[data-testid="panel-b"]')).not.toBeNull();
     // Unset, a declared effect verifies by itself.
     expect(verified(2)).toBe('Confirmed');
-  }, 30_000);
+  });
 });

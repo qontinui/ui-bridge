@@ -193,7 +193,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)(
       const row4 = rows.find((r) => r.id === 'row4')!;
       expect(row4.clip).toMatchObject({ top: -32 });
       expect(row4.clip).not.toHaveProperty('bottom');
-    }, 60_000);
+    });
 
     it('the edge a container scrolls from: top, right to left, and a reversed column', async () => {
       const page = await openPage(
@@ -225,7 +225,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)(
         msg2: 'passed',
         msg3: 'passed',
       });
-    }, 60_000);
+    });
 
     it('containing blocks, inline boxes and contain: paint', async () => {
       const page = await openPage(
@@ -247,7 +247,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)(
         contained: 'unknown',
         wide: 'failed',
       });
-    }, 60_000);
+    });
 
     it('overflow on a table row or row group clips nothing; on a cell it does', async () => {
       const cell = (id: string) =>
@@ -267,7 +267,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)(
         incssrow: 'unknown',
         incell: 'failed',
       });
-    }, 60_000);
+    });
 
     it('content-visibility clips by its paint containment', async () => {
       const page = await openPage(
@@ -281,7 +281,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)(
       );
       const rows = await agree(page, { pastauto: 'failed', pastvisible: 'unknown' });
       expect(rows[0].clip.by_x).toContain('content-visibility: auto');
-    }, 60_000);
+    });
 
     it("a contained body keeps its own overflow; an uncontained one's is the viewport's", async () => {
       for (const [root, body, outcome] of [
@@ -303,7 +303,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)(
         );
         await agree(page, { wide: outcome });
       }
-    }, 60_000);
+    });
 
     it('an element in an open shadow root is measured, after the document’s own', async () => {
       const page = await openPage(
@@ -321,7 +321,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)(
       expect(clips.shadowed).toMatchObject({ left: 8, right: 58 });
       expect(clips.twin).toEqual({});
       await page.close();
-    }, 60_000);
+    });
 
     it('the padding edge, to the pixel, and scaled', async () => {
       const page = await openPage(
@@ -353,7 +353,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)(
         scaledclip2: 'unknown',
         scaledover: 'failed',
       });
-    }, 60_000);
+    });
 
     it('a scrollbar or a reserved gutter on the left or the top', async () => {
       const page = await openPage(
@@ -386,7 +386,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)(
         guttersv: 'unknown',
         gutteredtop: 'passed',
       });
-    }, 60_000);
+    });
 
     it('an unregistered wrapper clips, though no snapshot row names it', async () => {
       const page = await openPage(
@@ -400,7 +400,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)(
       const rows = await agree(page, { panel: 'unknown', cut: 'failed' });
       expect(rows[1].clip.right).toBe(108);
       expect(rows[1].clip.by_x).toContain('the horizontal clip of <div.viewport>');
-    }, 60_000);
+    });
 
     it('a display: none child keeps nothing to compare, whatever box its row cached', async () => {
       const page = await openPage(
@@ -423,7 +423,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)(
           evalInputFromVisionCoreSnapshot({ elements: [rows[0], unmeasured] })
         ).outcome
       ).toBe('failed');
-    }, 60_000);
+    });
 
     it('the first element wins on a duplicate id, and an empty id is no id', async () => {
       const page = await openPage(
@@ -435,7 +435,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)(
       expect(Object.keys(clips)).toEqual(['twin']);
       expect(clips.twin).toMatchObject({ left: 8, right: 58 });
       await page.close();
-    }, 60_000);
+    });
 
     it('overflow-clip-margin, an svg and a nested svg are cut where Chromium stops painting', async () => {
       // Each case is one clipping box `#c` holding red content far past it on
@@ -628,6 +628,6 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)(
       );
       expect(clipOfRow('turned-near').by_y).toContain('(overflow-x: auto), whose top edge');
       expect(clipOfRow('back-near').by_y).toContain('(overflow-x: auto), whose bottom edge');
-    }, 60_000);
+    });
   }
 );

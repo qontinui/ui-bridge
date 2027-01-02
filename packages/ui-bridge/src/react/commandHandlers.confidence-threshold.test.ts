@@ -17,36 +17,32 @@ describe('relay — a caller confidenceThreshold', () => {
     ['aiExecute', {}],
     ['aiExecute', { withDiff: true }],
     ['executeWithDiff', {}],
-  ])(
-    '%s %j refuses a click whose match cannot meet it',
-    async (command, extra) => {
-      const button = document.createElement('button');
-      button.textContent = 'Publish';
-      let clicks = 0;
-      button.addEventListener('click', () => clicks++);
-      document.body.appendChild(button);
-      const registry = getGlobalRegistry();
-      registry.registerElement('publish-button', button, {
-        type: 'button',
-        label: 'Publish',
-        actions: ['click'],
-      });
-      const bridge: BridgeAccess = {
-        elements: registry.getAllElements(),
-        components: [],
-        workflows: [],
-        getElement: (id) => registry.getElement(id),
-      };
+  ])('%s %j refuses a click whose match cannot meet it', async (command, extra) => {
+    const button = document.createElement('button');
+    button.textContent = 'Publish';
+    let clicks = 0;
+    button.addEventListener('click', () => clicks++);
+    document.body.appendChild(button);
+    const registry = getGlobalRegistry();
+    registry.registerElement('publish-button', button, {
+      type: 'button',
+      label: 'Publish',
+      actions: ['click'],
+    });
+    const bridge: BridgeAccess = {
+      elements: registry.getAllElements(),
+      components: [],
+      workflows: [],
+      getElement: (id) => registry.getElement(id),
+    };
 
-      const result = (await executeCommand(
-        command,
-        { instruction: 'click Publish', confidenceThreshold: 1.01, settleTimeout: 200, ...extra },
-        bridge
-      )) as { success?: boolean; error?: string };
+    const result = (await executeCommand(
+      command,
+      { instruction: 'click Publish', confidenceThreshold: 1.01, settleTimeout: 200, ...extra },
+      bridge
+    )) as { success?: boolean; error?: string };
 
-      expect(result).toMatchObject({ success: false, error: 'Best match confidence too low' });
-      expect(clicks).toBe(0);
-    },
-    30_000
-  );
+    expect(result).toMatchObject({ success: false, error: 'Best match confidence too low' });
+    expect(clicks).toBe(0);
+  });
 });

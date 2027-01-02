@@ -414,7 +414,7 @@ describe('relay executeWithDiff · the same ChangeTracker result as the direct t
       status: 'measured',
       value: { notEnteredWithinMs: 100 },
     });
-  }, 30_000);
+  });
 
   it('legacy flat elementId/action fields still drive the action', async () => {
     const result = (await executeCommand(
@@ -476,7 +476,7 @@ describe('relay aiExecute withDiff · the shared tracker path', () => {
       status: 'measured',
       value: { enteredAtMs: expect.any(Number) },
     });
-  }, 30_000);
+  });
 
   it('a failed action is success:false with an error, and an OUTER failure through relayCommand', async () => {
     const payload = {
@@ -498,7 +498,7 @@ describe('relay aiExecute withDiff · the shared tracker path', () => {
     const viaRelay = await handlers.aiExecute!(payload);
     expect(viaRelay.success).toBe(false);
     expect(String(viaRelay.error).length).toBeGreaterThan(0);
-  }, 30_000);
+  });
 
   it('plain aiExecute over the relay: a failed action is already an OUTER failure', async () => {
     const handlers = createRelayHandlers(relayRunningTheDispatcher());
@@ -508,7 +508,7 @@ describe('relay aiExecute withDiff · the shared tracker path', () => {
 
     const ok = await handlers.aiExecute!({ instruction: 'click Publish' });
     expect(ok.success).toBe(true);
-  }, 30_000);
+  });
 
   it('plain aiExecute: hover and unhover run the real element action, not a silent no-op', async () => {
     const card = document.createElement('div');
@@ -540,7 +540,7 @@ describe('relay aiExecute withDiff · the shared tracker path', () => {
     } finally {
       card.remove();
     }
-  }, 30_000);
+  });
 
   it('plain aiExecute: a parsed scroll direction reaches the scroll action', async () => {
     const list = document.createElement('div');
@@ -572,7 +572,7 @@ describe('relay aiExecute withDiff · the shared tracker path', () => {
     } finally {
       list.remove();
     }
-  }, 30_000);
+  });
 
   it('plain aiExecute: a bare "scroll down" scrolls the page, not an element named "down"', async () => {
     // A "Download" element is the fuzzy match a search for "down" would pick.
@@ -602,7 +602,7 @@ describe('relay aiExecute withDiff · the shared tracker path', () => {
       windowScroll.mockRestore();
       dl.remove();
     }
-  }, 30_000);
+  });
 
   it('plain aiExecute: "scroll to X" scrolls X into view', async () => {
     const footer = document.createElement('div');
@@ -628,7 +628,7 @@ describe('relay aiExecute withDiff · the shared tracker path', () => {
     } finally {
       footer.remove();
     }
-  }, 30_000);
+  });
 
   it('plain aiExecute: a wait instruction is refused, not reported as done', async () => {
     const result = (await executeCommand(
@@ -638,7 +638,7 @@ describe('relay aiExecute withDiff · the shared tracker path', () => {
     )) as Record<string, unknown>;
     expect(result.success).toBe(false);
     expect(result.errorCode).toBe('ACTION_REJECTED');
-  }, 30_000);
+  });
 });
 
 describe('relay executeWithDiff · inputs: idle detector, network, one tracker, no inner settle', () => {
@@ -705,7 +705,7 @@ describe('relay executeWithDiff · inputs: idle detector, network, one tracker, 
       url: `${location.origin}/api/items`,
       hasQuery: true,
     });
-  }, 30_000);
+  });
 
   it("the relay-created tracker drops exactly the relay's own endpoints, nothing that merely contains the base", async () => {
     registerRelayTrafficBase('/ui-bridge');
@@ -741,7 +741,7 @@ describe('relay executeWithDiff · inputs: idle detector, network, one tracker, 
       .filter((e) => e.type === 'network-request-started')
       .map((e) => e.url);
     expect(urls).toEqual([`${location.origin}/ui-bridge-demo/x`, `${location.origin}/api/next`]);
-  }, 30_000);
+  });
 
   it('startRelayClient registers its base path as relay traffic', () => {
     const client = startRelayClient({
@@ -866,7 +866,7 @@ describe('relay executeWithDiff · inputs: idle detector, network, one tracker, 
       .map((e) => e.url);
     expect(urls).toEqual(['https://cdn.example/ui-bridge/x.js']);
     expect(appTracker.config.ignorePatterns).toEqual([]);
-  }, 30_000);
+  });
 
   it("the relay-created tracker passes the relay's own endpoints straight through: no entry, no clone", async () => {
     registerRelayTrafficBase('/ui-bridge');
@@ -909,13 +909,13 @@ describe('relay executeWithDiff · inputs: idle detector, network, one tracker, 
       __resetRelayForTest();
       globalThis.fetch = saved;
     }
-  }, 30_000);
+  });
 
   it('concurrent first calls build ONE relay ChangeTracker', async () => {
     const before = __relayTrackerBuildCountForTest();
     await Promise.all([run(), run(), run()]);
     expect(__relayTrackerBuildCountForTest() - before).toBe(1);
-  }, 30_000);
+  });
 
   it('switching trackers rebuilds the idle detector and the relay ChangeTracker together', async () => {
     await run();
@@ -932,7 +932,7 @@ describe('relay executeWithDiff · inputs: idle detector, network, one tracker, 
     await run();
     expect(__peekRelayChangeTrackerForTest()).toBe(second);
     expect(destroy).toHaveBeenCalledOnce();
-  }, 30_000);
+  });
 
   it('the reset helper uninstalls the relay-created tracker, restoring fetch', async () => {
     const original = globalThis.fetch;
@@ -941,7 +941,7 @@ describe('relay executeWithDiff · inputs: idle detector, network, one tracker, 
     __resetRelayForTest();
     expect(globalThis.fetch).toBe(original);
     expect(getRelayTrafficBases()).toEqual([]);
-  }, 30_000);
+  });
 
   it("records the page's NetworkRequestTracker when the app exposes one", async () => {
     let listener: ((e: unknown) => void) | null = null;
@@ -985,7 +985,7 @@ describe('relay executeWithDiff · inputs: idle detector, network, one tracker, 
       requestId: 'n1',
       hasQuery: true,
     });
-  }, 30_000);
+  });
 
   it('builds ONE relay ChangeTracker, reused across calls', async () => {
     await run();
@@ -993,7 +993,7 @@ describe('relay executeWithDiff · inputs: idle detector, network, one tracker, 
     expect(first).not.toBeNull();
     await run();
     expect(__peekRelayChangeTrackerForTest()).toBe(first);
-  }, 30_000);
+  });
 
   it('settles ONCE before the timeline; the inner action runs with skipSettle', async () => {
     const getSignal = vi.spyOn(CompositeIdleDetector.prototype, 'getSignal');
@@ -1012,7 +1012,7 @@ describe('relay executeWithDiff · inputs: idle detector, network, one tracker, 
       emptyBridge
     );
     expect(getSignal.mock.calls.filter(([name]) => name === 'dom')).toHaveLength(0);
-  }, 30_000);
+  });
 });
 
 describe('isRelayOwnTraffic — an exact endpoint predicate', () => {

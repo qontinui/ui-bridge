@@ -981,11 +981,6 @@ describe('the document sentinel', () => {
     if (shimmedScrollBy) delete (HTMLElement.prototype as Partial<HTMLElement>).scrollBy;
   });
 
-  // The scroll test makes three action round trips, each waiting for the DOM to
-  // settle: about a second in-process on an idle box, past the 5 s default on a
-  // loaded one.
-  const SCROLL_TEST_TIMEOUT_MS = 20_000;
-
   describe.each(transports)('on the $name transport', ({ mount }) => {
     /** `<html lang="de" dir="ltr" style="--page-tone: #123456">`, restored afterwards. */
     function decorateRoot(): void {
@@ -1002,27 +997,23 @@ describe('the document sentinel', () => {
       root.removeAttribute('style');
     });
 
-    it(
-      'a scroll of each page sentinel, in any case, scrolls the page — one resolver for every site',
-      async () => {
-        await mount();
-        // The `scrollBy` shim is the enclosing block's; this spy is restored by
-        // the file's afterEach. Nothing here cleans up late.
-        const scroll = vi.spyOn(HTMLElement.prototype, 'scrollBy');
-        for (const id of ['Document', 'body', 'WINDOW']) {
-          scroll.mockClear();
-          const reply = await post(`/control/element/${id}/action`, {
-            action: 'scroll',
-            params: { direction: 'down' },
-          });
-          expect(reply.success, `${id}: ${reply.error}`).toBe(true);
-          expect(scroll.mock.contexts[0], id).toBe(
-            document.scrollingElement ?? document.documentElement
-          );
-        }
-      },
-      SCROLL_TEST_TIMEOUT_MS
-    );
+    it('a scroll of each page sentinel, in any case, scrolls the page — one resolver for every site', async () => {
+      await mount();
+      // The `scrollBy` shim is the enclosing block's; this spy is restored by
+      // the file's afterEach. Nothing here cleans up late.
+      const scroll = vi.spyOn(HTMLElement.prototype, 'scrollBy');
+      for (const id of ['Document', 'body', 'WINDOW']) {
+        scroll.mockClear();
+        const reply = await post(`/control/element/${id}/action`, {
+          action: 'scroll',
+          params: { direction: 'down' },
+        });
+        expect(reply.success, `${id}: ${reply.error}`).toBe(true);
+        expect(scroll.mock.contexts[0], id).toBe(
+          document.scrollingElement ?? document.documentElement
+        );
+      }
+    });
 
     it('GET /control/element/document/state reads the projection off <html>', async () => {
       await mount();

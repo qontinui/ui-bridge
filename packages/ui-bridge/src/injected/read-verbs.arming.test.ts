@@ -114,7 +114,7 @@ describe('injected execute("getElementReactState")', () => {
       fiberState: [3],
       componentName: 'SaveButton',
     });
-  }, 30_000);
+  });
 
   it.each([
     [
@@ -133,8 +133,7 @@ describe('injected execute("getElementReactState")', () => {
       const api = await bootRuntime();
       const state = await api.execute('getElementReactState', { id });
       expect(state).toEqual({ props, fiberState: [], componentName: undefined });
-    },
-    30_000
+    }
   );
 
   it('a non-React element answers the typed "not React" shape with the note', async () => {
@@ -146,7 +145,7 @@ describe('injected execute("getElementReactState")', () => {
       componentName: undefined,
       note: 'No React internals found on this element',
     });
-  }, 30_000);
+  });
 
   it('the WebSocket protocol\'s {"elementId"} spelling is read too', async () => {
     const api = await bootRuntime();
@@ -154,7 +153,7 @@ describe('injected execute("getElementReactState")', () => {
       componentName?: string;
     };
     expect(state.componentName).toBe('SaveButton');
-  }, 30_000);
+  });
 
   it('an unknown id answers a RETURNED ELEMENT_NOT_FOUND', async () => {
     const api = await bootRuntime();
@@ -163,7 +162,7 @@ describe('injected execute("getElementReactState")', () => {
     expect(answer.error).toBe('Element dom-nope not found');
     expect(answer.failureDetails.errorCode).toBe('ELEMENT_NOT_FOUND');
     expect(answer.failureDetails.elementId).toBe('dom-nope');
-  }, 30_000);
+  });
 
   it('a registration whose DOM node is gone answers ELEMENT_NOT_FOUND', async () => {
     const api = await bootRuntime();
@@ -175,14 +174,14 @@ describe('injected execute("getElementReactState")', () => {
     expect(answer.success).toBe(false);
     expect(answer.error).toBe('DOM element for detached not found');
     expect(answer.failureDetails.errorCode).toBe('ELEMENT_NOT_FOUND');
-  }, 30_000);
+  });
 
   it('a payload with no id is refused INVALID_REQUEST', async () => {
     const api = await bootRuntime();
     const answer = (await api.execute('getElementReactState', {})) as Failure;
     expect(answer.success).toBe(false);
     expect(answer.failureDetails.errorCode).toBe('INVALID_REQUEST');
-  }, 30_000);
+  });
 });
 
 describe('injected execute("getDiagnostics")', () => {
@@ -203,7 +202,7 @@ describe('injected execute("getDiagnostics")', () => {
     expect(diag.navigation_adapter).toBe('window-location');
     expect(diag.capabilities).toEqual(['control', 'find', 'ai', 'debug']);
     expect(diag.dom_interactive_elements).toBe(4);
-  }, 30_000);
+  });
 });
 
 describe('injected execute("getElementHistory")', () => {
@@ -234,7 +233,7 @@ describe('injected execute("getElementHistory")', () => {
       elementId: 'dom-go',
       data: { elementId: 'dom-go', action: 'click', response: { success: true } },
     });
-  }, 30_000);
+  });
 
   it('a failed action is logged as action:failed with its error, at the error level', async () => {
     const api = await bootRuntime();
@@ -260,7 +259,7 @@ describe('injected execute("getElementHistory")', () => {
         response: { failureDetails: { errorCode: 'ELEMENT_NOT_FOUND' } },
       },
     });
-  }, 30_000);
+  });
 
   it('the typed text of a type action is never logged', async () => {
     const api = await bootRuntime();
@@ -271,7 +270,7 @@ describe('injected execute("getElementHistory")', () => {
     const entries = await api.execute('getElementHistory', { elementId: 'dom-pw', options: {} });
     expect((entries as unknown[]).length).toBeGreaterThan(0);
     expect(JSON.stringify(entries)).not.toContain('hunter2-s3cret');
-  }, 30_000);
+  });
 
   it('a refused payload names no action that ran, and logs nothing', async () => {
     const api = await bootRuntime();
@@ -279,7 +278,7 @@ describe('injected execute("getElementHistory")', () => {
     expect(await api.execute('getElementHistory', { elementId: 'dom-go', options: {} })).toEqual(
       []
     );
-  }, 30_000);
+  });
 
   it('the registry options are passed through (eventTypes filters the log)', async () => {
     const api = await bootRuntime();
@@ -289,7 +288,7 @@ describe('injected execute("getElementHistory")', () => {
       options: { eventTypes: ['action:failed'] },
     });
     expect(entries).toEqual([]);
-  }, 30_000);
+  });
 });
 
 describe('injected execute("getRecentEffects")', () => {
@@ -301,7 +300,7 @@ describe('injected execute("getRecentEffects")', () => {
     getGlobalEffectStore().record(newer);
     const recent = await api.execute('getRecentEffects', { limit: '1' });
     expect(recent).toEqual([newer]);
-  }, 30_000);
+  });
 
   it('no limit returns every record, newest first', async () => {
     const api = await bootRuntime();
@@ -310,7 +309,7 @@ describe('injected execute("getRecentEffects")', () => {
     getGlobalEffectStore().record(older);
     getGlobalEffectStore().record(newer);
     expect(await api.execute('getRecentEffects', {})).toEqual([newer, older]);
-  }, 30_000);
+  });
 });
 
 describe('injected execute("find" / "discover") right after the page changed', () => {

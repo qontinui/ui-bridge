@@ -72,7 +72,7 @@ describe('direct executeWithDiff · timeline and declared states', () => {
     const outcome = timeline.summary.expectedStates[0].outcome;
     expect(outcome.status).toBe('measured');
     expect(outcome.status === 'measured' && 'enteredAtMs' in outcome.value).toBe(true);
-  }, 30_000);
+  });
 
   it('a declared state the action never enters is a measured negative with its window', async () => {
     const result = await handlers.executeWithDiff!({
@@ -88,7 +88,7 @@ describe('direct executeWithDiff · timeline and declared states', () => {
       status: 'measured',
       value: { notEnteredWithinMs: 150 },
     });
-  }, 30_000);
+  });
 
   describe('aiExecute withDiff forwards the timeline fields', () => {
     let button: HTMLButtonElement;
@@ -145,7 +145,7 @@ describe('direct executeWithDiff · timeline and declared states', () => {
       );
       expect(without.success).toBe(true);
       expect(readField(without.data, 'timeline')).toBeUndefined();
-    }, 30_000);
+    });
 
     it('a confidenceThreshold the match cannot meet refuses the click', async () => {
       let clicks = 0;
@@ -163,7 +163,7 @@ describe('direct executeWithDiff · timeline and declared states', () => {
 
       expect([viaExecute.success, viaRoute.success]).toEqual([false, false]);
       expect(clicks).toBe(0);
-    }, 30_000);
+    });
 
     it('a FAILED action is an outer failure, the merged diff result kept under data', async () => {
       const result = await handlers.aiExecute!(
@@ -181,7 +181,7 @@ describe('direct executeWithDiff · timeline and declared states', () => {
       expect(readField(result.data, 'actionSuccess')).toBe(false);
       expect(readField(result.data, 'diff')).toBeDefined();
       expect(readField(result.data, 'timeline')).toBeDefined();
-    }, 30_000);
+    });
 
     it('plain aiExecute (no withDiff): a FAILED action is an outer failure, the response under data', async () => {
       const failed = await handlers.aiExecute!({
@@ -195,7 +195,7 @@ describe('direct executeWithDiff · timeline and declared states', () => {
       const ok = await handlers.aiExecute!({ instruction: 'click Publish' });
       expect(ok.success).toBe(true);
       expect(ok.data?.success).toBe(true);
-    }, 30_000);
+    });
   });
 });
 
@@ -242,4 +242,4 @@ it('createHandlers inline: executeWithDiff answers an Observation-shaped timelin
     host.remove();
     registry.clear();
   }
-}, 30_000);
+});

@@ -75,8 +75,6 @@ const PLAYWRIGHT_AVAILABLE = chromiumAvailable();
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SRC = resolve(HERE, '..');
 
-const CASE_TIMEOUT = 60_000;
-
 type Variant = 'target' | 'ancestor' | 'self-release';
 type Door = 'executor' | 'relay';
 
@@ -398,80 +396,72 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)(
     const VARIANTS: Variant[] = ['target', 'ancestor'];
     for (const variant of VARIANTS) {
       for (const c of CASES) {
-        it(
-          `${c.name}, capture on the ${variant === 'target' ? 'target' : 'ancestor listener'}: no element holds pointer 1 afterwards, as on trusted input`,
-          async () => {
-            const trustedRun = await runPage(variant, c.trusted);
-            const executor = await runPage(variant, bridge('executor', c.request));
-            const relay = await runPage(variant, bridge('relay', c.request));
-            const all = [
-              describeRun('trusted', trustedRun),
-              describeRun('executor', executor),
-              describeRun('relay', relay),
-            ].join('\n');
-            console.info(`[pointer-capture smoke] ${c.name} / ${variant}\n${all}`);
-            const holder = variant === 'target' ? 'target' : 'outer';
-            // The oracle, against literals.
-            expect(captureState(trustedRun), all).toEqual({
-              heldAfter: [],
-              heldLater: [],
-              probe: ['elsewhere'],
-              errors: [],
-            });
-            expect(
-              {
-                got: count(trustedRun.log, `gotpointercapture@${holder}`),
-                lost: count(trustedRun.log, `lostpointercapture@${holder}`),
-              },
-              all
-            ).toEqual({ got: c.presses, lost: c.presses });
-            // Each door leaves what trusted input leaves.
-            expect({ executor: captureState(executor), relay: captureState(relay) }, all).toEqual({
-              executor: captureState(trustedRun),
-              relay: captureState(trustedRun),
-            });
-            expect(
-              { executor: executor.response?.success, relay: relay.response?.success },
-              all
-            ).toEqual({ executor: true, relay: true });
-          },
-          CASE_TIMEOUT
-        );
+        it(`${c.name}, capture on the ${variant === 'target' ? 'target' : 'ancestor listener'}: no element holds pointer 1 afterwards, as on trusted input`, async () => {
+          const trustedRun = await runPage(variant, c.trusted);
+          const executor = await runPage(variant, bridge('executor', c.request));
+          const relay = await runPage(variant, bridge('relay', c.request));
+          const all = [
+            describeRun('trusted', trustedRun),
+            describeRun('executor', executor),
+            describeRun('relay', relay),
+          ].join('\n');
+          console.info(`[pointer-capture smoke] ${c.name} / ${variant}\n${all}`);
+          const holder = variant === 'target' ? 'target' : 'outer';
+          // The oracle, against literals.
+          expect(captureState(trustedRun), all).toEqual({
+            heldAfter: [],
+            heldLater: [],
+            probe: ['elsewhere'],
+            errors: [],
+          });
+          expect(
+            {
+              got: count(trustedRun.log, `gotpointercapture@${holder}`),
+              lost: count(trustedRun.log, `lostpointercapture@${holder}`),
+            },
+            all
+          ).toEqual({ got: c.presses, lost: c.presses });
+          // Each door leaves what trusted input leaves.
+          expect({ executor: captureState(executor), relay: captureState(relay) }, all).toEqual({
+            executor: captureState(trustedRun),
+            relay: captureState(trustedRun),
+          });
+          expect(
+            { executor: executor.response?.success, relay: relay.response?.success },
+            all
+          ).toEqual({ executor: true, relay: true });
+        });
       }
     }
 
-    it(
-      'a handler that releases its own capture in pointerup: nothing throws, trusted input gets one lostpointercapture and no door gets two, nothing is left held',
-      async () => {
-        const c = CASES[0];
-        const trustedRun = await runPage('self-release', c.trusted);
-        const executor = await runPage('self-release', bridge('executor', c.request));
-        const relay = await runPage('self-release', bridge('relay', c.request));
-        const all = [
-          describeRun('trusted', trustedRun),
-          describeRun('executor', executor),
-          describeRun('relay', relay),
-        ].join('\n');
-        console.info(`[pointer-capture smoke] self-release\n${all}`);
-        const lost = (run: Run) => count(run.log, 'lostpointercapture@');
-        expect(captureState(trustedRun), all).toEqual({
-          heldAfter: [],
-          heldLater: [],
-          probe: ['elsewhere'],
-          errors: [],
-        });
-        expect(lost(trustedRun), all).toBe(1);
-        // Never a second lostpointercapture for one press.
-        expect({ executor: lost(executor) <= 1, relay: lost(relay) <= 1 }, all).toEqual({
-          executor: true,
-          relay: true,
-        });
-        expect({ executor: captureState(executor), relay: captureState(relay) }, all).toEqual({
-          executor: captureState(trustedRun),
-          relay: captureState(trustedRun),
-        });
-      },
-      CASE_TIMEOUT
-    );
+    it('a handler that releases its own capture in pointerup: nothing throws, trusted input gets one lostpointercapture and no door gets two, nothing is left held', async () => {
+      const c = CASES[0];
+      const trustedRun = await runPage('self-release', c.trusted);
+      const executor = await runPage('self-release', bridge('executor', c.request));
+      const relay = await runPage('self-release', bridge('relay', c.request));
+      const all = [
+        describeRun('trusted', trustedRun),
+        describeRun('executor', executor),
+        describeRun('relay', relay),
+      ].join('\n');
+      console.info(`[pointer-capture smoke] self-release\n${all}`);
+      const lost = (run: Run) => count(run.log, 'lostpointercapture@');
+      expect(captureState(trustedRun), all).toEqual({
+        heldAfter: [],
+        heldLater: [],
+        probe: ['elsewhere'],
+        errors: [],
+      });
+      expect(lost(trustedRun), all).toBe(1);
+      // Never a second lostpointercapture for one press.
+      expect({ executor: lost(executor) <= 1, relay: lost(relay) <= 1 }, all).toEqual({
+        executor: true,
+        relay: true,
+      });
+      expect({ executor: captureState(executor), relay: captureState(relay) }, all).toEqual({
+        executor: captureState(trustedRun),
+        relay: captureState(trustedRun),
+      });
+    });
   }
 );
