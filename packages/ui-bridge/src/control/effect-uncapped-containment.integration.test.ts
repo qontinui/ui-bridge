@@ -84,13 +84,6 @@ describe('effect containment is uncapped', () => {
 
   const firstIds = (n: number) => Array.from({ length: n }, (_, i) => `item-${i}`);
 
-  /**
-   * A 600-element jsdom capture takes ~13 s on a quiet box (each element's
-   * state is computed from the DOM); the suite's 30 s default is not enough
-   * headroom on a loaded CI runner.
-   */
-  const LARGE_PAGE_TIMEOUT_MS = 120_000;
-
   describe('the action verifier (executeComponentAction)', () => {
     it('25 modifications with 5 unpredicted reads Surprise', async () => {
       const buttons = registerButtons(25);
@@ -122,35 +115,31 @@ describe('effect containment is uncapped', () => {
       expect(v?.outcome).toBe('Surprise');
     });
 
-    it(
-      'unpredicted change at index 550 of 600 reads Surprise',
-      async () => {
-        const buttons = registerButtons(600);
-        registry.registerComponent('far', {
-          name: 'Far',
-          actions: [
-            {
-              id: 'touch-550',
-              signature: signature({}),
-              handler: () => {
-                buttons[550].disabled = true;
-                return 'done';
-              },
+    it('unpredicted change at index 550 of 600 reads Surprise', async () => {
+      const buttons = registerButtons(600);
+      registry.registerComponent('far', {
+        name: 'Far',
+        actions: [
+          {
+            id: 'touch-550',
+            signature: signature({}),
+            handler: () => {
+              buttons[550].disabled = true;
+              return 'done';
             },
-          ],
-        });
-        const executor = new DefaultActionExecutor(registry, undefined, {
-          enableEffectVerification: true,
-        });
+          },
+        ],
+      });
+      const executor = new DefaultActionExecutor(registry, undefined, {
+        enableEffectVerification: true,
+      });
 
-        const res = await executor.executeComponentAction('far', { action: 'touch-550' });
+      const res = await executor.executeComponentAction('far', { action: 'touch-550' });
 
-        const v = res.effectVerification;
-        expect(v?.observed.modified.map((m) => m.elementId)).toEqual(['item-550']);
-        expect(v?.outcome).toBe('Surprise');
-      },
-      LARGE_PAGE_TIMEOUT_MS
-    );
+      const v = res.effectVerification;
+      expect(v?.observed.modified.map((m) => m.elementId)).toEqual(['item-550']);
+      expect(v?.outcome).toBe('Surprise');
+    });
   });
 
   describe('workflow composition (DefaultWorkflowEngine)', () => {
@@ -200,20 +189,16 @@ describe('effect containment is uncapped', () => {
       expect(v?.outcome).toBe('Surprise');
     });
 
-    it(
-      '600 registered elements with one unpredicted change at index 550 reads Surprise (composition)',
-      async () => {
-        const buttons = registerButtons(600);
-        const v = await runComposed(() => {
-          buttons[550].disabled = true;
-        }, {});
+    it('600 registered elements with one unpredicted change at index 550 reads Surprise (composition)', async () => {
+      const buttons = registerButtons(600);
+      const v = await runComposed(() => {
+        buttons[550].disabled = true;
+      }, {});
 
-        const ids = v?.observed.modified.map((m) => m.elementId).filter((id) => id !== 'trigger');
-        expect(ids).toEqual(['item-550']);
-        expect(v?.outcome).toBe('Surprise');
-      },
-      LARGE_PAGE_TIMEOUT_MS
-    );
+      const ids = v?.observed.modified.map((m) => m.elementId).filter((id) => id !== 'trigger');
+      expect(ids).toEqual(['item-550']);
+      expect(v?.outcome).toBe('Surprise');
+    });
   });
 
   describe('the display caps still apply where they belong, and say so', () => {
@@ -235,24 +220,20 @@ describe('effect containment is uncapped', () => {
       expect(full.modifiedTruncated).toBe(false);
     });
 
-    it(
-      'a default snapshot keeps 500 elements and reports the truncation',
-      () => {
-        registerButtons(600);
-        const control = registry.createSnapshot() as ControlSnapshot;
+    it('a default snapshot keeps 500 elements and reports the truncation', () => {
+      registerButtons(600);
+      const control = registry.createSnapshot() as ControlSnapshot;
 
-        const capped = createSnapshotManager().createSnapshot(control);
-        expect(capped.elements).toHaveLength(500);
-        expect(capped.elementsTotal).toBe(600);
-        expect(capped.elementsTruncated).toBe(true);
+      const capped = createSnapshotManager().createSnapshot(control);
+      expect(capped.elements).toHaveLength(500);
+      expect(capped.elementsTotal).toBe(600);
+      expect(capped.elementsTruncated).toBe(true);
 
-        const full = createSnapshotManager({ maxElements: Infinity }).createSnapshot(control);
-        expect(full.elements).toHaveLength(600);
-        expect(full.elementsTotal).toBe(600);
-        expect(full.elementsTruncated).toBe(false);
-      },
-      LARGE_PAGE_TIMEOUT_MS
-    );
+      const full = createSnapshotManager({ maxElements: Infinity }).createSnapshot(control);
+      expect(full.elements).toHaveLength(600);
+      expect(full.elementsTotal).toBe(600);
+      expect(full.elementsTruncated).toBe(false);
+    });
   });
 });
 
