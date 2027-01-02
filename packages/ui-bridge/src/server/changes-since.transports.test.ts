@@ -11,7 +11,7 @@ import {
   relayIntoListener,
   relayQueueingInto,
 } from '../react/__tests__/relay-into-listener';
-import { __resetRelayForTest } from '../react/commandHandlers';
+import { __resetRelayForTest, executeCommand, type BridgeAccess } from '../react/commandHandlers';
 import { getGlobalRegistry } from '../core/registry';
 import { DefaultActionExecutor } from '../control/action-executor';
 import type { BufferedChange } from '../ai/types';
@@ -25,6 +25,13 @@ const DOORS: Record<string, () => UIBridgeServerHandlers> = {
     createHandlers(getGlobalRegistry(), new DefaultActionExecutor(getGlobalRegistry()), {
       idleDetection: false,
     }),
+};
+
+const EMPTY_PAGE: BridgeAccess = {
+  elements: [],
+  getElement: () => undefined,
+  components: [],
+  workflows: [],
 };
 
 /** How many elements the next action adds. */
@@ -134,7 +141,9 @@ describe.each(Object.entries(DOORS))('%s · getChangesSince', (_door, open) => {
 describe('relay · the change buffer', () => {
   it('outlives a replaced change tracker', async () => {
     const handlers = createRelayHandlers(
-      relayQueueingInto((action, payload) => listener(action, overTheWire(payload)))
+      relayQueueingInto(async (action, payload) =>
+        overTheWire(await executeCommand(action, overTheWire(payload), EMPTY_PAGE))
+      )
     );
     await handlers.enableChangeBuffer();
     await act(handlers);

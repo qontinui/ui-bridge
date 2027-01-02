@@ -72,6 +72,16 @@ describe.each(Object.entries(DOORS))('%s · fillForm', (_door, open) => {
     expect(control('#two [name=email]').value).toBe('x');
   });
 
+  it('fills a registered radio group inside a shadow root', async () => {
+    const host = document.body.appendChild(document.createElement('div'));
+    const root = host.attachShadow({ mode: 'open' });
+    root.innerHTML = `<form><input type="radio" name="tier" value="a"><input type="radio" name="tier" value="b"></form>`;
+    const [first, second] = root.querySelectorAll('input');
+    getGlobalRegistry().registerElement('tier', first, { type: 'radio' });
+    expect(await fill({ fields: { tier: 'b' } })).toMatchObject({ success: true });
+    expect([first.checked, second.checked]).toEqual([false, true]);
+  });
+
   it('is a failure, with a code, when one field could not be filled', async () => {
     const answer = await fill({ fields: { email: 'x', missing: 'y' } });
     expect(answer).toMatchObject({
