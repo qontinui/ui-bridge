@@ -138,12 +138,25 @@ describe.each(Object.entries(DOORS))('%s · getChangesSince', (_door, open) => {
   }, 30_000);
 });
 
+it('the page command answers what each recorded action changed', async () => {
+  await executeCommand('enableChangeBuffer', {}, EMPTY_PAGE);
+  await executeCommand(
+    'executeWithDiff',
+    { elementAction: { elementId: 'pane', action: 'add' }, settleMinStable: 20 },
+    EMPTY_PAGE
+  );
+  const answer = await executeCommand('getChangesSince', { query: {} }, EMPTY_PAGE);
+  expect(answer).toMatchObject({
+    count: 1,
+    omitted: 0,
+    events: [{ diff: { changes: { appeared: [{ elementId: 'row-0' }] } } }],
+  });
+}, 30_000);
+
 describe('relay · the change buffer', () => {
   it('outlives a replaced change tracker', async () => {
     const handlers = createRelayHandlers(
-      relayQueueingInto(async (action, payload) =>
-        overTheWire(await executeCommand(action, overTheWire(payload), EMPTY_PAGE))
-      )
+      relayQueueingInto((action, payload) => listener(action, overTheWire(payload)))
     );
     await handlers.enableChangeBuffer();
     await act(handlers);
