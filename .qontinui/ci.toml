@@ -435,9 +435,9 @@ command = ["npm", "run", "src:check-declarations-below-imports:test"]
 name = "lint"
 # parity: ci.yml lint-and-test "Lint"
 # ci.yml "Lint" → `lint` = `eslint "packages/*/src/**/*.{ts,tsx}"
-# --max-warnings 0`. Invoked through the npm script rather than spelled out as
-# argv on purpose: the script's glob is quoted so ESLINT expands it, not a
-# shell, and re-spelling it here would hand the pattern to a different expander.
+# "packages/*/vitest.*.ts" --max-warnings 0`. Invoked through the npm script rather than spelled out as
+# argv on purpose: the script's globs are quoted so ESLINT expands it, not a
+# shell, and re-spelling them here would hand the patterns to a different expander.
 command = ["npm", "run", "lint"]
 
 [[steps]]
