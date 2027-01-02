@@ -102,6 +102,7 @@ describe('crossAppCompare', () => {
     const { targetSnapshot: _dropped, ...half } = await request();
     for (const body of [half, {}]) {
       const answer = await open().crossAppCompare(
+        // type-boundary: a request without both snapshots is the input this refusal is about
         body as unknown as Parameters<UIBridgeServerHandlers['crossAppCompare']>[0]
       );
       expect(answer).toMatchObject({ success: false, code: 'UB-VALIDATION-ERROR' });
