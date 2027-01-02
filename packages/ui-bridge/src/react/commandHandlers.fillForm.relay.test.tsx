@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { actEnvironment, setActEnvironment } from './__fixtures__/act-environment';
 import { relayIntoListener } from './__tests__/relay-into-listener';
 import { getGlobalRegistry } from '../core/registry';
+import type { FillFormRequest } from '../control/types';
 import type { FillResult } from '../core/types';
 
 beforeEach(() => {
@@ -34,10 +35,8 @@ afterEach(() => {
 });
 
 type Filled = FillResult & { filledFields: string[]; totalFields: number };
-async function fill(fields: Record<string, unknown>, formId?: string) {
-  const request = { fields, ...(formId ? { formId } : {}) } as Parameters<
-    ReturnType<typeof relayIntoListener>['fillForm']
-  >[0];
+async function fill(fields: FillFormRequest['fields'], formId?: string) {
+  const request: FillFormRequest & { formId?: string } = { fields, formId };
   const answer = await relayIntoListener().fillForm(request);
   return { ...answer, data: answer.data as Filled };
 }

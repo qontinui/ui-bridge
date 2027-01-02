@@ -227,9 +227,10 @@ function recording(name: string, received: unknown[]): UIBridgeServerHandlers {
   return Object.assign(makeServerHandlers(), { [name]: stub });
 }
 
-it('declares queryTypes on the render log and each capture read', () => {
+it('declares queryTypes on the render log, each capture read and the changes read', () => {
   expect(TYPED_ROUTES.map((route) => route.path).sort()).toEqual([
     '/control/browser-events',
+    '/control/changes/since',
     '/control/console-errors',
     '/control/error-snapshots',
     '/control/network-chains',
