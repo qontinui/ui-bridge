@@ -115,6 +115,7 @@ const WAIT_MET: ReadonlyMap<string, (result: Record<string, unknown>) => boolean
 export const WAIT_ACTIONS: ReadonlySet<string> = new Set(WAIT_MET.keys());
 
 export const WAIT_NOT_MET_CODE = 'WAIT_NOT_MET';
+export const WAIT_UNKNOWN_CODE = 'WAIT_UNKNOWN';
 
 /** The error envelope of a wait that ended without what it waited for, or `null`. */
 export function waitError(action: string, result: unknown): CliActionError | null {
@@ -123,6 +124,16 @@ export function waitError(action: string, result: unknown): CliActionError | nul
   const answer = isRecord(result) ? result : {};
   const reason =
     nonEmptyString(answer['reason']) ?? (answer['timedOut'] === true ? 'timeout' : null);
+  // A `visible` wait whose visibility could not be read has not shown that the
+  // element stayed hidden.
+  if (reason === 'unmeasured') {
+    const code = nonEmptyString(answer['code']);
+    return {
+      code: WAIT_UNKNOWN_CODE,
+      message: `${action}: the wait could not be decided (${code ?? reason})`,
+      source: 'returned',
+    };
+  }
   return {
     code: WAIT_NOT_MET_CODE,
     message: `${action}: the wait ended without what it waited for${reason ? ` (${reason})` : ''}`,
