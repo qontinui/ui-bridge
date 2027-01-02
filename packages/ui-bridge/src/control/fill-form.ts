@@ -23,7 +23,7 @@ import { applyValueMutation } from './value-mutation';
 export interface FillFormFieldsOptions {
   /** Whether to trigger validation after filling (default: true) */
   triggerValidation?: boolean;
-  /** Whether to clear existing values first (default: true) */
+  /** Whether a text field is cleared before it is filled (default: true) */
   clearFirst?: boolean;
 }
 
@@ -53,6 +53,7 @@ export function fillFormFields(
   let errorCount = 0;
 
   const triggerValidation = options?.triggerValidation !== false;
+  const clearFirst = options?.clearFirst !== false;
 
   for (const [fieldId, value] of Object.entries(fields)) {
     try {
@@ -73,7 +74,7 @@ export function fillFormFields(
         continue;
       }
 
-      results[fieldId] = fillAndValidate([element], value, triggerValidation);
+      results[fieldId] = fillAndValidate([element], value, { triggerValidation, clearFirst });
       filledCount++;
     } catch (err) {
       results[fieldId] = {
@@ -98,14 +99,15 @@ export function fillFormFields(
  * Handles checkboxes, radios, selects (single and multi), inputs, and textareas.
  * Dispatches proper focus/input/change/blur events so framework state management
  * (React, Vue, Angular) detects the changes.
+ *
+ * `clearFirst: false` adds the value to what a textarea or a text, search, URL,
+ * telephone, email or password input holds. Any other control holds one value,
+ * which the new one replaces either way.
  */
 export function fillSingleField(
   element: HTMLElement | SVGElement,
   value: string | boolean | string[],
-  // fill always replaces the full value, so the clear-first flag is a no-op for
-  // the input/textarea branch and unused by the checkbox/radio/select branches.
-  // Kept in the signature for call-site stability; prefixed `_` to satisfy lint.
-  _clearFirst: boolean
+  clearFirst: boolean
 ): void {
   if (isCheckable(element)) {
     const checked = checkedStateFor(element, value);
@@ -161,19 +163,27 @@ export function fillSingleField(
     return;
   }
 
-  // Handle input and textarea elements with string values.
-  // fill's contract sets the full value (it does not append), so this is always
-  // a replace — route through the shared helper. `blur: true` preserves fill's
-  // focus → input → change → blur lifecycle.
+  // Text inputs and textareas go through the shared value helper (the native
+  // setter, so React sees the change), with fill's focus → input → change →
+  // blur lifecycle. The value replaces what the field holds, unless the caller
+  // asked to keep it and the field holds free text.
   if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
     if (Array.isArray(value)) {
       throw new Error(`The field takes one text, not ${JSON.stringify(value)}`);
     }
-    applyValueMutation(element, { value: String(value), mode: 'replace', blur: true });
+    const mode = clearFirst || !holdsFreeText(element) ? 'replace' : 'append';
+    applyValueMutation(element, { value: String(value), mode, blur: true });
     return;
   }
 
   throw new Error(`Unsupported element type for fill: ${element.tagName.toLowerCase()}`);
+}
+
+/** The input types whose value is free text, which more text can be added to. */
+const FREE_TEXT_INPUT_TYPES = new Set(['text', 'search', 'url', 'tel', 'email', 'password']);
+
+function holdsFreeText(element: HTMLInputElement | HTMLTextAreaElement): boolean {
+  return element instanceof HTMLTextAreaElement || FREE_TEXT_INPUT_TYPES.has(element.type);
 }
 
 function isCheckable(element: Element): element is HTMLInputElement {
@@ -206,14 +216,15 @@ function checkedStateFor(element: HTMLInputElement, value: string | boolean | st
  */
 export function fillControls(
   controls: Array<HTMLElement | SVGElement>,
-  value: string | boolean | string[]
+  value: string | boolean | string[],
+  clearFirst = true
 ): HTMLElement | SVGElement {
   // A hidden input beside a box of the same name is the value sent when the box
   // is not ticked; the field the user fills is the box.
   const visible = controls.filter((c) => !(c instanceof HTMLInputElement && c.type === 'hidden'));
   const [first, ...rest] = visible.length > 0 ? visible : controls;
   if (rest.length === 0 || !isCheckable(first)) {
-    fillSingleField(first, value, true);
+    fillSingleField(first, value, clearFirst);
     return first;
   }
 
@@ -238,9 +249,9 @@ export function fillControls(
 function fillAndValidate(
   controls: Array<HTMLElement | SVGElement>,
   value: string | boolean | string[],
-  triggerValidation: boolean
+  { triggerValidation, clearFirst }: Required<FillFormFieldsOptions>
 ): FillFieldResult {
-  const control = fillControls(controls, value);
+  const control = fillControls(controls, value, clearFirst);
   let validationError: string | undefined;
   if (triggerValidation && 'reportValidity' in control) {
     const field = control as HTMLInputElement;
@@ -312,7 +323,10 @@ export function fillRequestedFields(
     try {
       const controls = controlsOfField(key, value, form, registeredElement(key));
       if (controls.length === 0) throw new Error(`Field not found: ${key}`);
-      fields[key] = fillAndValidate(controls, value, request.triggerValidation !== false);
+      fields[key] = fillAndValidate(controls, value, {
+        triggerValidation: request.triggerValidation !== false,
+        clearFirst: request.clearFirst !== false,
+      });
     } catch (err) {
       fields[key] = { success: false, error: err instanceof Error ? err.message : String(err) };
     }

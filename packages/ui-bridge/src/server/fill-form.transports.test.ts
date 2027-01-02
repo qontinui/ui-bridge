@@ -66,6 +66,15 @@ describe.each(Object.entries(DOORS))('%s · fillForm', (_door, open) => {
     });
   });
 
+  it('keeps what a text field holds when clearFirst is false', async () => {
+    control('#two [name=email]').value = 'ab';
+    const request = { formId: 'two', fields: { email: 'cd' } };
+    expect((await fill({ ...request, clearFirst: false })).success).toBe(true);
+    expect(control('#two [name=email]').value).toBe('abcd');
+    expect((await fill(request)).success).toBe(true);
+    expect(control('#two [name=email]').value).toBe('cd');
+  });
+
   it('takes a registered id before a name', async () => {
     getGlobalRegistry().registerElement('email', control('#two [name=email]'), { type: 'input' });
     expect((await fill({ fields: { email: 'x' } })).success).toBe(true);
@@ -137,6 +146,22 @@ describe.each(Object.entries(DOORS))('%s · fillForm', (_door, open) => {
     });
     expect(JSON.stringify(answer)).not.toContain('SECRET77');
   });
+});
+
+it('fillFormFields keeps what a field holds when clearFirst is false', () => {
+  control('#one [name=email]').value = 'ab';
+  fillFormFields({ '#one [name=email]': 'cd' }, { clearFirst: false });
+  expect(control('#one [name=email]').value).toBe('abcd');
+});
+
+it.each([
+  ['date', '2026-01-01', '2026-02-02'],
+  ['number', '5', '-3'],
+  ['range', '50', '60'],
+])('fillFormFields replaces a %s value even when clearFirst is false', (type, held, next) => {
+  document.body.innerHTML = `<input id="one-value" type="${type}" value="${held}">`;
+  expect(fillFormFields({ 'one-value': next }, { clearFirst: false }).success).toBe(true);
+  expect(control('#one-value').value).toBe(next);
 });
 
 it('fillFormFields redacts the validation message of a private field', () => {
