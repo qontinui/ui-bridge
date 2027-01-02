@@ -51,14 +51,13 @@
 #    records a finder pointing at
 #    `<root>/.ci-worktrees/<dispatch_id>/ui-bridge/packages/ui-bridge-python` —
 #    a directory the executor DELETES at cleanup, permanently breaking `import
-#    ui_bridge` in the user's own environment. Unlike the Node side there is no
-#    lockfile-scoped, self-contained equivalent here (the package is
-#    setuptools/pip, with no poetry venv to isolate into), and unlike a
-#    GitHub-hosted Actions runner this lane's host survives the dispatch (ci.yml's
-#    self-hosted pool runs survive too, and install into a per-job venv). Giving
-#    this job a mirror means giving the package a venv-scoped install path in
-#    the repo — a change to the repo and to the workflow, so it is not smuggled
-#    in here. Its matrix over Python 3.10/3.11/3.12 is separately unrepresentable:
+#    ui_bridge` in the user's own environment. Unlike a GitHub-hosted Actions
+#    runner this lane's host survives the dispatch (ci.yml's self-hosted pool
+#    runs survive too, and install into a per-job venv). The package does carry
+#    a `poetry.lock`, so a Poetry venv is a self-contained install path, but
+#    ci.yml does not use it. Giving this job a mirror means moving both to that
+#    path — a change to the workflow, so it is not smuggled in here. Its matrix
+#    over Python 3.10/3.11/3.12 is separately unrepresentable:
 #    a manifest has one PATH and one interpreter.
 #
 # 2. smoke-test.yml's `lint-smoke-script` job. "Bash syntax check"
