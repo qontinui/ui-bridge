@@ -8,7 +8,7 @@
  * host nor an explicit `runnerUrl` never starts it (a deployed app must not
  * relay its users' interactions to a loopback runner). The explicit-runnerUrl
  * case is the positive control. The registration answer models the runner's
- * PENDING `journeyObserve` admission field (no runner emits it yet).
+ * `journeyObserve` admission field.
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';

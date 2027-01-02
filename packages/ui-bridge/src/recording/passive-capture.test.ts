@@ -363,8 +363,8 @@ describe('passive capture', () => {
       expect(fetchMock).toHaveBeenCalledTimes(1);
     });
 
-    // These bodies model the runner's PENDING `journeyObserve` field: no runner
-    // build emits it yet (a follow-up stacked on qontinui-runner#2438).
+    // These bodies model the runner's `journeyObserve` field, which older
+    // runner builds leave out.
     it('reads journeyObserve.admitted from the registration answer, envelope or top level', () => {
       const env = (admitted: unknown) => ({
         success: true,
