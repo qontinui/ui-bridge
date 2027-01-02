@@ -29,7 +29,13 @@ import type {
   ComponentCaptureResponse,
   ComponentCaptureQuery,
 } from './types';
-import { EMPTY_WAIT_PREDICATE_MESSAGE, predicateNamesAField } from '../core/wait-predicate';
+import {
+  EMPTY_WAIT_PREDICATE_MESSAGE,
+  EMPTY_WAIT_SELECTOR_MESSAGE,
+  WAIT_SELECTOR_FIELDS,
+  predicateNamesAField,
+  unknownMatchModeMessage,
+} from '../core/wait-predicate';
 import type {
   ActionExecutor,
   ControlActionRequest,
@@ -288,7 +294,7 @@ import {
   extractPageData,
   segmentPageRegions,
   extractStructuredData,
-  generateComparisonReport,
+  compareAppSnapshots,
   captureStateVariations,
   parseNLInstruction,
 } from '../ai';
@@ -5401,19 +5407,8 @@ export function createHandlers(
       targetComponents?: ComponentInfo[];
     }): Promise<APIResponse<CrossAppComparisonReport>> => {
       try {
-        const hasComponents = request.sourceComponents && request.targetComponents;
-        const report = generateComparisonReport(
-          request.sourceSnapshot,
-          request.targetSnapshot,
-          hasComponents
-            ? {
-                config: { includeComponents: true },
-                sourceComponents: request.sourceComponents,
-                targetComponents: request.targetComponents,
-              }
-            : undefined
-        );
-        return success(report);
+        const compared = compareAppSnapshots(request);
+        return compared.ok ? success(compared.report) : error(compared.message, 'VALIDATION_ERROR');
       } catch (err) {
         return error((err as Error).message, 'CROSS_APP_COMPARE_ERROR');
       }
@@ -7275,6 +7270,9 @@ export function createHandlers(
       request: WaitForElementByConditionRequest
     ): Promise<APIResponse<WaitForElementByConditionResponse>> => {
       const { selector = {}, condition = 'present', text_match } = request;
+      if (!predicateNamesAField(selector, WAIT_SELECTOR_FIELDS)) {
+        return error(EMPTY_WAIT_SELECTOR_MESSAGE, 'VALIDATION_ERROR');
+      }
 
       // Cap timeout between 100 ms and 60 s; default 5 s.
       const timeoutMs = Math.min(
@@ -7483,6 +7481,8 @@ export function createHandlers(
     > => {
       const req = request ?? {};
       const matchMode = req.matchMode ?? 'exact';
+      const badMatchMode = unknownMatchModeMessage(matchMode);
+      if (badMatchMode) return error(badMatchMode, 'VALIDATION_ERROR');
 
       // Validate + build the `toRoute` matcher once up front. Invalid regex
       // surfaces as a 400-equivalent API error — callers shouldn't block on
