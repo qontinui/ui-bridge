@@ -60,6 +60,7 @@ export { HeadedTransport } from './transports/headed.js';
 export {
   InjectedTransport,
   type InjectedContext,
+  type InjectedSettleState,
   type RegisteredElementDigest,
 } from './transports/injected.js';
 export {

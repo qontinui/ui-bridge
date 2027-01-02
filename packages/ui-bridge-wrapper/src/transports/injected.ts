@@ -140,6 +140,12 @@ export interface InjectedSettleState {
   settledByTimeout: boolean;
   /** Whether the gating condition (content / expectSelector) was met. */
   expectSatisfied: boolean;
+  /**
+   * Which registry answers commands: `'injected'`, seeded from the DOM, or
+   * `'page'`, installed by the page's own `UIBridgeProvider`. Absent when the
+   * injected runtime does not report it (an older `@qontinui/ui-bridge`).
+   */
+  registrySource?: 'injected' | 'page';
 }
 
 /**
@@ -517,6 +523,7 @@ export class InjectedTransport extends HeadlessTransport {
               elementCount?: number;
               settledByTimeout?: boolean;
               expectSatisfied?: boolean;
+              registrySource?: 'injected' | 'page';
             };
           }
         ).__uiBridgeInjected;
@@ -525,6 +532,7 @@ export class InjectedTransport extends HeadlessTransport {
           elementCount: api?.elementCount ?? 0,
           settledByTimeout: api?.settledByTimeout === true,
           expectSatisfied: api?.expectSatisfied === true,
+          registrySource: api?.registrySource,
         };
       });
 
@@ -539,11 +547,13 @@ export class InjectedTransport extends HeadlessTransport {
                   elementCount: number;
                   settledByTimeout: boolean;
                   expectSatisfied: boolean;
+                  registrySource?: 'injected' | 'page';
                 }>;
                 settled?: boolean;
                 elementCount?: number;
                 settledByTimeout?: boolean;
                 expectSatisfied?: boolean;
+                registrySource?: 'injected' | 'page';
               };
             }
           ).__uiBridgeInjected;
@@ -553,6 +563,7 @@ export class InjectedTransport extends HeadlessTransport {
             elementCount: api?.elementCount ?? 0,
             settledByTimeout: api?.settledByTimeout === true,
             expectSatisfied: api?.expectSatisfied === true,
+            registrySource: api?.registrySource,
           });
         },
         (timeoutMs ?? null) as number | null

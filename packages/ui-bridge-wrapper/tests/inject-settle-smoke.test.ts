@@ -158,6 +158,14 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('inject settle smoke (deferred render)', 
         expect(state.settled).toBe(true);
         // The deferred form contributes interactive controls (2 inputs + button).
         expect(state.elementCount).toBeGreaterThanOrEqual(3);
+        expect(state.registrySource).toBe('injected');
+        // A runtime that predates the field reports none, not a guessed source.
+        await captured!.page.evaluate(() => {
+          const api = Reflect.get(window, '__uiBridgeInjected') as object;
+          Object.defineProperty(api, 'registrySource', { value: undefined });
+        });
+        expect((await captured!.settleState()).registrySource).toBeUndefined();
+        expect((await captured!.whenSettled()).registrySource).toBeUndefined();
       } finally {
         await transport.close().catch(() => {});
       }
@@ -184,7 +192,9 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('inject settle smoke (deferred render)', 
           () => Reflect.get(window, '__pageRegistryInstalled') === true
         );
         const state = await captured!.whenSettled(20_000);
-        expect(state).toMatchObject({ settled: true, settledByTimeout: false, elementCount: 3 });
+        expect(state).toMatchObject({ settled: true, elementCount: 3, registrySource: 'page' });
+        expect(state.settledByTimeout).toBe(false);
+        expect((await captured!.settleState()).registrySource).toBe('page');
       } finally {
         await transport.close().catch(() => {});
       }
