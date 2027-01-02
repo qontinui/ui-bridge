@@ -16,7 +16,7 @@ import type { NativeElementRef } from '../../core/types';
  *   1. Healthy populated page → summary='OK'
  *   2. Sidebar-only / right-half-empty → summary='CRITICAL' via spatial check
  *   3. Empty content area → summary='CRITICAL' via layout_regions check
- *   4. Error text in a content element → summary='CRITICAL' via text_signals
+ *   4. Who speaks, from an entry's own props → text_signals
  *   5. End-to-end HTTP via NativeUIBridgeServer.handleRequest
  *   6. body.viewport override path
  */
@@ -139,29 +139,81 @@ describe('diagnosePageHealth (mobile)', () => {
     expect(report.summary).toBe('CRITICAL');
   });
 
-  it('flags error-phrase text content as CRITICAL', () => {
-    // The text_signals heuristic skips button/link/tab/menuitem text (to
-    // avoid false positives on a "Retry" or "Error logs" button label),
-    // so the error phrase has to live on a non-skipped type — e.g. a text
-    // element. We also need a couple of normal content elements to clear
-    // the layout_regions check, so the only CRITICAL is from text_signals.
-    const elements: PageHealthElement[] = [
-      laidOut('text', 16, 100, 368, 40, { textContent: 'Welcome' }),
-      laidOut('text', 16, 200, 368, 40, { textContent: 'Connection Error occurred' }),
-      laidOut('button', 16, 300, 368, 50, { textContent: 'Retry' }),
-      laidOut('list', 0, 400, VIEWPORT.width, 200),
-      laidOut('listItem', 16, 420, 368, 60, { textContent: 'Item one' }),
-    ];
+  describe('text_signals', () => {
+    const text = (textContent: string, props?: Record<string, unknown>, type = 'text') => ({
+      ...laidOut(type, 16, 100, 368, 40, { textContent }),
+      props,
+    });
+    const finding = (elements: PageHealthElement[]) =>
+      measuredValue(elements, VIEWPORT).findings.find((f) => f.check === 'text_signals');
 
-    const report = measuredValue(elements, VIEWPORT);
+    it.each([
+      { accessibilityRole: 'alert' },
+      { role: 'alert' },
+      { role: 'status' },
+      { accessibilityLiveRegion: 'polite' },
+      { 'aria-live': 'assertive' },
+      {},
+    ])('a failure alone on the screen is CRITICAL with the props %j', (props) => {
+      const found = finding([
+        text('Orders', { role: 'heading' }),
+        text('Today', { accessibilityRole: 'header' }),
+        text("We couldn't load the orders.", props),
+        text('Retry', {}, 'pressable'),
+        text('Help', { accessibilityRole: 'link' }),
+      ]);
+      expect(found?.severity).toBe('CRITICAL');
+      expect(found?.data).toMatchObject({
+        errors: ["We couldn't load the orders."],
+        // No class names on React Native: present and empty.
+        css_signals: [],
+        not_told: null,
+      });
+    });
 
-    const text = report.findings.find((f) => f.check === 'text_signals');
-    expect(text?.severity).toBe('CRITICAL');
-    const data = text?.data as { errors: string[]; css_signals: string[] };
-    expect(data.errors).toContain('Connection Error occurred');
-    // CSS-class scanning isn't applicable on RN; field should be present + empty.
-    expect(data.css_signals).toEqual([]);
-    expect(report.summary).toBe('CRITICAL');
+    it('rows that mention a failure are content, and an alert over them is a warning', () => {
+      const rows = Array.from({ length: 14 }, (_, i) =>
+        text(`Order ${i}: the supplier could not deliver`, {}, 'listItem')
+      );
+      const found = finding(rows);
+      expect(found?.severity).toBe('OK');
+      expect(found?.data).toMatchObject({ errors: [], seen_counts: { errors: 14 } });
+      expect(finding([text('An error occurred', { role: 'alert' }), ...rows])?.severity).toBe(
+        'WARNING'
+      );
+    });
+
+    it.each([{ accessibilityRole: 'alert' }, { accessibilityLiveRegion: 'polite' }])(
+      'a message that can be tapped is still a message: %j',
+      (props) => {
+        const message = text("We couldn't save. Tap to retry", props, 'pressable');
+        expect(finding([message])?.data).toMatchObject({
+          errors: ["We couldn't save. Tap to retry"],
+        });
+      }
+    );
+
+    it('a field without a text is content: the form can still be used', () => {
+      const field = { ...laidOut('input', 16, 200, 368, 40), props: {} };
+      const alert = text("We couldn't sign you in.", { role: 'alert' });
+      expect(finding([alert, field])?.severity).toBe('WARNING');
+    });
+
+    it('an entry without props does not tell who speaks: a warning that says so', () => {
+      const found = finding([text('Connection Error occurred')]);
+      expect(found?.severity).toBe('WARNING');
+      expect(found?.data).toMatchObject({
+        errors: [],
+        seen: { errors: ['Connection Error occurred'] },
+        not_told: 'its entry carries no props',
+      });
+    });
+
+    it('a hidden element says nothing', () => {
+      const hidden = { ...text('An error occurred', { role: 'alert' }) };
+      hidden.state = { ...hidden.state, visible: false };
+      expect(finding([text('Orders', {}), hidden])?.severity).toBe('OK');
+    });
   });
 
   it('respects state.visible (skips hidden elements from spatial + visual checks)', () => {
@@ -382,6 +434,33 @@ describe('POST /ui-bridge/control/page-health — routing + viewport handling', 
       'visual_anomalies',
     ]);
     expect(parsed.data.value.heatmap).toHaveLength(20);
+  });
+
+  it("an entry's own props reach the check", async () => {
+    const registry = new NativeUIBridgeRegistry();
+    const server = new NativeUIBridgeServer(registry, new DefaultNativeActionExecutor(registry));
+    registry.registerElement('failure', makeRef(), {
+      type: 'text',
+      props: { accessibilityRole: 'alert' },
+    });
+    registry.updateElementState('failure', {
+      visible: true,
+      textContent: "We couldn't load the orders.",
+      layout: { x: 16, y: 120, width: 368, height: 200, pageX: 16, pageY: 120 },
+    });
+    const res = await server.handleRequest({
+      method: 'POST',
+      path: '/ui-bridge/control/page-health',
+      headers: {},
+      query: {},
+      body: { viewport: { width: 400, height: 800 } },
+    });
+    const { data } = JSON.parse(res.body);
+    const found = data.value.findings.find((f: { check: string }) => f.check === 'text_signals');
+    expect(found).toMatchObject({
+      severity: 'CRITICAL',
+      data: { errors: ["We couldn't load the orders."], not_told: null },
+    });
   });
 
   it('honors body.viewport over any injected viewportProvider', async () => {

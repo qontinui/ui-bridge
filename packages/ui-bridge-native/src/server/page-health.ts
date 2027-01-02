@@ -66,6 +66,7 @@ import {
   type UnmeasuredDimension,
 } from '../observation';
 import type { NativeElementState } from '../core/types';
+import { collectPageWords, textSignals, type PageText } from './page-words';
 
 declare const __SDK_VERSION__: string;
 
@@ -104,6 +105,8 @@ export interface PageHealthElement {
    * `state` is counted as visibility-unmeasured, never a throw.
    */
   state: NativeElementState;
+  /** What the entry captured of its component's props: its role tells who speaks. */
+  props?: Record<string, unknown>;
 }
 
 /** What this producer answers with. */
@@ -163,7 +166,9 @@ const GRID_SIZE = 20;
 
 const NAV_TYPES = new Set(['button', 'heading', 'badge', 'status-message']);
 
-const SKIP_TEXT_TYPES = new Set(['button', 'link', 'tab', 'menuitem']);
+const CONTROL_ROLES = new Set<unknown>(['button', 'link', 'tab', 'menuitem']);
+const CONTROL_TYPES = new Set<unknown>([...CONTROL_ROLES, 'pressable', 'touchable']);
+const HEADING_ROLES = new Set<unknown>(['heading', 'header']);
 
 const INTERACTIVE_TYPES = new Set([
   'button',
@@ -174,27 +179,6 @@ const INTERACTIVE_TYPES = new Set([
   'touchable',
   'listItem',
 ]);
-
-const ERROR_PHRASES = [
-  'error occurred',
-  'failed to',
-  'exception',
-  'crash',
-  'unavailable',
-  'something went wrong',
-  'could not',
-];
-
-const LOADING_PHRASES = [
-  'loading',
-  'starting',
-  'connecting',
-  'please wait',
-  'initializing',
-  'fetching',
-];
-
-const EMPTY_PHRASES = ['no data', 'no results', 'nothing here', 'empty', 'no items', 'get started'];
 
 // ============================================================================
 // Helpers
@@ -214,11 +198,6 @@ function worstSeverity(findings: PageHealthFinding[]): PageHealthSeverity {
     }
   }
   return worst;
-}
-
-function truncate(s: string, n: number): string {
-  if (s.length <= n) return s;
-  return [...s].slice(0, n).join('');
 }
 
 interface NormRect {
@@ -379,6 +358,44 @@ function nothingOnScreenDetail(
   );
 }
 
+/** These hold something even when they have no text. */
+const FIELD_TYPES = new Set(['input', 'switch', 'checkbox', 'radio']);
+
+/**
+ * The registered texts with what their own props say about them. There is no
+ * page to read on React Native, so an unregistered alert around a registered
+ * text stays unknown, and so does everything about an entry without props.
+ */
+function textsOf(elements: PageHealthElement[]): PageText[] {
+  return elements
+    .filter((el) => el.state?.visible !== false)
+    .flatMap(({ type, state, props }) => {
+      const text = state?.textContent;
+      if (!text && !FIELD_TYPES.has(type)) return [];
+      const sign = signOf(type, props);
+      // A message that can be tapped is a message, not the label of a control.
+      const isMessage = sign === 'alert' || sign === 'status';
+      return {
+        text: text || null,
+        sign,
+        heading: type === 'heading' || HEADING_ROLES.has(roleOf(props)),
+        control: !isMessage && (CONTROL_TYPES.has(type) || CONTROL_ROLES.has(roleOf(props))),
+      };
+    });
+}
+
+const roleOf = (props: Record<string, unknown> | undefined): unknown =>
+  props?.role ?? props?.accessibilityRole;
+
+function signOf(type: string, props: Record<string, unknown> | undefined): PageText['sign'] {
+  const role = roleOf(props);
+  if (role === 'alert') return 'alert';
+  if (type === 'listItem') return 'data';
+  const live = props?.['aria-live'] ?? props?.accessibilityLiveRegion;
+  if (role === 'status' || live === 'polite' || live === 'assertive') return 'status';
+  return props ? null : undefined;
+}
+
 function analyze(
   elements: PageHealthElement[],
   viewport: { width: number; height: number },
@@ -516,54 +533,11 @@ function analyze(
   });
 
   // --- Step 5: Text signal scanning -----------------------------------------
-  // No CSS-class scan on RN (no class names) — we still emit `css_signals:[]`
-  // so callers branching on the field shape don't need a mobile special case.
-  const detectedErrors: string[] = [];
-  const detectedLoading: string[] = [];
-  const detectedEmpty: string[] = [];
-  const detectedCss: string[] = [];
-
-  for (const el of elements) {
-    const elType = el.type ?? '';
-    if (SKIP_TEXT_TYPES.has(elType)) continue;
-
-    const text = (el.state?.textContent ?? '').toString();
-    if (!text) continue;
-    const textLower = text.toLowerCase();
-    for (const p of ERROR_PHRASES) {
-      if (textLower.includes(p)) {
-        detectedErrors.push(truncate(text, 120));
-        break;
-      }
-    }
-    for (const p of LOADING_PHRASES) {
-      if (textLower.includes(p)) {
-        detectedLoading.push(truncate(text, 120));
-        break;
-      }
-    }
-    for (const p of EMPTY_PHRASES) {
-      if (textLower.includes(p)) {
-        detectedEmpty.push(truncate(text, 120));
-        break;
-      }
-    }
-  }
-
-  let textSeverity: PageHealthSeverity = 'OK';
-  if (detectedErrors.length > 0) textSeverity = 'CRITICAL';
-  else if (detectedLoading.length > 0 || detectedEmpty.length > 0) textSeverity = 'WARNING';
-
+  // No CSS-class scan on RN (no class names): `css_signals` is always empty.
+  const words = collectPageWords(textsOf(elements));
   findings.push({
     check: 'text_signals',
-    severity: textSeverity,
-    detail: `errors=${detectedErrors.length}, loading=${detectedLoading.length}, empty=${detectedEmpty.length}, css_signals=${detectedCss.length}`,
-    data: {
-      errors: detectedErrors,
-      loading: detectedLoading,
-      empty: detectedEmpty,
-      css_signals: detectedCss,
-    },
+    ...textSignals(words, [], words.untold > 0 ? 'its entry carries no props' : null),
   });
 
   // --- Step 6: Interactive readiness ----------------------------------------

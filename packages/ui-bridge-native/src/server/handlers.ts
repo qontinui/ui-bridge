@@ -985,6 +985,7 @@ export function createServerHandlers(
         elements = registry.getAllElements().map((e) => ({
           type: e.type,
           state: e.getState(),
+          props: e.props,
         }));
         registeredComponents = registry.getAllComponents().length;
       } catch (err) {
