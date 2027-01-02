@@ -245,6 +245,18 @@ describe("the relay's idle detector is leased to every wait", () => {
     }
   );
 
+  it('a relayed waitForTargets refuses an unregistered name, whatever else it sends', async () => {
+    await expect(
+      underFakeTime(() =>
+        executeCommand(
+          'waitForTargets',
+          { targets: ['scene:ctiy'], timeout: 1000, dropUnregistered: true },
+          emptyBridge
+        )
+      )
+    ).rejects.toThrow(/Signal not found: scene:ctiy/);
+  });
+
   it('a detector with no open lease is destroyed at once when the source changes', async () => {
     await underFakeTime(() => executeCommand('getIdleStatus', {}, emptyBridge));
     setAppTracker(quietTracker());

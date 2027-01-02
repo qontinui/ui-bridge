@@ -7760,11 +7760,19 @@ export async function executeCommand(
       try {
         const detector = load.detector;
         if (!detector) return noIdleDetector();
-        const { targets, ...opts } = payload as { targets: unknown[]; [k: string]: unknown };
+        // Only the fields the server door reads: `waitFor`'s `dropUnregistered`
+        // is for callers that checked the names, which the wire did not.
+        const { targets, timeout, minStableMs } = payload as {
+          targets: unknown[];
+          timeout?: number;
+          minStableMs?: number;
+        };
         // type-boundary: targets is unvalidated wire JSON from the command payload, and waitFor does
         // not validate it: depending on its shape a malformed entry is skipped, reads idle, or rejects
         // the wait. Typing it needs a payload validator (out of scope).
-        if (detector.waitFor) return await detector.waitFor(targets as WaitTarget[], opts);
+        if (detector.waitFor) {
+          return await detector.waitFor(targets as WaitTarget[], { timeout, minStableMs });
+        }
         return idleDetectorLacks('waitFor', 'the targets are idle');
       } finally {
         load.release();
