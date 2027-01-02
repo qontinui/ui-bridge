@@ -6,8 +6,14 @@
  * frameworks (React, Vue, Angular) detect the changes.
  */
 
-import type { FillResult, FillFieldResult } from '../core/types';
+import type { FillResult, FillFieldResult, RegisteredElement } from '../core/types';
+import type { FillFormRequest } from './types';
+import { formIds } from '../ai/form-diff';
 import { findElementByIdentifier } from '../core/element-identifier';
+import { isGeometryElement } from '../core/geometry-element';
+import { mapInternalErrorCode } from '../diagnostics';
+import { scrubContent } from '../core/redaction';
+import { cssStringBody } from '../core/selector-literals';
 import { sdkDispatch } from '../core/sdk-dispatch';
 import { applyValueMutation } from './value-mutation';
 
@@ -47,7 +53,6 @@ export function fillFormFields(
   let errorCount = 0;
 
   const triggerValidation = options?.triggerValidation !== false;
-  const clearFirst = options?.clearFirst !== false;
 
   for (const [fieldId, value] of Object.entries(fields)) {
     try {
@@ -68,19 +73,7 @@ export function fillFormFields(
         continue;
       }
 
-      // Fill based on element type and value type
-      fillSingleField(element, value, clearFirst);
-
-      // Trigger validation if requested
-      let validationError: string | undefined;
-      if (triggerValidation && 'reportValidity' in element) {
-        const isValid = (element as HTMLInputElement).reportValidity();
-        if (!isValid) {
-          validationError = (element as HTMLInputElement).validationMessage || 'Validation failed';
-        }
-      }
-
-      results[fieldId] = { success: true, validationError };
+      results[fieldId] = fillAndValidate([element], value, triggerValidation);
       filledCount++;
     } catch (err) {
       results[fieldId] = {
@@ -147,6 +140,9 @@ export function fillSingleField(
     if (unknown.length > 0) {
       throw new Error(`No option has the value ${unknown.map((v) => `"${v}"`).join(', ')}`);
     }
+    if (!element.multiple && wanted.length !== 1) {
+      throw new Error(`The select takes one value, not ${JSON.stringify(value)}`);
+    }
     element.focus();
 
     if (element.multiple && Array.isArray(value)) {
@@ -156,8 +152,7 @@ export function fillSingleField(
       }
     } else {
       // Single select
-      const strValue = Array.isArray(value) ? value[0] : String(value);
-      element.value = strValue;
+      element.value = wanted[0];
     }
 
     element.dispatchEvent(new Event('input', { bubbles: true }));
@@ -234,4 +229,100 @@ export function fillControls(
     }
   }
   return first;
+}
+
+/** {@link fillControls}, then the field's validation message, unless not asked for. */
+function fillAndValidate(
+  controls: Array<HTMLElement | SVGElement>,
+  value: string | boolean | string[],
+  triggerValidation: boolean
+): FillFieldResult {
+  const control = fillControls(controls, value);
+  let validationError: string | undefined;
+  if (triggerValidation && 'reportValidity' in control) {
+    const field = control as HTMLInputElement;
+    if (!field.reportValidity()) {
+      // A page's own message can quote what the field holds.
+      validationError = scrubContent(field.validationMessage || 'Validation failed', field);
+    }
+  }
+  return { success: true, validationError };
+}
+
+/** The form `formId` names: by its id, or by the id a form snapshot gives it. */
+export function findFormById(formId: string): HTMLFormElement | undefined {
+  const byId = document.getElementById(formId);
+  if (byId instanceof HTMLFormElement) return byId;
+  const forms = Array.from(document.querySelectorAll('form'));
+  return forms[formIds(forms).indexOf(formId)];
+}
+
+/** The control(s) of the field `key` names, inside `form` when one is given. */
+function controlsOfField(
+  key: string,
+  value: string | boolean | string[],
+  form: HTMLFormElement | undefined,
+  registered: RegisteredElement | undefined
+): Array<HTMLElement | SVGElement> {
+  // A geometry element has no form field: its `element` is a host canvas, and
+  // filling that would type into the canvas.
+  if (isGeometryElement(registered)) {
+    throw new Error(
+      `Element ${key} is a geometry element (a 3D entity drawn in a canvas) and has no form field to fill`
+    );
+  }
+  const inForm = (el: Element) => !form || form.contains(el);
+  const node = registered?.element;
+  const own = node?.isConnected && inForm(node) ? node : undefined;
+  // A registered radio or box whose name is the key stands for its whole group,
+  // unless a boolean sets it alone.
+  const standsForGroup = own && isCheckable(own) && own.name === key && typeof value !== 'boolean';
+  if (own && !standsForGroup) return [own];
+
+  const scope = form ?? (own ? own.closest('form') : document.querySelector('form')) ?? document;
+  const byName = scope.querySelectorAll<HTMLElement>(
+    ['input', 'select', 'textarea'].map((tag) => `${tag}[name="${cssStringBody(key)}"]`).join(', ')
+  );
+  if (byName.length > 0) return Array.from(byName);
+  const found = findElementByIdentifier(key, form ?? document);
+  return found && inForm(found) ? [found] : [];
+}
+
+/**
+ * Fill the fields a request names. A key is a registered id, else the name of a
+ * field of the form (the first form of the page when `form` is not given), else
+ * any other identifier of an element.
+ */
+export function fillRequestedFields(
+  request: FillFormRequest,
+  form: HTMLFormElement | undefined,
+  registeredElement: (id: string) => RegisteredElement | undefined
+): FillResult {
+  const fields: Record<string, FillFieldResult> = {};
+  for (const [key, value] of Object.entries(request.fields)) {
+    try {
+      const controls = controlsOfField(key, value, form, registeredElement(key));
+      if (controls.length === 0) throw new Error(`Field not found: ${key}`);
+      fields[key] = fillAndValidate(controls, value, request.triggerValidation !== false);
+    } catch (err) {
+      fields[key] = { success: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+  const errorCount = Object.values(fields).filter((field) => !field.success).length;
+  return {
+    success: errorCount === 0,
+    filledCount: Object.keys(fields).length - errorCount,
+    errorCount,
+    fields,
+  };
+}
+
+/** A result with failed fields, as the failure a door answers: it names each of them. */
+export function fillFailure(result: FillResult): FillResult & { error: string; code: string } {
+  const failed = Object.entries(result.fields).filter(([, field]) => !field.success);
+  return {
+    ...result,
+    error: `Fields not filled: ${failed.map(([key, f]) => `${key} (${f.error})`).join('; ')}`,
+    code: mapInternalErrorCode('COMMAND_FAILED'),
+  };
 }

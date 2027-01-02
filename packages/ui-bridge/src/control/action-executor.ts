@@ -33,9 +33,9 @@ import { getElementState } from '../core/element-state';
 // `2026-12-08-the-ui-bridge-relay-drops-the-wait-an-element-action-asks-for`).
 import { geometryStateNow, readWaitOptions, sleep, waitForState } from './action-wait';
 import { isGeometryElement } from '../core/geometry-element';
-import type { WaitOptions, FillResult, FillFieldResult, RegisteredElement } from '../core/types';
+import type { WaitOptions, FillResult, RegisteredElement } from '../core/types';
 import type { BrowserEventCapture } from '../debug/browser-capture';
-import { fillSingleField } from './fill-form';
+import { fillRequestedFields, findFormById } from './fill-form';
 import { hasExplicitAriaRole } from '../core/a11y';
 import { ErrorImpactAssessor, type UIStateSnapshot } from '../debug/error-impact';
 import type { CompositeIdleDetector } from '../idle/composite-idle';
@@ -476,73 +476,14 @@ export class DefaultActionExecutor implements ActionExecutor {
   /**
    * Fill multiple form fields atomically.
    *
-   * For each field entry, finds the element by registered ID or DOM query,
-   * sets the value based on element type, dispatches proper events, and
-   * optionally triggers validation.
+   * Finds each field by its registered id, its name or its element id, sets the
+   * value based on element type, dispatches proper events, and optionally
+   * triggers validation. Throws when `formId` names no form.
    */
   async fillForm(request: FillFormRequest): Promise<FillResult> {
-    const fields: Record<string, FillFieldResult> = {};
-    let filledCount = 0;
-    let errorCount = 0;
-
-    const triggerValidation = request.triggerValidation !== false;
-    const clearFirst = request.clearFirst !== false;
-
-    for (const [fieldId, value] of Object.entries(request.fields)) {
-      try {
-        // Resolve element: try registry first, then DOM query
-        const registered = this.registry.getElement(fieldId);
-        // A geometry element has no form field: its `element` is a host
-        // canvas, and filling that would type into the canvas.
-        if (isGeometryElement(registered)) {
-          fields[fieldId] = {
-            success: false,
-            error: `Element ${fieldId} is a geometry element (a 3D entity drawn in a canvas) and has no form field to fill`,
-          };
-          errorCount++;
-          continue;
-        }
-        let element: HTMLElement | SVGElement | null = registered?.element ?? null;
-        if (!element) {
-          element = findElementByIdentifier(fieldId);
-        }
-
-        if (!element) {
-          fields[fieldId] = { success: false, error: `Element not found: ${fieldId}` };
-          errorCount++;
-          continue;
-        }
-
-        // Fill based on element type and value type
-        fillSingleField(element, value, clearFirst);
-
-        // Trigger validation if requested
-        let validationError: string | undefined;
-        if (triggerValidation && 'reportValidity' in element) {
-          const isValid = (element as HTMLInputElement).reportValidity();
-          if (!isValid) {
-            validationError =
-              (element as HTMLInputElement).validationMessage || 'Validation failed';
-          }
-        }
-
-        fields[fieldId] = { success: true, validationError };
-        filledCount++;
-      } catch (err) {
-        fields[fieldId] = {
-          success: false,
-          error: err instanceof Error ? err.message : String(err),
-        };
-        errorCount++;
-      }
-    }
-
-    return {
-      success: errorCount === 0,
-      filledCount,
-      errorCount,
-      fields,
-    };
+    const form = request.formId ? findFormById(request.formId) : undefined;
+    if (request.formId && !form) throw new Error(`Form not found: ${request.formId}`);
+    return fillRequestedFields(request, form, (id) => this.registry.getElement(id));
   }
 }
 

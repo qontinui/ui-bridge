@@ -3496,8 +3496,9 @@ export function createRelayHandlers(
         // so `elements` is an array; it is still read through `Array.isArray`
         // because an unknown is an answer and a throw here is not one.
         const cachedElements = (scope.cache.controlSnapshot as { elements?: unknown }).elements;
-        // A cache another call's failed fetch marked stale is refreshed too, so `stale_input` below means the
-        // refresh this call made (or awaited) failed, not an older attempt's.
+        // A cache another call's failed fetch marked stale is refreshed too, so
+        // `stale_input` below means the refresh this call made (or awaited)
+        // failed, not an older attempt's.
         const outcome = await refreshSnapshotIfNeeded(
           scope,
           resolveRecency(undefined),

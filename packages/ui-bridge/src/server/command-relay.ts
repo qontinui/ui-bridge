@@ -17,7 +17,6 @@
  */
 
 import type { ControlSnapshot } from '../control';
-import type { DOMChangeEvent } from './types';
 import type { RelayBus, RelayCommandEnvelope, RelayResponseEnvelope } from './relay-bus';
 import {
   compareByLiveness,
@@ -4119,49 +4118,6 @@ export class CommandRelay {
     };
   }
 
-  // --------------------------------------------------------------------------
-  // Push-Based Change Events
-  // --------------------------------------------------------------------------
-
-  private changeEventBuffer: DOMChangeEvent[] = [];
-  private changeEventSubscribers = new Set<(event: DOMChangeEvent) => void>();
-  private readonly maxChangeEvents = 5000;
-
-  /**
-   * Push a change event from a browser tab into the relay's ring buffer
-   * and notify all subscribers.
-   */
-  pushChangeEvent(event: DOMChangeEvent): void {
-    this.changeEventBuffer.push(event);
-    if (this.changeEventBuffer.length > this.maxChangeEvents) {
-      this.changeEventBuffer.splice(0, this.changeEventBuffer.length - this.maxChangeEvents);
-    }
-    for (const sub of this.changeEventSubscribers) {
-      try {
-        sub(event);
-      } catch {
-        /* subscriber errors are non-fatal */
-      }
-    }
-  }
-
-  /**
-   * Subscribe to push-based change events. Returns an unsubscribe function.
-   */
-  subscribeChanges(callback: (event: DOMChangeEvent) => void): () => void {
-    this.changeEventSubscribers.add(callback);
-    return () => {
-      this.changeEventSubscribers.delete(callback);
-    };
-  }
-
-  /**
-   * Get buffered change events since a timestamp.
-   */
-  getChangeEventsSince(since: number, limit = 100): DOMChangeEvent[] {
-    return this.changeEventBuffer.filter((e) => e.timestamp > since).slice(-limit);
-  }
-
   /**
    * Tear the relay down. Relay state is shared by every relay on the same
    * `globalPrefix`, so this acts prefix-wide, as it always has for the tab
@@ -4247,8 +4203,6 @@ export class CommandRelay {
     this.warmedUpTabs.clear();
     // `tabGenerationSeq` is deliberately left as it is: see its field.
     this.tabGenerations.clear();
-    this.changeEventBuffer.length = 0;
-    this.changeEventSubscribers.clear();
     // Every transport is gone, so the next command waits for one to connect.
     this.resetConnectionGateIfEmpty();
   }

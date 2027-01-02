@@ -153,32 +153,109 @@ describe('the other readers of a field or form name', () => {
     expect(answer.error).toContain(`constraint validation (input)`);
   });
 
-  const formik = {
-    values: { [PUBLIC_FIELD]: 'Oslo', [PRIVATE_FIELD]: 'A10', [PRIVATE_NUMBERED]: '77' },
-    errors: {},
-    touched: {},
-    dirty: false,
-    isValid: true,
-    initialValues: {},
-  };
-  const rhf = {
-    formState: { errors: {}, touchedFields: {}, dirtyFields: {}, isValid: true, isDirty: false },
-    getValues: () => formik.values,
-  };
+  const LIBRARIES: Array<
+    [string, (values: object) => object, () => FormikAdapter | ReactHookFormAdapter, string]
+  > = [
+    [
+      'formik',
+      (values) => ({
+        values,
+        errors: {},
+        touched: {},
+        dirty: false,
+        isValid: true,
+        initialValues: {},
+      }),
+      () => new FormikAdapter(),
+      'formik-form-1',
+    ],
+    [
+      'react-hook-form',
+      (values) => ({
+        formState: {
+          errors: {},
+          touchedFields: {},
+          dirtyFields: {},
+          isValid: true,
+          isDirty: false,
+        },
+        getValues: () => values,
+      }),
+      () => new ReactHookFormAdapter(),
+      'rhf-form-1',
+    ],
+  ];
 
-  it.each([
-    ['formik', formik, () => new FormikAdapter(), 'formik-form-1'],
-    ['react-hook-form', rhf, () => new ReactHookFormAdapter(), 'rhf-form-1'],
-  ])('the %s adapter', (_library, instance, create, privateFormId) => {
-    // The library's state hangs off each form's fiber, as in a React page.
+  /** The library's state hangs off each form's fiber, as in a React page. */
+  function hangOffForms(instance: object): void {
     Reflect.set(window, '__REACT_DEVTOOLS_GLOBAL_HOOK__', {
       renderers: new Map([
         [1, { findFiberByHostInstance: () => ({ memoizedState: { memoizedState: instance } }) }],
       ]),
     });
+  }
+
+  it.each(LIBRARIES)('the %s adapter', (_library, instanceOf, create, privateFormId) => {
+    hangOffForms(
+      instanceOf({ [PUBLIC_FIELD]: 'Oslo', [PRIVATE_FIELD]: 'A10', [PRIVATE_NUMBERED]: '77' })
+    );
     const forms = create().extractForms();
     expectNoPrivateName(forms);
     expect(forms.map((f) => f.id)).toEqual([PUBLIC_FORM, privateFormId]);
     expect(forms[1].fields.map((f) => f.id)).toEqual([PUBLIC_FIELD, 'field-1', 'member']);
+  });
+
+  it.each(LIBRARIES)(
+    'the %s adapter keeps the name of a field that no private element stands for',
+    (_library, instanceOf, create) => {
+      document.querySelector(`[name="${PUBLIC_FIELD}"]`)!.insertAdjacentHTML(
+        'afterend',
+        `<input name="address.street"><input name="phones[0]">
+         <div data-bridge-redact="true">
+           <input name="${PRIVATE_FIELD}.code"><input name="${PRIVATE_NUMBERED}[0]">
+         </div>`
+      );
+      hangOffForms(
+        instanceOf({
+          step2_email: 'later@x.y',
+          address: { street: 'Main St 1' },
+          phones: ['555'],
+          [`${PRIVATE_FIELD}`]: { code: 'A10' },
+          [`${PRIVATE_NUMBERED}`]: ['77'],
+        })
+      );
+      // Only the nested elements stand for the two private values here.
+      document.querySelectorAll('section input').forEach((el) => el.remove());
+      const [{ fields }] = create().extractForms();
+      expect(fields.map((f) => f.id)).toEqual([
+        'step2_email',
+        'address',
+        'phones',
+        'field-3',
+        'field-4',
+      ]);
+      // With no element to ask, a value is still redacted.
+      for (const { value } of fields) expect(value).toBe(REDACTED_VALUE);
+      expectNoPrivateName(fields);
+    }
+  );
+
+  it.each(LIBRARIES)(
+    'the %s adapter hides whether a private box is ticked',
+    (_l, instanceOf, create) => {
+      document.querySelector('#member')!.outerHTML =
+        `<input type="checkbox" id="member" name="${PRIVATE_NUMBERED}" checked>`;
+      hangOffForms(instanceOf({ [PRIVATE_NUMBERED]: true }));
+      expect(create().extractForms()[1].fields[0]).not.toHaveProperty('checked');
+    }
+  );
+
+  it('the server forms listing hides whether a private box is ticked', async () => {
+    document.querySelector('#member')!.outerHTML =
+      '<input type="checkbox" id="member" aria-label="Member" checked>';
+    const answer = await serverHandlers().getForms();
+    const boxes = answer.data!.forms.flatMap((f) => f.fields).filter((f) => f.type === 'checkbox');
+    expect(boxes).toHaveLength(1);
+    expect(boxes[0].checked).toBeUndefined();
   });
 });
