@@ -275,7 +275,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('the projection reads what Chromium compu
     expect(inProcess).toEqual(expected);
     expect(relay).toEqual(expected);
     await page.close();
-  }, 60_000);
+  });
 
   it('element state: both arms answer the projection off the live element', async () => {
     const page = await openPage();
@@ -301,7 +301,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('the projection reads what Chromium compu
     expect(inProcess).toEqual(expected);
     expect(relay).toEqual(expected);
     await page.close();
-  }, 60_000);
+  });
 
   it('a name the engine does not compute, and a token the element does not set, are unmeasured', async () => {
     const page = await openPage();
@@ -321,7 +321,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('the projection reads what Chromium compu
       ['--unset', 'input_missing'],
     ]);
     await page.close();
-  }, 60_000);
+  });
 
   it('inside a redaction boundary, colours pass and tokens and url() values are scrubbed', async () => {
     const page = await openPage();
@@ -347,7 +347,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('the projection reads what Chromium compu
       ],
     });
     await page.close();
-  }, 60_000);
+  });
 
   it('a name the author chose reads as set outside a boundary, and [REDACTED] inside it, on both arms', async () => {
     const page = await openPage();
@@ -379,7 +379,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('the projection reads what Chromium compu
     expect(read.inside.inProcess).toEqual(inside);
     expect(read.inside.relay).toEqual(inside);
     await page.close();
-  }, 60_000);
+  });
 
   it('ai/assert: a token the boundary withholds is unknown by policy, its colour still judged', async () => {
     const page = await openPage();
@@ -417,7 +417,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('the projection reads what Chromium compu
       unknownCodes: ['not_attempted_by_policy'],
     });
     await page.close();
-  }, 60_000);
+  });
 
   it('ai/assert reads its cssProperty* checks through the projection in a real page', async () => {
     const page = await openPage();
@@ -458,7 +458,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('the projection reads what Chromium compu
       unknownCodes: [],
     });
     await page.close();
-  }, 60_000);
+  });
 
   it('the document sentinel reads <html> — its :root tokens and lang — on both arms', async () => {
     const page = await openPage();
@@ -517,5 +517,5 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('the projection reads what Chromium compu
     // <html> is read through the sentinel, never registered.
     expect(registered).toBe(false);
     await page.close();
-  }, 60_000);
+  });
 });

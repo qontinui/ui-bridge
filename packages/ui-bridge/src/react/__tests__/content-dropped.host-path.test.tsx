@@ -91,4 +91,4 @@ it('a host page past the 200-row content cap serves registration.contentDropped 
     },
     { timeout: SCAN_WAIT_TIMEOUT_MS }
   );
-}, 60_000);
+});

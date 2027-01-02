@@ -174,7 +174,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
     expect(res.results[9].detail).toContain('<img');
     expect(res.results[11].detail).toContain('outside the viewport');
     await page.close();
-  }, 60_000);
+  });
 
   it('contrast_meets_wcag: an unreadable page background decides only where it shows through', async () => {
     const page = await openPage(`
@@ -194,7 +194,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
     ]);
     expect(res.results[1].detail).toContain('the page background image');
     await page.close();
-  }, 60_000);
+  });
 
   it('contrast_meets_wcag: a layer painted over the text, and an element with no text, are unknown', async () => {
     const page = await openPage(`
@@ -287,7 +287,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
     expect(res.results[3].detail).toContain('no rendered text');
     expect(res.results[7].detail).toContain('no open shadow root');
     await page.close();
-  }, 60_000);
+  });
 
   it('contrast_meets_wcag: text slotted into an open shadow tree is read through its slot', async () => {
     const ids = ['ok', 'low', 'backdrop', 'overlay', 'nested', 'child', 'unslotted'];
@@ -341,7 +341,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
       ['unknown', 'input_missing'], // no slot: the text is not rendered
     ]);
     await page.close();
-  }, 60_000);
+  });
 
   it('contrast_meets_wcag: slotted text under a sheet inside a stretched-link card is measured', async () => {
     const page = await openPage(`
@@ -355,7 +355,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
     const res = await assertOn(page, [{ type: 'contrast_meets_wcag', element: 'linked' }]);
     expect(verdicts(res)).toEqual([['failed', null]]);
     await page.close();
-  }, 60_000);
+  });
 
   it('contrast_meets_wcag: slotted text in a stretched-link card with nothing over it is measured', async () => {
     const page = await openPage(`
@@ -369,7 +369,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
     const res = await assertOn(page, [{ type: 'contrast_meets_wcag', element: 'plain' }]);
     expect(verdicts(res)).toEqual([['passed', null]]);
     await page.close();
-  }, 60_000);
+  });
 
   it('contrast_meets_wcag: a stretched-link card never paints over the text box inside it', async () => {
     const card = (id: string, outer: string, inner: string) =>
@@ -395,7 +395,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
       ['failed', null],
     ]);
     await page.close();
-  }, 60_000);
+  });
 
   it('contrast_meets_wcag: a veil between a path element’s ::after and its box is never a backdrop', async () => {
     const veil =
@@ -430,7 +430,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
     );
     expect(verdicts(res)).toEqual(ids.map(() => ['unknown', 'hit_test_unmeasurable']));
     await page.close();
-  }, 60_000);
+  });
 
   it('contrast_meets_wcag: a fixed scrim over the text tints the text and its backdrop', async () => {
     const page = await openPage(`
@@ -443,7 +443,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
     expect(verdicts(res)).toEqual([['failed', null]]);
     expect(res.results[0].detail).toContain('contrast ratio 1.61:1');
     await page.close();
-  }, 60_000);
+  });
 
   it('contrast_meets_wcag: the layers painted above the text', async () => {
     const page = await openPage(`
@@ -483,7 +483,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
     expect(res.results[4].detail).toContain('contrast ratio 21.00:1');
     expect(res.results[5].detail).toMatch(/contrast ratio 3\.9\d:1/);
     await page.close();
-  }, 60_000);
+  });
 
   it('contrast_meets_wcag: layers above the text composite in paint order', async () => {
     const page = await openPage(`
@@ -521,7 +521,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
     expect(verdicts(sunkRes)).toEqual([['passed', null]]);
     expect(sunkRes.results[0].detail).toContain('contrast ratio 21.00:1');
     await sunk.close();
-  }, 60_000);
+  });
 
   it('contrast_meets_wcag: a layer above the text that paints its own text or generated content', async () => {
     const page = await openPage(`
@@ -565,7 +565,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
     expect(res.results[4].detail).toContain('<div.glyph> paints over the text at');
     expect(res.results[4].detail).toContain('with ::before generated content that may cover it');
     await page.close();
-  }, 60_000);
+  });
 
   it('contrast_meets_wcag: a layer above the text whose border or inset box-shadow lies over it', async () => {
     const page = await openPage(`
@@ -635,7 +635,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
     // An inline box's ring lies around its line fragment, not across it.
     expect(res.results[9].detail).toContain('contrast ratio 21.00:1');
     await page.close();
-  }, 60_000);
+  });
 
   it('contrast_meets_wcag: a frame that paints nothing, or lies anywhere in a layer above the text', async () => {
     const page = await openPage(`
@@ -669,7 +669,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
     expect(res.results[0].detail).toContain('with ::after generated content that may cover it');
     for (const i of [1, 2, 3]) expect(res.results[i].detail).toContain('contrast ratio 21.00:1');
     await page.close();
-  }, 60_000);
+  });
 
   it('contrast_meets_wcag: a frame or generated content beneath the text', async () => {
     const page = await openPage(`
@@ -772,7 +772,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
     // glyphs or a frame, is taken to paint nothing there.
     expect(res.results[10].detail).toContain('contrast ratio 21.00:1');
     await page.close();
-  }, 60_000);
+  });
 
   it('contrast_meets_wcag: text in a border-collapse cell stands on the cell, not on the half of its border outside it', async () => {
     // A collapsed cell holds half of the border it shares: 6px of these 12px,
@@ -792,7 +792,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
     ]);
     expect(res.results[1].detail).toContain('the border or scrollbar of <td> lies beneath');
     await page.close();
-  }, 60_000);
+  });
 
   it('contrast_meets_wcag: a colour the parser cannot read is never taken for transparent', async () => {
     const page = await openPage(`
@@ -824,7 +824,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
     );
     expect(res.results[3].detail).toContain('contrast ratio 21.00:1');
     await page.close();
-  }, 60_000);
+  });
 
   it('contrast_meets_wcag: a pointer-events: none layer that paints a frame or generated content', async () => {
     const page = await openPage(`
@@ -892,7 +892,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
     // A box at visibility: hidden paints nothing, but its pseudo-element can.
     expect(res.results[8].detail).toContain(`<div.hiddenhost>::after paints ${blind}`);
     await page.close();
-  }, 60_000);
+  });
 
   it('contrast_meets_wcag: a layer at visibility: collapse paints nothing, as one at hidden', async () => {
     const page = await openPage(`
@@ -929,7 +929,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
       "<div.collapsehost>::after paints at the text's position but computes pointer-events: none"
     );
     await page.close();
-  }, 60_000);
+  });
 
   it('contrast_meets_wcag: a pointer-events: none layer that paints text', async () => {
     const page = await openPage(`
@@ -967,7 +967,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
     expect(res.results[3].detail).toContain('contrast ratio 21.00:1');
     expect(res.results[4].detail).toContain('contrast ratio 21.00:1');
     await page.close();
-  }, 60_000);
+  });
 
   it('contrast_meets_wcag: a ::before / ::after where its 2D transform places it', async () => {
     const row = 'position:relative;height:50px;margin-top:10px;background:#fff';
@@ -1111,7 +1111,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
       "<div.band>::after paints at the text's position but computes pointer-events: none"
     );
     await page.close();
-  }, 60_000);
+  });
 
   it('contrast_meets_wcag: a stretched link across its card, a tint at rest, a pseudo in normal flow', async () => {
     const page = await openPage(
@@ -1212,7 +1212,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
     expect(res.results[11].detail).toContain('with ::before generated content that may cover it');
     expect(res.results[12].detail).toContain(`<div.slideup>::before paints ${blind}`);
     await page.close();
-  }, 60_000);
+  });
 
   it('contrast_meets_wcag: a ::before / ::after the transforms and zoom above it draw', async () => {
     const page = await openPage(
@@ -1397,7 +1397,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
     expect(res.results[17].detail).toContain('<div.calcmoved> paints over the text at');
     expect(res.results[17].detail).toContain(covers);
     await page.close();
-  }, 60_000);
+  });
 
   it('contrast_meets_wcag: a ::before / ::after a turned, bordered, nested or click-through block draws', async () => {
     const page = await openPage(
@@ -1499,7 +1499,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
       );
     }
     await page.close();
-  }, 60_000);
+  });
 
   it('contrast_meets_wcag: a box no transform reaches, the containing blocks an inline box makes, and a click-through ::before / ::after outside its element', async () => {
     const page = await openPage(
@@ -1661,7 +1661,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
       '<div.row.fhero>::after is laid out in normal flow inside <div.row.fhero>'
     );
     await page.close();
-  }, 60_000);
+  });
 
   it('contrast_meets_wcag: text in a modal dialog, over its ::backdrop and the page it makes inert', async () => {
     // Each page shows a modal dialog's text at (20, 20). The page under a
@@ -1715,7 +1715,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
       'the page under the modal dialog <dialog#dlg> (inert, so the hit test lists none of it)'
     );
     for (const detail of details.slice(1)) expect(detail).toContain('contrast ratio 21.00:1');
-  }, 60_000);
+  });
 
   it('contrast_meets_wcag: an in-flow ::before / ::after is read where its place in the flow puts it', async () => {
     const page = await openPage(
@@ -1758,7 +1758,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
     ]);
     for (const r of res.results) expect(r.detail).toContain('contrast ratio 21.00:1');
     await page.close();
-  }, 60_000);
+  });
 
   it('contrast_meets_wcag: an in-flow ::before / ::after whose place in the flow is not read, and what the top layer is read over', async () => {
     // In each unknown row the page shows white on navy, where the row's own
@@ -1894,7 +1894,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
     expect(details[2]).toContain('contrast ratio 21.00:1');
     expect(details[3]).toContain('contrast ratio 15.41:1');
     expect(details[4]).toContain('<div.card>::before (on the page, under the top layer)');
-  }, 90_000);
+  });
 
   it('contrast_meets_wcag: an in-flow ::after past a box that does not clip it, and a line taller than its container sets', async () => {
     // A block ::after overflows a 30px section that does not clip it, under a
@@ -1949,7 +1949,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
     }
     expect(res.results[4].detail).toContain('contrast ratio 21.00:1');
     await page.close();
-  }, 60_000);
+  });
 
   it('contrast_meets_wcag: a ::after past a box whose overflow is the viewport’s, and past boxes that really clip', async () => {
     // A block ::after overflows its box under a badge placed past it; the page
@@ -2033,7 +2033,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
     expect(got[3][3]).toContain('contrast ratio 21.00:1');
     expect(got[4][3]).toContain('contrast ratio 21.00:1');
     expect(got[5][3]).toContain('contrast ratio 21.00:1');
-  }, 60_000);
+  });
 
   it('contrast_meets_wcag: a root ::after whose extent the root’s children do not give is unknown', async () => {
     // Each page shows black on navy under the badge, which lies past the
@@ -2117,7 +2117,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
       await page.close();
     }
     expect(got).toEqual(rows.map(([id]) => [id, 'unknown', 'input_missing']));
-  }, 90_000);
+  });
 
   it('contrast_meets_wcag: a ::after below a line another font makes taller, or a line-height of normal', async () => {
     // The fonts are `local()` faces with their metrics overridden, so the line
@@ -2246,7 +2246,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
     expect(got).toEqual(
       rows.map((row) => [row.id, row.outcome, row.outcome === 'unknown' ? 'input_missing' : null])
     );
-  }, 90_000);
+  });
 
   it('contrast_meets_wcag: a taller line is read only where it can reach the line a ::after sits on', async () => {
     // A paragraph wraps to six lines and ends in a block ::after (navy), under
@@ -2305,7 +2305,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
     expect(got).toEqual(
       rows.map(([id, , , outcome]) => [id, outcome, outcome === 'unknown' ? 'input_missing' : null])
     );
-  }, 90_000);
+  });
 
   it('contrast_meets_wcag: the 512-element walk of a ::after never copies a container’s children', async () => {
     // A container of 600 plain spans (past the walk's 512 budget) and one of
@@ -2395,7 +2395,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
       { n: 600, outcome: 'unknown', code: 'input_missing', children: [], nodes: [] },
       { n: 200, outcome: 'passed', code: null, children: [], nodes: [] },
     ]);
-  }, 60_000);
+  });
 
   it('contrast_meets_wcag: a page backdrop the body draws under a footer fixed below its box', async () => {
     // The body is 40px tall; its fixed ::before backdrop fills the viewport,
@@ -2415,7 +2415,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
       "<body>::before is a positioned box that covers the text's position"
     );
     await page.close();
-  }, 60_000);
+  });
 
   it('contrast_meets_wcag: a ::before / ::after in normal flow, as far as its offsets or its transform move it', async () => {
     const page = await openPage(
@@ -2543,7 +2543,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
       '<div.herobg>::after is laid out in normal flow inside <div.herobg>, which lies beneath the text there'
     );
     await page.close();
-  }, 60_000);
+  });
 
   it('contrast_meets_wcag: a popover’s ::backdrop, which the hit test passes through', async () => {
     // A popover is in the top layer, above the page, and its ::backdrop is
@@ -2600,7 +2600,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
     for (const detail of [details[0][1], ...details[1], ...details[2]]) {
       expect(detail).toContain('contrast ratio 21.00:1');
     }
-  }, 60_000);
+  });
 
   it('contrast_meets_wcag and no_clipping: what the top layer lifts out of its ancestors', async () => {
     // An open popover is drawn in the top layer: out of its ancestors'
@@ -2746,7 +2746,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
     );
     expect(verdicts(await assertOn(clips, [{ type: 'no_clipping' }]))).toEqual([['passed', null]]);
     await clips.close();
-  }, 60_000);
+  });
 
   it('contrast_meets_wcag: the viewport scrollbar is not a frame of the root that scrolls it', async () => {
     // The root's client sizes are the viewport's, so read as a box of its
@@ -2763,7 +2763,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
     expect(verdicts(res)).toEqual([['passed', null]]);
     expect(res.results[0].detail).toContain('contrast ratio 21.00:1');
     await page.close();
-  }, 60_000);
+  });
 
   it('contrast_meets_wcag: an ancestor of the text the hit test lists above it', async () => {
     // The hit test lists an ancestor above its own text for what it draws
@@ -2845,7 +2845,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
     expect(res.results[5].detail).toMatch(/contrast ratio 3\.9\d:1/);
     expect(res.results[6].detail).toContain('contrast ratio 4.36:1');
     await page.close();
-  }, 60_000);
+  });
 
   it('contrast_meets_wcag: an element the hit test lists both above the text and beneath it', async () => {
     // The hit test lists a ::before / ::after as the element it belongs to.
@@ -2882,7 +2882,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
       'the hit test lists <div.glass> both above the text and beneath it'
     );
     await page.close();
-  }, 60_000);
+  });
 
   it('text_fits_container: layout sizes under a transform, and redacted text is never echoed', async () => {
     const page = await openPage(`
@@ -2931,7 +2931,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
     expect(res.results[3].detail).toContain('content is 101px wide but the box is only 100px');
     expect(res.results[5].detail).toContain('content is 101px wide but the box is only 100px');
     await page.close();
-  }, 60_000);
+  });
 
   it('contrast_meets_wcag: a pointer-events: none layer the hit test cannot order', async () => {
     // Each case is one row; a row's layer reaches only its own text.
@@ -3013,7 +3013,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
     expect(res.results[5].detail).toContain('contrast ratio 21.00:1');
     expect(res.results[8].detail).toContain('contrast ratio 21.00:1');
     await page.close();
-  }, 60_000);
+  });
 
   it('text_fits_container: a block-level element’s own box, borders and scrollbars excluded', async () => {
     const page = await openPage(`
@@ -3053,7 +3053,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
     );
     expect(res.results[5].detail).toContain('carries no geometry (bbox)');
     await page.close();
-  }, 60_000);
+  });
 
   it('text_fits_container: an inline element by its own fragments, and fractional boxes', async () => {
     const page = await openPage(`
@@ -3102,7 +3102,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
     );
     expect(res.results[7].detail).toContain('content is 102px wide but the box is only 101px');
     await page.close();
-  }, 60_000);
+  });
 
   it('no_overlap: border boxes, with the tolerance inset', async () => {
     const page = await openPage(`
@@ -3150,7 +3150,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
     ]);
     expect(res.results[0].detail).toBe('a and b overlap by 400 px² (tolerance 0 px)');
     await page.close();
-  }, 60_000);
+  });
 
   it('element_above: paint order from the hit test, never a CSS z-index', async () => {
     const page = await openPage(`
@@ -3194,7 +3194,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
     expect(res.results[5].detail).toContain('pointer-events: none');
     expect(res.results[6].detail).toContain('outside the viewport');
     await page.close();
-  }, 60_000);
+  });
 
   it('no_clipping: the registry, against each element’s nearest clipping ancestor', async () => {
     const spilling = await openPage(`
@@ -3385,7 +3385,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
       ['unknown', 'input_missing'],
     ]);
     await unmeasured.close();
-  }, 60_000);
+  });
 
   it('no_clipping: a scrollbar or a reserved gutter on the left or the top', async () => {
     // Playwright's Chromium hides scrollbars, so every other case here lays
@@ -3477,7 +3477,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
     } finally {
       await shown.close();
     }
-  }, 60_000);
+  });
 
   it(`times ${MAX_VISION_ASSERTIONS} assertions on a 3200-node page against the relay's 8 s`, async () => {
     // About 3200 nodes: 400 small cards, every one on screen, each a card, a
@@ -3685,5 +3685,5 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)('vision assertions in the tab (real Chrom
     expect(res.frame.status).toBe('unknown');
     expect(res.coverage).toMatchObject({ elements: 1, withGeometry: 1 });
     await page.close();
-  }, 60_000);
+  });
 });
