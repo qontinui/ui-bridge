@@ -255,6 +255,7 @@ export const INTERNAL_CODE_TO_CANONICAL: Readonly<Record<string, UiBridgeErrorCo
   PAGE_HEALTH_ERROR: 'UB-UNKNOWN-ERROR',
   QUERY_ERROR: 'UB-VALIDATION-ERROR',
   CDP_DISABLED: 'UB-ACTION-REJECTED',
+  CLIPBOARD_DENIED: 'UB-ACTION-REJECTED',
   UNAUTHORIZED: 'UB-ACTION-REJECTED',
   INTERNAL_ERROR: 'UB-UNKNOWN-ERROR',
   // A transport-level failure carried as a typed code (see `codeOfThrown`).
