@@ -149,6 +149,27 @@
 #    self-hosted setup it causes in `lint-and-test` and `docs` is a `uses:` step
 #    (.github/actions/self-hosted-job-env), which carries no command and so has
 #    no step to mirror here either.
+#
+# Items 11-13 are pull-request workflows of their own. This file mirrors only
+# jobs of ci.yml (a `# parity:` citation can name nothing else), and
+# scripts/check-ci-manifest.cjs reads no other workflow, so nothing fails when
+# one of these changes.
+#
+# 11. scene-bridge.yml. Its `unit` and `smoke` jobs build four packages and run
+#    packages/ui-bridge-scene's tests with floors on how many passed, plus
+#    mutation checks. The `test` step below runs that package's tests, without
+#    the floor or the mutation check. `smoke` installs Chromium with
+#    `--with-deps`, item 9's host-damage reason.
+#
+# 12. vision-conformance.yml. It compares the vendored vision fixture with
+#    qontinui-schemas, checked out at the commit the fixture's sidecar records.
+#    This lane has no such checkout. That the copy matches its sidecar is still
+#    checked here, by assertion-eval.conformance.test.ts in the `test` step.
+#
+# 13. runner-contract.yml. It checks the route contract and the action-vocabulary
+#    doc against a qontinui-runner checkout at the commit
+#    .github/sibling-pins.conf pins, fetched by a `uses:` action. This lane has
+#    no such checkout (no [[siblings]], below).
 # ===========================================================================
 
 version = 1
