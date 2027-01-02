@@ -1,5 +1,16 @@
 <!-- Written by scripts/release.mjs from .changeset fragments; do not edit by hand. -->
 
+## 0.96.0
+
+- The interactive auto-registration gate refuses an excluded element (`excludeSelectors`, `data-bridge-invisible`) or a non-interactive one before it reads computed style and layout, so an excluded subtree's re-renders no longer cost that gate a layout read per element. Content discovery has its own gate and still reads the content candidates it finds there. (0df0debd54b1)
+- The injected runtime's `settled` and `elementCount` now describe the registry that commands read. When a page's own `UIBridgeProvider` installed its registry after the runtime had settled, they went on describing the one seeded from the DOM, so a driver could take a snapshot of 0 elements from a page reported as settled with 23. (aa286615ebf3)
+
+  `settled` now returns to `false` when the page's registry takes over, until that registry holds elements and has gone quiet. The hard cap is not restarted. A page whose provider registers nothing settles at the cap with `expectSatisfied: false`, and `InjectedTransport` then reports that instead of handing back an empty page: `ready()` can now reject a page it used to accept. A `whenSettled()` promise that already resolved is unchanged.
+
+  New: `registrySource` (`'injected'` or `'page'`) on the runtime API and in what `whenSettled()` resolves to, and the opt-in `expectPageRegistry` in `window.__uiBridgeInjectedConfig`, which keeps the runtime from settling before the page's provider has mounted. `InjectedTransport` takes the same `expectPageRegistry` option, and `ui-bridge-inject` takes `--expect-page-registry`.
+- First published version that exports the page's error reads (`pageHealthReport` and the others listed under 0.95.0) from the package root and the debug entry. 0.95.0 itself was never published. (163003e38324)
+- `peerDependencies` `@qontinui/ui-bridge-headless` is now `>=0.9.3 <1` (co-release).
+
 ## 0.95.0
 
 - Export the page's error reads from the debug entry and so the package root (`pageHealthReport`, (c731eab0441e)
