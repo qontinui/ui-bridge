@@ -10,12 +10,12 @@
       {
         "part": "logo",
         "name": "Logo",
-        "state": "decided",
+        "state": "in_use",
         "values": [
           "static/media/brand/logo.svg"
         ],
         "leaves": [],
-        "stands_in": null,
+        "stands_in": "the logo in use today",
         "reason": null
       },
       {
@@ -47,7 +47,7 @@
       {
         "part": "interface_colours",
         "name": "Interface colours",
-        "state": "undecided",
+        "state": "in_use",
         "values": [
           "rgba(0, 0, 0, 0.1)",
           "#dadde1",
@@ -94,7 +94,7 @@
           "color.secondary",
           "color.white"
         ],
-        "stands_in": "the browser's own colours where none is decided",
+        "stands_in": "the colours in use today",
         "reason": null
       },
       {
@@ -324,22 +324,22 @@
       "path": "color.role.field",
       "group": "color",
       "type": "color",
-      "state": "undecided",
+      "state": "none",
       "source": "undeclared",
       "value": null,
       "css": null,
-      "stands_in": "Field",
+      "stands_in": null,
       "reason": "The site has no text field."
     },
     {
       "path": "color.role.field-text",
       "group": "color",
       "type": "color",
-      "state": "undecided",
+      "state": "none",
       "source": "undeclared",
       "value": null,
       "css": null,
-      "stands_in": "FieldText",
+      "stands_in": null,
       "reason": "The site has no text field."
     },
     {
