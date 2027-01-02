@@ -20,6 +20,8 @@ const TMP = mkdtempSync(path.join(tmpdir(), 'derive-tag-'));
 const REPO = path.join(TMP, 'repo');
 const BIN = path.join(TMP, 'bin');
 const ANSWER = path.join(TMP, 'npm-answer');
+// Also on a setup failure, which ends the run before the last line.
+process.on('exit', () => rmSync(TMP, { recursive: true, force: true }));
 
 // A GIT_DIR or similar inherited from a hook would aim git at the real repository.
 const cleanEnv = Object.fromEntries(
@@ -28,7 +30,17 @@ const cleanEnv = Object.fromEntries(
 const git = (...args) =>
   execFileSync(
     'git',
-    ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'core.hooksPath=/dev/null', ...args],
+    [
+      '-c',
+      'user.name=t',
+      '-c',
+      'user.email=t@t',
+      '-c',
+      'commit.gpgsign=false',
+      '-c',
+      'core.hooksPath=/dev/null',
+      ...args,
+    ],
     { cwd: REPO, env: cleanEnv, encoding: 'utf8' }
   ).trim();
 
@@ -45,11 +57,22 @@ writePackage('hidden', { name: '@t/hidden', version: '1.0.0', private: true });
 git('add', '-A');
 git('commit', '-q', '-m', 'landed');
 const landed = git('rev-parse', 'HEAD');
-git('update-ref', 'refs/remotes/origin/main', landed);
+// The default branch has moved on since the tagged commit.
+git('commit', '-q', '--allow-empty', '-m', 'landed later');
+git('update-ref', 'refs/remotes/origin/main', 'HEAD');
 git('commit', '-q', '--allow-empty', '-m', 'unlanded');
 const unlanded = git('rev-parse', 'HEAD');
 
-writeFileSync(path.join(BIN, 'npm'), '#!/bin/sh\ncat "$NPM_ANSWER"\nexit "$NPM_STATUS"\n');
+// Answers only the one question the script may ask, and like npm prints an
+// error on stderr.
+writeFileSync(
+  path.join(BIN, 'npm'),
+  `#!/bin/sh
+if [ "$*" != "view @t/leaf name" ]; then echo "unexpected: npm $*" >&2; exit 64; fi
+if [ "$NPM_STATUS" -eq 0 ]; then cat "$NPM_ANSWER"; else cat "$NPM_ANSWER" >&2; fi
+exit "$NPM_STATUS"
+`
+);
 chmodSync(path.join(BIN, 'npm'), 0o755);
 
 let runs = 0;
@@ -57,7 +80,7 @@ let runs = 0;
 function derive(tag, { answer = '', status = 1, sha = landed, branch = 'main' } = {}) {
   runs += 1;
   const output = path.join(TMP, `output-${runs}`);
-  writeFileSync(output, '');
+  writeFileSync(output, 'earlier=kept\n');
   writeFileSync(ANSWER, answer);
   const run = spawnSync('bash', [SCRIPT], {
     cwd: REPO,
@@ -96,13 +119,13 @@ const accepted = (result, version, first) => {
   assert.equal(result.exit, 0, result.log.slice(0, 500));
   assert.equal(
     result.out,
-    `name=leaf\npackage=@t/leaf\nversion=${version}\nfirst_publish=${first}\n`
+    `earlier=kept\nname=leaf\npackage=@t/leaf\nversion=${version}\nfirst_publish=${first}\n`
   );
 };
 const refused = (result, why) => {
   assert.equal(result.exit, 1, result.log.slice(0, 500));
   assert.match(result.log, why);
-  assert.equal(result.out, '', 'a refused tag still wrote outputs');
+  assert.equal(result.out, 'earlier=kept\n', 'a refused tag still wrote outputs');
 };
 
 const BOOTSTRAP = 'leaf-v0.0.0-bootstrap.1';
@@ -124,6 +147,11 @@ test('a failed probe without E404 is refused', () =>
   refused(derive(BOOTSTRAP, { answer: 'npm error code ETIMEDOUT\n' }), /no E404/));
 test('a bootstrap tag for a name npm holds is refused', () =>
   refused(derive(BOOTSTRAP, { answer: '@t/leaf\n', status: 0 }), /already exists on npm/));
+// Each would reach the first-publish arm if the bootstrap pattern were looser.
+for (const suffix of ['0.0.0-bootstrap.01', '0.0.0-bootstrap.1x', '10.0.0-bootstrap.1']) {
+  test(`${suffix} is not a bootstrap version`, () =>
+    refused(derive(`leaf-v${suffix}`, { answer: E404 }), /is 1\.2\.3/));
+}
 test('a version the manifest does not hold is refused', () =>
   refused(derive('leaf-v1.2.4'), /is 1\.2\.3/));
 test('a tag with no version is refused', () => refused(derive('leaf'), /Could not derive/));
@@ -137,6 +165,5 @@ test('a missing default branch ref is refused', () =>
 test('a commit git cannot read is refused as undecided', () =>
   refused(derive('leaf-v1.2.3', { sha: '0'.repeat(40) }), /Could not decide whether/));
 
-rmSync(TMP, { recursive: true, force: true });
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
