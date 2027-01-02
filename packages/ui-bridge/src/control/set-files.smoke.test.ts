@@ -35,8 +35,6 @@ const PLAYWRIGHT_AVAILABLE = chromiumAvailable();
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SRC = resolve(HERE, '..');
 
-const CASE_TIMEOUT = 60_000;
-
 type Door = 'executor' | 'relay';
 type Target = 'upload' | 'hidden' | 'zone';
 
@@ -237,90 +235,70 @@ afterAll(async () => {
 describe.skipIf(!PLAYWRIGHT_AVAILABLE)(
   'setFiles hands the page the bytes sent (real Chromium)',
   () => {
-    it(
-      "trusted reference: Playwright's setInputFiles gives the input these files and fires input, change",
-      async () => {
-        const got = await onPage(async (page) => {
-          await page.setInputFiles(
-            '#upload',
-            FILES.map((f) => ({ name: f.name, mimeType: f.mimeType, buffer: f.buffer }))
-          );
-          return received(page, 'upload');
-        });
-        expect(got).toEqual({ events: ['input', 'change'], files: EXPECTED_FILES });
-      },
-      CASE_TIMEOUT
-    );
+    it("trusted reference: Playwright's setInputFiles gives the input these files and fires input, change", async () => {
+      const got = await onPage(async (page) => {
+        await page.setInputFiles(
+          '#upload',
+          FILES.map((f) => ({ name: f.name, mimeType: f.mimeType, buffer: f.buffer }))
+        );
+        return received(page, 'upload');
+      });
+      expect(got).toEqual({ events: ['input', 'change'], files: EXPECTED_FILES });
+    });
 
     for (const door of ['executor', 'relay'] as Door[]) {
-      it(
-        `${door}: on an <input type="file"> the page reads the same bytes, with input then change`,
-        async () => {
-          const { answer, got } = await onPage(async (page) => ({
-            answer: await drive(page, door, 'upload', REQUEST),
-            got: await received(page, 'upload'),
-          }));
-          expect(answer.error).toBeUndefined();
-          expect(answer.success).toBe(true);
-          expect(answer.result).toEqual({
-            mode: 'input',
-            files: EXPECTED_FILES.map(({ name, type, size }) => ({ name, type, size })),
-          });
-          expect(got).toEqual({ events: ['input', 'change'], files: EXPECTED_FILES });
-        },
-        CASE_TIMEOUT
-      );
+      it(`${door}: on an <input type="file"> the page reads the same bytes, with input then change`, async () => {
+        const { answer, got } = await onPage(async (page) => ({
+          answer: await drive(page, door, 'upload', REQUEST),
+          got: await received(page, 'upload'),
+        }));
+        expect(answer.error).toBeUndefined();
+        expect(answer.success).toBe(true);
+        expect(answer.result).toEqual({
+          mode: 'input',
+          files: EXPECTED_FILES.map(({ name, type, size }) => ({ name, type, size })),
+        });
+        expect(got).toEqual({ events: ['input', 'change'], files: EXPECTED_FILES });
+      });
 
-      it(
-        `${door}: dropped on a drop zone, the drop handler reads the same bytes`,
-        async () => {
-          const { answer, got } = await onPage(async (page) => ({
-            answer: await drive(page, door, 'zone', REQUEST),
-            got: await received(page, 'zone'),
-          }));
-          expect(answer.error).toBeUndefined();
-          expect(answer.success).toBe(true);
-          expect(answer.result).toEqual({
-            mode: 'drop',
-            files: EXPECTED_FILES.map(({ name, type, size }) => ({ name, type, size })),
-            dragoverPrevented: true,
-            dropPrevented: true,
-          });
-          expect(got).toEqual({ events: ['dragenter', 'dragover', 'drop'], files: EXPECTED_FILES });
-        },
-        CASE_TIMEOUT
-      );
+      it(`${door}: dropped on a drop zone, the drop handler reads the same bytes`, async () => {
+        const { answer, got } = await onPage(async (page) => ({
+          answer: await drive(page, door, 'zone', REQUEST),
+          got: await received(page, 'zone'),
+        }));
+        expect(answer.error).toBeUndefined();
+        expect(answer.success).toBe(true);
+        expect(answer.result).toEqual({
+          mode: 'drop',
+          files: EXPECTED_FILES.map(({ name, type, size }) => ({ name, type, size })),
+          dragoverPrevented: true,
+          dropPrevented: true,
+        });
+        expect(got).toEqual({ events: ['dragenter', 'dragover', 'drop'], files: EXPECTED_FILES });
+      });
 
-      it(
-        `${door}: a file input hidden by the hidden attribute (behind a styled upload button) still gets the bytes`,
-        async () => {
-          const { answer, got } = await onPage(async (page) => ({
-            answer: await drive(page, door, 'hidden', REQUEST),
-            got: await received(page, 'hidden'),
-          }));
-          expect(answer.error).toBeUndefined();
-          expect(answer.success).toBe(true);
-          expect(got).toEqual({ events: ['input', 'change'], files: EXPECTED_FILES });
-        },
-        CASE_TIMEOUT
-      );
+      it(`${door}: a file input hidden by the hidden attribute (behind a styled upload button) still gets the bytes`, async () => {
+        const { answer, got } = await onPage(async (page) => ({
+          answer: await drive(page, door, 'hidden', REQUEST),
+          got: await received(page, 'hidden'),
+        }));
+        expect(answer.error).toBeUndefined();
+        expect(answer.success).toBe(true);
+        expect(got).toEqual({ events: ['input', 'change'], files: EXPECTED_FILES });
+      });
 
-      it(
-        `${door}: a path is refused and the page receives nothing`,
-        async () => {
-          const { answer, got } = await onPage(async (page) => ({
-            answer: await drive(page, door, 'upload', {
-              action: 'setFiles',
-              params: { files: 'C:/Muster/antrag.pdf' },
-            }),
-            got: await received(page, 'upload'),
-          }));
-          expect(answer.success).toBe(false);
-          expect(answer.error).toContain('never a path');
-          expect(got).toEqual({ events: [], files: [] });
-        },
-        CASE_TIMEOUT
-      );
+      it(`${door}: a path is refused and the page receives nothing`, async () => {
+        const { answer, got } = await onPage(async (page) => ({
+          answer: await drive(page, door, 'upload', {
+            action: 'setFiles',
+            params: { files: 'C:/Muster/antrag.pdf' },
+          }),
+          got: await received(page, 'upload'),
+        }));
+        expect(answer.success).toBe(false);
+        expect(answer.error).toContain('never a path');
+        expect(got).toEqual({ events: [], files: [] });
+      });
     }
   }
 );

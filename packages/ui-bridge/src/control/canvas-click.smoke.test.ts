@@ -64,9 +64,6 @@ const PLAYWRIGHT_AVAILABLE = chromiumAvailable();
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SRC = resolve(HERE, '..');
 
-/** A per-test ceiling: each case loads two or three fresh pages of a WebGL scene. */
-const CASE_TIMEOUT = 90_000;
-
 /**
  * The tolerance, in world units on each axis, between a handler's world point
  * and the point it is compared with. It is about 2 CSS px at the depths in this
@@ -626,240 +623,200 @@ afterAll(async () => {
 describe.skipIf(!PLAYWRIGHT_AVAILABLE)(
   'a click on a React Three Fiber canvas (real Chromium)',
   () => {
-    it(
-      'a positioned click fires onClick on the aimed mesh at the trusted-input point',
-      async () => {
-        // Case A: boxA off-centre, clicked at its projected centre through each door.
-        const trustedRun = await runScene({}, trusted.click(atBoxA));
-        const executor = await runScene({}, bridge('executor', request('click', atBoxA)));
-        const relay = await runScene({}, bridge('relay', request('click', atBoxA)));
-        expectDoorsLikeTrusted(
-          trustedRun,
-          { executor, relay },
-          ['onClick'],
-          [hit('onClick', 'boxA', BOX_A_AT_AIM)]
-        );
-      },
-      CASE_TIMEOUT
-    );
+    it('a positioned click fires onClick on the aimed mesh at the trusted-input point', async () => {
+      // Case A: boxA off-centre, clicked at its projected centre through each door.
+      const trustedRun = await runScene({}, trusted.click(atBoxA));
+      const executor = await runScene({}, bridge('executor', request('click', atBoxA)));
+      const relay = await runScene({}, bridge('relay', request('click', atBoxA)));
+      expectDoorsLikeTrusted(
+        trustedRun,
+        { executor, relay },
+        ['onClick'],
+        [hit('onClick', 'boxA', BOX_A_AT_AIM)]
+      );
+    });
 
-    it(
-      'A-centre: an unpositioned click fires onClick on the mesh under the canvas centre, as trusted input does',
-      async () => {
-        const scene = { center: true };
-        const trustedRun = await runScene(scene, trusted.click(atCentre));
-        const executor = await runScene(scene, bridge('executor', request('click')));
-        const relay = await runScene(scene, bridge('relay', request('click')));
-        expectDoorsLikeTrusted(
-          trustedRun,
-          { executor, relay },
-          ['onClick'],
-          [hit('onClick', 'boxA', BOX_A_AT_CENTRE)]
-        );
-      },
-      CASE_TIMEOUT
-    );
+    it('A-centre: an unpositioned click fires onClick on the mesh under the canvas centre, as trusted input does', async () => {
+      const scene = { center: true };
+      const trustedRun = await runScene(scene, trusted.click(atCentre));
+      const executor = await runScene(scene, bridge('executor', request('click')));
+      const relay = await runScene(scene, bridge('relay', request('click')));
+      expectDoorsLikeTrusted(
+        trustedRun,
+        { executor, relay },
+        ['onClick'],
+        [hit('onClick', 'boxA', BOX_A_AT_CENTRE)]
+      );
+    });
 
-    it(
-      'A-ground: with a full-canvas ground plane, onClick reaches boxA and then the ground at the aimed point, never the ground at the canvas corner',
-      async () => {
-        const scene = { ground: true };
-        const trustedRun = await runScene(scene, trusted.click(atBoxA));
-        const executor = await runScene(scene, bridge('executor', request('click', atBoxA)));
-        const relay = await runScene(scene, bridge('relay', request('click', atBoxA)));
-        // R3F delivers onClick to every intersected object, nearest first.
-        expectDoorsLikeTrusted(
-          trustedRun,
-          { executor, relay },
-          ['onClick'],
-          [hit('onClick', 'boxA', BOX_A_AT_AIM), hit('onClick', 'ground', GROUND_AT_AIM)]
-        );
-        const atCorner = (run: Run): Hit[] =>
-          hitsOf(run, ['onClick']).filter((h) => near(h.point, GROUND_AT_CORNER));
-        expect({ executor: atCorner(executor), relay: atCorner(relay) }).toEqual({
-          executor: [],
-          relay: [],
-        });
-      },
-      CASE_TIMEOUT
-    );
+    it('A-ground: with a full-canvas ground plane, onClick reaches boxA and then the ground at the aimed point, never the ground at the canvas corner', async () => {
+      const scene = { ground: true };
+      const trustedRun = await runScene(scene, trusted.click(atBoxA));
+      const executor = await runScene(scene, bridge('executor', request('click', atBoxA)));
+      const relay = await runScene(scene, bridge('relay', request('click', atBoxA)));
+      // R3F delivers onClick to every intersected object, nearest first.
+      expectDoorsLikeTrusted(
+        trustedRun,
+        { executor, relay },
+        ['onClick'],
+        [hit('onClick', 'boxA', BOX_A_AT_AIM), hit('onClick', 'ground', GROUND_AT_AIM)]
+      );
+      const atCorner = (run: Run): Hit[] =>
+        hitsOf(run, ['onClick']).filter((h) => near(h.point, GROUND_AT_CORNER));
+      expect({ executor: atCorner(executor), relay: atCorner(relay) }).toEqual({
+        executor: [],
+        relay: [],
+      });
+    });
 
-    it(
-      'D1-D3: a background click fires onPointerMissed and no onClick, through the relay (D1), trusted input (D2) and the executor (D3)',
-      async () => {
-        const d2 = await runScene({}, trusted.click(atEmpty));
-        const d1 = await runScene({}, bridge('relay', request('click', atEmpty)));
-        const d3 = await runScene({}, bridge('executor', request('click', atEmpty)));
-        expectDoorsLikeTrusted(
-          d2,
-          { relay: d1, executor: d3 },
-          ['onClick', 'onPointerMissed'],
-          [hit('onPointerMissed')]
-        );
-      },
-      CASE_TIMEOUT
-    );
+    it('D1-D3: a background click fires onPointerMissed and no onClick, through the relay (D1), trusted input (D2) and the executor (D3)', async () => {
+      const d2 = await runScene({}, trusted.click(atEmpty));
+      const d1 = await runScene({}, bridge('relay', request('click', atEmpty)));
+      const d3 = await runScene({}, bridge('executor', request('click', atEmpty)));
+      expectDoorsLikeTrusted(
+        d2,
+        { relay: d1, executor: d3 },
+        ['onClick', 'onPointerMissed'],
+        [hit('onPointerMissed')]
+      );
+    });
 
-    it(
-      'a pointerdown handler calling setPointerCapture(e.pointerId) does not throw on either door, and onClick still reaches boxA',
-      async () => {
-        const scene = { capture: true };
-        const trustedRun = await runScene(scene, trusted.click(atBoxA));
-        const executor = await runScene(scene, bridge('executor', request('click', atBoxA)));
-        const relay = await runScene(scene, bridge('relay', request('click', atBoxA)));
-        expectDoorsLikeTrusted(
-          trustedRun,
-          { executor, relay },
-          ['onClick'],
-          [hit('onClick', 'boxA', BOX_A_AT_AIM)]
-        );
-        const captures = (run: Run) =>
-          run.records
-            .filter((r) => r.h === 'capture')
-            .map(({ result, pointerId, error }) => ({ result, pointerId, error }));
-        const ok = [{ result: 'ok', pointerId: 1, error: undefined }];
-        expect({
-          trusted: captures(trustedRun),
-          executor: captures(executor),
-          relay: captures(relay),
-        }).toEqual({ trusted: ok, executor: ok, relay: ok });
-      },
-      CASE_TIMEOUT
-    );
+    it('a pointerdown handler calling setPointerCapture(e.pointerId) does not throw on either door, and onClick still reaches boxA', async () => {
+      const scene = { capture: true };
+      const trustedRun = await runScene(scene, trusted.click(atBoxA));
+      const executor = await runScene(scene, bridge('executor', request('click', atBoxA)));
+      const relay = await runScene(scene, bridge('relay', request('click', atBoxA)));
+      expectDoorsLikeTrusted(
+        trustedRun,
+        { executor, relay },
+        ['onClick'],
+        [hit('onClick', 'boxA', BOX_A_AT_AIM)]
+      );
+      const captures = (run: Run) =>
+        run.records
+          .filter((r) => r.h === 'capture')
+          .map(({ result, pointerId, error }) => ({ result, pointerId, error }));
+      const ok = [{ result: 'ok', pointerId: 1, error: undefined }];
+      expect({
+        trusted: captures(trustedRun),
+        executor: captures(executor),
+        relay: captures(relay),
+      }).toEqual({ trusted: ok, executor: ok, relay: ok });
+    });
 
-    it(
-      'E6: a click on a canvas carrying three r187 OrbitControls raises no page error, fires onClick and leaves the camera where trusted input does',
-      async () => {
-        const scene = { orbit: true };
-        const trustedRun = await runScene(scene, trusted.click(atBoxA));
-        // The baseline this case has no committed copy of, recorded on every run.
-        console.info(
-          `[canvas-click smoke] E6 trusted-input baseline (Chromium ${browser.version()}): ${describeRun('trusted', trustedRun)}`
-        );
-        const executor = await runScene(scene, bridge('executor', request('click', atBoxA)));
-        const relay = await runScene(scene, bridge('relay', request('click', atBoxA)));
-        expectDoorsLikeTrusted(
-          trustedRun,
-          { executor, relay },
-          ['onClick'],
-          [hit('onClick', 'boxA', BOX_A_AT_AIM)]
-        );
-        // OrbitControls saw one whole press and release on every path: its
-        // pointerdown handler calls setPointerCapture(e.pointerId) first, so a
-        // throw there would have stopped it before 'start'.
-        const orbit = (run: Run) =>
-          run.records.filter((r) => r.h.startsWith('orbit:')).map((r) => r.h);
-        const pressAndRelease = ['orbit:start', 'orbit:end'];
-        expect({
-          trusted: orbit(trustedRun),
-          executor: orbit(executor),
-          relay: orbit(relay),
-        }).toEqual({ trusted: pressAndRelease, executor: pressAndRelease, relay: pressAndRelease });
-        // A click turns nothing.
-        expect(near(trustedRun.camera, CAMERA_AT_REST), describeRun('trusted', trustedRun)).toBe(
-          true
-        );
-        expect({
-          executor: near(executor.camera, trustedRun.camera),
-          relay: near(relay.camera, trustedRun.camera),
-        }).toEqual({ executor: true, relay: true });
-      },
-      CASE_TIMEOUT
-    );
+    it('E6: a click on a canvas carrying three r187 OrbitControls raises no page error, fires onClick and leaves the camera where trusted input does', async () => {
+      const scene = { orbit: true };
+      const trustedRun = await runScene(scene, trusted.click(atBoxA));
+      // The baseline this case has no committed copy of, recorded on every run.
+      console.info(
+        `[canvas-click smoke] E6 trusted-input baseline (Chromium ${browser.version()}): ${describeRun('trusted', trustedRun)}`
+      );
+      const executor = await runScene(scene, bridge('executor', request('click', atBoxA)));
+      const relay = await runScene(scene, bridge('relay', request('click', atBoxA)));
+      expectDoorsLikeTrusted(
+        trustedRun,
+        { executor, relay },
+        ['onClick'],
+        [hit('onClick', 'boxA', BOX_A_AT_AIM)]
+      );
+      // OrbitControls saw one whole press and release on every path: its
+      // pointerdown handler calls setPointerCapture(e.pointerId) first, so a
+      // throw there would have stopped it before 'start'.
+      const orbit = (run: Run) =>
+        run.records.filter((r) => r.h.startsWith('orbit:')).map((r) => r.h);
+      const pressAndRelease = ['orbit:start', 'orbit:end'];
+      expect({
+        trusted: orbit(trustedRun),
+        executor: orbit(executor),
+        relay: orbit(relay),
+      }).toEqual({ trusted: pressAndRelease, executor: pressAndRelease, relay: pressAndRelease });
+      // A click turns nothing.
+      expect(near(trustedRun.camera, CAMERA_AT_REST), describeRun('trusted', trustedRun)).toBe(
+        true
+      );
+      expect({
+        executor: near(executor.camera, trustedRun.camera),
+        relay: near(relay.camera, trustedRun.camera),
+      }).toEqual({ executor: true, relay: true });
+    });
 
-    it(
-      'G1: a doubleClick fires onClick twice and then onDoubleClick on the aimed mesh, as trusted input does',
-      async () => {
-        const trustedRun = await runScene({}, trusted.dblclick(atBoxA));
-        const executor = await runScene({}, bridge('executor', request('doubleClick', atBoxA)));
-        const relay = await runScene({}, bridge('relay', request('doubleClick', atBoxA)));
-        expectDoorsLikeTrusted(
-          trustedRun,
-          { executor, relay },
-          ['onClick', 'onDoubleClick'],
-          [
-            hit('onClick', 'boxA', BOX_A_AT_AIM),
-            hit('onClick', 'boxA', BOX_A_AT_AIM),
-            hit('onDoubleClick', 'boxA', BOX_A_AT_AIM),
-          ]
-        );
-      },
-      CASE_TIMEOUT
-    );
+    it('G1: a doubleClick fires onClick twice and then onDoubleClick on the aimed mesh, as trusted input does', async () => {
+      const trustedRun = await runScene({}, trusted.dblclick(atBoxA));
+      const executor = await runScene({}, bridge('executor', request('doubleClick', atBoxA)));
+      const relay = await runScene({}, bridge('relay', request('doubleClick', atBoxA)));
+      expectDoorsLikeTrusted(
+        trustedRun,
+        { executor, relay },
+        ['onClick', 'onDoubleClick'],
+        [
+          hit('onClick', 'boxA', BOX_A_AT_AIM),
+          hit('onClick', 'boxA', BOX_A_AT_AIM),
+          hit('onDoubleClick', 'boxA', BOX_A_AT_AIM),
+        ]
+      );
+    });
 
-    it(
-      "G3: a hover reaches R3F's pointer-move handler on the aimed mesh, as trusted input does",
-      async () => {
-        const trustedRun = await runScene({}, trusted.move(atBoxA));
-        const executor = await runScene({}, bridge('executor', request('hover', atBoxA)));
-        const relay = await runScene({}, bridge('relay', request('hover', atBoxA)));
-        expectDoorsLikeTrusted(
-          trustedRun,
-          { executor, relay },
-          ['onPointerMove'],
-          [hit('onPointerMove', 'boxA', BOX_A_AT_AIM)]
-        );
-      },
-      CASE_TIMEOUT
-    );
+    it("G3: a hover reaches R3F's pointer-move handler on the aimed mesh, as trusted input does", async () => {
+      const trustedRun = await runScene({}, trusted.move(atBoxA));
+      const executor = await runScene({}, bridge('executor', request('hover', atBoxA)));
+      const relay = await runScene({}, bridge('relay', request('hover', atBoxA)));
+      expectDoorsLikeTrusted(
+        trustedRun,
+        { executor, relay },
+        ['onPointerMove'],
+        [hit('onPointerMove', 'boxA', BOX_A_AT_AIM)]
+      );
+    });
 
-    it(
-      'F: a click on a React 19 DOM button fires its onClick exactly once on both doors, as trusted input does',
-      async () => {
-        const trustedRun = await runScene(
-          {},
-          trusted.click((g) => g.domButton)
-        );
-        const executor = await runScene({}, bridge('executor', request('click'), 'dom-btn'));
-        const relay = await runScene({}, bridge('relay', request('click'), 'dom-btn'));
-        expectDoorsLikeTrusted(
-          trustedRun,
-          { executor, relay },
-          ['domButton:onClick'],
-          [hit('domButton:onClick')]
-        );
-      },
-      CASE_TIMEOUT
-    );
+    it('F: a click on a React 19 DOM button fires its onClick exactly once on both doors, as trusted input does', async () => {
+      const trustedRun = await runScene(
+        {},
+        trusted.click((g) => g.domButton)
+      );
+      const executor = await runScene({}, bridge('executor', request('click'), 'dom-btn'));
+      const relay = await runScene({}, bridge('relay', request('click'), 'dom-btn'));
+      expectDoorsLikeTrusted(
+        trustedRun,
+        { executor, relay },
+        ['domButton:onClick'],
+        [hit('domButton:onClick')]
+      );
+    });
 
     // The experiment's E1 sends no stepDelay (the executor's default) and E1c sends 20 ms.
     for (const [name, stepDelay] of [
       ['E1', undefined],
       ['E1c', 20],
     ] as const) {
-      it(
-        `${name}: an executor drag across an OrbitControls canvas turns the camera where a trusted drag does (${stepDelay === undefined ? 'default stepDelay' : `stepDelay ${stepDelay} ms`})`,
-        async () => {
-          const scene = { orbit: true };
-          const target = (g: Geometry): Point => ({ x: g.centre.x + 200, y: g.centre.y + 50 });
-          const trustedRun = await runScene(scene, async (page, g) => {
-            await page.mouse.move(g.centre.x, g.centre.y);
-            await page.mouse.down();
-            const to = target(g);
-            await page.mouse.move(to.x, to.y, { steps: 10 });
-            await page.mouse.up();
-          });
-          const executor = await runScene(
-            scene,
-            bridge('executor', (g) => ({
-              action: 'drag',
-              params: {
-                targetPosition: target(g),
-                ...(stepDelay === undefined ? {} : { stepDelay }),
-              },
-            }))
-          );
-          const all = [describeRun('trusted', trustedRun), describeRun('executor', executor)].join(
-            '\n'
-          );
-          expect(near(trustedRun.camera, CAMERA_AFTER_DRAG), all).toBe(true);
-          expect(trustedRun.errors, all).toEqual([]);
-          expect(near(executor.camera, trustedRun.camera), all).toBe(true);
-          expect(executor.errors, all).toEqual([]);
-          expect(executor.response?.success, all).toBe(true);
-        },
-        CASE_TIMEOUT
-      );
+      it(`${name}: an executor drag across an OrbitControls canvas turns the camera where a trusted drag does (${stepDelay === undefined ? 'default stepDelay' : `stepDelay ${stepDelay} ms`})`, async () => {
+        const scene = { orbit: true };
+        const target = (g: Geometry): Point => ({ x: g.centre.x + 200, y: g.centre.y + 50 });
+        const trustedRun = await runScene(scene, async (page, g) => {
+          await page.mouse.move(g.centre.x, g.centre.y);
+          await page.mouse.down();
+          const to = target(g);
+          await page.mouse.move(to.x, to.y, { steps: 10 });
+          await page.mouse.up();
+        });
+        const executor = await runScene(
+          scene,
+          bridge('executor', (g) => ({
+            action: 'drag',
+            params: {
+              targetPosition: target(g),
+              ...(stepDelay === undefined ? {} : { stepDelay }),
+            },
+          }))
+        );
+        const all = [describeRun('trusted', trustedRun), describeRun('executor', executor)].join(
+          '\n'
+        );
+        expect(near(trustedRun.camera, CAMERA_AFTER_DRAG), all).toBe(true);
+        expect(trustedRun.errors, all).toEqual([]);
+        expect(near(executor.camera, trustedRun.camera), all).toBe(true);
+        expect(executor.errors, all).toEqual([]);
+        expect(executor.response?.success, all).toBe(true);
+      });
     }
   }
 );
