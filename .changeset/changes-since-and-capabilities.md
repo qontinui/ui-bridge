@@ -2,7 +2,7 @@
 '@qontinui/ui-bridge': minor
 ---
 
-`GET /control/changes/since` answers what each action run with a diff changed, over the relay and in process: the entries recorded at or after `since`, at most `limit` (default 100) of the newest, left in the buffer. `omitted` counts the older entries that `limit` left out. Two entries can share a millisecond, so pass the newest `recordedAt` you have as `since` and drop the entries you have by `sequence`.
+`GET /control/changes/since` answers what each action run with a diff changed, over the relay and in process: the entries recorded at or after `since`, at most `limit` (default 100) of the newest, left in the buffer. `omitted` counts the older entries that `limit` left out. Two entries can share a millisecond, so pass the newest `recordedAt` you have as `since` and drop an entry when both its `recordedAt` and its `sequence` match one you have.
 
 Only `POST /ai/execute-with-diff`, an AI action with `withDiff: true` and, in process, `POST /ai/wait-for-change` are recorded. An action run without a diff leaves no entry. While the buffer is not enabled the read is refused `UB-OBS-PRODUCER-NOT-RUN` instead of answering an empty list. Over the relay it reads the caller's own tab, so a caller scoped by `X-Caller-User-Id` is served.
 
