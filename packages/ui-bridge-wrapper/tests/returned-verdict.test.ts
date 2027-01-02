@@ -6,6 +6,7 @@ import {
   VERDICT_ACTIONS,
   WAIT_ACTIONS,
   WAIT_NOT_MET_CODE,
+  WAIT_UNKNOWN_CODE,
   verdictError,
 } from '../src/returned-verdict.js';
 
@@ -174,6 +175,16 @@ describe('a wait that returns instead of throwing', () => {
       message: `${action}: the wait ended without what it waited for${suffix}`,
       source: 'returned',
     });
+  });
+  it('says a wait whose visibility was not measured could not be decided', () => {
+    const result = { reason: 'unmeasured', code: 'hit_test_unmeasurable', elapsedMs: 10 };
+    for (const action of ['waitForElementByCondition', 'waitForElementRegistered']) {
+      expect(actionError(action, result)).toEqual({
+        code: WAIT_UNKNOWN_CODE,
+        message: `${action}: the wait could not be decided (hit_test_unmeasurable)`,
+        source: 'returned',
+      });
+    }
   });
   it('keeps the error of a wait that was refused', () => {
     const refused = { success: false, error: 'predicate is required' };

@@ -1359,6 +1359,10 @@ describe('CompositeIdleDetector', () => {
       composite.addSignal(dom);
 
       // Wait for only 'network' (which is already idle)
+      await expect(composite.waitFor(['network', 'nope'], { timeout: 1000 })).rejects.toThrow(
+        /Signal not found: nope/
+      );
+
       const result = await composite.waitFor(['network'], { timeout: 1000 });
       expect(result.network.idle).toBe(true);
     });

@@ -290,6 +290,7 @@ Exec (Variant A — one-shot; presence of any --exec/--exec-stdin selects this m
     A WAIT that ended without what it waited for is an error too, with the code
     WAIT_NOT_MET: waitForChange, waitForElementByCondition,
     waitForElementRegistered, waitForNetworkRequest and waitForRouteChange.
+    A visible wait whose visibility could not be measured is WAIT_UNKNOWN.
     (The idle waits and waitForSelector throw instead.)
 
     A failed action does NOT abort the actions after it. Every action runs, each
