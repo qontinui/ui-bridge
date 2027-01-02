@@ -227,6 +227,65 @@ export interface QualityTextBlock {
   landmark?: DensityLandmark | null;
 }
 
+/** A box in the window, in px. */
+export type QualityRect = ElementDesignData['rect'];
+
+/** A space between two neighbours on a row's line, and what made it (`ai/design-row-space.ts`). */
+export interface QualityRowSpace {
+  /**
+   * `gap`: margins, paddings, column gaps, word spaces and empty boxes of a
+   * set width fill it. `free`: the layout left some of it over. `unknown`:
+   * the page cannot say (`reason`).
+   */
+  kind: 'gap' | 'free' | 'unknown';
+  reason?: string;
+  /** In px, up to the painted box around a neighbour, if there is one. */
+  width: number;
+  /**
+   * The paddings in it of boxes nobody can see: unpainted, each with the same
+   * padding on both sides. They belong to the distance or to the boxes.
+   */
+  paddings?: number[];
+  /** Two painted boxes that touch: one control in two parts, or a gap that is missing. */
+  isJoint?: boolean;
+  /** The nearest element both neighbours sit in, numbered. Only gaps of one container are compared. */
+  container: number;
+}
+
+/** Everything painted on the line of one row of registered siblings, left to right. */
+export interface QualityRowLine {
+  /** The registered siblings of the row, left to right. */
+  elementIds: string[];
+  /** For each of them, which of `things` it is (or is part of). */
+  at: number[];
+  /** What is painted on the line, with or without an entry. */
+  things: Array<{ x1: number; x2: number }>;
+  /** `spaces[i]` lies between `things[i]` and `things[i + 1]`. */
+  spaces: QualityRowSpace[];
+}
+
+/** The box of one thing the page shows: a text, a control, an image (`ai/design-paint.ts`). */
+export interface QualityPaintBox {
+  /** The registered element it is the box of. Absent: what it shows has no entry. */
+  elementId?: string;
+  /** As much of it as its ancestors let it paint. What a scroller hides is not cut off. */
+  rect: QualityRect;
+  /** What of it shows as the page is scrolled now, when that is less; `null`: nothing. */
+  inView?: QualityRect | null;
+  /** The nearest registered ancestor, when one exists. */
+  parentId?: string;
+  /** As `ElementStructure.occludedPct`. */
+  occludedPct?: number;
+  /**
+   * What stands in it: for a registered control with registered elements inside,
+   * such as a card that is a link. The boxes of the page do not repeat it.
+   */
+  holds?: QualityPaintBox[];
+}
+
+/** A margin of an element, as its style names it. */
+export type QualityMargin = 'marginTop' | 'marginRight' | 'marginBottom' | 'marginLeft';
+
 /** Page-level data beside the registered elements (`/design/evaluate` collects it). */
 export interface QualityPageData {
   /** Unregistered text blocks within the first two screens. Absent: not collected. */
@@ -238,6 +297,35 @@ export interface QualityPageData {
    * itself UNKNOWN, and is reported as such. The collector always sets it.
    */
   textBlocksTruncated?: boolean;
+  /**
+   * What stands between the siblings of each row. Absent: not collected, and
+   * the distances between registered elements are not measured.
+   */
+  rowLines?: QualityRowLine[];
+  /**
+   * What the page shows, with or without an entry. Absent: not collected, and
+   * the area metrics speak of the registered content only.
+   */
+  paintBoxes?: QualityPaintBox[];
+  /**
+   * How many things are left out of `paintBoxes` for their size, as large as the
+   * main pane of a page. Such a log, button or blank box counts by what it holds.
+   */
+  panes?: number;
+  /**
+   * In place of `paintBoxes`, for a request that names elements: what shows of
+   * them as the page is scrolled now, by element id, when an ancestor hides
+   * some of it; `null`: nothing, also of an element that paints nothing.
+   * Absent: not collected, and each element counts with its whole box.
+   */
+  inView?: ReadonlyMap<string, QualityRect | null>;
+  /**
+   * The non-zero margins nobody set: `auto`, by element id. Absent: not
+   * collected, and every margin counts as set.
+   */
+  autoMargins?: ReadonlyMap<string, readonly QualityMargin[]>;
+  /** Non-zero margins of which this browser cannot say whether they are `auto`. */
+  marginsNotReadable?: number;
 }
 
 export type MetricFunction = (

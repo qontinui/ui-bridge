@@ -42,6 +42,8 @@ import { evaluateQuality, isMetricEnabled, qualityContextProblem } from './quali
 import { BUILT_IN_CONTEXTS, getContext } from './quality-contexts';
 import { CUSTOM_PROPERTY_METRICS } from './quality-metrics';
 import { collectStructure, measuredViewport } from '../ai/design-structure';
+import { collectInView, collectPaintBoxes } from '../ai/design-paint';
+import { collectAutoMargins, collectRowLines } from '../ai/design-row-space';
 import { isGeometryRow } from '../core/geometry-element';
 import { createBaseline, diffSnapshots } from './quality-diff';
 import type {
@@ -49,7 +51,7 @@ import type {
   QualityEvaluationReport,
   QualityMergedEntries,
   QualityMetricId,
-  QualityTextBlock,
+  QualityPageData,
   SnapshotBaseline,
   SnapshotDiffReport,
   ViewportDimensions,
@@ -258,8 +260,9 @@ export interface DesignCollectOptions {
   oncePerNode?: boolean;
   /**
    * Add `structure` to each element (visibility, nearest registered ancestor,
-   * scroll extent, scrubbed text of text-bearing elements, functional group);
-   * default `false`. Only `/design/evaluate` reads it.
+   * scroll extent, scrubbed text of text-bearing elements, functional group),
+   * and read the `page` around them; default `false`. Only `/design/evaluate`
+   * reads either.
    */
   structure?: boolean;
 }
@@ -314,6 +317,26 @@ function mergeEntries(live: readonly LiveElement[]): {
   };
 }
 
+/** What the page says beside the design data of its elements. */
+function collectPage(
+  { textBlocks, textBlocksTruncated }: ReturnType<typeof collectStructure>,
+  elements: readonly ElementDesignData[],
+  live: readonly LiveElement[],
+  isWholePage: boolean
+): QualityPageData {
+  const elementOf = new Map(live.map((el) => [el.id, el.element]));
+  return {
+    textBlocks,
+    textBlocksTruncated,
+    rowLines: collectRowLines(elements, elementOf),
+    ...collectAutoMargins(elements, elementOf),
+    // A request that names elements asks about them, not about the page around them.
+    ...(isWholePage
+      ? collectPaintBoxes(elements, elementOf)
+      : { inView: collectInView(elements, elementOf) }),
+  };
+}
+
 /**
  * Read live design data for the selected elements (all of them when
  * `elementIds` is absent).
@@ -342,8 +365,7 @@ export function collectDesignBatch(
   options: DesignCollectOptions = {}
 ): {
   elements: ElementDesignData[];
-  textBlocks?: QualityTextBlock[];
-  textBlocksTruncated?: boolean;
+  page?: QualityPageData;
   mergedEntries?: QualityMergedEntries;
 } & ReportedTokens {
   const wanted = elementIds ? new Set(elementIds) : null;
@@ -384,11 +406,10 @@ export function collectDesignBatch(
       const s = structure?.structure.get(el.id);
       return s ? { ...data, structure: s } : data;
     });
+    const page = structure && collectPage(structure, designData, live, wanted === null);
     return {
       elements: designData,
-      ...(structure
-        ? { textBlocks: structure.textBlocks, textBlocksTruncated: structure.textBlocksTruncated }
-        : {}),
+      ...(page ? { page } : {}),
       ...(mergedEntries ? { mergedEntries } : {}),
       // After the elements: the scopes they sit in are registered as they are read.
       ...(customProperties ? reportedTokensOf(customProperties.tokens) : noReportedTokens()),
@@ -402,7 +423,7 @@ function windowViewport(): ViewportDimensions {
   return { width: window.innerWidth, height: window.innerHeight };
 }
 
-/** The metrics that read `ElementDesignData.structure`. */
+/** The metrics that read `ElementDesignData.structure` or `QualityPageData`. */
 const STRUCTURE_METRICS: readonly QualityMetricId[] = [
   'elementDensity',
   'headingHierarchy',
@@ -438,10 +459,12 @@ export function evaluateRegisteredQuality(
   });
   // A caller-supplied viewport is a hypothetical one: the document's measured
   // extent belongs to the window's, so it is attached only then.
-  const report = evaluateQuality(batch.elements, viewport ?? measuredViewport(), context, {
-    textBlocks: batch.textBlocks,
-    textBlocksTruncated: batch.textBlocksTruncated,
-  });
+  const report = evaluateQuality(
+    batch.elements,
+    viewport ?? measuredViewport(),
+    context,
+    batch.page
+  );
   return batch.mergedEntries ? { ...report, mergedEntries: batch.mergedEntries } : report;
 }
 

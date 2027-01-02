@@ -18,7 +18,8 @@ import { informationDensity } from './quality/information-density';
 import { elementDensity, whitespaceRatio } from './quality/coverage';
 import { isInteractive } from './quality/functional-groups';
 import { readPalette, type ColourRole } from './quality/palette';
-import { cssTokens, parsePx, readBorder } from './quality/surface-edge';
+import { parsePx, readBorder, readShadow } from './quality/surface-edge';
+import { buildGrids, siblingRows, type SiblingRow } from './quality/sibling-rows';
 import {
   clip,
   contains,
@@ -101,70 +102,6 @@ function isContentBearing(el: ElementDesignData): boolean {
   return CONTENT_BEARING_TYPES.has(el.type.toLowerCase());
 }
 
-/** Split a CSS list on commas outside parentheses (`box-shadow` layers). */
-function cssLayers(value: string): string[] {
-  const layers: string[] = [];
-  let depth = 0;
-  let current = '';
-  for (const ch of value) {
-    if (ch === '(') depth++;
-    if (ch === ')') depth = Math.max(0, depth - 1);
-    if (ch === ',' && depth === 0) {
-      layers.push(current);
-      current = '';
-    } else current += ch;
-  }
-  layers.push(current);
-  return layers.map((l) => l.trim()).filter((l) => l !== '');
-}
-
-/**
- * What a `box-shadow` paints: `visible` when a layer has a visible colour (a
- * layer with no colour token, or a `currentcolor` one, is drawn in the text
- * colour; an unreadable text colour makes the layer unreadable) AND a non-zero
- * length — x or y offset, blur or spread (`inset` still counts); a layer with
- * every length 0 paints nothing, whatever its colour (e.g. Tailwind's ring-0 /
- * shadow-none layers). A layer whose colour token the parser cannot read
- * (`color-mix()`, a `var()` fallback) is never drawn in the text colour: it
- * makes no surface, and when no other layer paints the shadow is `unreadable`
- * (counted, like an unreadable border) — unless every length of that layer is
- * 0, when it paints nothing either way.
- */
-function readShadow(el: ElementDesignData): 'visible' | 'none' | 'unreadable' {
-  const shadow: unknown = el.styles.boxShadow;
-  if (typeof shadow !== 'string' || shadow.trim().toLowerCase() === 'none') return 'none';
-  let unreadable = false;
-  for (const layer of cssLayers(shadow)) {
-    let colour: string | undefined;
-    let paints = false;
-    let unknown = false;
-    for (const token of cssTokens(layer)) {
-      // `currentcolor` is the text colour, the same as no colour token.
-      if (token.toLowerCase() === 'inset' || token.toLowerCase() === 'currentcolor') continue;
-      const n = parseFloat(token);
-      if (!isNaN(n)) {
-        if (n !== 0) paints = true;
-      } else if (parseColor(token) !== null) colour = token;
-      else unknown = true;
-    }
-    // A layer with every length 0 paints nothing, readable colour or not.
-    if (!paints) continue;
-    if (unknown) {
-      unreadable = true;
-      continue;
-    }
-    const c = parseColor(colour ?? el.styles.color);
-    // The text colour a colourless or currentcolor layer falls back to may
-    // itself be unreadable (absent on native data, var(), color(display-p3)).
-    if (c === null) {
-      unreadable = true;
-      continue;
-    }
-    if (isVisibleColor(c)) return 'visible';
-  }
-  return unreadable ? 'unreadable' : 'none';
-}
-
 /**
  * A surface: an element that paints a box — a visible background, a visible
  * border, or a box shadow with a visible layer. (A computed transparent
@@ -174,7 +111,7 @@ function readShadow(el: ElementDesignData): 'visible' | 'none' | 'unreadable' {
 function isSurface(el: ElementDesignData): boolean {
   if (isVisibleColor(parseColor(el.styles.backgroundColor))) return true;
   if (readBorder(el) === 'visible') return true;
-  return readShadow(el) === 'visible';
+  return readShadow(el.styles) === 'visible';
 }
 
 /**
@@ -188,7 +125,7 @@ function borderUnreadable(el: ElementDesignData): boolean {
 
 /** A surface candidate whose shadow colour could not be read, and that paints nothing else. */
 function shadowUnreadable(el: ElementDesignData): boolean {
-  return !isSurface(el) && readShadow(el) === 'unreadable';
+  return !isSurface(el) && readShadow(el.styles) === 'unreadable';
 }
 
 function isLargeEnoughBox(el: ElementDesignData): boolean {
@@ -666,24 +603,6 @@ export const spacingScaleAdherence: MetricFunction = (elements) => {
   );
 };
 
-/** A row of siblings: elements of one parent in one 5 px y band, left to right. */
-interface SiblingRow {
-  parentId: string;
-  items: ElementDesignData[];
-}
-
-/** Band elements into rows: an element joins the band while its y is within `tolerance` of the previous one's. */
-function yBands(elements: readonly ElementDesignData[], tolerance = 5): ElementDesignData[][] {
-  const sorted = [...elements].sort((a, b) => a.rect.y - b.rect.y);
-  const bands: ElementDesignData[][] = [];
-  for (const el of sorted) {
-    const band = bands[bands.length - 1];
-    if (band && Math.abs(el.rect.y - band[band.length - 1].rect.y) <= tolerance) band.push(el);
-    else bands.push([el]);
-  }
-  return bands.map((b) => b.sort((a, c) => a.rect.x - c.rect.x));
-}
-
 /**
  * Horizontal gaps between consecutive items of a row, each measured from the
  * furthest right edge so far. An overlap is not a
@@ -703,139 +622,6 @@ function rowGaps(items: readonly ElementDesignData[]): { gaps: number[]; overlap
     maxRight = Math.max(maxRight, items[i].rect.x + items[i].rect.width);
   }
   return { gaps, overlaps };
-}
-
-/** The x and y extent of a row's items. */
-function rowExtent(r: SiblingRow): { x1: number; x2: number; y1: number; y2: number } {
-  return {
-    x1: Math.min(...r.items.map((el) => el.rect.x)),
-    x2: Math.max(...r.items.map((el) => el.rect.x + el.rect.width)),
-    y1: Math.min(...r.items.map((el) => el.rect.y)),
-    y2: Math.max(...r.items.map((el) => el.rect.y + el.rect.height)),
-  };
-}
-
-/**
- * Sibling rows: by `structure.parentId` when every rendered element carries
- * structure, else by geometry — the y band's elements less any that contains
- * 2+ other members of the band (a wrapper sharing its row's band, e.g. a
- * zero-padding nav, is dropped; its items stay).
- */
-function siblingRows(rendered: readonly ElementDesignData[], haveStructure: boolean): SiblingRow[] {
-  if (haveStructure) {
-    const byParent = new Map<string, ElementDesignData[]>();
-    for (const el of rendered) {
-      const p = el.structure?.parentId ?? '';
-      const list = byParent.get(p);
-      if (list) list.push(el);
-      else byParent.set(p, [el]);
-    }
-    return [...byParent].flatMap(([parentId, children]) =>
-      yBands(children).map((items) => ({ parentId, items }))
-    );
-  }
-  return yBands(rendered).map((band) => ({
-    parentId: '',
-    items: band.filter(
-      (el) => band.filter((other) => other !== el && contains(el.rect, other.rect)).length < 2
-    ),
-  }));
-}
-
-/**
- * Split candidate rows into vertical stacks: a row joins a stack when it lies
- * below every row in it (no y overlap) and overlaps the stack horizontally.
- * Rows side by side (cards in a row) are never one stack, so their absolute
- * left edges are never compared.
- */
-function verticalStacks(rows: readonly SiblingRow[]): SiblingRow[][] {
-  const stacks: Array<{ rows: SiblingRow[]; x1: number; x2: number; y2: number }> = [];
-  const sorted = [...rows].sort((a, b) => rowExtent(a).y1 - rowExtent(b).y1);
-  for (const r of sorted) {
-    const e = rowExtent(r);
-    const stack = stacks.find((s) => e.y1 >= s.y2 && e.x1 < s.x2 && e.x2 > s.x1);
-    if (stack) {
-      stack.rows.push(r);
-      stack.x1 = Math.min(stack.x1, e.x1);
-      stack.x2 = Math.max(stack.x2, e.x2);
-      stack.y2 = Math.max(stack.y2, e.y2);
-    } else stacks.push({ rows: [r], x1: e.x1, x2: e.x2, y2: e.y2 });
-  }
-  return stacks.map((s) => s.rows);
-}
-
-/**
- * Whether a vertical stack of equal-count rows is evidence enough of a grid:
- * three or more rows, or two rows whose every item sits in one functional
- * group (`structure.group.key`, e.g. one form). Two arbitrary rows (a header
- * over a hero) are too weak a sample to judge column alignment on.
- */
-function isGridEvidence(stack: readonly SiblingRow[]): boolean {
-  if (stack.length >= 3) return true;
-  if (stack.length !== 2) return false;
-  const keys = stack.flatMap((r) => r.items.map((el) => el.structure?.group?.key));
-  return keys[0] !== undefined && keys.every((k) => k === keys[0]);
-}
-
-/**
- * Grids: vertically stacked rows of an equal item count (2+), with enough
- * evidence (`isGridEvidence`). By structure,
- * rows of one parent first, then rows whose parents share a parent; by
- * geometry, consecutive rows.
- */
-function buildGrids(
-  rows: readonly SiblingRow[],
-  rendered: readonly ElementDesignData[],
-  haveStructure: boolean
-): Array<{ parentId: string; rows: SiblingRow[] }> {
-  const grids: Array<{ parentId: string; rows: SiblingRow[] }> = [];
-  const addStacks = (parentId: string, group: SiblingRow[], loose?: SiblingRow[]): void => {
-    for (const stack of verticalStacks(group)) {
-      if (isGridEvidence(stack)) grids.push({ parentId, rows: stack });
-      else loose?.push(...stack);
-    }
-  };
-  if (!haveStructure) {
-    let run: SiblingRow[] = [];
-    const flush = (): void => {
-      if (run.length >= 2) addStacks('', run);
-      run = [];
-    };
-    for (const r of rows) {
-      if (r.items.length < 2) {
-        flush();
-        continue;
-      }
-      if (run.length > 0 && run[0].items.length !== r.items.length) flush();
-      run.push(r);
-    }
-    flush();
-    return grids;
-  }
-
-  const groupBy = (list: readonly SiblingRow[], key: (r: SiblingRow) => string) => {
-    const out = new Map<string, SiblingRow[]>();
-    for (const r of list) {
-      const k = key(r);
-      const group = out.get(k);
-      if (group) group.push(r);
-      else out.set(k, [r]);
-    }
-    return out;
-  };
-  const loose: SiblingRow[] = [];
-  const multi = rows.filter((r) => r.items.length >= 2);
-  for (const group of groupBy(multi, (r) => `${r.items.length}|${r.parentId}`).values())
-    addStacks(group[0].parentId, group, loose);
-  const parentOf = new Map(rendered.map((el) => [el.elementId, el.structure?.parentId ?? '']));
-  for (const group of groupBy(
-    loose,
-    (r) => `${r.items.length}|${parentOf.get(r.parentId) ?? ''}`
-  ).values()) {
-    const grandparent = parentOf.get(group[0].parentId) ?? '';
-    if (grandparent) addStacks(grandparent, group);
-  }
-  return grids;
 }
 
 /** The gap-count-weighted mean row score (100 − 100 × CV) over rows of 3+ siblings. */

@@ -1114,6 +1114,25 @@ describe('collectStructure: landmarks across a shadow root, and role fallback', 
     expect(landmarkOfEl(slotted)).toBe('banner');
   });
 
+  it('the registered parent of an element in a shadow tree is the one around its host', () => {
+    const shadow = mountShadow(
+      '<section id="shop"><div id="host"></div></section>',
+      '<div><span id="leaf">Shop</span></div>'
+    );
+    const { structure } = collectStructure([
+      { id: 'reg.shop', element: byId('shop') },
+      { id: 'reg.leaf', element: shadow.querySelector<HTMLElement>('#leaf')! },
+    ]);
+    expect(structure.get('reg.leaf')?.parentId).toBe('reg.shop');
+  });
+
+  it('what the browser skips is hidden, such as the content of a closed <details>', () => {
+    const intro = byId('intro');
+    intro.checkVisibility = () => false;
+    const { structure } = collectStructure([{ id: 'reg.intro', element: intro }]);
+    expect(structure.get('reg.intro')).toMatchObject({ visible: false, hiddenReason: 'hidden' });
+  });
+
   it('a role token list falls back to the first recognised role', () => {
     page = document.createElement('div');
     page.innerHTML =

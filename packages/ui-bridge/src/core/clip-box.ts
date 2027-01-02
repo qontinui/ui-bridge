@@ -149,7 +149,7 @@ function overflowApplies(style: CSSStyleDeclaration): boolean {
 }
 
 /** Does `style` establish a containing block for a descendant of this `mode`? */
-function establishesContainingBlock(
+export function establishesContainingBlock(
   style: CSSStyleDeclaration,
   mode: 'absolute' | 'fixed'
 ): boolean {

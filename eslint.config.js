@@ -403,6 +403,10 @@ export default tseslint.config(
           // quality metrics only through readScrubbedText (plan
           // 2026-11-28-ui-bridge-quality-metrics-measure-the-visible-union-real-overflow-and-structural-density).
           'packages/ui-bridge/src/ai/design-structure.ts',
+          // What `/design/evaluate` reads around the registered elements: these
+          // two ask only whether a text is there, never which.
+          'packages/ui-bridge/src/ai/design-paint.ts',
+          'packages/ui-bridge/src/ai/design-row-space.ts',
         ],
         // redaction-surface:projection-modules:end
         // redaction-surface:projection-module-ignores:start

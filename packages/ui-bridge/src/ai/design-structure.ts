@@ -36,6 +36,7 @@ import { isGridElement, isMainPane } from '../specs/quality/overflow';
 import { readScrubbedText, scrubContent } from '../core/redaction';
 import { readElementVisibility, withVisibilityPass } from '../core/element-state';
 import { backdropResolver } from './design-backdrop';
+import { paintedOverPct } from './design-cover';
 import { pageViewportContext } from '../control/page-scroll-container';
 import type { QualityTextBlock, ViewportDimensions } from '../specs/quality-types';
 import { PRIMARY_LIST_MIN_ITEMS } from '../specs/quality/primary-content';
@@ -72,6 +73,13 @@ const TEXT_TAGS = new Set([
   'select',
 ]);
 const TEXT_ROLES = new Set(['heading', 'columnheader', 'rowheader', 'button', 'link']);
+
+/** An element whose own text the metrics read: a text tag, or a text role. */
+export function isTextBearing(el: Element, roleOf = computeRoleSafe): boolean {
+  if (TEXT_TAGS.has(el.tagName.toLowerCase())) return true;
+  const role = roleOf(el);
+  return role !== undefined && TEXT_ROLES.has(role);
+}
 
 /** Tags of functional group ancestors. */
 const GROUP_TAGS = new Set(['form', 'table', 'dialog', 'nav']);
@@ -291,7 +299,7 @@ function rectOf(el: Element): { x: number; y: number; width: number; height: num
 }
 
 /** Rendered, from the canonical verdict: off-screen and partly occluded count as rendered. */
-function renderVerdict(
+export function renderVerdict(
   el: HTMLElement,
   style: CSSStyleDeclaration | undefined
 ): {
@@ -303,12 +311,18 @@ function renderVerdict(
   const v = readElementVisibility(el);
   if (v.visibilityReason === 'hidden') return { visible: false, hiddenReason: 'hidden' };
   if (v.visibilityReason === 'no-layout') return { visible: false, hiddenReason: 'no-layout' };
+  // The browser skips what a closed `<details>` or `content-visibility: hidden` holds.
+  if (typeof el.checkVisibility === 'function' && !el.checkVisibility())
+    return { visible: false, hiddenReason: 'hidden' };
   // Clipped away entirely by an ancestor that cannot scroll it back: the
   // visually-hidden pattern (a skip link, screen-reader-only table headers).
   if (v.visibilityReason === 'clipped' && (v.clippedPct ?? 0) >= 100 && !v.clipScrollable)
     return { visible: false, hiddenReason: 'clipped' };
   if (isVisuallyHidden(el, style)) return { visible: false, hiddenReason: 'clipped' };
-  return { visible: true, occludedPct: v.occludedPct };
+  return {
+    visible: true,
+    occludedPct: v.occludedPct === undefined ? undefined : paintedOverPct(el),
+  };
 }
 
 /**
@@ -476,7 +490,7 @@ function landmarkResolver(): (el: Element) => DensityLandmark | null {
 }
 
 function nearestRegistered(el: Element, idOf: Map<Element, string>): string | undefined {
-  for (let p = el.parentElement; p; p = p.parentElement) {
+  for (let p = parentAcrossShadow(el); p; p = parentAcrossShadow(p)) {
     const id = idOf.get(p);
     if (id !== undefined) return id;
   }
@@ -524,8 +538,7 @@ export function collectStructure(live: ReadonlyArray<{ id: string; element: HTML
       const role = scan.roleOf(element);
       const style = element.ownerDocument?.defaultView?.getComputedStyle(element);
       const verdict = renderVerdict(element, style);
-      const wantsText = scan.isTextBearing(element);
-      const text = wantsText
+      const text = isTextBearing(element, scan.roleOf)
         ? readScrubbedText(element, undefined, {
             normalizeWhitespace: true,
             maxLen: STRUCTURE_TEXT_MAX,
@@ -726,8 +739,6 @@ function continuesPhrasingRun(el: Element): boolean {
 interface TextScan {
   /** `computeRoleSafe`, computed once per element within one collection. */
   roleOf(el: Element): string | undefined;
-  /** An element whose own text the metrics read: a text tag, or a text role. */
-  isTextBearing(el: Element): boolean;
   /**
    * The element's text is already accounted for by a registered ancestor: a
    * registered text-bearing one (which reads it), or a registered PHRASING
@@ -756,13 +767,8 @@ function textScan(idOf: Map<Element, string>): TextScan {
     if (!roles.has(el)) roles.set(el, computeRoleSafe(el));
     return roles.get(el);
   };
-  const isTextBearing = (el: Element) => {
-    if (TEXT_TAGS.has(el.tagName.toLowerCase())) return true;
-    const role = roleOf(el);
-    return role !== undefined && TEXT_ROLES.has(role);
-  };
   const registeredText = new Set<Element>();
-  for (const el of idOf.keys()) if (isTextBearing(el)) registeredText.add(el);
+  for (const el of idOf.keys()) if (isTextBearing(el, roleOf)) registeredText.add(el);
   const wrapsRegisteredText = new Set<Element>();
   for (const el of registeredText) {
     for (let p = el.parentElement; p && !wrapsRegisteredText.has(p); p = p.parentElement)
@@ -784,11 +790,15 @@ function textScan(idOf: Map<Element, string>): TextScan {
     }
     return false;
   };
-  return { roleOf, isTextBearing, insideRegisteredText, wrapsRegisteredText };
+  return { roleOf, insideRegisteredText, wrapsRegisteredText };
 }
 
 const CLIPS_X = new Set(['hidden', 'clip']);
 const SCROLLS_X = new Set(['auto', 'scroll', 'overlay']);
+
+/** The page's main landmark, by tag or role. */
+export const isMainLandmark = (el: Element): boolean =>
+  el.localName === 'main' || explicitAriaRole(el) === 'main';
 
 /**
  * The element hides its x overflow, or is a horizontal scroller: it scrolls on
@@ -805,12 +815,10 @@ function scrollsOrClipsX(el: Element, view: Window, vp: ViewportDimensions): boo
   // viewport; a grid wrapper or a carousel scrolling on both axes is still a
   // scroller.
   if (CLIPS_X.has(style.overflowY) || el.scrollHeight <= el.clientHeight + 1) return true;
-  const holdsGrid = holdsGridDirectly(el);
-  const isMainLandmark = el.tagName.toLowerCase() === 'main' || explicitAriaRole(el) === 'main';
   return !isMainPane(
     {
-      landmark: isMainLandmark,
-      holdsGrid,
+      landmark: isMainLandmark(el),
+      holdsGrid: holdsGridDirectly(el),
       clientWidth: el.clientWidth,
       clientHeight: el.clientHeight,
     },

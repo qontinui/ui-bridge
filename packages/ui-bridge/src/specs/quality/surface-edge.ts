@@ -105,3 +105,70 @@ export function parseBorderShorthand(
   }
   return { width, style, colour: colour.length > 0 ? colour.join(' ') : undefined };
 }
+
+/** Split a CSS list on commas outside parentheses (`box-shadow` layers). */
+function cssLayers(value: string): string[] {
+  const layers: string[] = [];
+  let depth = 0;
+  let current = '';
+  for (const ch of value) {
+    if (ch === '(') depth++;
+    if (ch === ')') depth = Math.max(0, depth - 1);
+    if (ch === ',' && depth === 0) {
+      layers.push(current);
+      current = '';
+    } else current += ch;
+  }
+  layers.push(current);
+  return layers.map((l) => l.trim()).filter((l) => l !== '');
+}
+
+/**
+ * What a `box-shadow` paints: `visible` when a layer has a visible colour (a
+ * layer with no colour token, or a `currentcolor` one, is drawn in the text
+ * colour; an unreadable text colour makes the layer unreadable) AND a non-zero
+ * length — x or y offset, blur or spread (`inset` still counts); a layer with
+ * every length 0 paints nothing, whatever its colour (e.g. Tailwind's ring-0 /
+ * shadow-none layers). A layer whose colour token the parser cannot read
+ * (`color-mix()`, a `var()` fallback) is never drawn in the text colour: it
+ * makes no surface, and when no other layer paints the shadow is `unreadable`
+ * (counted, like an unreadable border) — unless every length of that layer is
+ * 0, when it paints nothing either way.
+ */
+export function readShadow(styles: {
+  boxShadow?: string;
+  color?: string;
+}): 'visible' | 'none' | 'unreadable' {
+  const shadow: unknown = styles.boxShadow;
+  if (typeof shadow !== 'string' || shadow.trim().toLowerCase() === 'none') return 'none';
+  let unreadable = false;
+  for (const layer of cssLayers(shadow)) {
+    let colour: string | undefined;
+    let paints = false;
+    let unknown = false;
+    for (const token of cssTokens(layer)) {
+      // `currentcolor` is the text colour, the same as no colour token.
+      if (token.toLowerCase() === 'inset' || token.toLowerCase() === 'currentcolor') continue;
+      const n = parseFloat(token);
+      if (!isNaN(n)) {
+        if (n !== 0) paints = true;
+      } else if (parseColor(token) !== null) colour = token;
+      else unknown = true;
+    }
+    // A layer with every length 0 paints nothing, readable colour or not.
+    if (!paints) continue;
+    if (unknown) {
+      unreadable = true;
+      continue;
+    }
+    const c = parseColor(colour ?? styles.color ?? '');
+    // The text colour a colourless or currentcolor layer falls back to may
+    // itself be unreadable (absent on native data, var(), color(display-p3)).
+    if (c === null) {
+      unreadable = true;
+      continue;
+    }
+    if (isVisibleColor(c)) return 'visible';
+  }
+  return unreadable ? 'unreadable' : 'none';
+}

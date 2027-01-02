@@ -45,8 +45,11 @@ export function isRendered(el: ElementDesignData): boolean {
   return exclusionReason(el) === null;
 }
 
+/** Tunable: a box may stand out of the one around it by this many px. */
+export const CONTAINS_TOLERANCE = 2;
+
 /** `outer` contains `inner` (2 px tolerance). */
-export function contains(outer: Rect, inner: Rect, tolerance = 2): boolean {
+export function contains(outer: Rect, inner: Rect, tolerance = CONTAINS_TOLERANCE): boolean {
   return (
     inner.x >= outer.x - tolerance &&
     inner.y >= outer.y - tolerance &&

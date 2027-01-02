@@ -27,6 +27,10 @@ export const WHITESPACE_BAND = { min: 0.25, max: 0.75 } as const;
 /** Tunable: a leaf this much painted over (percent) covers nothing of its own. */
 export const OCCLUDED_EXCLUDE_PCT = 90;
 
+/** Something lies over it, so nobody sees it. */
+export const isCovered = ({ occludedPct = 0 }: { occludedPct?: number } = {}): boolean =>
+  occludedPct >= OCCLUDED_EXCLUDE_PCT;
+
 export interface ViewportCoverage {
   /** Union of rendered leaf rects inside the viewport / viewport area, in [0, 1]. */
   coverage: number;
