@@ -507,7 +507,7 @@
       "sha256": "b8334b67220617dd9188335249dcd73e020be13de463477303d8faf97516f263",
       "bytes": 574,
       "title": "UI Bridge logo",
-      "used_for": "The bar at the top of every page of the documentation site.",
+      "used_for": "The bar at the top of every page of the documentation site, and the icon of its browser tab.",
       "alt": "UI Bridge Logo",
       "decorative": false,
       "origin": "unknown",

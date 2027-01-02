@@ -5,7 +5,7 @@ import type * as Preset from '@docusaurus/preset-classic';
 const config: Config = {
   title: 'UI Bridge',
   tagline: 'AI-driven UI observation, control, and debugging',
-  favicon: 'img/favicon.ico',
+  favicon: 'media/brand/logo.svg',
 
   url: 'https://qontinui.github.io',
   baseUrl: '/ui-bridge/',
@@ -38,7 +38,6 @@ const config: Config = {
   ],
 
   themeConfig: {
-    image: 'img/ui-bridge-social-card.png',
     navbar: {
       title: 'UI Bridge',
       logo: {
