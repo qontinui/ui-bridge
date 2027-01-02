@@ -42,11 +42,10 @@
  * ({@link PassiveCaptureAdmission}: the registration answer's
  * `journeyObserve.admitted === true`), and stops for the mount on a 403.
  *
- * RUNNER DEPENDENCY — fail-closed: runners whose build contains
- * qontinui-runner commit 73f71af82 (on its main since 2026-12-26) send
- * `journeyObserve` on every successful registration answer. Against an older
- * runner the field is absent: the mount reports `admission_unknown` and
- * relays NOTHING.
+ * RUNNER DEPENDENCY — fail-closed: a runner whose build contains
+ * qontinui-runner commit 73f71af82 sends `journeyObserve` on every successful
+ * registration answer. Against an older runner the field is absent: the mount
+ * reports `admission_unknown` and relays NOTHING.
  *
  * Every relay outcome is counted ({@link PassiveCaptureStatus}) and readable
  * per live mount through {@link getPassiveCaptureStatuses}; a failed or

@@ -16,8 +16,8 @@
  * stops with the relay (unmount, `enabled: false`, `disablePhoneHome`) or on a
  * 403.
  *
- * The registration answers model the runner's PENDING `journeyObserve`
- * admission field (see `admittedBody`); no runner emits it yet.
+ * The registration answers model the runner's `journeyObserve` admission
+ * field (see `admittedBody`), which older runner builds leave out.
  *
  * Nothing about the human-event predicate is stubbed: the "human" here is a
  * TRUSTED event jsdom fires — the `change` of a checkbox clicked outside any
@@ -70,9 +70,8 @@ function observeBodies(fetchMock: FetchMock): Array<Record<string, unknown>> {
 
 /**
  * The runner's ApiResponse envelope around a registration answer, CARRYING the
- * `journeyObserve` admission field. These bodies model the PENDING runner
- * answer: no runner build emits `journeyObserve` yet (it is a qontinui-runner
- * follow-up stacked on qontinui-runner#2438). Against today's runner every
+ * `journeyObserve` admission field. A runner build without
+ * qontinui-runner commit 73f71af82 leaves the field out; against one, every
  * mount is the "no admission field" case below — `admission_unknown`.
  */
 const admittedBody = (admitted: boolean) => ({
