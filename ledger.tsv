@@ -2,3 +2,4 @@
 # time	event	batch	stem	from	to	review_id	banner	tip	extra
 2027-01-02T05:38:59Z	open	1						4ac70d6d11cb66f086d0689cfb504ad5cd50a7d4	base=main
 2027-01-02T05:39:11Z	acquire	1	2027-01-02-poetry-repos-lock-releases-of-any-age-outside-the-automated-refresh					4ac70d6d11cb66f086d0689cfb504ad5cd50a7d4	session=84c6f4ae-848f-48a2-9fa7-af06da8660f3 device=bcf4751a worktree=/data/qontinui/agent-worktrees/01a2d4d8-2aaf-7343-9005-131790e5b29f/ui-bridge
+2027-01-02T05:42:19Z	release	1	2027-01-02-poetry-repos-lock-releases-of-any-age-outside-the-automated-refresh	4ac70d6d11cb66f086d0689cfb504ad5cd50a7d4	fa897951b64f60b5ca755f110d03c9e6d815c514	review-arm:84c6f4ae-848f-48a2-9fa7-af06da8660f3@fa897951b64f60b5ca755f110d03c9e6d815c514	595 passed in 12.78s	fa897951b64f60b5ca755f110d03c9e6d815c514	commits=1
