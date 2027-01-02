@@ -1849,6 +1849,19 @@ export class ChangeTracker {
   }
 
   /**
+   * Carry on the change buffer of the tracker this one replaces: its entries,
+   * and its recording if it was. The replaced tracker records no more.
+   */
+  continueBufferOf(previous: ChangeTracker): void {
+    this.changeBuffer = [...previous.changeBuffer, ...this.changeBuffer];
+    this.bufferSequence = Math.max(this.bufferSequence, previous.bufferSequence);
+    this.evictIfOverLimit();
+    if (!previous.bufferEnabled) return;
+    previous.disableBuffer();
+    void this.enableBuffer();
+  }
+
+  /**
    * Derive a best-effort CSS selector string for a DOM node.
    * Used for DomMutationEntry.target_selector.
    */

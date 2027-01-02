@@ -242,7 +242,6 @@ Under the per-user gate, routes that name no tab or user answer
 
 - `GET /control/events/stream` and `GET /control/changes/stream`, on every
   adapter;
-- `GET /control/changes/since`, on a relay-backed server;
 - `/tabs/cdp` and `/tabs/cdp/*`, which only the Next.js adapter serves.
 
 Each still answers a request with no identity, so only a trusted server-side

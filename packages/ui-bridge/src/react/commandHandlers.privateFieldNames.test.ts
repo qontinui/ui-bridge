@@ -171,11 +171,11 @@ describe('the other readers of a field or form name', () => {
     ['react-hook-form', rhf, () => new ReactHookFormAdapter(), 'rhf-form-1'],
   ])('the %s adapter', (_library, instance, create, privateFormId) => {
     // The library's state hangs off each form's fiber, as in a React page.
-    window.__REACT_DEVTOOLS_GLOBAL_HOOK__ = {
+    Reflect.set(window, '__REACT_DEVTOOLS_GLOBAL_HOOK__', {
       renderers: new Map([
         [1, { findFiberByHostInstance: () => ({ memoizedState: { memoizedState: instance } }) }],
       ]),
-    } as unknown as typeof window.__REACT_DEVTOOLS_GLOBAL_HOOK__;
+    });
     const forms = create().extractForms();
     expectNoPrivateName(forms);
     expect(forms.map((f) => f.id)).toEqual([PUBLIC_FORM, privateFormId]);

@@ -11,11 +11,10 @@
  * through a WebSocket-relayed app. The plan's D6 retires the media family
  * without a successor.
  *
- * The second invariant is general so that the NEXT dead advertisement fails
- * too: every advertised endpoint is a route the SDK's route table
- * (`UI_BRIDGE_ROUTES`) declares, or one of the two SSE streams the HTTP
- * adapters serve ahead of that table (`express.ts`, `nextjs.ts`,
- * `standalone.ts`).
+ * The general invariant is that each listing advertises exactly what is served:
+ * every route the SDK's route table (`UI_BRIDGE_ROUTES`) declares and the two
+ * SSE streams the HTTP adapters serve ahead of that table (`express.ts`,
+ * `nextjs.ts`, `standalone.ts`), and nothing else.
  */
 
 import { describe, expect, it } from 'vitest';
@@ -78,12 +77,24 @@ describe.each([
     const listing = await readListing();
     expect(advertised(listing).filter((endpoint) => !DECLARED.has(endpoint))).toEqual([]);
   });
-});
 
-describe('server handlers · getCapabilities · the batch route', () => {
-  // Only the server's listing names the batch route, so this reads that one.
+  it('advertises every route the SDK declares, once', async () => {
+    expect(advertised(await readListing()).sort()).toEqual([...DECLARED].sort());
+  });
+
+  it('describes every endpoint, under a category that says what it holds', async () => {
+    const { categories } = await readListing();
+    expect(categories).not.toHaveProperty('other');
+    for (const [name, category] of Object.entries(categories)) {
+      expect(category.description, name).toMatch(/\w/);
+      for (const { path, description } of category.endpoints) {
+        expect(description, path).toMatch(/\w \w/);
+      }
+    }
+  });
+
   it('describes POST /control/batch-execute with every step kind it runs', async () => {
-    const listing = await serverListing();
+    const listing = await readListing();
     const batch = Object.values(listing.categories)
       .flatMap((category) => category.endpoints)
       .filter(
