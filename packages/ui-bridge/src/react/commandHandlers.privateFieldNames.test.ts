@@ -241,6 +241,18 @@ describe('the other readers of a field or form name', () => {
   );
 
   it.each(LIBRARIES)(
+    'the %s adapter numbers a field with no element when its form is private',
+    (_library, instanceOf, create) => {
+      document.querySelector(`[name="${PRIVATE_FIELD}"]`)!.remove();
+      hangOffForms(instanceOf({ step2_email: 'later@x.y', [PRIVATE_FIELD]: 'A10' }));
+      const [inPublicForm, inPrivateForm] = create().extractForms();
+      expect(inPublicForm.fields[0].id).toBe('step2_email');
+      expect(inPrivateForm.fields.map((f) => f.id)).toEqual(['field-0', 'field-1']);
+      expectNoPrivateName(inPrivateForm);
+    }
+  );
+
+  it.each(LIBRARIES)(
     'the %s adapter hides whether a private box is ticked',
     (_l, instanceOf, create) => {
       document.querySelector('#member')!.outerHTML =
