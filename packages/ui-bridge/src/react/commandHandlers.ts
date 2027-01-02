@@ -209,6 +209,7 @@ import {
 } from '../server/page-primitives';
 import {
   isContentRedacted,
+  nameOutsideBoundary,
   verdictOf,
   scrubContent,
   scrubContentRequired,
@@ -6222,7 +6223,9 @@ export async function executeCommand(
         // leak — it shipped password fields and boundary values in cleartext.
         // The reader-minter redacts password/boundary values to the sentinel.
         fields: Array.from(f.querySelectorAll('input, select, textarea')).map((i) => ({
-          name: (i as HTMLInputElement).name,
+          name: isContentRedacted(i as HTMLInputElement)
+            ? REDACTED_VALUE
+            : (i as HTMLInputElement).name,
           type: (i as HTMLInputElement).type,
           value: readScrubbedValue(i as HTMLInputElement) ?? '',
         })),
@@ -7571,9 +7574,9 @@ export async function executeCommand(
         id: f.id || `form-${i}`,
         fields: Array.from(f.querySelectorAll('input, select, textarea')).reduce<
           Record<string, unknown>
-        >((acc, inp) => {
+        >((acc, inp, position) => {
           const el = inp as HTMLInputElement;
-          acc[el.name || el.id || `field-${i}`] = {
+          acc[nameOutsideBoundary(el) || el.id || `field-${position}`] = {
             // §4.6 VALUE axis — same leak class as `getForms` above.
             value: readScrubbedValue(el) ?? '',
             checked: el.checked,

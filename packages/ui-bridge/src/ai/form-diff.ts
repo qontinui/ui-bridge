@@ -12,6 +12,8 @@ import {
   scrubContentRequired,
   scrubValueRequired,
   scrubContentByVerdict,
+  scrubContent,
+  nameOutsideBoundary,
 } from '../core/redaction';
 import { readAriaLabelAttr, readPlaceholderAttr } from '../core/a11y';
 import { getLabelText } from './form-discovery';
@@ -114,7 +116,7 @@ export function captureFormSnapshot(): FormSnapshot {
 
     forms.push({
       id: formEl.id || `form-${forms.length}`,
-      name: formEl.getAttribute('name') || undefined,
+      name: scrubContent(formEl.getAttribute('name') || undefined, formEl),
       purpose: inferPurposeFromFields(fields),
       fields,
       isValid: fields.every((f) => f.valid),
@@ -404,7 +406,7 @@ function arraysEqual(a: string[] | undefined, b: string[] | undefined): boolean 
  * Build FormFieldState[] from raw DOM elements.
  */
 function buildFieldStates(inputs: HTMLElement[]): FormFieldState[] {
-  return inputs.map((el) => {
+  return inputs.map((el, position) => {
     const isInput = el instanceof HTMLInputElement;
     const isTextarea = el instanceof HTMLTextAreaElement;
     const isSelect = el instanceof HTMLSelectElement;
@@ -453,7 +455,7 @@ function buildFieldStates(inputs: HTMLElement[]): FormFieldState[] {
     // axis for value/selectedOptions; CONTENT axis for label/placeholder/error.
     const verdict = verdictOf(el);
     return {
-      id: el.id || el.getAttribute('name') || `field-${Math.random().toString(36).slice(2, 8)}`,
+      id: el.id || nameOutsideBoundary(el) || `field-${position}`,
       label: scrubContentRequired(label, verdict),
       type: inputType,
       value: scrubValueRequired(value, verdict),
