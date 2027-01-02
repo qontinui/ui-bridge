@@ -241,17 +241,48 @@ export function clusterColors(colors: RGBA[], threshold: number = 25): RGBA[][] 
 }
 
 /**
- * Check if a color is effectively grayscale (saturation < threshold).
- */
-export function isGrayscale(color: RGBA, threshold: number = 5): boolean {
-  const hsl = rgbToHsl(color);
-  return hsl.s < threshold;
-}
-
-/**
  * Angular distance between two hue values (0-360), accounting for wraparound.
  */
 export function hueDistance(h1: number, h2: number): number {
   const d = Math.abs(h1 - h2);
   return Math.min(d, 360 - d);
+}
+
+/** OKLab (Ottosson) from an opaque sRGB colour. */
+function oklab(c: RGBA): { L: number; a: number; b: number } {
+  const r = linearize(c.r);
+  const g = linearize(c.g);
+  const b = linearize(c.b);
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  return {
+    L: 0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+    a: 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+    b: 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
+  };
+}
+
+/** OKLCH lightness, chroma and hue (radians). */
+export function oklch(c: RGBA): { l: number; c: number; h: number } {
+  const lab = oklab(c);
+  return { l: lab.L, c: Math.hypot(lab.a, lab.b), h: Math.atan2(lab.b, lab.a) };
+}
+
+/**
+ * OKLCH chroma below which a colour is a neutral. HSL saturation calls cool
+ * greys chromatic (slate-500 reads 16%, the near-black #020617 84%) and is
+ * ill-conditioned near white and black; OKLCH chroma is perceptual. The bound
+ * lies between the greys of Tailwind and the earth tones: its strongest grey is
+ * slate-500, #62748e in version 4, at 0.0460 (#64748b in version 3 is at
+ * 0.0407), and the weakest colour that must stay a hue is the earth tone
+ * rgb(140, 115, 90) at 0.0481. Stronger greys count as a hue, such as the dark
+ * blue #172b4d at 0.0676: no bound keeps it out and the earth tones in. The
+ * accents of Tailwind lie far above, #0ea5e9 at 0.148.
+ */
+const NEUTRAL_CHROMA = 0.047;
+
+/** A neutral colour: black, white or a grey, a tinted one included (`NEUTRAL_CHROMA`). */
+export function isNeutral(color: RGBA): boolean {
+  return oklch(color).c < NEUTRAL_CHROMA;
 }

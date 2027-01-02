@@ -354,6 +354,7 @@ const STRUCTURE_METRICS: readonly QualityMetricId[] = [
   'horizontalBalance',
   'verticalBalance',
   'wcagContrastCompliance',
+  'colorHarmony',
   'saturationConsistency',
 ];
 

@@ -14,10 +14,10 @@ import type { MetricFinding, MetricFunction, QualityMetricId } from './quality-t
 import { makeResult } from './quality/metric-result';
 import { contentOverflow } from './quality/overflow';
 import { wcagContrastCompliance } from './quality/contrast';
-import { isFadedGroup, sourceOver, throughBackdrop } from './quality/backdrop';
 import { informationDensity } from './quality/information-density';
 import { elementDensity, whitespaceRatio } from './quality/coverage';
 import { isInteractive } from './quality/functional-groups';
+import { readPalette, type ColourRole } from './quality/palette';
 import { cssTokens, parsePx, readBorder } from './quality/surface-edge';
 import {
   clip,
@@ -43,9 +43,9 @@ import {
   parseColor,
   rgbToHsl,
   clusterColors,
-  isGrayscale,
   hueDistance,
   isVisibleColor,
+  oklch,
   type RGBA,
 } from './color-utils';
 
@@ -1187,31 +1187,25 @@ export const uniqueColorCount: MetricFunction = (elements) => {
   });
 };
 
+/** Whether the hues of the page's palette (`readPalette`) follow one harmony pattern. */
 export const colorHarmony: MetricFunction = (elements) => {
-  const hues: number[] = [];
-
-  for (const el of elements) {
-    for (const prop of ['color', 'backgroundColor'] as const) {
-      const parsed = parseColor(el.styles[prop]);
-      if (isVisibleColor(parsed) && !isGrayscale(parsed)) {
-        const hsl = rgbToHsl(parsed);
-        hues.push(hsl.h);
-      }
-    }
-  }
+  const { hues: palette, leftOut, hasPaleTint } = readPalette(elements);
+  const hues = [...palette.text.values(), ...palette.fill.values()].map((c) => rgbToHsl(c).h);
 
   if (hues.length === 0)
     return makeResult('colorHarmony', 'Color Harmony', 'color', null, [], {
-      unmeasured: 'no non-grey colour',
+      unmeasured: hasPaleTint ? 'only pale background tints' : 'no non-grey colour',
+      ...leftOut,
     });
 
   // Cluster hues to find distinct hue groups. A single hue group is measured:
   // it is monochromatic.
-  const uniqueHues = [...new Set(hues.map((h) => Math.round(h / 10) * 10))];
+  const uniqueHues = [...new Set(hues.map((h) => (Math.round(h / 10) * 10) % 360))];
   if (uniqueHues.length < 2)
     return makeResult('colorHarmony', 'Color Harmony', 'color', 100, [], {
       bestPattern: 'monochromatic',
       distinctHues: uniqueHues.length,
+      ...leftOut,
     });
 
   // Test harmony patterns
@@ -1246,6 +1240,7 @@ export const colorHarmony: MetricFunction = (elements) => {
   return makeResult('colorHarmony', 'Color Harmony', 'color', bestScore, findings, {
     bestPattern,
     distinctHues: uniqueHues.length,
+    ...leftOut,
   });
 };
 
@@ -1306,61 +1301,6 @@ function checkTriadic(hues: number[]): number {
   return bestScore;
 }
 
-type ColourRole = 'text' | 'fill';
-
-/**
- * A light background (OKLab lightness above `LIGHT_BACKGROUND_L`) with chroma
- * below `LIGHT_TINT_MAX_CHROMA` is a near-neutral surface or pale tint, not a
- * fill, so it is excluded (and counted) rather than compared. Lightness alone
- * does not make a colour neutral: bright fills sit above the lightness line
- * with brand-level chroma (Tailwind yellow-400 L 0.861 C 0.173, lime-300
- * L 0.897 C 0.179, cyan-300 L 0.865 C 0.115), while the -50/-100 pale tints stay below
- * the chroma bound (blue-100 C 0.032, amber-100 C 0.058, the bauhaus tints
- * 0.005-0.018; Tailwind v3 values). An absolute bound depends on hue: the
- * sRGB gamut at high lightness is wider for yellow and green, so some -200
- * shades (green-200 C 0.081, amber-200 0.115) are compared as fills while
- * others (orange-200 0.073, sky-200 0.055) stay excluded.
- */
-const LIGHT_BACKGROUND_L = 0.85;
-const LIGHT_TINT_MAX_CHROMA = 0.08;
-
-/**
- * OKLCH chroma below which a colour is a neutral. HSL saturation calls cool
- * greys chromatic (slate rgb(31, 41, 51) is HSL s 24%) and is ill-conditioned
- * near white and black; OKLCH chroma is perceptual. Measured: those slate
- * greys are C 0.023 and 0.027 (rgb(82, 96, 109)), Tailwind slate-500 0.041,
- * pale tints 0.005-0.018, while a muted earth tone such as rgb(140, 115, 90)
- * is 0.048 and brand colours 0.09-0.22. 0.045 sits just above the greys.
- */
-const NEUTRAL_CHROMA = 0.045;
-
-/** sRGB channel (0-255) to linear light. */
-function srgbToLinear(c: number): number {
-  const v = c / 255;
-  return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
-}
-
-/** OKLab (Ottosson) from an opaque sRGB colour. */
-function oklab(c: RGBA): { L: number; a: number; b: number } {
-  const r = srgbToLinear(c.r);
-  const g = srgbToLinear(c.g);
-  const b = srgbToLinear(c.b);
-  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
-  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
-  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
-  return {
-    L: 0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
-    a: 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
-    b: 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
-  };
-}
-
-/** OKLCH lightness, chroma and hue (radians). */
-function oklch(c: RGBA): { l: number; c: number; h: number } {
-  const lab = oklab(c);
-  return { l: lab.L, c: Math.hypot(lab.a, lab.b), h: Math.atan2(lab.b, lab.a) };
-}
-
 /** Whether an OKLab colour lies inside the sRGB gamut. */
 function inSrgbGamut(L: number, a: number, b: number): boolean {
   const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;
@@ -1396,88 +1336,15 @@ function relativeChroma(lch: { l: number; c: number; h: number }): number {
 }
 
 /**
- * How a colour of `el` renders, through its collected backdrop
- * (`quality/backdrop.ts`, the helper contrast uses): a fill as the element's
- * group with only that fill; a text colour over the element's own fill (the
- * group flattened first). Null when that needs a backdrop that did not
- * resolve, or the own fill is unreadable. With an own opaque fill and no
- * backdrop, the text is read over that fill alone.
- */
-function renderedColour(
-  el: ElementDesignData,
-  prop: 'color' | 'backgroundColor',
-  colour: RGBA
-): RGBA | null {
-  const backdrop = el.structure?.backdrop?.kind === 'color' ? el.structure.backdrop : null;
-  if (prop === 'backgroundColor') return backdrop ? throughBackdrop(backdrop, colour) : null;
-  const raw: unknown = el.styles.backgroundColor;
-  const value = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
-  const ownFill = parseColor(value);
-  if (ownFill === null && (!NON_COLOR_VALUES.has(value) || value === 'currentcolor')) return null;
-  const group = ownFill !== null && ownFill.a > 0 ? sourceOver(colour, ownFill) : colour;
-  if (backdrop) return throughBackdrop(backdrop, group);
-  return ownFill !== null && ownFill.a >= 1 ? group : null;
-}
-
-/**
- * How consistent the palette's saturation is, compared within a colour role:
- * `text` (`color`) and `fill` (`backgroundColor`), over rendered elements
- * only. A translucent colour, and any colour in a faded group, is read as it renders, through the element's
- * collected backdrop (`structure.backdrop`, its group fade included;
- * `quality/backdrop.ts` `throughBackdrop`): a fill alone, a text colour over
- * the element's own fill. A translucent colour, or any colour in a faded
- * group (`isFadedGroup`), whose rendering does not resolve is excluded and
- * its distinct raw colours counted in `translucentUnresolved`, never
- * composited over an assumed white page.
- * Colours are deduplicated by the rendered (composited) `rgb()`, so one
- * translucent colour over two backdrops is two colours. A background lighter
- * than OKLab L 0.85 with OKLCH chroma below `LIGHT_TINT_MAX_CHROMA` is a
- * near-neutral surface or pale tint: excluded, and its distinct colours
- * counted in `excludedLightBackgrounds`. Neutrals — OKLCH chroma below
- * `NEUTRAL_CHROMA` — are excluded. Each role with 2+ DISTINCT chromatic
- * colours is scored 100 - 100 x CV of their relative chroma
- * (`relativeChroma`); the score is the mean of those, weighted by
- * distinct-colour count. Text and fill colours are never compared.
+ * How consistent the saturation of the page's palette is (`readPalette`),
+ * compared within a colour role: `text` (`color`) and `fill`
+ * (`backgroundColor`). Each role with 2+ DISTINCT hues is scored
+ * 100 - 100 x CV of their relative chroma (`relativeChroma`); the score is the
+ * mean of those, weighted by distinct-colour count. Text and fill colours are
+ * never compared.
  */
 export const saturationConsistency: MetricFunction = (elements) => {
-  const colours: Record<ColourRole, Map<string, number>> = {
-    text: new Map(),
-    fill: new Map(),
-  };
-  const lightBackgrounds = new Set<string>();
-  const unresolved = new Set<string>();
-
-  for (const el of elements.filter(isRendered)) {
-    for (const prop of ['color', 'backgroundColor'] as const) {
-      const parsed = parseColor(el.styles[prop]);
-      if (!isVisibleColor(parsed)) continue;
-      let shown: RGBA = parsed;
-      // A translucent colour, or any colour in a faded group, is read as it renders.
-      if (parsed.a < 1 || isFadedGroup(el.structure?.backdrop)) {
-        const rendered = renderedColour(el, prop, parsed);
-        if (rendered === null) {
-          // Counted as a distinct raw colour, as excludedLightBackgrounds is.
-          const rgb = `${Math.round(parsed.r)}, ${Math.round(parsed.g)}, ${Math.round(parsed.b)}`;
-          unresolved.add(`rgba(${rgb}, ${Math.round(parsed.a * 100) / 100})`);
-          continue;
-        }
-        shown = rendered;
-      }
-      const lch = oklch(shown);
-      const key = `rgb(${Math.round(shown.r)}, ${Math.round(shown.g)}, ${Math.round(shown.b)})`;
-      if (
-        prop === 'backgroundColor' &&
-        lch.l > LIGHT_BACKGROUND_L &&
-        lch.c < LIGHT_TINT_MAX_CHROMA
-      ) {
-        lightBackgrounds.add(key);
-        continue;
-      }
-      if (lch.c < NEUTRAL_CHROMA) continue;
-      const role: ColourRole = prop === 'color' ? 'text' : 'fill';
-      colours[role].set(key, relativeChroma(lch));
-    }
-  }
+  const { hues, leftOut } = readPalette(elements);
 
   const roles: Record<ColourRole, { colors: string[]; cv: number | null; score: number | null }> = {
     text: { colors: [], cv: null, score: null },
@@ -1487,15 +1354,15 @@ export const saturationConsistency: MetricFunction = (elements) => {
   let weight = 0;
   const inconsistent: string[] = [];
   for (const role of ['text', 'fill'] as const) {
-    const map = colours[role];
-    roles[role].colors = [...map.keys()];
-    if (map.size < 2) continue;
-    const cv = coefficientOfVariation([...map.values()]);
+    const colours = hues[role];
+    roles[role].colors = [...colours.keys()];
+    if (colours.size < 2) continue;
+    const cv = coefficientOfVariation([...colours.values()].map((c) => relativeChroma(oklch(c))));
     const roleScore = Math.max(0, 100 - cv * 100);
     roles[role].cv = cv;
     roles[role].score = Math.round(roleScore);
-    weighted += roleScore * map.size;
-    weight += map.size;
+    weighted += roleScore * colours.size;
+    weight += colours.size;
     if (roleScore < 60) inconsistent.push(`${role} (CV=${cv.toFixed(2)})`);
   }
 
@@ -1503,8 +1370,7 @@ export const saturationConsistency: MetricFunction = (elements) => {
     return makeResult('saturationConsistency', 'Saturation Consistency', 'color', null, [], {
       unmeasured: 'no colour role has 2+ distinct chromatic colours',
       roles,
-      excludedLightBackgrounds: lightBackgrounds.size,
-      translucentUnresolved: unresolved.size,
+      ...leftOut,
     });
 
   const score = weighted / weight;
@@ -1519,8 +1385,7 @@ export const saturationConsistency: MetricFunction = (elements) => {
 
   return makeResult('saturationConsistency', 'Saturation Consistency', 'color', score, findings, {
     roles,
-    excludedLightBackgrounds: lightBackgrounds.size,
-    translucentUnresolved: unresolved.size,
+    ...leftOut,
   });
 };
 

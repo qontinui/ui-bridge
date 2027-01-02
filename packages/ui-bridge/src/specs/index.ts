@@ -399,7 +399,7 @@ export {
   VISIBLE_ALPHA,
   colorDistance,
   clusterColors,
-  isGrayscale,
+  isNeutral,
   hueDistance,
 } from './color-utils';
 export type { RGBA, HSL } from './color-utils';
