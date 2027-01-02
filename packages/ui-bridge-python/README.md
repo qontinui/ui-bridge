@@ -47,6 +47,7 @@ result = client.workflow("login-flow").run({
 - **Discovery**: Find controllable elements in the UI
 - **Render Logging**: Capture and analyze DOM snapshots
 - **Debug Tools**: Access action history and performance metrics
+- **A Real Mouse and Keyboard**: Let a model use a remote screen as a person does (extra `user`)
 
 ## Element Actions
 
@@ -410,6 +411,50 @@ client.enable_logging(level="debug", file_path="ui-bridge.jsonl", console=True)
 
 # All operations are now logged
 client.click("submit-btn")  # Logs ACTION_START, REQUEST_START, REQUEST_COMPLETE, ACTION_COMPLETE
+```
+
+## A Real Mouse and Keyboard
+
+Everything above talks to the page and names its elements. `ui_bridge.user` does not: it
+connects to a remote screen over RFB (the protocol of VNC), moves a real pointer, presses
+real keys and sees only the picture. Use it to find out whether a person could do it.
+
+```bash
+pip install "ui-bridge-python[user]"
+ui-bridge-user serve --socket /path/to/screen.sock --run /path/to/new-folder
+```
+
+`serve` is an MCP server over stdio for a model session. It has nine tools: `look`, `click`,
+`move`, `drag`, `scroll`, `type`, `key`, `wait` and `report`. Every picture comes with a short
+code, and every input must name the code of the newest one. Otherwise it is refused and
+nothing is sent, so a model cannot act on a screen it has not seen.
+
+- It runs on Linux and connects to a socket file only, never to a network address. Who may
+  open the socket file decides who may use the screen.
+- With `x11vnc`, use `-nomodtweak`. Without it, `x11vnc` lets go of Shift for the function
+  keys and Backspace, so Shift+F10 arrives as F10.
+- The run folder holds the pictures, the typed text and the model's own words. Only you can
+  read it, and a folder inside a git checkout is refused. `ui_bridge.user.record.published(folder)`
+  returns the record that may leave it, with typed text and keys as a length and a keyed hash.
+- There is no way to type a secret without writing it down. Do not let a model type one.
+
+Repeat the inputs of a run without a model. It stops, with exit code 3, when the screen does not
+look as it did when the input was recorded:
+
+```bash
+ui-bridge-user replay --socket /path/to/screen.sock --recorded /path/to/run --run /path/to/new-folder
+```
+
+Use the same client from a script:
+
+```python
+from ui_bridge.user.screen import RemoteScreen
+
+with RemoteScreen("/path/to/screen.sock") as screen:
+    pressed = screen.click(640, 400, hold=["ctrl"])
+    screen.wait_until_quiet(pressed)
+    print(screen.changes_since(pressed))
+    picture = screen.picture()  # numpy, height x width x 3
 ```
 
 ## License

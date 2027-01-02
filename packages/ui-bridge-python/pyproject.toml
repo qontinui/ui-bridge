@@ -41,7 +41,16 @@ dev = [
     "black>=23.0.0",
     "mypy>=1.0.0",
     "ruff>=0.1.0",
+    "numpy>=1.24",
+    "pillow>=10.0.0",
 ]
+user = [
+    "numpy>=1.24",
+    "pillow>=10.0.0",
+]
+
+[project.scripts]
+ui-bridge-user = "ui_bridge.user.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/qontinui/ui-bridge"
@@ -70,6 +79,13 @@ known-first-party = ["ui_bridge"]
 python_version = "3.10"
 strict = true
 plugins = ["pydantic.mypy"]
+
+# numpy's stubs use syntax of Python 3.12 from the version that 3.12 installs, and
+# python_version above is 3.10. Skipping needs both lines: the stubs count as stubs.
+[[tool.mypy.overrides]]
+module = "numpy.*"
+follow_imports = "skip"
+follow_imports_for_stubs = true
 
 [tool.pydantic-mypy]
 init_forbid_extra = true
