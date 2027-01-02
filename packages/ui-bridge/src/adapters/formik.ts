@@ -45,6 +45,7 @@ import {
   scrubValueRequired,
   scrubContentByVerdict,
   closestRedactionBoundary,
+  nameOutsideBoundary,
   textExcludingBoundaries,
   REDACTED_VALUE,
 } from '../core/redaction';
@@ -214,7 +215,7 @@ export class FormikAdapter implements FormFrameworkAdapter {
       for (const form of forms) {
         const instance = this.findFormikInstanceInFiber(form);
         if (instance) {
-          const id = form.id || form.getAttribute('name') || `formik-form-${idx}`;
+          const id = form.id || nameOutsideBoundary(form) || `formik-form-${idx}`;
           instances.set(id, instance);
         }
         idx++;
@@ -326,7 +327,7 @@ export class FormikAdapter implements FormFrameworkAdapter {
 
     const fields: FormFieldState[] = [];
 
-    for (const [name, value] of Object.entries(values)) {
+    for (const [position, [name, value]] of Object.entries(values).entries()) {
       const error = errors[name];
       const isTouched = touched[name] ?? false;
       const isDirty = value !== initialValues[name];
@@ -344,7 +345,7 @@ export class FormikAdapter implements FormFrameworkAdapter {
       // element to test, so redact rather than ship a store value un-gated.
       const verdict = domField ? verdictOf(domField) : verdictFailClosed();
       const fieldState: FormFieldState = {
-        id: name,
+        id: verdict.content ? domField?.id || `field-${position}` : name,
         label: scrubContentRequired(this.getFieldLabel(name, domField), verdict),
         type: domField?.type || 'text',
         value: scrubValueRequired(this.stringifyValue(value), verdict),
