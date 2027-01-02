@@ -142,9 +142,11 @@ describe('the match-based guard-reach check of the redaction-surface ratchet', (
     expect(result.layer1Selectors).toEqual(manifest.layer1Selectors);
     expect(result.projectionSelectors).toEqual(manifest.projectionSelectors);
     expect(result.inlineDirectiveControls).toEqual(manifest.inlineDirectiveControls);
-    // The whole live config over every tracked SDK file: far past vitest's 30 s
-    // default on a loaded CI runner, so it carries its own budget.
-  }, 240_000);
+    // The whole live config over every tracked SDK file, so it carries its own
+    // budget. It runs in well under a minute on an idle host, and the `build` job
+    // of #846 (2026-12-29) cut it off at 240 s on a host loaded enough to stretch
+    // the whole suite to half an hour.
+  }, 600_000);
 
   it('passes a synthetic config with only the sanctioned and additive blocks', async () => {
     expect(await check(BASE)).toEqual({
