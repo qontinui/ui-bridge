@@ -97,6 +97,27 @@ describe.each(Object.entries(DOORS))('%s · fillForm', (_door, open) => {
     expect(control('[name=country]').value).toBe('de');
   });
 
+  it('a registered radio outside any form leaves the group of a form alone', async () => {
+    document.body.insertAdjacentHTML(
+      'beforeend',
+      `<input type="radio" name="plan" value="free" id="own" checked>
+       <input type="radio" name="plan" value="pro" id="own-pro">`
+    );
+    getGlobalRegistry().registerElement('plan', control('#own'), { type: 'input' });
+    expect((await fill({ fields: { plan: 'pro' } })).success).toBe(true);
+    expect(control('#own-pro').checked).toBe(true);
+    expect(control('#one [value=free]').checked).toBe(true);
+  });
+
+  it.each([[['a', 'b']], [['a']], [[]]])('a text field refuses the list %j', async (email) => {
+    control('#one [name=email]').value = 'kept';
+    expect(await fill({ fields: { email } })).toMatchObject({
+      success: false,
+      code: 'UB-ACTION-FAILED',
+    });
+    expect(control('#one [name=email]').value).toBe('kept');
+  });
+
   it('redacts the validation message of a private field', async () => {
     makePrivateFieldInvalid();
     const answer = await fill({ fields: { member: '77' } });

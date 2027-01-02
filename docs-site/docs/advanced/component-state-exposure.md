@@ -213,14 +213,15 @@ mechanism:
   the entries recorded at or after `?since=` (ms), at most `?limit=` (default
   100) of the newest, and `omitted`, the number of older ones left out. Two
   entries can share a millisecond, so pass the newest `recordedAt` you have and
-  drop the entries you have by `sequence`. Only `POST /ai/execute-with-diff`, an
-  AI action with `withDiff: true` and, in process, `POST /ai/wait-for-change`
-  are recorded; an action run without a diff is not. Start the buffer first with
-  `POST /ai/change-buffer/enable`; until then the read is refused
-  `UB-OBS-PRODUCER-NOT-RUN`. Over the relay, each tab's page keeps its own
-  buffer, so pin `?tabId=`. There, `POST /ai/change-buffer/drain` and
-  `GET /ai/change-buffer/size` read a second buffer, of the page's mutations.
-  In process there is one buffer, and a drain empties it.
+  drop an entry when both its `recordedAt` and its `sequence` match one you have
+  (`sequence` starts again when the page reloads). Only `POST
+  /ai/execute-with-diff`, an AI action with `withDiff: true` and, in process,
+  `POST /ai/wait-for-change` are recorded; an action run without a diff is not.
+  Start the buffer first with `POST /ai/change-buffer/enable`; until then the
+  read is refused `UB-OBS-PRODUCER-NOT-RUN`. Over the relay, each tab's page
+  keeps its own buffer, so pin `?tabId=`. There, `POST /ai/change-buffer/drain`
+  and `GET /ai/change-buffer/size` read a second buffer, of the page's
+  mutations. In process there is one buffer, and a drain empties it.
 
 - **WebSocket events** — subscribe to `element:stateChanged`,
   `action:completed` and the rest. Note that there is **no**

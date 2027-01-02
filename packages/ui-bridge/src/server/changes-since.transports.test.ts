@@ -5,12 +5,18 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { listener, relayIntoListener } from '../react/__tests__/relay-into-listener';
+import {
+  listener,
+  overTheWire,
+  relayIntoListener,
+  relayQueueingInto,
+} from '../react/__tests__/relay-into-listener';
 import { __resetRelayForTest } from '../react/commandHandlers';
 import { getGlobalRegistry } from '../core/registry';
 import { DefaultActionExecutor } from '../control/action-executor';
 import type { BufferedChange } from '../ai/types';
 import { createHandlers } from './handlers';
+import { createRelayHandlers } from './relay-handlers';
 import type { UIBridgeServerHandlers } from './types';
 
 const DOORS: Record<string, () => UIBridgeServerHandlers> = {
@@ -127,7 +133,9 @@ describe.each(Object.entries(DOORS))('%s · getChangesSince', (_door, open) => {
 
 describe('relay · the change buffer', () => {
   it('outlives a replaced change tracker', async () => {
-    const handlers = relayIntoListener();
+    const handlers = createRelayHandlers(
+      relayQueueingInto((action, payload) => listener(action, overTheWire(payload)))
+    );
     await handlers.enableChangeBuffer();
     await act(handlers);
     // The app brings its own network tracker: the page's ChangeTracker is rebuilt on it.

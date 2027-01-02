@@ -8,8 +8,9 @@ import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { actEnvironment, setActEnvironment } from './__fixtures__/act-environment';
-import { relayIntoListener } from './__tests__/relay-into-listener';
+import { listener, overTheWire, relayQueueingInto } from './__tests__/relay-into-listener';
 import { getGlobalRegistry } from '../core/registry';
+import { createRelayHandlers } from '../server/relay-handlers';
 import type { FillFormRequest } from '../control/types';
 import type { FillResult } from '../core/types';
 
@@ -37,7 +38,10 @@ afterEach(() => {
 type Filled = FillResult & { filledFields: string[]; totalFields: number };
 async function fill(fields: FillFormRequest['fields'], formId?: string) {
   const request: FillFormRequest & { formId?: string } = { fields, formId };
-  const answer = await relayIntoListener().fillForm(request);
+  const handlers = createRelayHandlers(
+    relayQueueingInto((action, payload) => listener(action, overTheWire(payload)))
+  );
+  const answer = await handlers.fillForm(request);
   return { ...answer, data: answer.data as Filled };
 }
 const control = <T extends Element = HTMLInputElement>(selector: string) =>
@@ -124,6 +128,15 @@ describe('fillForm over the relay', () => {
     expect(answer.success).toBe(false);
     expect(control('#elsewhere').value).toBe('');
     expect((await fill({ elsewhere: 'x' })).success).toBe(true);
+    expect(control('#elsewhere').value).toBe('x');
+  });
+
+  it('takes the id the forms listing gives the second of two forms with one id', async () => {
+    control('#other').id = 'signup';
+    const { forms } = await listener('getForms', {});
+    const ids = (forms as Array<{ id: string }>).map((form) => form.id);
+    expect(ids).toEqual(['signup', 'signup#2']);
+    expect((await fill({ elsewhere: 'x' }, ids[1])).success).toBe(true);
     expect(control('#elsewhere').value).toBe('x');
   });
 
