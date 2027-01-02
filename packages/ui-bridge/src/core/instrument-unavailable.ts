@@ -20,7 +20,8 @@ export type InstrumentUnavailableCode =
   | 'CAPTURE_UNAVAILABLE'
   | 'IDLE_DETECTOR_UNAVAILABLE'
   | 'RENDER_LOG_UNAVAILABLE'
-  | 'METRICS_UNAVAILABLE';
+  | 'METRICS_UNAVAILABLE'
+  | 'CHANGE_BUFFER_UNAVAILABLE';
 
 /** An inner failed result naming the instrument that never ran. */
 export interface InstrumentUnavailable {
@@ -111,6 +112,15 @@ export function noMetrics(consequence: string): InstrumentUnavailable {
   return createInstrumentUnavailable(
     'METRICS_UNAVAILABLE',
     `No metrics collector is running in this page, so ${consequence}`
+  );
+}
+
+/** A change read while no change buffer records: what changed is unknown. */
+export function noChangeBuffer(): InstrumentUnavailable {
+  return createInstrumentUnavailable(
+    'CHANGE_BUFFER_UNAVAILABLE',
+    'The change buffer is not enabled, so its changes are UNKNOWN (not none); ' +
+      'POST /ai/change-buffer/enable starts it'
   );
 }
 

@@ -19,7 +19,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { CommandRelay } from './command-relay';
 import { createRelayHandlers } from './relay-handlers';
-import { addRenderLogEntry, pushChangeEvent } from './__fixtures__/relay-handler-seams';
+import { addRenderLogEntry } from './__fixtures__/relay-handler-seams';
 import { createNextRouteHandlers } from './nextjs';
 import { UI_BRIDGE_ROUTES, type RouteDefinition, type UIBridgeServerHandlers } from './types';
 
@@ -99,13 +99,6 @@ async function rig(): Promise<Rig> {
     type: 'custom',
     timestamp: Date.now(),
     data: 'MARKER-tab-a',
-  });
-  pushChangeEvent(handlers, {
-    type: 'subtreeChanged',
-    timestamp: Date.now(),
-    added: ['MARKER-tab-a'],
-    removed: [],
-    modified: [],
   });
   return { relay, handlers, seen, tabBFails };
 }

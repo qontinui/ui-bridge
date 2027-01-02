@@ -12,7 +12,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { CommandRelay } from './command-relay';
 import { createRelayHandlers } from './relay-handlers';
-import { addRenderLogEntries, pushChangeEvent } from './__fixtures__/relay-handler-seams';
+import { addRenderLogEntries } from './__fixtures__/relay-handler-seams';
 import { createNextRouteHandlers } from './nextjs';
 
 const BASE = '/api/ui-bridge';
@@ -212,17 +212,13 @@ describe('shared relay state is never served across users', () => {
     await expectIsolated('user-c', 'GET', '/render-log');
   });
 
-  it('S17 the change-event buffer is refused to a scoped caller, with a typed error', async () => {
-    pushChangeEvent(handlers, {
-      type: 'subtreeChanged',
-      timestamp: Date.now() + 1000,
-      added: ['change-in-tab-a'],
-      removed: [],
-      modified: [],
-    });
-    const text = await expectIsolated('user-b', 'GET', '/control/changes/since?since=0');
-    expect(JSON.parse(text).success).toBe(false);
+  it("S17 the changes read asks only the caller's own tabs", async () => {
+    const { text, tabs } = await as('user-b', 'GET', '/control/changes/since?since=0');
+    expect(tabs).toContain('tab-b');
+    expect(tabs).not.toContain('tab-a');
+    expect(text).not.toContain('tab-a');
   });
+
   it("S18 the detailed tab list asks only the caller's own tabs", async () => {
     const { text, tabs } = await as('user-b', 'GET', '/tabs?detailed=true');
     expect(tabs).not.toContain('tab-a');

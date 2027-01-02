@@ -129,13 +129,10 @@ describe('over HTTP', () => {
           body: (await response.json()) as Record<string, unknown>,
         };
       };
-      const refused = await get('/control/changes/since?since=0');
-      expect(refused.status).toBe(403);
-      expect(refused.body.code).toBe(SCOPED_CALLER_UNSUPPORTED);
-      expect(refused.body).not.toHaveProperty('httpStatus');
       const pinned = await get('/control/elements?tabId=tab-x');
       expect(pinned.status).toBe(404);
       expect(pinned.body.code).toBe('TAB_NOT_FOUND');
+      expect(pinned.body).not.toHaveProperty('httpStatus');
     } finally {
       relay.destroy();
     }
