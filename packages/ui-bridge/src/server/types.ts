@@ -1556,8 +1556,9 @@ export interface UIBridgeServerHandlers {
   // arrive on `find`'s media rows.
 
   /**
-   * The change buffer's entries recorded after `since`, the newest `limit` of
-   * them (default 100), left in the buffer. Refused while it is not enabled.
+   * The change buffer's entries recorded at or after `since`, the newest `limit`
+   * of them (default 100), left in the buffer; `omitted` counts the older ones
+   * `limit` left out. Refused while the buffer is not enabled.
    */
   getChangesSince: (
     params?: {
@@ -1565,7 +1566,7 @@ export interface UIBridgeServerHandlers {
       limit?: number;
     },
     context?: HandlerContext
-  ) => Promise<APIResponse<{ events: BufferEntry[]; count: number }>>;
+  ) => Promise<APIResponse<{ events: BufferEntry[]; count: number; omitted: number }>>;
 
   /** Tear down internal subscriptions and observers to prevent resource leaks. */
   destroy?: () => void;

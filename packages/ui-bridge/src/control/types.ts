@@ -1610,8 +1610,10 @@ export interface PageNavigationResponse {
  * Fill form request - fill multiple form fields atomically
  */
 export interface FillFormRequest {
-  /** Map of element ID (or selector) to value */
+  /** Map of registered element ID, field name, element ID or selector to value */
   fields: Record<string, string | boolean | string[]>;
+  /** The form to stay inside: its id, or the id a form snapshot gives it */
+  formId?: string;
   /** Whether to trigger validation after filling (default: true) */
   triggerValidation?: boolean;
   /** Whether to clear existing values first (default: true) */

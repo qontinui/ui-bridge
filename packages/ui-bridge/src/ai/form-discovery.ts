@@ -249,7 +249,8 @@ function buildFormFields(
       touched: state.focused || (state.value?.length ?? 0) > 0,
       placeholder: scrubContentByVerdict(readPlaceholderAttr(el) || undefined, verdict),
       isDirty,
-      checked: state.checked,
+      // Whether a private box is ticked is as private as its value.
+      checked: verdict.content ? undefined : state.checked,
       selectedOptions: state.selectedOptions,
       constraints: state.constraints,
     };
