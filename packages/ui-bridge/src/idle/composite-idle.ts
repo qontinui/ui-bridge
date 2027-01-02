@@ -430,11 +430,11 @@ export class CompositeIdleDetector {
           if (typeof target === 'string') {
             // Signal name
             const signal = this.signals.get(target);
-            if (signal) {
-              const status = signal.getStatus();
-              results[target] = status;
-              if (!status.idle) allIdle = false;
-            }
+            // Skipping an unregistered name would read it as idle.
+            if (!signal) return reject(this.unknownSignalError(target));
+            const status = signal.getStatus();
+            results[target] = status;
+            if (!status.idle) allIdle = false;
           } else {
             // Specific loading indicator selector
             const el = document.querySelector(target.indicator);
@@ -482,6 +482,10 @@ export class CompositeIdleDetector {
     });
   }
 
+  private unknownSignalError(name: string): Error {
+    return new Error(`Signal not found: ${name}. Available: ${this.getSignalNames().join(', ')}`);
+  }
+
   /**
    * Wait for a single signal by name.
    */
@@ -491,9 +495,7 @@ export class CompositeIdleDetector {
   ): Promise<SignalStatus> {
     if (this.destroyed) throw destroyedWaitError();
     const signal = this.signals.get(name);
-    if (!signal) {
-      throw new Error(`Signal not found: ${name}. Available: ${this.getSignalNames().join(', ')}`);
-    }
+    if (!signal) throw this.unknownSignalError(name);
     return this.untilDestroyed(signal.waitForIdle(options));
   }
 
