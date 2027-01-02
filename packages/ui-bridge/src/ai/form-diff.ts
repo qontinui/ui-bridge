@@ -102,7 +102,8 @@ export function captureFormSnapshot(): FormSnapshot {
   const inputsInForms = new Set<FormControl>();
 
   // Process explicit <form> elements
-  formElements.forEach((formEl) => {
+  const ids = formIds(Array.from(formElements));
+  formElements.forEach((formEl, position) => {
     const formInputs: FormControl[] = [];
     allInputs.forEach((input) => {
       if (formEl.contains(input)) {
@@ -117,7 +118,7 @@ export function captureFormSnapshot(): FormSnapshot {
     );
 
     forms.push({
-      id: formEl.id || `form-${forms.length}`,
+      id: ids[position],
       name: scrubContent(formEl.getAttribute('name') || undefined, formEl),
       purpose: inferPurposeFromFields(fields),
       fields,
@@ -319,6 +320,23 @@ function buildFieldMap(forms: FormState[]): Map<string, { formId: string; field:
   return map;
 }
 
+/** `base`, or `base#2`, `base#3`, … when `taken` holds it already; added to `taken`. */
+function untaken(base: string, taken: Set<string>): string {
+  let key = base;
+  for (let n = 2; taken.has(key); n++) key = `${base}#${n}`;
+  taken.add(key);
+  return key;
+}
+
+/**
+ * What a snapshot addresses each of the page's forms by: its id, else its
+ * position. Forms that share an id are told apart by their order.
+ */
+export function formIds(forms: HTMLFormElement[]): string[] {
+  const taken = new Set<string>();
+  return forms.map((form, position) => untaken(form.id || `form-${position}`, taken));
+}
+
 /** An `<input>`, `<select>` or `<textarea>`. */
 export type FormControl = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
 
@@ -354,9 +372,7 @@ export function snapshotFields(
     if (radioGroup) groups.set(name, radioGroup);
 
     const base = (radioGroup && nameOutsideBoundary(el)) || identify(el) || `field-${position}`;
-    let key = base;
-    for (let n = 2; taken.has(key); n++) key = `${base}#${n}`;
-    taken.add(key);
+    const key = untaken(base, taken);
     fields.push({ key, element: radioGroup?.find((r) => r.checked) ?? el, radioGroup });
   });
   return fields;
@@ -376,15 +392,13 @@ function diffFields(
     changes.value = { before: before.value, after: after.value };
   }
 
-  // Checked state change
+  // Checked state change. A side that does not say it shows no change.
   if (
-    before.checked !== after.checked &&
-    (before.checked !== undefined || after.checked !== undefined)
+    before.checked !== undefined &&
+    after.checked !== undefined &&
+    before.checked !== after.checked
   ) {
-    changes.checked = {
-      before: before.checked ?? false,
-      after: after.checked ?? false,
-    };
+    changes.checked = { before: before.checked, after: after.checked };
   }
 
   // Selected options change
@@ -517,7 +531,8 @@ function buildFieldStates(inputs: FormControl[]): FormFieldState[] {
       touched: (value?.length ?? 0) > 0,
       placeholder: scrubContentByVerdict(readPlaceholderAttr(el) || undefined, verdict),
       isDirty,
-      checked,
+      // Whether a private box is ticked is as private as its value.
+      checked: verdict.content ? undefined : checked,
       selectedOptions: selectedOptions?.map((o) => scrubValueRequired(o, verdict)),
     };
   });

@@ -38,7 +38,6 @@ import {
 import { pageSentinelState, resolvePageSentinel } from '../core/page-sentinel';
 import { focusAndReadBack } from '../core/composed-tree';
 import { truncateCodePoints } from '../core/text';
-import { cssStringBody } from '../core/selector-literals';
 import { withoutInspectorPanelRecords } from '../core/inspector-panel';
 import { buildKeyboardEventInit, normalizeKeyDescriptors } from '../core/key-events';
 import {
@@ -118,13 +117,8 @@ import {
 } from '../control/forced-hover';
 import { captureStateVariations, INTERACTION_STATES } from '../ai/design-inspector';
 import { invalidStatesMessage } from '../ai/interaction-states';
-import type {
-  ActionActuation,
-  FillResult,
-  GeometryPointerVerb,
-  InteractionStateName,
-} from '../core/types';
-import { snapshotFields, type FormControl } from '../ai/form-diff';
+import type { ActionActuation, GeometryPointerVerb, InteractionStateName } from '../core/types';
+import { formIds, snapshotFields, type FormControl } from '../ai/form-diff';
 import { inertAbortSignal } from '../core/abortable';
 import type {
   AutocompleteAction,
@@ -140,7 +134,7 @@ import { autocompleteSelect, comboboxSelect } from '../control/combobox-select';
 import { ActuationRecorder } from '../control/actuation';
 import { gatedPrimaryClick } from '../control/gated-click';
 import { selectNativeOptions } from '../control/native-select';
-import { fillControls } from '../control/fill-form';
+import { fillFailure, fillRequestedFields, findFormById } from '../control/fill-form';
 import { findScrollToElement } from '../control/scroll-to-element';
 import {
   checkArm,
@@ -498,13 +492,13 @@ function relayAcceptedVerbs(
   ];
   return own.length > 0 ? own : [...RELAY_ELEMENT_ACTIONS, ...custom];
 }
-/** Browser-side global __UI_BRIDGE__ */
 /** One form of `snapshotForms`, as `diffForms` takes it back. */
 interface RelayFormSnapshot {
   id: string;
   fields: Record<string, { value: string; checked?: boolean }>;
 }
 
+/** Browser-side global __UI_BRIDGE__ */
 interface UIBridgeGlobal {
   browserCapture?: BrowserCapture;
   consoleCapture?: BrowserCapture;
@@ -2033,6 +2027,14 @@ function loadedGuideConfig(): StyleGuideConfig | null {
  */
 function sharedRouteFailure(message: string, internalCode: string): Record<string, unknown> {
   return { success: false, error: message, code: mapInternalErrorCode(internalCode, message) };
+}
+
+/** A clipboard command on a page whose browser has no clipboard to ask. */
+function noClipboard(): Record<string, unknown> {
+  return sharedRouteFailure(
+    'Clipboard API not available in this environment',
+    'CLIPBOARD_UNAVAILABLE'
+  );
 }
 
 /**
@@ -7593,82 +7595,30 @@ export async function executeCommand(
     }
 
     case 'fillForm': {
-      const { formId, fields, triggerValidation } = (payload ?? {}) as Partial<FillFormRequest> & {
-        formId?: string;
-      };
-      if (!fields || typeof fields !== 'object') {
-        return sharedRouteFailure('fillForm: `fields` must be an object', 'VALIDATION_ERROR');
-      }
-      // `form-<n>` is the id getForms and snapshotForms give a form without one.
-      const named = formId
-        ? (document.getElementById(formId) ??
-          Array.from(document.querySelectorAll('form')).find((_f, i) => `form-${i}` === formId))
-        : undefined;
-      if (formId && !(named instanceof HTMLFormElement)) {
-        return sharedRouteFailure(`Form not found: ${formId}`, 'NOT_FOUND');
-      }
-      const controlsFor = (key: string): Element[] => {
-        const byName = (named ?? document.querySelector('form') ?? document).querySelectorAll(
-          ['input', 'select', 'textarea']
-            .map((tag) => `${tag}[name="${cssStringBody(key)}"]`)
-            .join(', ')
+      const request = (payload ?? {}) as Partial<FillFormRequest>;
+      const { formId, fields } = request;
+      if (!fields || typeof fields !== 'object' || Object.keys(fields).length === 0) {
+        return sharedRouteFailure(
+          'Request must include a non-empty "fields" map',
+          'VALIDATION_ERROR'
         );
-        if (byName.length > 0) return Array.from(byName);
-        const registered = getElement(key);
-        if (isGeometryElement(registered)) return [];
-        const el =
-          (registered && ownNodeOf(registered)) ?? findElementByIdentifier(key, named ?? document);
-        return el && (!named || named.contains(el)) ? [el] : [];
-      };
-
-      const results: FillResult['fields'] = {};
-      const filledFields: string[] = [];
-      for (const [key, value] of Object.entries(fields)) {
-        try {
-          const controls = controlsFor(key);
-          if (controls.length === 0) throw new Error(`Field not found: ${key}`);
-          const control = fillControls(controls as Array<HTMLElement | SVGElement>, value);
-          let validationError: string | undefined;
-          if (
-            triggerValidation !== false &&
-            'reportValidity' in control &&
-            !(control as HTMLInputElement).reportValidity()
-          ) {
-            validationError = scrubContent(
-              (control as HTMLInputElement).validationMessage || 'Validation failed',
-              control
-            );
-          }
-          results[key] = { success: true, validationError };
-          filledFields.push(key);
-        } catch (err) {
-          results[key] = { success: false, error: (err as Error).message };
-        }
       }
-      const failed = Object.entries(results).filter(([, field]) => !field.success);
-      const result: FillResult = {
-        success: failed.length === 0,
-        filledCount: filledFields.length,
-        errorCount: failed.length,
-        fields: results,
-      };
+      const form = formId ? findFormById(formId) : undefined;
+      if (formId && !form) return sharedRouteFailure(`Form not found: ${formId}`, 'NOT_FOUND');
+      const result = fillRequestedFields({ ...request, fields }, form, getElement);
       return {
-        ...result,
-        filledFields,
+        ...(result.success ? result : fillFailure(result)),
+        filledFields: Object.keys(result.fields).filter((key) => result.fields[key].success),
         totalFields: Object.keys(fields).length,
         timestamp: Date.now(),
-        ...(failed.length > 0
-          ? {
-              error: `Fields not filled: ${failed.map(([key, f]) => `${key} (${f.error})`).join('; ')}`,
-              code: mapInternalErrorCode('COMMAND_FAILED'),
-            }
-          : {}),
       };
     }
 
     case 'snapshotForms': {
-      const forms = Array.from(document.querySelectorAll('form')).map((f, i) => ({
-        id: f.id || `form-${i}`,
+      const formElements = Array.from(document.querySelectorAll('form'));
+      const ids = formIds(formElements);
+      const forms = formElements.map((f, i) => ({
+        id: ids[i],
         fields: Object.fromEntries(
           snapshotFields(
             Array.from(f.querySelectorAll<FormControl>('input, select, textarea')),
@@ -7681,8 +7631,12 @@ export async function executeCommand(
                 radioGroup && !(element as HTMLInputElement).checked && !isContentRedacted(element)
                   ? ''
                   : (readScrubbedValue(element) ?? ''),
-              // A radio group's state is the value chosen in it.
-              checked: radioGroup ? undefined : (element as HTMLInputElement).checked,
+              // A radio group's state is the value chosen in it. Whether a
+              // private box is ticked is as private as its value.
+              checked:
+                radioGroup || isContentRedacted(element)
+                  ? undefined
+                  : (element as HTMLInputElement).checked,
               type: element.type,
             },
           ])
@@ -7706,7 +7660,8 @@ export async function executeCommand(
             if (!av) continue;
             if (bv.value !== av.value)
               changes.push({ formId: bf.id, field: name, before: bv.value, after: av.value });
-            if (bv.checked !== av.checked)
+            // A side that does not say whether the box is ticked shows no change.
+            if (bv.checked !== undefined && av.checked !== undefined && bv.checked !== av.checked)
               changes.push({ formId: bf.id, field: name, before: bv.checked, after: av.checked });
           }
         }
@@ -7719,6 +7674,7 @@ export async function executeCommand(
     // ======================================================================
 
     case 'getClipboard':
+      if (!navigator.clipboard) return noClipboard();
       try {
         const text = await navigator.clipboard.readText();
         return { text, timestamp: Date.now() };
@@ -7728,6 +7684,7 @@ export async function executeCommand(
 
     case 'setClipboard': {
       const { text, html } = payload as { text: string; html?: string };
+      if (!navigator.clipboard) return noClipboard();
       try {
         if (html && navigator.clipboard.write) {
           const blob = new Blob([html], { type: 'text/html' });
@@ -7740,7 +7697,7 @@ export async function executeCommand(
         }
         return { success: true, timestamp: Date.now() };
       } catch {
-        return { success: false, error: 'Clipboard write denied', timestamp: Date.now() };
+        return sharedRouteFailure('Clipboard write denied', 'CLIPBOARD_DENIED');
       }
     }
 

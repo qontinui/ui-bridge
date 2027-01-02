@@ -263,6 +263,7 @@ import { buildScreenAnalysis } from '../ai/screen-analysis';
 import { isSemanticSearchRequestError, runSemanticSearch } from '../ai/semantic-search';
 import { stateSourceFromRegistry, type StateRegistryLike } from '../ai/timeline-recorder';
 import { captureFormSnapshot, diffFormSnapshots } from '../ai/form-diff';
+import { fillFailure, findFormById } from '../control/fill-form';
 import { discoverForms } from '../ai/form-discovery';
 import type { FormDiscoveryElement } from '../ai/form-discovery';
 import type {
@@ -5990,9 +5991,14 @@ export function createHandlers(
         if (!request?.fields || Object.keys(request.fields).length === 0) {
           return error('Request must include a non-empty "fields" map', 'VALIDATION_ERROR');
         }
+        if (request.formId && !findFormById(request.formId)) {
+          return error(`Form not found: ${request.formId}`, 'NOT_FOUND');
+        }
         if (actionExecutor.fillForm) {
           const result = await actionExecutor.fillForm(request);
-          return success<FillResult>(result);
+          return result.success
+            ? success<FillResult>(result)
+            : liftInnerFailure<FillResult>(fillFailure(result));
         }
         return error('fillForm is not supported by the current action executor', 'UNSUPPORTED');
       } catch (err) {
