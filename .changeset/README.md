@@ -78,9 +78,15 @@ define: {
 
 Commit the result as `chore(release): <name>@<version>, …` and land it. After
 it lands, `npm run release:tag` tags each version at the landed release commit,
-in dependency order, and reads each one back from the registry. A package npm
-has never held is reported as `first-publish-pending` and left untagged until it
-has been bootstrapped (`publish.yml`'s `first-publish` job).
+in dependency order, and reads each one back from the registry. Several pending
+versions of one npm package go out one at a time, each once npm answers the one
+before it, because every publish moves npm's `latest`. When npm does not answer
+in time, the run stops there for that package (exit 5). Check that version's
+`publish.yml` run before you rerun: the rerun waits once more, then pushes the
+next version anyway. The run fails (exit 7) when `latest` ends below the highest
+version it pushed. A package npm has never held is reported as
+`first-publish-pending` and left untagged until it has been bootstrapped
+(`publish.yml`'s `first-publish` job).
 
 **Tag a landed release before you change what `release:apply` writes.**
 `release:tag` re-runs the current script's apply on the release commit's parent
