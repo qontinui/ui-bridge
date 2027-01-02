@@ -18,13 +18,13 @@ from typing import IO, Any
 import numpy as np
 from PIL import Image
 
-from .compare import small, to_text, unlike
+from .compare import around, small, to_json, unlike
 from .keys import UnknownKeyError, chord, strokes
 from .record import FRAMES, Run
-from .screen import Box, Change, Picture, RemoteScreen, ScreenLostError
-from .tools import INPUTS, BadValueError, checked, perform, tools
+from .screen import MOST_CHANGES, Change, Picture, RemoteScreen, ScreenLostError
+from .tools import INPUTS, BadValueError, checked, perform, target, tools
 
-_PROTOCOLS = ("2025-06-18", "2025-03-26", "2024-11-05")
+_PROTOCOLS = ("2025-06-18", "2024-11-05")  # 2025-03-26 would need batches
 _LOOK_FIRST = "Look first. This input was not done, because it does not name the newest picture."
 _CODE_SIGNS = "abcdefghjkmnpqrstuvwxyz23456789"
 
@@ -40,9 +40,16 @@ class _RefusedError(Exception):
 class _Pending:
     """An input whose changes are still being watched."""
 
-    def __init__(self, n: int, began: float, place: tuple[int, int] | None, moving: list[Box]):
+    def __init__(
+        self,
+        n: int,
+        called: float,
+        place: tuple[int, int] | None,
+        moving: list[tuple[int, int, int, int]],
+    ) -> None:
         self.n = n
-        self.began = began
+        self.called = called
+        self.began = called  # when the button or the key went down
         self.place = place
         self.moving = moving
 
@@ -59,7 +66,7 @@ class Session:
         self._code: str | None = None
         self._codes: set[str] = set()
         self._shown_at = self._start
-        self._shown_size = (0, 0)
+        self._shown: Picture = screen.picture()
         self._pending: _Pending | None = None
         self._seen: list[Any] = []
         self._reported = False
@@ -107,8 +114,12 @@ class Session:
         if tool is None:
             raise _RefusedError("unknown_tool", "There is no such tool.")
         if name in INPUTS:
-            size = (self._screen.width, self._screen.height)
-            if self._code is None or args.get("picture") != self._code or size != self._shown_size:
+            size = (self._screen.height, self._screen.width)
+            if (
+                self._code is None
+                or args.get("picture") != self._code
+                or size != self._shown.shape[:2]
+            ):
                 raise _RefusedError("stale_picture", _LOOK_FIRST)
         try:
             values = checked(tool, args)
@@ -129,9 +140,11 @@ class Session:
         self._n += 1
         thinking = round(called - self._answered, 3)
         # Before the input: a run that is stopped here keeps the line.
-        self._run.write(
-            event="call", n=self._n, t=self._t(called), thinking_s=thinking, tool=name, args=args
-        )
+        line: dict[str, Any] = {"thinking_s": thinking, "tool": name, "args": args}
+        aim = target(args)
+        if aim is not None:  # so that a replay does not click on something else
+            line["aimed_at"] = to_json(around(self._shown, *aim))
+        self._run.write(event="call", n=self._n, t=self._t(called), **line)
         if name == "report":
             self._reported = True
             return _answer("Thank you. The task has ended.")
@@ -158,13 +171,14 @@ class Session:
             return self._show(None)
         change = self._screen.wait_for_change(self._shown_at, most=seconds)
         if change is None:
-            return self._show(None, f"The screen did not change in {seconds:g} seconds.")
+            moved = _changed(self._shown, self._screen.picture()) > 0
+            what = "Only something that was already moving changed" if moved else "Nothing changed"
+            return self._show(None, f"{what} in {seconds:g} seconds.")
         self._screen.wait_until_quiet(time.monotonic())
         return self._show(None, f"The screen changed after {max(0.0, change.at - began):.1f} s.")
 
     def _show(self, before: Picture | None, text: str = "") -> dict[str, Any]:
         """Give the model a new picture with a new code, and write down what it shows."""
-        size = (self._screen.width, self._screen.height)
         # A little early, for a change that has arrived but is not in the picture yet.
         shown_at = time.monotonic() - 0.1
         picture = self._screen.picture(pointer=True)
@@ -181,9 +195,9 @@ class Session:
             line["changed"] = _changed(before, bare)
         code = self._new_code()
         self._run.write(
-            event="seen", n=self._n, t=self._t(shown_at), code=code, small=to_text(copy), **line
+            event="seen", n=self._n, t=self._t(shown_at), code=code, small=to_json(copy), **line
         )
-        self._code, self._shown_at, self._shown_size = code, shown_at, size
+        self._code, self._shown_at, self._shown = code, shown_at, bare
         answer = _answer(f"{text} This is picture {code}.".strip())
         answer["content"].insert(
             0,
@@ -214,8 +228,9 @@ class Session:
         pending, self._pending = self._pending, None
         if pending is None:
             return
-        changes = self._screen.changes_since(pending.began)
-        effects = [c for c in changes if _is_effect(c, pending)]
+        changes = self._screen.changes_since(pending.called)
+        answers = [c for c in changes if c.at >= pending.began]  # not what the way there did
+        effects = [c for c in answers if _is_effect(c, pending)]
 
         def after(change: Change) -> int:
             return round((change.at - pending.began) * 1000)
@@ -224,10 +239,11 @@ class Session:
             event="changes",
             n=pending.n,
             t=self._t(),
-            first_pixel_ms=after(changes[0]) if changes else None,
+            first_pixel_ms=after(answers[0]) if answers else None,
             first_effect_ms=after(effects[0]) if effects else None,
-            last_change_ms=after(changes[-1]) if changes else None,
+            last_change_ms=after(answers[-1]) if answers else None,
             changes=[[after(c), *c.box] for c in changes],
+            cut=len(changes) >= MOST_CHANGES,  # older ones were dropped
         )
         self._screen.forget_changes_before(time.monotonic() - 5)
 
@@ -244,7 +260,7 @@ def _is_effect(change: Change, pending: _Pending) -> bool:
         x, y = pending.place
         if change.box.inside((x - 90, y - 26, x + 90, y + 26)):
             return False
-    return change.box.pixels >= 20 and not any(change.box.meets(box) for box in pending.moving)
+    return change.box.pixels >= 20 and not any(change.box.inside(area) for area in pending.moving)
 
 
 def _changed(before: Picture, after: Picture) -> float:
@@ -309,7 +325,7 @@ def serve(screen: RemoteScreen, run: Run, requests: IO[bytes], answers: IO[bytes
                 continue
             try:
                 message = json.loads(line)
-            except ValueError:
+            except (ValueError, RecursionError):
                 answer: dict[str, Any] | None = {
                     "id": None,
                     "error": {"code": -32700, "message": "not JSON"},
@@ -319,6 +335,10 @@ def serve(screen: RemoteScreen, run: Run, requests: IO[bytes], answers: IO[bytes
             if answer is not None:
                 answers.write(json.dumps({"jsonrpc": "2.0", **answer}).encode() + b"\n")
                 answers.flush()
+        try:
+            screen.check()
+        except ScreenLostError:
+            session.lost = True
         reason = "screen_lost" if session.lost else "closed"
     finally:
         session.end(reason)

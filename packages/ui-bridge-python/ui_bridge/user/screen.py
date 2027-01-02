@@ -15,6 +15,7 @@ import stat
 import struct
 import threading
 import time
+from collections import deque
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple, TypeAlias
@@ -30,6 +31,7 @@ BUTTONS = {"left": 1, "middle": 2, "right": 3}
 
 _RAW, _COPY, _POINTER_PLACE, _POINTER_SHAPE, _SCREEN_SIZE = 0, 1, -232, -239, -223
 _WHEEL_UP, _WHEEL_DOWN = 8, 16
+MOST_CHANGES = 100_000
 
 
 class ScreenLostError(RuntimeError):
@@ -44,6 +46,10 @@ class Box(NamedTuple):
     x1: int
     y1: int
     pixels: int
+
+    @property
+    def area(self) -> int:
+        return (self.x1 - self.x0) * (self.y1 - self.y0)
 
     def meets(self, other: Box) -> bool:
         return (
@@ -97,10 +103,11 @@ class RemoteScreen:
         self._error: str | None = None
         self._closing = False
         self._fb: Picture = np.zeros((0, 0, 4), np.uint8)
+        self._missing: Picture = np.ones((0, 0), bool)  # no pixel has arrived here yet
         self._shape: _PointerShape | None = None
         self._pointer: tuple[int, int] | None = None
         self._moved = False
-        self._changes: list[Change] = []
+        self._changes: deque[Change] = deque(maxlen=MOST_CHANGES)
         self._changed = threading.Condition()
         self._sending = threading.Lock()
         self._first = threading.Event()
@@ -123,7 +130,7 @@ class RemoteScreen:
         self._reader.start()
         if not self._first.wait(timeout):
             self.close()
-            raise ScreenLostError(f"The screen sent no picture within {timeout:g} seconds.")
+            raise ScreenLostError(f"The screen sent no whole picture within {timeout:g} seconds.")
         try:
             self.check()
         except ScreenLostError:
@@ -203,6 +210,7 @@ class RemoteScreen:
         self.width, self.height = self._unpack(">HH16x")
         self.name = self._read_text()
         self._fb = np.zeros((self.height, self.width, 4), np.uint8)
+        self._missing = np.ones((self.height, self.width), bool)
         # 32 bits per pixel, sent as blue, green, red, nothing
         self._socket.sendall(
             struct.pack(">BxxxBBBBHHHBBBxxx", 0, 32, 24, 0, 1, 255, 255, 255, 16, 8, 0)
@@ -276,11 +284,14 @@ class RemoteScreen:
             if self._first.is_set():
                 self._changes.extend(Change(now, box) for box in boxes)
             self._changed.notify_all()
-        self._first.set()
+        if not self._first.is_set() and not self._missing.any():
+            self._first.set()
         self._ask(incremental=not resized)
 
     def _store(self, x: int, y: int, new: Picture) -> list[Box]:
         height, width = new.shape[:2]
+        if not self._first.is_set():
+            self._missing[y : y + height, x : x + width] = False
         old = self._fb[y : y + height, x : x + width]
         differs = (new[..., :3] != old[..., :3]).any(axis=2)
         if not differs.any():
@@ -305,6 +316,7 @@ class RemoteScreen:
         with self._changed:
             new[:rows, :columns] = self._fb[:rows, :columns]
             self._fb, self.width, self.height = new, width, height
+            self._missing = np.ones((height, width), bool)
         return Box(0, 0, width, height, width * height)
 
     def _read_pointer(self, hot_x: int, hot_y: int, width: int, height: int) -> None:
@@ -355,9 +367,10 @@ class RemoteScreen:
             ]
 
     def forget_changes_before(self, moment: float) -> None:
-        """Drop old changes. A long run would otherwise keep all of them in memory."""
+        """Drop old changes. Otherwise the newest 100,000 are kept."""
         with self._changed:
-            self._changes = [change for change in self._changes if change.at >= moment]
+            while self._changes and self._changes[0].at < moment:
+                self._changes.popleft()
 
     def wait_until_quiet(self, since: float, *, quiet: float = 0.35, most: float = 3.0) -> None:
         """Wait until nothing has changed for ``quiet`` seconds, at most ``most`` after ``since``."""
@@ -377,8 +390,8 @@ class RemoteScreen:
         """
         Wait for a change after ``since``, until ``most`` seconds from now.
 
-        What was already moving by itself in the second before ``since``, such as a
-        blinking caret, does not count.
+        What was already moving by itself before ``since``, such as a blinking caret, does
+        not count.
         """
         moving = self.moving_before(since)
         end = time.monotonic() + most
@@ -389,7 +402,7 @@ class RemoteScreen:
                     if (
                         change.at > since
                         and change.box.pixels >= min_pixels
-                        and not any(change.box.meets(box) for box in moving)
+                        and not any(change.box.inside(area) for area in moving)
                     ):
                         return change
                 left = end - time.monotonic()
@@ -397,10 +410,27 @@ class RemoteScreen:
                     return None
                 self._changed.wait(left)
 
-    def moving_before(self, moment: float, *, seconds: float = 1.2) -> list[Box]:
-        """The places that changed in the ``seconds`` before ``moment``."""
+    def moving_before(
+        self, moment: float, *, seconds: float = 2.0
+    ) -> list[tuple[int, int, int, int]]:
+        """
+        The places that move by themselves: small ones, at most a hundredth of the screen,
+        that changed more than once in the ``seconds`` before ``moment``. With a narrow edge.
+
+        A page that was drawn just before is not one of them: what appears on it is new.
+        """
+        most = self.width * self.height / 100
         with self._changed:
-            return [c.box for c in self._changes if moment - seconds < c.at <= moment]
+            small = [
+                change
+                for change in self._changes
+                if moment - seconds < change.at <= moment and change.box.area <= most
+            ]
+        return [
+            (one.box.x0 - 4, one.box.y0 - 4, one.box.x1 + 4, one.box.y1 + 4)
+            for one in small
+            if any(other.at != one.at and other.box.meets(one.box) for other in small)
+        ]
 
     # -- the mouse ------------------------------------------------------------------
 
@@ -432,10 +462,11 @@ class RemoteScreen:
             time.sleep(seconds / steps)
 
     def move(self, x: int, y: int, *, seconds: float = 0.25) -> float:
-        """Move the pointer. Returns the time it arrived."""
+        """Move the pointer. Returns the time it set off."""
         self._inside(x, y)
+        began = time.monotonic()
         self._glide(x, y, seconds)
-        return time.monotonic()
+        return began
 
     def click(
         self, x: int, y: int, *, button: str = "left", double: bool = False, hold: Sequence[str] = ()

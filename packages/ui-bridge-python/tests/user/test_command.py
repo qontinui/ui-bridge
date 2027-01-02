@@ -34,6 +34,7 @@ class Model:
     """The model's side: sends requests, reads answers, remembers the newest picture's code."""
 
     def __init__(self, imitation: Imitation, run: Path) -> None:
+        self.imitation = imitation
         self.run = run
         self.code = ""
         self._id = 0
@@ -78,9 +79,12 @@ class Model:
         return self.call(name, picture=self.code, **args)
 
     def hang_up(self) -> int:
+        """End the session. Afterwards everything it sent has been read at the imitation."""
         assert self.process.stdin is not None
         self.process.stdin.close()
-        return self.process.wait(20)
+        code = self.process.wait(20)
+        self.imitation.wait(lambda: not self.imitation.connected)
+        return code
 
 
 def text_of(result: dict[str, Any]) -> str:
@@ -149,9 +153,15 @@ def test_exactly_nine_tools_and_none_takes_the_name_of_an_element(model: Model) 
 def test_it_answers_the_protocol(model: Model) -> None:
     assert model.ask("ping") == {}
     assert model.process.stdin is not None
-    model.process.stdin.write(b'not json\n[1]\n{"jsonrpc":"2.0","method":"notifications/x"}\n')
+    model.process.stdin.write(b'not json\n[1]\n' + b"[" * 100_000 + b'\n{"jsonrpc":"2.0","method":"notifications/x"}\n')
     model.send(("no/such", {}), ("tools/call", {"name": 3}))
-    assert [model.read()["error"]["code"] for _ in range(4)] == [-32700, -32600, -32601, -32602]
+    assert [model.read()["error"]["code"] for _ in range(5)] == [
+        -32700,
+        -32600,
+        -32700,
+        -32601,
+        -32602,
+    ]
 
 
 # -- the newest picture -----------------------------------------------------------------
@@ -241,6 +251,7 @@ def test_a_picture_of_another_size_is_not_the_newest(imitation: Imitation, model
     assert "Look first" in text_of(model.act("click", x=1, y=1, expect=""))
     assert image_of(model.call("look")).size == (300, 190)
     model.act("click", x=299, y=189, expect="")
+    model.hang_up()
     assert imitation.presses == [(1, 299, 189)]
 
 
@@ -275,6 +286,7 @@ def test_a_wrong_value_sends_nothing_and_can_be_corrected(
     assert says in text_of(refused)
     assert imitation.events == []
     model.act("key", keys="a", expect="")  # the same code still works
+    model.hang_up()
     assert imitation.keys_down == [0x61]
 
 
@@ -307,6 +319,28 @@ def test_the_model_sees_what_its_input_did_with_the_pointer_in_it(
     assert change[1:] == [200, 100, 240, 130, 1200]
     assert 0 <= change[0] < 2000
     assert changes["first_effect_ms"] == change[0]
+
+
+def test_what_the_way_to_a_place_changes_is_written_down(
+    imitation: Imitation, model: Model
+) -> None:
+    seen = []
+
+    def hover(event: tuple[str, int, int, int]) -> None:
+        if event[0] == "pointer" and event[2] > 50 and not seen:
+            seen.append(event)
+            imitation.paint(100, 100, 30, 30, RED)
+
+    imitation.on_event = hover
+    model.call("look")
+    model.act("move", x=10, y=10)
+    model.act("click", x=200, y=150, expect="")
+    model.hang_up()
+    first, second = lines(model.run, "changes")
+    assert first["changes"] == []
+    assert [change[1:] for change in second["changes"]] == [[100, 100, 130, 130, 900]]
+    assert second["changes"][0][0] < 0  # before the button went down
+    assert second["first_effect_ms"] is None
 
 
 def test_a_change_after_the_answer_still_belongs_to_the_input(
@@ -347,7 +381,7 @@ def test_a_change_before_the_wait_began_is_not_missed(imitation: Imitation, mode
 def test_waiting_for_a_change_that_does_not_come(model: Model) -> None:
     model.call("look")
     answer = model.call("wait", seconds=0.5, until_screen_changes=True, for_what="")
-    assert "did not change in 0.5 seconds" in text_of(answer)
+    assert "Nothing changed in 0.5 seconds" in text_of(answer)
     assert code_in(answer)
 
 
@@ -363,6 +397,7 @@ def test_a_stopped_run_keeps_its_last_input(
         imitation.wait(lambda before=before: len(imitation.events) > before + 20)  # type: ignore[misc]
         model.process.send_signal(how)
         assert model.process.wait(20) != 0
+        imitation.wait(lambda: not imitation.connected)
         assert lines(model.run, "call")[-1]["args"]["text"] == "a" * 2000
         if how == signal.SIGTERM:  # it can still tidy up
             assert imitation.keys.count((0x61, True)) == imitation.keys.count((0x61, False))
@@ -384,12 +419,29 @@ def test_when_the_screen_is_lost_every_call_says_so(imitation: Imitation, model:
     assert read_log(model.run)[-1]["reason"] == "screen_lost"
 
 
+def test_a_screen_lost_after_the_last_call_ends_with_an_error(
+    imitation: Imitation, model: Model
+) -> None:
+    model.call("look")
+    imitation.hang_up()
+    imitation.wait(lambda: not imitation.connected)
+    assert model.hang_up() == 1
+
+
 # -- what may leave the folder ----------------------------------------------------------
 
 MARKER = "Zanzibar4711"
 
 
-def test_nothing_the_model_wrote_is_in_the_published_record(model: Model) -> None:
+def test_nothing_the_model_wrote_is_in_the_published_record(
+    imitation: Imitation, model: Model
+) -> None:
+    # Each key paints a letter of its own width, as a page does.
+    imitation.on_event = lambda event: (
+        imitation.paint(event[1] % 97, 50, 7 + event[1] % 31, 11, (event[1] % 251, 0, 0))
+        if event[0] == "key" and event[2]
+        else None
+    )
     model.call("look")
     model.act("type", text=MARKER, expect=MARKER)
     model.act("type", text=MARKER, expect="")
@@ -415,8 +467,9 @@ def test_nothing_the_model_wrote_is_in_the_published_record(model: Model) -> Non
     record = published(model.run)
     written = json.dumps(record)
     assert MARKER not in written
-    assert "small" not in written
-    assert "frames" not in written
+    private = {"small", "frame", "aimed_at", "changes", "message", "code", "expect"}
+    assert [line for line in record if private & set(line)] == []
+    assert any(line["changes"] for line in lines(model.run, "changes"))
     calls = [line for line in record if line["event"] == "call"]
     first, second = (line["args"] for line in calls if line["tool"] == "type")
     assert first["length"] == len(MARKER)
@@ -523,6 +576,7 @@ def test_replay_sends_the_same_inputs_again(
     args = ("replay", "--socket", imitation.path, "--recorded", model.run)
     done = run_command(*args, "--run", out)
     assert done.returncode == 0, done.stderr
+    imitation.wait(lambda: not imitation.connected)
     assert (imitation.keys, imitation.presses) == (keys, presses)
     assert (out / "end.png").exists()
     assert "Ab" not in done.stdout
@@ -531,6 +585,7 @@ def test_replay_sends_the_same_inputs_again(
     imitation.events.clear()
     done = run_command(*args, "--run", tmp_path / "part", "--first", "4", "--last", "4")
     assert done.returncode == 0
+    imitation.wait(lambda: not imitation.connected)
     assert imitation.presses == []
     assert imitation.keys_down == [0xFFE3, 0xFFE1, 0x21]
 
@@ -553,3 +608,52 @@ def test_replay_stops_at_another_screen(
     assert "Stopped before call 4" in done.stdout
     assert imitation.presses == [(1, 40, 50)]
     assert (tmp_path / "again" / "stopped-0004.png").exists()
+
+
+def test_replay_does_not_click_on_something_new(
+    imitation: Imitation, model: Model, tmp_path: Path
+) -> None:
+    model.call("look")
+    model.act("click", x=40, y=50, expect="")
+    model.act("click", x=160, y=100, expect="")
+    model.hang_up()
+    imitation.events.clear()
+    imitation.on_event = lambda event: (
+        imitation.paint(130, 80, 60, 40, RED) if event[:2] == ("pointer", 1) else None
+    )
+    args = ("replay", "--socket", imitation.path, "--recorded", model.run, "--patience", "0.5")
+    done = run_command(*args, "--run", tmp_path / "again")
+    assert done.returncode == 3
+    assert "Stopped before call 3" in done.stdout
+    assert "place it aims at" in done.stdout
+    assert imitation.presses == [(1, 40, 50)]
+
+
+def test_replay_stops_when_the_screen_differs_away_from_the_place(
+    imitation: Imitation, model: Model, tmp_path: Path
+) -> None:
+    model.call("look")
+    model.act("click", x=50, y=40, expect="")
+    model.act("click", x=60, y=150, expect="")
+    model.hang_up()
+    imitation.events.clear()
+    imitation.on_event = lambda event: (
+        imitation.paint(160, 0, 160, 200, RED) if event[:2] == ("pointer", 1) else None
+    )
+    args = ("replay", "--socket", imitation.path, "--recorded", model.run, "--patience", "0.5")
+    done = run_command(*args, "--run", tmp_path / "again")
+    assert done.returncode == 3
+    assert "of the screen is not as recorded" in done.stdout
+    assert imitation.presses == [(1, 50, 40)]
+
+
+def test_a_folder_without_pictures_cannot_be_repeated(
+    imitation: Imitation, model: Model, tmp_path: Path
+) -> None:
+    model.call("look")
+    model.act("click", x=40, y=50, expect="")
+    model.hang_up()
+    args = ("replay", "--socket", imitation.path, "--recorded")
+    assert run_command(*args, model.run, "--run", tmp_path / "once").returncode == 0
+    done = run_command(*args, tmp_path / "once", "--run", tmp_path / "twice")
+    assert (done.returncode, "holds no pictures" in done.stderr) == (2, True)

@@ -38,7 +38,8 @@ _SHOWN_FIELDS: dict[str, tuple[str, ...]] = {
     "start": ("event", "t", "width", "height"),
     "call": ("event", "n", "t", "thinking_s", "tool"),
     "seen": ("event", "n", "t", "changed", "screen", "seen_before"),
-    "changes": ("event", "n", "t", "first_pixel_ms", "first_effect_ms", "last_change_ms", "changes"),
+    # Not the single changes: each typed letter paints one, and its size tells which letter.
+    "changes": ("event", "n", "t", "first_pixel_ms", "first_effect_ms", "last_change_ms"),
     "refused": ("event", "t", "reason"),
     "failed": ("event", "n", "t", "reason"),
     "end": ("event", "t", "reason"),
@@ -107,10 +108,10 @@ def published(folder: str | os.PathLike[str]) -> list[dict[str, Any]]:
     """
     The record of a run that may leave its folder.
 
-    Tool, place, times, sizes of change and refusals. Of typed text and keys only the
+    Tool, place, times, how much of the screen changed, and refusals. Of typed text and keys only the
     length and a hash, made with a random key that stays in the folder: two equal texts
     of a run can be recognised, and nobody can find a text by trying. Never in it: free
-    text, pictures, or anything a refused call said.
+    text, pictures, where on the screen something changed, or anything a refused call said.
     """
     key = (Path(folder) / _HASH_KEY).read_bytes()
     record = []

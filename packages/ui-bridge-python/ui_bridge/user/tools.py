@@ -180,6 +180,13 @@ def checked(tool: dict[str, Any], args: dict[str, Any]) -> dict[str, Any]:
     return values
 
 
+def target(args: dict[str, Any]) -> tuple[int, int] | None:
+    """The place an input aims at, if it aims at one: for a drag, where it begins."""
+    if "x0" in args:
+        return args["x0"], args["y0"]
+    return (args["x"], args["y"]) if "x" in args else None
+
+
 def perform(screen: RemoteScreen, tool: str, args: dict[str, Any]) -> float:
     """Do one input with the real mouse and keyboard. Returns the time it began to act."""
     hold = args.get("hold", ())

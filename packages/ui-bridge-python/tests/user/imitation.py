@@ -24,6 +24,9 @@ class Imitation:
         self.events: list[tuple[str, int, int, int]] = []
         """("key", code, down, 0) or ("pointer", buttons, x, y), in the order they arrived."""
         self.on_event: Callable[[tuple[str, int, int, int]], None] = lambda event: None
+        self.connected = False
+        self.first_updates: list[bytes] = []
+        """Sent before the first whole picture."""
         self.pointer_at: tuple[int, int] | None = None
         self.pointer_shape: bytes | None = None
         self.version = b"RFB 003.008\n"
@@ -105,8 +108,10 @@ class Imitation:
         with contextlib.suppress(OSError, EOFError):
             while True:
                 self._connection, _ = self._listener.accept()
+                self.connected = True
                 with contextlib.suppress(OSError, EOFError), self._connection:
                     self._talk()
+                self.connected = False
 
     def _read(self, count: int) -> bytes:
         assert self._connection is not None
@@ -142,6 +147,8 @@ class Imitation:
             elif kind == 3:
                 incremental = self._read(9)[0]
                 if not incremental:
+                    for update in self.first_updates:
+                        self.send(update)
                     self._whole_picture()
             elif kind == 4:
                 down, code = struct.unpack(">BxxI", self._read(7))

@@ -67,17 +67,14 @@ def test_a_click_arrives_where_it_was_aimed(imitation: Imitation, screen: Remote
 def test_keys_are_held_around_the_button(imitation: Imitation, screen: RemoteScreen) -> None:
     screen.click(10, 10, hold=["ctrl", "shift"])
     imitation.wait(lambda: len(imitation.keys) == 4)
-    steps = [e for e in imitation.events if e[0] == "key" or e[1]]
-    assert steps == [
+    assert imitation.events[imitation.events.index(("key", CTRL, 1, 0)) :] == [
         ("key", CTRL, 1, 0),
         ("key", SHIFT, 1, 0),
         ("pointer", 1, 10, 10),
+        ("pointer", 0, 10, 10),
         ("key", SHIFT, 0, 0),
         ("key", CTRL, 0, 0),
     ]
-    assert imitation.events.index(("pointer", 1, 10, 10)) < imitation.events.index(
-        ("key", SHIFT, 0, 0)
-    )
 
 
 def test_a_drag_keeps_the_button_down_on_the_way(
@@ -220,16 +217,51 @@ def test_nonsense_from_the_screen_ends_the_connection(
         screen.wait_for_change(time.monotonic(), most=10)
 
 
+GREY = (90, 90, 90)
+
+
 def test_a_blinking_caret_is_not_a_change(imitation: Imitation, screen: RemoteScreen) -> None:
-    imitation.paint(10, 10, 5, 20, RED)
-    imitation.wait(lambda: bool(screen.changes_since(0)))
+    for count, colour in enumerate((RED, GREY, RED), 1):
+        imitation.paint(10, 10, 5, 20, colour)
+        imitation.wait(lambda count=count: len(screen.changes_since(0)) == count)  # type: ignore[misc]
     shown = time.monotonic()
-    imitation.paint(10, 10, 5, 20, (90, 90, 90))
+    imitation.paint(10, 10, 5, 20, GREY)
     assert screen.wait_for_change(shown, most=0.5) is None
-    imitation.paint(100, 100, 30, 30, RED)
+    imitation.paint(10, 10, 60, 20, RED)  # a line of text where the caret was
     change = screen.wait_for_change(shown, most=5)
     assert change is not None
-    assert change.box[:2] == (100, 100)
+    assert change.box[:4] == (10, 10, 70, 30)
+
+
+def test_what_appears_on_a_page_that_was_just_drawn_is_a_change(
+    imitation: Imitation, screen: RemoteScreen
+) -> None:
+    for count, colour in enumerate((RED, GREY), 1):
+        imitation.paint(0, 0, 320, 200, colour)
+        imitation.wait(lambda count=count: len(screen.changes_since(0)) == count)  # type: ignore[misc]
+    shown = time.monotonic()
+    imitation.paint(100, 100, 20, 20, RED)
+    assert screen.wait_for_change(shown, most=10) is not None
+
+
+def test_a_place_that_changed_once_is_not_moving_by_itself(
+    imitation: Imitation, screen: RemoteScreen
+) -> None:
+    imitation.paint(10, 10, 20, 20, RED)
+    imitation.wait(lambda: bool(screen.changes_since(0)))
+    shown = time.monotonic()
+    imitation.paint(10, 10, 20, 20, GREY)
+    assert screen.wait_for_change(shown, most=10) is not None
+
+
+def test_a_screen_that_first_sends_no_pixels_is_waited_for(imitation: Imitation) -> None:
+    half = bytes((90, 90, 90, 0)) * (320 * 100)
+    imitation.first_updates = [
+        struct.pack(">BxH", 0, 0),
+        struct.pack(">BxHHHHHi", 0, 1, 0, 0, 320, 100, 0) + half,
+    ]
+    with RemoteScreen(imitation.path) as screen:
+        assert (screen.picture() == 90).all()
 
 
 def test_a_screen_with_a_password_is_refused(imitation: Imitation) -> None:
