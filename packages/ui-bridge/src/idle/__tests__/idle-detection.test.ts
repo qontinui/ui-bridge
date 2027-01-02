@@ -1363,6 +1363,20 @@ describe('CompositeIdleDetector', () => {
         /Signal not found: nope/
       );
 
+      // With names checked beforehand, a missing one is dropped and the rest waited on.
+      let droppedSettled = false;
+      const dropped = composite
+        .waitFor(['dom', 'nope'], { timeout: 1000, dropUnregistered: true })
+        .then((r) => {
+          droppedSettled = true;
+          return r;
+        });
+      await vi.advanceTimersByTimeAsync(60);
+      expect(droppedSettled).toBe(false);
+      dom.setIdle(true);
+      await vi.advanceTimersByTimeAsync(60);
+      await expect(dropped).resolves.toEqual({ dom: expect.anything() });
+
       // A signal unregistered while the wait runs is no longer counted.
       composite.addSignal(createMockSignal('scene', 0.5, false));
       const pending = composite.waitFor(['network', 'scene'], { timeout: 1000 });

@@ -267,7 +267,9 @@ export async function waitAfterAction(
     } else if (typeof waitAfter === 'string') {
       await detector.waitForSignal(waitAfter, options);
     } else if (Array.isArray(waitAfter)) {
-      await detector.waitFor(waitAfter, options);
+      // `waitAfterRefusal` checked these names before the action ran, so one
+      // missing now was removed by the action: wait on what remains.
+      await detector.waitFor(waitAfter, { ...options, dropUnregistered: true });
     } else {
       // An indicator: a CSS selector to disappear.
       await detector.waitFor([waitAfter], options);

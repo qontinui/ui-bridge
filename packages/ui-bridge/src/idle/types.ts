@@ -137,6 +137,12 @@ export interface SelectiveWaitOptions {
   timeout?: number;
   /** Minimum stable time in ms (default: 0) */
   minStableMs?: number;
+  /**
+   * Skip a signal name that is not registered when the wait starts, instead of
+   * rejecting with `Signal not found` (default: false). Set it only when the
+   * names were already checked, since a misspelt name then reads as idle.
+   */
+  dropUnregistered?: boolean;
 }
 
 /** A wait target: either a signal name or a specific loading indicator */

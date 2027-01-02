@@ -5,9 +5,10 @@
  * is a shape some wait reads. This settles the next question, which only an
  * executor holding a detector can ask: does every signal it names exist on
  * that detector, and does its indicator parse as a CSS selector? Without this
- * check `waitForSignal` throws on an unknown name, `waitFor` skips one, and
- * `querySelector` throws on a bad selector — and the caller treats every wait
- * failure as a non-fatal timeout, so the action answered success with no wait.
+ * check `waitForSignal` throws on an unknown name, `waitFor` as `waitAfter`
+ * runs it (`dropUnregistered`) skips one, and `querySelector` throws on a bad
+ * selector — and the caller treats every wait failure as a non-fatal timeout,
+ * so the action answered success with no wait.
  */
 
 import type { ControlActionRequest } from './types';

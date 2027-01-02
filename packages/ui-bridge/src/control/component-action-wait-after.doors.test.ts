@@ -1097,6 +1097,21 @@ describe('a wait says how it ended, and a wire door fits it in the command budge
       }
     );
 
+    it.each(DOOR_NAMES)(
+      '%s: an array wait drops a signal unregistered before the wait began',
+      async (door) => {
+        holdMs = Infinity;
+        dropSignal = true;
+
+        const answer = await underFakeTime(() =>
+          DOORS[door]({ waitAfter: [SIGNAL], waitAfterTimeout: 5000 })
+        );
+
+        expect(answer.success, String(answer.error)).toBe(true);
+        expect(answer.idleWaitOutcome).toBe('settled');
+      }
+    );
+
     it.each(DOOR_NAMES)('%s: without waitAfter, the answer has no outcome', async (door) => {
       const answer = await underFakeTime(() => DOORS[door]({}));
 

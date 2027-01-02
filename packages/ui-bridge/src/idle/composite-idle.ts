@@ -435,7 +435,7 @@ export class CompositeIdleDetector {
               const status = signal.getStatus();
               results[target] = status;
               if (!status.idle) allIdle = false;
-            } else if (firstCheck) {
+            } else if (firstCheck && !options?.dropUnregistered) {
               // A name unknown from the start would read as idle. One
               // unregistered while the wait runs is no longer counted.
               return reject(this.unknownSignalError(target));
