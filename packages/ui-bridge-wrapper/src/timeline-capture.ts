@@ -49,6 +49,7 @@
 import { readdirSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { InjectCliArgError } from './inject-cli-errors.js';
+import { actionError } from './returned-verdict.js';
 import {
   ensurePrivateDir,
   NO_COMPOSITOR_FRAME,
@@ -309,10 +310,8 @@ export async function captureTimeline(
           const { action, payload: p } = concurrent;
           try {
             const result = await execute(action, p);
-            const failed =
-              typeof result === 'object' &&
-              result !== null &&
-              (result as { success?: unknown }).success === false;
+            // The same reading as a step of its own: refused, check or wait not met.
+            const failed = actionError(action, result) !== null;
             return { action, result, answeredAtMs: now() - t0, failed };
           } catch (err) {
             return {
