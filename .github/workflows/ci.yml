@@ -294,6 +294,11 @@ jobs:
         # the base is HEAD, so it checks nothing there.
         run: npm run release:check
 
+      - name: Publish tag derivation test
+        # Pins scripts/publish-derive-tag.sh, which runs only when a release tag
+        # is pushed, against a fixture repository and a stand-in for npm.
+        run: npm run publish:derive-tag:test
+
       - name: Documentation symbol ratchet self-test
         # Pins the parsers and roster checks of the step below against fixtures.
         # It runs FIRST on purpose: a regression in that gate does not turn it

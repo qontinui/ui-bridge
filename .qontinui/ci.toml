@@ -281,6 +281,14 @@ name = "release-fragments-and-version-cells"
 command = ["npm", "run", "release:check"]
 
 [[steps]]
+name = "publish-tag-derivation-test"
+# parity: ci.yml lint-and-test "Publish tag derivation test"
+# ci.yml "Publish tag derivation test" → `publish:derive-tag:test` =
+# `node scripts/publish-derive-tag.test.mjs`. Pins the script publish.yml runs on
+# a release tag, against a fixture repository and a stand-in for npm.
+command = ["npm", "run", "publish:derive-tag:test"]
+
+[[steps]]
 name = "docs-symbol-ratchet-self-test"
 # parity: ci.yml lint-and-test "Documentation symbol ratchet self-test"
 # ci.yml "Documentation symbol ratchet self-test" → `docs:check-symbols:test` =
