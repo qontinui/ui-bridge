@@ -413,6 +413,7 @@ export class CompositeIdleDetector {
     return new Promise<Record<string, SignalStatus>>((outerResolve, outerReject) => {
       const startTime = Date.now();
       let stableSince: number | null = null;
+      let firstCheck = true;
       let timer: ReturnType<typeof setTimeout> | undefined;
       const { resolve, reject } = this.registerPendingWait(outerResolve, outerReject, () =>
         clearTimeout(timer)
@@ -430,11 +431,15 @@ export class CompositeIdleDetector {
           if (typeof target === 'string') {
             // Signal name
             const signal = this.signals.get(target);
-            // Skipping an unregistered name would read it as idle.
-            if (!signal) return reject(this.unknownSignalError(target));
-            const status = signal.getStatus();
-            results[target] = status;
-            if (!status.idle) allIdle = false;
+            if (signal) {
+              const status = signal.getStatus();
+              results[target] = status;
+              if (!status.idle) allIdle = false;
+            } else if (firstCheck) {
+              // A name unknown from the start would read as idle. One
+              // unregistered while the wait runs is no longer counted.
+              return reject(this.unknownSignalError(target));
+            }
           } else {
             // Specific loading indicator selector
             const el = document.querySelector(target.indicator);
@@ -444,6 +449,8 @@ export class CompositeIdleDetector {
             if (present) allIdle = false;
           }
         }
+
+        firstCheck = false;
 
         if (allIdle) {
           if (!stableSince) stableSince = Date.now();
