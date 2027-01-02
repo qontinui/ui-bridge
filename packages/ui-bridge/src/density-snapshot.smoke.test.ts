@@ -258,8 +258,7 @@ describe.skipIf(!PLAYWRIGHT_AVAILABLE)(
         expect(open1.parent).toBe('app.orders');
         expect(open1.path).toEqual(['section']);
         expect(item(capture, 'app.orders').structureBy).toBe('geometry');
-      },
-      60_000
+      }
     );
   }
 );
