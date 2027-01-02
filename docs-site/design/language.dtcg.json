@@ -8,7 +8,11 @@
           "name": "Blue",
           "used_for": "The banner on the front page, links, and the current page in the menus."
         }
-      ]
+      ],
+      "without": {
+        "color.role.field": "The site has no text field.",
+        "color.role.field-text": "The site has no text field."
+      }
     }
   },
   "$description": "The look of the documentation site in its light mode, which is the one it opens in. A leaf holds one value, so the dark mode keeps its own values: the site's in src/css/custom.css, the rest in the Infima framework.",
@@ -201,22 +205,6 @@
         "$extensions": {
           "qontinui": {
             "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
-          }
-        }
-      },
-      "field": {
-        "$extensions": {
-          "qontinui": {
-            "source": "undeclared",
-            "reason": "The site has no text field."
-          }
-        }
-      },
-      "field-text": {
-        "$extensions": {
-          "qontinui": {
-            "source": "undeclared",
-            "reason": "The site has no text field."
           }
         }
       },

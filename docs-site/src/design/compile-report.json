@@ -3,14 +3,14 @@
   "name": "ui-bridge-docs",
   "groups": {
     "color": {
-      "state": "mixed",
-      "leaves": 23,
+      "state": "in_use",
+      "leaves": 21,
       "counts": {
         "declared": 0,
         "resolved": 0,
         "authored": 0,
         "derived": 0,
-        "undeclared": 2,
+        "undeclared": 0,
         "in_use": 21
       }
     },
@@ -116,7 +116,7 @@
     }
   },
   "identity": {
-    "state": "undeclared",
+    "state": "in_use",
     "system_fallbacks": [
       "color.role.field",
       "color.role.field-text"
@@ -126,14 +126,6 @@
     {
       "path": "budgets.shell.max_pinned_share",
       "reason": "the kit's `short` condition needs it; conditions.css emits no `short` rule"
-    },
-    {
-      "path": "color.role.field",
-      "reason": "The site has no text field."
-    },
-    {
-      "path": "color.role.field-text",
-      "reason": "The site has no text field."
     },
     {
       "path": "layout.breakpoint.md",
@@ -290,5 +282,9 @@
       "state": "in_use",
       "value": "#2563eb"
     }
-  ]
+  ],
+  "without": {
+    "color.role.field": "The site has no text field.",
+    "color.role.field-text": "The site has no text field."
+  }
 }

@@ -51,7 +51,7 @@
       {
         "part": "interface_colours",
         "name": "Interface colours",
-        "state": "undecided",
+        "state": "in_use",
         "values": [
           "#1f2937",
           "#1e293b",
@@ -117,7 +117,7 @@
           "color.tag.text",
           "color.text.accent"
         ],
-        "stands_in": "the browser's own colours where none is decided",
+        "stands_in": "the colours in use today",
         "reason": null
       },
       {
@@ -427,11 +427,11 @@
       "path": "color.role.link",
       "group": "color",
       "type": "color",
-      "state": "undecided",
+      "state": "none",
       "source": "undeclared",
       "value": null,
       "css": null,
-      "stands_in": "LinkText",
+      "stands_in": null,
       "reason": "The extension shows no link."
     },
     {

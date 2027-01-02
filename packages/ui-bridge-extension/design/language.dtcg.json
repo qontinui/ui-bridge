@@ -18,7 +18,10 @@
           "name": "Green",
           "used_for": "Marks an element that has an annotation, and a working connection."
         }
-      ]
+      ],
+      "without": {
+        "color.role.link": "The extension shows no link."
+      }
     }
   },
   "$description": "The look of the UI Bridge Annotator extension: its popup, its side panel, and what it draws on the page being annotated. It has one mode, a dark one.",
@@ -331,14 +334,6 @@
         "$extensions": {
           "qontinui": {
             "source": "in_use(qontinui/ui-bridge@946a09a936ed582c258864434a5fe97fe9042489)"
-          }
-        }
-      },
-      "link": {
-        "$extensions": {
-          "qontinui": {
-            "source": "undeclared",
-            "reason": "The extension shows no link."
           }
         }
       }
