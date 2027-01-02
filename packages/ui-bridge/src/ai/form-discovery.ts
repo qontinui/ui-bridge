@@ -17,6 +17,7 @@ import {
   verdictOf,
   scrubContentRequired,
   scrubValueRequired,
+  scrubContent,
   scrubContentByVerdict,
   isContentRedacted,
   textExcludingBoundaries,
@@ -100,7 +101,7 @@ export function discoverForms(elements: FormDiscoveryElement[]): FormsResponse {
 
       forms.push({
         id: formEl.id,
-        name: formEl.label || formDom.getAttribute('name') || undefined,
+        name: scrubContent(formEl.label || formDom.getAttribute('name') || undefined, formDom),
         purpose: inferFormPurpose(formInputs),
         fields,
         isValid: fields.every((f) => f.valid),
@@ -256,10 +257,12 @@ function buildFormFields(
 }
 
 /**
- * Infer form purpose from field labels.
+ * Infer form purpose from field labels. A private field's label and name say
+ * nothing here: the purpose is sent, and it would tell what they hold.
  */
 function inferFormPurpose(fields: FormDiscoveryElement[]): string {
   const labels = fields
+    .filter((f) => !isContentRedacted(f.element))
     .map((f) =>
       (
         readAriaLabelAttr(f.element) ||
