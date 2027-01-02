@@ -6,7 +6,7 @@
  */
 
 import type { ElementDesignData } from '../../core/types';
-import type { ViewportDimensions } from '../quality-types';
+import type { QualityPageData, QualityPaintBox, ViewportDimensions } from '../quality-types';
 
 export interface Rect {
   x: number;
@@ -117,19 +117,21 @@ export function clip(rect: Rect, to: Rect): Rect | null {
  * the rects that span each strip.
  */
 export function unionArea(rects: readonly Rect[]): number {
-  const boxes = rects.filter((r) => r.width > 0 && r.height > 0);
-  if (boxes.length === 0) return 0;
+  const boxes = rects.filter((r) => r.width > 0 && r.height > 0).sort((a, b) => a.x - b.x);
   const xs = Array.from(new Set(boxes.flatMap((r) => [r.x, r.x + r.width]))).sort((a, b) => a - b);
   let area = 0;
+  let next = 0;
+  /** The boxes that span the strip. */
+  let open: Rect[] = [];
   for (let i = 0; i < xs.length - 1; i++) {
     const left = xs[i];
     const right = xs[i + 1];
-    const intervals: Array<[number, number]> = [];
-    for (const r of boxes) {
-      if (r.x <= left && r.x + r.width >= right) intervals.push([r.y, r.y + r.height]);
-    }
-    if (intervals.length === 0) continue;
-    intervals.sort((a, b) => a[0] - b[0]);
+    while (next < boxes.length && boxes[next].x <= left) open.push(boxes[next++]);
+    open = open.filter((r) => r.x + r.width >= right);
+    if (open.length === 0) continue;
+    const intervals = open
+      .map((r): [number, number] => [r.y, r.y + r.height])
+      .sort((a, b) => a[0] - b[0]);
     let covered = 0;
     let [start, end] = intervals[0];
     for (let k = 1; k < intervals.length; k++) {
@@ -172,19 +174,70 @@ export function entirelyBelowFirstScreen(rect: Rect, viewport: ViewportDimension
   return documentTop(rect, viewport) >= viewport.height;
 }
 
+/** What the area metrics count, each with as much of its box as shows now. */
+export interface PaintedContent {
+  /** The registered elements that count with their own box. */
+  leaves: QualityPaintBox[];
+  /** How many more there are of which nothing shows: a scroller hides them, or they are blank. */
+  outOfView: number;
+  /** The painted content without an entry; null when the page was not read for it. */
+  unregistered: QualityPaintBox[] | null;
+}
+
 /**
- * The rendered leaves that reach the viewport, each with its rect clipped to
- * it: what a reader of the first screen actually sees, for the balance metrics.
+ * What the area metrics count: what the page shows (`QualityPageData.paintBoxes`),
+ * with or without an entry. When the page was not read for it, the rendered
+ * leaves among the registered elements.
  */
-export function visibleLeaves(
+export function paintedContent(
   elements: readonly ElementDesignData[],
-  viewport: ViewportDimensions
-): ElementDesignData[] {
+  page: QualityPageData | undefined
+): PaintedContent {
+  const boxes =
+    page?.paintBoxes ??
+    renderedLeaves(elements).map(({ elementId, rect, structure }) => ({
+      elementId,
+      rect,
+      inView: page?.inView?.get(elementId),
+      occludedPct: structure?.occludedPct,
+    }));
+  const isRegistered = (box: QualityPaintBox): boolean => box.elementId !== undefined;
+  const shown = boxes.flatMap(({ inView, ...box }) => {
+    if (inView === undefined) return [box];
+    return inView === null ? [] : [{ ...box, rect: inView }];
+  });
+  const leaves = shown.filter(isRegistered);
+  return {
+    leaves,
+    outOfView: boxes.filter(isRegistered).length - leaves.length,
+    unregistered: page?.paintBoxes ? shown.filter((box) => !isRegistered(box)) : null,
+  };
+}
+
+/**
+ * The painted content that reaches the viewport, each rect clipped to it: what
+ * a reader of the first screen actually sees, for the balance metrics.
+ */
+export function visibleContent(
+  elements: readonly ElementDesignData[],
+  viewport: ViewportDimensions,
+  page: QualityPageData | undefined
+): Omit<PaintedContent, 'outOfView'> {
   const vp = viewportRect(viewport);
-  const out: ElementDesignData[] = [];
-  for (const el of renderedLeaves(elements)) {
-    const r = clip(el.rect, vp);
-    if (r) out.push({ ...el, rect: r });
-  }
-  return out;
+  const clipped = (boxes: readonly QualityPaintBox[]): QualityPaintBox[] =>
+    boxes.flatMap((b) => {
+      const rect = clip(b.rect, vp);
+      return rect ? [{ ...b, rect }] : [];
+    });
+  const { leaves, unregistered } = paintedContent(elements, page);
+  return { leaves: clipped(leaves), unregistered: unregistered && clipped(unregistered) };
+}
+
+/** Ends a finding about empty space with what was not read, or not counted for its size. */
+export function scopeNote(paintedWithoutEntry: number | null, panes?: number | null): string {
+  if (paintedWithoutEntry === null) return ' Content without an entry was not read.';
+  if (!panes) return '';
+  return panes === 1
+    ? ' 1 thing as large as the main pane counts only by what it holds.'
+    : ` ${panes} things as large as the main pane count only by what they hold.`;
 }

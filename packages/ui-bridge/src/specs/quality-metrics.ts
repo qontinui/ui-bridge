@@ -10,7 +10,12 @@ import type { ElementDesignData, TokenAttribution } from '../core/types';
 import { ARIA_ROLES } from '../core/a11y';
 import { answersToNamedType } from '../core/element-kind';
 import { REDACTED_VALUE } from '../core/redaction';
-import type { MetricFinding, MetricFunction, QualityMetricId } from './quality-types';
+import type {
+  MetricFinding,
+  MetricFunction,
+  QualityMetricId,
+  QualityPaintBox,
+} from './quality-types';
 import { makeResult } from './quality/metric-result';
 import { contentOverflow } from './quality/overflow';
 import { wcagContrastCompliance } from './quality/contrast';
@@ -32,9 +37,10 @@ import {
   contains,
   exclusionReason,
   isRendered,
-  renderedLeaves,
+  paintedContent,
+  scopeNote,
   unionArea,
-  visibleLeaves,
+  visibleContent,
   type ExclusionReason,
   type Rect,
 } from './quality/geometry';
@@ -185,10 +191,12 @@ export const aboveFoldRatio: MetricFunction = (elements, viewport) => {
  * The share of each visible container that its DIRECT rendered children cover
  * (the union of their rects, so overlapping children count once). Direct means
  * by `parentId` when structure was collected, else the smallest rendered
- * container whose rect holds the child. Until 2026-11 it summed every
- * geometrically contained element, grandchildren and hidden ones included.
+ * container whose rect holds the child. Painted content without an entry
+ * counts beside the registered children of its container. Until 2026-11 it
+ * summed every geometrically contained element, grandchildren and hidden ones
+ * included.
  */
-export const containerEfficiency: MetricFunction = (elements, _viewport) => {
+export const containerEfficiency: MetricFunction = (elements, _viewport, page) => {
   const rendered = elements.filter(isRendered);
   const containers = rendered.filter(isContainerElement);
   const containerBorderUnreadable = rendered.filter(
@@ -197,9 +205,11 @@ export const containerEfficiency: MetricFunction = (elements, _viewport) => {
   const containerShadowUnreadable = rendered.filter(
     (el) => hasBoxShape(el) && shadowUnreadable(el)
   ).length;
+  let paintedWithoutEntry = page?.paintBoxes ? 0 : null;
   if (containers.length === 0)
     return makeResult('containerEfficiency', 'Container Efficiency', 'ux', null, [], {
       unmeasured: 'no surface element detected',
+      paintedWithoutEntry,
       borderUnreadable: containerBorderUnreadable,
       shadowUnreadable: containerShadowUnreadable,
     });
@@ -219,14 +229,30 @@ export const containerEfficiency: MetricFunction = (elements, _viewport) => {
     }
     return best?.elementId;
   };
-  const childrenOf = new Map<string, ElementDesignData[]>();
+  const childrenOf = new Map<string, Rect[]>();
   for (const el of rendered) {
     const p = parentOf(el);
     if (!p) continue;
     const list = childrenOf.get(p);
-    if (list) list.push(el);
-    else childrenOf.set(p, [el]);
+    if (list) list.push(el.rect);
+    else childrenOf.set(p, [el.rect]);
   }
+  // Only containers with a registered child are judged, so the sample does not
+  // change with what else the page paints. An element that counts with its own
+  // box (a text with a link in it) is no container, unless it says what it holds
+  // (a card that is a link).
+  const readBox = ({ elementId, parentId, rect, holds }: QualityPaintBox): void => {
+    holds?.forEach(readBox);
+    if (elementId !== undefined) {
+      if (!holds) childrenOf.delete(elementId);
+      return;
+    }
+    const list = parentId === undefined ? undefined : childrenOf.get(parentId);
+    if (!list) return;
+    list.push(rect);
+    paintedWithoutEntry = (paintedWithoutEntry ?? 0) + 1;
+  };
+  page?.paintBoxes?.forEach(readBox);
 
   const efficiencies: number[] = [];
   const inefficientContainers: string[] = [];
@@ -238,7 +264,7 @@ export const containerEfficiency: MetricFunction = (elements, _viewport) => {
     const containerArea = elementArea(container);
     if (containerArea === 0) continue;
     const inside = children
-      .map((c) => clip(c.rect, container.rect))
+      .map((rect) => clip(rect, container.rect))
       .filter((r): r is NonNullable<typeof r> => r !== null);
     const efficiency = Math.min(1, unionArea(inside) / containerArea);
     efficiencies.push(efficiency);
@@ -251,6 +277,7 @@ export const containerEfficiency: MetricFunction = (elements, _viewport) => {
   if (efficiencies.length === 0)
     return makeResult('containerEfficiency', 'Container Efficiency', 'ux', null, [], {
       unmeasured: 'no detected container has a rendered child',
+      paintedWithoutEntry,
       borderUnreadable: containerBorderUnreadable,
       shadowUnreadable: containerShadowUnreadable,
     });
@@ -263,7 +290,7 @@ export const containerEfficiency: MetricFunction = (elements, _viewport) => {
   if (inefficientContainers.length > 0) {
     findings.push({
       severity: avgEfficiency < 0.15 ? 'error' : 'warning',
-      message: `${inefficientContainers.length} container(s) are oversized for their content (avg efficiency: ${(avgEfficiency * 100).toFixed(0)}%).`,
+      message: `${inefficientContainers.length} container(s) are oversized for their content (avg efficiency: ${(avgEfficiency * 100).toFixed(0)}%).${scopeNote(paintedWithoutEntry)}`,
       recommendation: 'Reduce container dimensions to better fit their child content.',
       elementIds: inefficientContainers.slice(0, 10),
     });
@@ -273,31 +300,34 @@ export const containerEfficiency: MetricFunction = (elements, _viewport) => {
     avgEfficiency,
     containerCount: efficiencies.length,
     inefficientCount: inefficientContainers.length,
+    paintedWithoutEntry,
     borderUnreadable: containerBorderUnreadable,
     shadowUnreadable: containerShadowUnreadable,
   });
 };
 
-export const viewportUtilization: MetricFunction = (allElements, viewport) => {
-  // The bounding box of the rendered leaves: a hidden element, or a container
+export const viewportUtilization: MetricFunction = (allElements, viewport, page) => {
+  // The bounding box of the painted content: a hidden element, or a container
   // larger than its content, does not use the viewport.
-  const elements = renderedLeaves(allElements);
+  const { leaves, unregistered } = paintedContent(allElements, page);
+  const paintedWithoutEntry = unregistered?.length ?? null;
+  const panes = page?.panes ?? null;
+  const elements = [...leaves, ...(unregistered ?? [])];
   if (elements.length === 0)
     return makeResult('viewportUtilization', 'Viewport Utilization', 'ux', null, [], {
       unmeasured: 'no rendered leaf',
+      paintedWithoutEntry,
+      panes,
     });
 
   // Compute bounding box of all elements
-  const minX = Math.max(0, Math.min(...elements.map((el) => el.rect.x)));
-  const minY = Math.max(0, Math.min(...elements.map((el) => el.rect.y)));
-  const maxX = Math.min(
-    viewport.width,
-    Math.max(...elements.map((el) => el.rect.x + el.rect.width))
-  );
-  const maxY = Math.min(
-    viewport.height,
-    Math.max(...elements.map((el) => el.rect.y + el.rect.height))
-  );
+  let [minX, minY, maxX, maxY] = [viewport.width, viewport.height, 0, 0];
+  for (const { rect } of elements) {
+    minX = Math.min(minX, Math.max(0, rect.x));
+    minY = Math.min(minY, Math.max(0, rect.y));
+    maxX = Math.max(maxX, Math.min(viewport.width, rect.x + rect.width));
+    maxY = Math.max(maxY, Math.min(viewport.height, rect.y + rect.height));
+  }
 
   const usedWidth = maxX - minX;
   const usedHeight = maxY - minY;
@@ -316,7 +346,7 @@ export const viewportUtilization: MetricFunction = (allElements, viewport) => {
     if (heightRatio < 0.6) issues.push(`height (${(heightRatio * 100).toFixed(0)}% used)`);
     findings.push({
       severity: 'warning',
-      message: `Low viewport utilization: ${issues.join(', ')}. Content occupies only ${(utilization * 100).toFixed(0)}% of available space.`,
+      message: `Low viewport utilization: ${issues.join(', ')}. Content occupies only ${(utilization * 100).toFixed(0)}% of available space.${scopeNote(paintedWithoutEntry, panes)}`,
       recommendation:
         'Expand content to use more of the available viewport, or center content meaningfully.',
     });
@@ -327,7 +357,9 @@ export const viewportUtilization: MetricFunction = (allElements, viewport) => {
     heightRatio,
     utilization,
     boundingBox: { minX, minY, maxX, maxY },
-    leafCount: elements.length,
+    leafCount: leaves.length,
+    paintedWithoutEntry,
+    panes,
   });
 };
 
@@ -335,13 +367,16 @@ export const viewportUtilization: MetricFunction = (allElements, viewport) => {
 // Density & Layout (6 metrics)
 // ============================================================================
 
-export const localDensityBalance: MetricFunction = (allElements, viewport) => {
-  // Rendered leaves, clipped to the viewport: nested containers, hidden elements
+export const localDensityBalance: MetricFunction = (allElements, viewport, page) => {
+  // Painted content, clipped to the viewport: nested containers, hidden elements
   // and content below the first screen carry no weight of their own.
-  const elements = visibleLeaves(allElements, viewport);
+  const { leaves, unregistered } = visibleContent(allElements, viewport, page);
+  const paintedWithoutEntry = unregistered?.length ?? null;
+  const elements = [...leaves, ...(unregistered ?? [])];
   if (elements.length < 4)
     return makeResult('localDensityBalance', 'Local Density Balance', 'density', null, [], {
       unmeasured: 'fewer than 4 rendered leaves in the viewport',
+      paintedWithoutEntry,
     });
 
   const gridCols = 4;
@@ -380,7 +415,7 @@ export const localDensityBalance: MetricFunction = (allElements, viewport) => {
     score = 0;
     findings.push({
       severity: 'error',
-      message: `Highly unbalanced density distribution (CV=${cv.toFixed(2)}). Some regions are much denser than others.`,
+      message: `Highly unbalanced density distribution (CV=${cv.toFixed(2)}). Some regions are much denser than others.${scopeNote(paintedWithoutEntry)}`,
       recommendation: 'Redistribute content more evenly across the page.',
     });
   } else {
@@ -388,7 +423,7 @@ export const localDensityBalance: MetricFunction = (allElements, viewport) => {
     if (score < 60) {
       findings.push({
         severity: 'warning',
-        message: `Uneven density distribution (CV=${cv.toFixed(2)}).`,
+        message: `Uneven density distribution (CV=${cv.toFixed(2)}).${scopeNote(paintedWithoutEntry)}`,
         recommendation: 'Balance content distribution across page regions.',
       });
     }
@@ -397,17 +432,21 @@ export const localDensityBalance: MetricFunction = (allElements, viewport) => {
   return makeResult('localDensityBalance', 'Local Density Balance', 'density', score, findings, {
     cv,
     gridDensities: densities,
-    leafCount: elements.length,
+    leafCount: leaves.length,
+    paintedWithoutEntry,
   });
 };
 
-export const horizontalBalance: MetricFunction = (allElements, viewport) => {
-  // Rendered leaves, clipped to the viewport: nested containers, hidden elements
+export const horizontalBalance: MetricFunction = (allElements, viewport, page) => {
+  // Painted content, clipped to the viewport: nested containers, hidden elements
   // and content below the first screen carry no weight of their own.
-  const elements = visibleLeaves(allElements, viewport);
+  const { leaves, unregistered } = visibleContent(allElements, viewport, page);
+  const paintedWithoutEntry = unregistered?.length ?? null;
+  const elements = [...leaves, ...(unregistered ?? [])];
   if (elements.length === 0)
     return makeResult('horizontalBalance', 'Horizontal Balance', 'density', null, [], {
       unmeasured: 'no rendered leaf in the viewport',
+      paintedWithoutEntry,
     });
 
   // Each leaf's (viewport-clipped) area is split at the midline, so a
@@ -429,6 +468,7 @@ export const horizontalBalance: MetricFunction = (allElements, viewport) => {
   if (total === 0)
     return makeResult('horizontalBalance', 'Horizontal Balance', 'density', null, [], {
       unmeasured: 'the rendered leaves in the viewport have no area',
+      paintedWithoutEntry,
     });
 
   const ratio = Math.min(leftArea, rightArea) / Math.max(leftArea, rightArea);
@@ -443,7 +483,7 @@ export const horizontalBalance: MetricFunction = (allElements, viewport) => {
     const heavier = leftArea > rightArea ? 'left' : 'right';
     findings.push({
       severity: ratio < 0.5 ? 'warning' : 'info',
-      message: `Horizontal imbalance: ${heavier} side is heavier (ratio=${ratio.toFixed(2)}).`,
+      message: `Horizontal imbalance: ${heavier} side is heavier (ratio=${ratio.toFixed(2)}).${scopeNote(paintedWithoutEntry)}`,
       recommendation: `Consider redistributing visual weight toward the ${heavier === 'left' ? 'right' : 'left'} side.`,
     });
   }
@@ -453,17 +493,21 @@ export const horizontalBalance: MetricFunction = (allElements, viewport) => {
     leftArea,
     rightArea,
     method: 'area-split-at-midline',
-    leafCount: elements.length,
+    leafCount: leaves.length,
+    paintedWithoutEntry,
   });
 };
 
-export const verticalBalance: MetricFunction = (allElements, viewport) => {
-  // Rendered leaves, clipped to the viewport: nested containers, hidden elements
+export const verticalBalance: MetricFunction = (allElements, viewport, page) => {
+  // Painted content, clipped to the viewport: nested containers, hidden elements
   // and content below the first screen carry no weight of their own.
-  const elements = visibleLeaves(allElements, viewport);
+  const { leaves, unregistered } = visibleContent(allElements, viewport, page);
+  const paintedWithoutEntry = unregistered?.length ?? null;
+  const elements = [...leaves, ...(unregistered ?? [])];
   if (elements.length === 0)
     return makeResult('verticalBalance', 'Vertical Balance', 'density', null, [], {
       unmeasured: 'no rendered leaf in the viewport',
+      paintedWithoutEntry,
     });
 
   // Each leaf's (viewport-clipped) area is split at the midline, as in
@@ -483,6 +527,7 @@ export const verticalBalance: MetricFunction = (allElements, viewport) => {
   if (total === 0)
     return makeResult('verticalBalance', 'Vertical Balance', 'density', null, [], {
       unmeasured: 'the rendered leaves in the viewport have no area',
+      paintedWithoutEntry,
     });
 
   const ratio = Math.min(topArea, bottomArea) / Math.max(topArea, bottomArea);
@@ -496,7 +541,7 @@ export const verticalBalance: MetricFunction = (allElements, viewport) => {
     const heavier = topArea > bottomArea ? 'top' : 'bottom';
     findings.push({
       severity: ratio < 0.5 ? 'warning' : 'info',
-      message: `Vertical imbalance: ${heavier} half is heavier (ratio=${ratio.toFixed(2)}).`,
+      message: `Vertical imbalance: ${heavier} half is heavier (ratio=${ratio.toFixed(2)}).${scopeNote(paintedWithoutEntry)}`,
       recommendation: `Consider redistributing visual weight toward the ${heavier === 'top' ? 'bottom' : 'top'}.`,
     });
   }
@@ -506,7 +551,8 @@ export const verticalBalance: MetricFunction = (allElements, viewport) => {
     topArea,
     bottomArea,
     method: 'area-split-at-midline',
-    leafCount: elements.length,
+    leafCount: leaves.length,
+    paintedWithoutEntry,
   });
 };
 
@@ -1391,10 +1437,11 @@ export interface ExcludedTarget {
 }
 
 /**
- * The targets a person can reach: rendered (`isRendered`) and not fully
- * occluded (`structure.occludedPct` 100; without collected structure there is
- * no occlusion reading, so the element is kept). Every element left out is
- * named, with its reason.
+ * The targets a person can see: rendered (`isRendered`) and not fully painted
+ * over (`structure.occludedPct` 100; without collected structure there is no
+ * occlusion reading, so the element is kept). One under something transparent
+ * that takes its clicks is judged: it shows, and its size and style are wrong or
+ * right all the same. Every element left out is named, with its reason.
  */
 function targetPopulation(elements: readonly ElementDesignData[]): {
   included: ElementDesignData[];
