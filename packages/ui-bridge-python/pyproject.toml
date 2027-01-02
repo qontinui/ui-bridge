@@ -49,6 +49,10 @@ Homepage = "https://github.com/qontinui/ui-bridge"
 Documentation = "https://github.com/qontinui/ui-bridge#readme"
 Repository = "https://github.com/qontinui/ui-bridge.git"
 
+[tool.poetry]
+# 2.4.0 added solver.min-release-age (poetry.toml). An older Poetry ignores it without a word.
+requires-poetry = ">=2.4"
+
 [tool.hatch.build.targets.wheel]
 packages = ["ui_bridge"]
 
