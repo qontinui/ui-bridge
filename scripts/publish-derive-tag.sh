@@ -63,7 +63,9 @@ if [[ "$want" =~ ^0\.0\.0-bootstrap\.(0|[1-9][0-9]*)$ ]]; then
     echo "::error::Tag '$tag' is a bootstrap tag, but $package already exists on npm. The first-publish arm runs only for a name npm has never held; publish a real version with an ordinary <dir>-v<version> tag."
     exit 1
   fi
-  if ! printf '%s' "$probe" | grep -q 'E404'; then
+  # A here-string, not a pipe: grep stops at the first match, and under pipefail
+  # the printf it cuts off would make a real E404 read as none.
+  if ! grep -q 'E404' <<<"$probe"; then
     echo "::error::Could not decide whether $package exists on npm (npm view exit $rc, no E404). Refusing rather than reading an unanswered probe as absent:"
     printf '%s\n' "$probe"
     exit 1
