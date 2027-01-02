@@ -310,6 +310,7 @@ export {
   scopedDiffRead,
   summarizeDiffRead,
   structuredChangesRead,
+  changesSinceRead,
   registeredIdsInScope,
 } from './diff-reads';
 export type { DiffReadDeps, DiffReadResult } from './diff-reads';

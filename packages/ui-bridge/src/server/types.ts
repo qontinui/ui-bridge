@@ -89,6 +89,7 @@ import type {
   ChangePredicate,
   WaitForChangeOptions,
   CategorizedDiff,
+  BufferEntry,
   ChangeBufferDrainResult,
   SnapshotBookmark,
   FormsResponse,
@@ -1554,14 +1555,17 @@ export interface UIBridgeServerHandlers {
   // analysis routes removed in the same phase have no successor: image facts
   // arrive on `find`'s media rows.
 
-  // Change observation (push-based)
+  /**
+   * The change buffer's entries recorded after `since`, the newest `limit` of
+   * them (default 100), left in the buffer. Refused while it is not enabled.
+   */
   getChangesSince: (
     params?: {
       since?: number;
       limit?: number;
     },
     context?: HandlerContext
-  ) => Promise<APIResponse<{ events: DOMChangeEvent[]; count: number }>>;
+  ) => Promise<APIResponse<{ events: BufferEntry[]; count: number }>>;
 
   /** Tear down internal subscriptions and observers to prevent resource leaks. */
   destroy?: () => void;
@@ -2683,12 +2687,13 @@ export const UI_BRIDGE_ROUTES: RouteDefinition[] = [
   },
   { method: 'GET', path: '/vision/health', handler: 'visionHealth' },
 
-  // Change observation (push-based)
+  // Change observation
   {
     method: 'GET',
     path: '/control/changes/since',
     handler: 'getChangesSince',
     queryRequired: true,
+    queryTypes: EVENT_WINDOW_QUERY_TYPES,
   },
 
   // ── Route aliases ──────────────────────────────────────────────────

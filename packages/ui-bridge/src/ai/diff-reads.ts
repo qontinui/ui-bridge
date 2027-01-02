@@ -25,8 +25,11 @@
 
 import type { ChangeTracker } from './change-tracker';
 import { analyzeStructuredChanges } from './change-tracker';
+import { capDiff, DEFAULT_DIFF_CONFIG } from './semantic-diff';
+import { noChangeBuffer, type InstrumentUnavailable } from '../core/instrument-unavailable';
 import type { SemanticDiffDoor } from './semantic-diff-door';
 import type {
+  BufferEntry,
   CategorizedDiff,
   SemanticDiff,
   SemanticSnapshot,
@@ -161,6 +164,31 @@ export async function structuredChangesRead(
     after = deps.door.capture();
   }
   return ok(analyzeStructuredChanges(before, after));
+}
+
+/** How many entries {@link changesSinceRead} answers when none is asked for. */
+const DEFAULT_CHANGES_LIMIT = 100;
+
+/**
+ * The newest `limit` changes the tracker's buffer recorded after `since`, left
+ * in the buffer, each diff capped as a drain caps it. While the buffer is not
+ * enabled nothing records, so the answer is UNKNOWN.
+ */
+export function changesSinceRead(
+  tracker: ChangeTracker | null,
+  { since = 0, limit = DEFAULT_CHANGES_LIMIT }: { since?: number; limit?: number }
+): { events: BufferEntry[]; count: number } | InstrumentUnavailable {
+  if (!tracker?.isBufferEnabled()) return noChangeBuffer();
+  const events = tracker
+    .peekBuffer()
+    .filter((entry) => entry.recordedAt > since)
+    .slice(-limit)
+    .map((entry) =>
+      'diff' in entry
+        ? { ...entry, diff: capDiff(entry.diff, DEFAULT_DIFF_CONFIG.maxModifications) }
+        : entry
+    );
+  return { events, count: events.length };
 }
 
 /** A registry element as a scope lookup reads it: its id and its host node. */

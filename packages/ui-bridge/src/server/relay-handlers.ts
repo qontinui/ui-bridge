@@ -10,11 +10,11 @@
  */
 
 import type { CommandRelay, QueueCommandOptions } from './command-relay';
+import { buildCapabilities } from './capabilities';
 import { diagnosticCatalog, mapInternalErrorCode, type UiBridgeErrorCode } from '../diagnostics';
 import { diagnosticCodeResponse } from './diagnostic-code';
 import { EMPTY_WAIT_PREDICATE_MESSAGE, predicateNamesAField } from '../core/wait-predicate';
 import { componentActionInvocation } from './component-action-invocation';
-import { scopedCallerRefusal } from './scoped-refusal';
 import { buildComponentNotFoundError } from './handlers';
 import { describeInnerFailure } from './inner-failure';
 import {
@@ -46,7 +46,6 @@ import type {
   UIBridgeServerHandlers,
   APIResponse,
   CapabilitiesResponse,
-  DOMChangeEvent,
   ElementStateQuery,
   HandlerContext,
   StateSummary,
@@ -244,6 +243,7 @@ const INSTRUMENT_UNAVAILABLE_CODES: readonly InstrumentUnavailableCode[] = [
   'IDLE_DETECTOR_UNAVAILABLE',
   'RENDER_LOG_UNAVAILABLE',
   'METRICS_UNAVAILABLE',
+  'CHANGE_BUFFER_UNAVAILABLE',
 ];
 
 /**
@@ -1413,33 +1413,6 @@ export function createRelayHandlers(
   // Backward-compatible wrapper: resolves recency from options or uses default
   function resolveRecency(opts?: { recency?: string }): RecencyType {
     return opts?.recency ? parseRecency(opts.recency) : defaultRecency;
-  }
-
-  // Change event ring buffer for push-based observation
-  const changeEventBuffer: DOMChangeEvent[] = [];
-  const MAX_CHANGE_EVENTS = 5000;
-  const changeEventSubscribers = new Set<(event: DOMChangeEvent) => void>();
-
-  function pushChangeEvent(event: DOMChangeEvent): void {
-    changeEventBuffer.push(event);
-    if (changeEventBuffer.length > MAX_CHANGE_EVENTS) {
-      changeEventBuffer.splice(0, changeEventBuffer.length - MAX_CHANGE_EVENTS);
-    }
-    // Mark snapshots stale when a change event arrives. The event names no
-    // tab or user, so every cache is marked: the cost is a refresh, never
-    // another user's data.
-    const now = Date.now();
-    for (const cache of [unscopedCache, ...scopedCaches.values()]) {
-      if (!cache.staleSince) cache.staleSince = now;
-    }
-    // Notify subscribers
-    for (const sub of changeEventSubscribers) {
-      try {
-        sub(event);
-      } catch {
-        /* subscriber errors are non-fatal */
-      }
-    }
   }
 
   const handlers: UIBridgeServerHandlers = {
@@ -3523,8 +3496,7 @@ export function createRelayHandlers(
         // so `elements` is an array; it is still read through `Array.isArray`
         // because an unknown is an answer and a throw here is not one.
         const cachedElements = (scope.cache.controlSnapshot as { elements?: unknown }).elements;
-        // A cache already marked stale (a DOM change event, or another call's
-        // failed fetch) is refreshed too, so `stale_input` below means the
+        // A cache another call's failed fetch marked stale is refreshed too, so `stale_input` below means the
         // refresh this call made (or awaited) failed, not an older attempt's.
         const outcome = await refreshSnapshotIfNeeded(
           scope,
@@ -3645,45 +3617,7 @@ export function createRelayHandlers(
     // ========================================================================
 
     async getCapabilities(): Promise<APIResponse<CapabilitiesResponse>> {
-      return success({
-        version,
-        categories: {
-          control: {
-            description: 'Element and component control',
-            endpoints: [
-              { method: 'GET', path: '/control/elements', description: 'List registered elements' },
-              { method: 'GET', path: '/control/snapshot', description: 'Get control snapshot' },
-              { method: 'POST', path: '/control/find', description: 'Find elements' },
-              {
-                method: 'POST',
-                path: '/control/element/:id/action',
-                description: 'Execute element action',
-              },
-            ],
-          },
-          ai: {
-            description: 'AI-native search and execution',
-            endpoints: [
-              { method: 'POST', path: '/ai/search', description: 'Semantic element search' },
-              {
-                method: 'POST',
-                path: '/ai/execute',
-                description: 'Natural language action execution',
-              },
-              { method: 'POST', path: '/ai/assert', description: 'UI assertion' },
-              { method: 'GET', path: '/ai/snapshot', description: 'Semantic snapshot' },
-            ],
-          },
-          debug: {
-            description: 'Debugging and diagnostics',
-            endpoints: [
-              { method: 'GET', path: '/debug/metrics', description: 'Server metrics' },
-              { method: 'GET', path: '/control/health', description: 'Health report' },
-              { method: 'GET', path: '/control/browser-events', description: 'Browser events' },
-            ],
-          },
-        },
-      });
+      return success(buildCapabilities(version));
     },
 
     // ========================================================================
@@ -3732,22 +3666,11 @@ export function createRelayHandlers(
     },
 
     // ========================================================================
-    // Change Observation (push-based)
+    // Change Observation
     // ========================================================================
 
     async getChangesSince(params, context) {
-      // The change-event buffer (fed by `__pushChangeEvent`) names no tab or
-      // user, so it is served to the unscoped caller only (§4.2).
-      if (context?.callerUserId) {
-        return {
-          ...scopedCallerRefusal('The change-event buffer'),
-          httpStatus: 403,
-        } as unknown as APIResponse<{ events: DOMChangeEvent[]; count: number }>;
-      }
-      const since = params?.since ?? 0;
-      const limit = params?.limit ?? 100;
-      const events = changeEventBuffer.filter((e) => e.timestamp > since).slice(-limit);
-      return success({ events, count: events.length });
+      return relayCommand('getChangesSince', params ?? {}, ctxOpts(context));
     },
 
     // Tier 3.1 — relay to browser context so the JS SDK can do registry polling
@@ -3885,18 +3808,6 @@ export function createRelayHandlers(
       renderLogEntries.push(entry);
       while (renderLogEntries.length > MAX_ENTRIES) renderLogEntries.shift();
     }
-  };
-
-  // Expose push-based change observation for external wiring
-  (handlers as unknown as Record<string, unknown>).__pushChangeEvent = pushChangeEvent;
-
-  (handlers as unknown as Record<string, unknown>).__subscribeChanges = (
-    callback: (event: DOMChangeEvent) => void
-  ): (() => void) => {
-    changeEventSubscribers.add(callback);
-    return () => {
-      changeEventSubscribers.delete(callback);
-    };
   };
 
   return handlers;

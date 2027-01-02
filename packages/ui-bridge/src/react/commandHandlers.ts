@@ -1970,6 +1970,8 @@ interface ChangeEntry {
 }
 let changeBufferEnabled = false;
 const changeBuffer: ChangeEntry[] = [];
+/** The buffer keeps the newest entries: nobody may ever drain it. */
+const MAX_CHANGE_ENTRIES = 1000;
 let changeObserver: MutationObserver | null = null;
 
 function enableChangeTracking() {
@@ -1989,6 +1991,9 @@ function enableChangeTracking() {
           removedNodes: m.removedNodes.length,
         },
       });
+    }
+    if (changeBuffer.length > MAX_CHANGE_ENTRIES) {
+      changeBuffer.splice(0, changeBuffer.length - MAX_CHANGE_ENTRIES);
     }
   });
   changeObserver.observe(document.body, {
@@ -2436,6 +2441,7 @@ function createRelayChangeTracker(
     states: stateSourceFromRegistry(liveRegistryView()),
   });
   if (idle) relayTrackerIdleDetectors.set(tracker, idle);
+  if (relayTracker) tracker.continueBufferOf(relayTracker);
   relayTracker = tracker;
   relayTrackerSource = source;
   relayTrackerSnapshots = { manager: snapshotManager, tracker };
@@ -2545,10 +2551,15 @@ export function __resetRelayForTest(): void {
   idleDetectorSource = null;
   idleDetectorRegistry = null;
   idleDetectorRegistryDetach = null;
+  relayTracker?.disableBuffer();
   relayTracker = null;
   relayTrackerSource = null;
   relayTrackerSnapshots = null;
   relayTrackerBuilds.clear();
+  changeObserver?.disconnect();
+  changeObserver = null;
+  changeBufferEnabled = false;
+  changeBuffer.length = 0;
   __clearRelayTrafficForTest();
 }
 
@@ -5941,19 +5952,33 @@ export async function executeCommand(
       );
     }
 
-    case 'enableChangeBuffer':
+    case 'enableChangeBuffer': {
       changeBufferEnabled = true;
       enableChangeTracking();
-      return { enabled: true, timestamp: Date.now() };
+      // The relay ChangeTracker buffers what each action changed, which
+      // `getChangesSince` answers.
+      const tracker = await getRelayChangeTracker(resolveRelayNetworkTracker());
+      // A disable may have come while the tracker was built.
+      if (changeBufferEnabled) await tracker.enableBuffer();
+      return { enabled: changeBufferEnabled, timestamp: Date.now() };
+    }
 
     case 'disableChangeBuffer':
       changeBufferEnabled = false;
+      relayTracker?.disableBuffer();
       return { enabled: false, timestamp: Date.now() };
 
     case 'drainChangeBuffer': {
       const drained = [...changeBuffer];
       changeBuffer.length = 0;
       return { changes: drained, count: drained.length, timestamp: Date.now() };
+    }
+
+    case 'getChangesSince': {
+      const typed = typedQuery(payload, EVENT_WINDOW_QUERY_TYPES);
+      if (!typed.ok) return queryValueFailure(typed);
+      const { changesSinceRead } = await import('../ai');
+      return changesSinceRead(relayTracker, typed.query as { since?: number; limit?: number });
     }
 
     case 'getChangeBufferSize':

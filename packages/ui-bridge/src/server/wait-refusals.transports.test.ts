@@ -26,6 +26,7 @@ const DOORS = {
 
 describe.each(Object.entries(DOORS))('%s', (_door, open) => {
   it('waitForRouteChange refuses an unknown matchMode, which would match any route', async () => {
+    // type-boundary: a matchMode outside the declared three is the input this refusal is about
     const pending = open().waitForRouteChange({
       toRoute: '/settings',
       matchMode: 'glob',
@@ -45,6 +46,7 @@ describe.each(Object.entries(DOORS))('%s', (_door, open) => {
   ])('waitForElementByCondition refuses %s', async (_case, request) => {
     const el = document.body.appendChild(document.createElement('button'));
     getGlobalRegistry().registerElement('first', el, { type: 'button', label: 'First' });
+    // type-boundary: a selector of no declared field is the input this refusal is about
     const answer = await open().waitForElementByCondition({
       ...request,
       timeout_ms: 100,
