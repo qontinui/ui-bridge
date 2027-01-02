@@ -30,10 +30,9 @@
 # qontinui-ci.yml's `build` job needs no separate mirror: every one of its steps
 # ("Type check", "Redaction surface ratchet", "Lint", "Build", "Test") is a
 # `--if-present` / `if [ -f … ]` guarded SUBSET of ci.yml's `lint-and-test`,
-# which is mirrored in full below. Its "Install dependencies" is `npm ci ||
-# npm install`, whose `||` fallback is a banned argv metacharacter and is also
-# strictly weaker than `npm ci` — a resolver free to move makes two dispatches
-# of one commit incomparable.
+# which is mirrored in full below. Its "Install dependencies" is a strict
+# `npm ci` like the mirrored one, run on the npm line publish.yml uses
+# (`npx --yes npm@11 ci`); this manifest runs the `npm ci` on PATH.
 #
 # ===========================================================================
 # WHAT THIS MANIFEST CANNOT EXPRESS
