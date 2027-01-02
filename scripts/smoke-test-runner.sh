@@ -383,7 +383,7 @@ run_t6() {
   fi
   # 403 body looks like: {"error":"command not in safelist","command":"...","allowed":[...]}
   # Check the raw body directly — pyjson's unwrap would hide the error key.
-  if echo "$body" | grep -iq "safelist"; then
+  if grep -iq "safelist" <<<"$body"; then
     pass "T6 tauri-proxy-deny (mentions safelist)"
   else
     fail "T6 tauri-proxy-deny: 403 but no 'safelist' in body: ${body}"

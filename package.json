@@ -38,6 +38,7 @@
     "release:tag": "node scripts/release.mjs tag",
     "release:check": "node scripts/release.mjs check",
     "release:test": "node scripts/release.test.mjs",
+    "publish:derive-tag:test": "node scripts/publish-derive-tag.test.mjs",
     "docs:check-symbols": "node scripts/check-docs-symbols.cjs",
     "docs:check-symbols:test": "node scripts/check-docs-symbols.test.cjs",
     "docs:check-members": "node scripts/check-docs-members.cjs",
