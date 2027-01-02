@@ -121,7 +121,11 @@ describe('registerWaitActions — dispatch wiring', () => {
       state: 'attached',
       timeout: 15_000,
     });
-    expect(result).toMatchObject({ waited: true, selector: '[data-row="account"]', state: 'attached' });
+    expect(result).toMatchObject({
+      waited: true,
+      selector: '[data-row="account"]',
+      state: 'attached',
+    });
     expect(typeof (result as { elapsedMs: number }).elapsedMs).toBe('number');
   });
 
