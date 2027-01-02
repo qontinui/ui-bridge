@@ -123,6 +123,9 @@ export class ReactHookFormAdapter implements FormFrameworkAdapter {
 
   private cachedInstances: Map<string, RHFFormInstance> | null = null;
 
+  /** The form element each instance was found through; an app-provided one has none. */
+  private formElements = new Map<string, HTMLFormElement>();
+
   /* ------ Interface methods ---------------------------------------------- */
 
   detect(): boolean {
@@ -217,6 +220,7 @@ export class ReactHookFormAdapter implements FormFrameworkAdapter {
     }
 
     const instances = new Map<string, RHFFormInstance>();
+    this.formElements.clear();
 
     // Source 1: explicit app-provided instances (highest priority)
     if (window.__UI_BRIDGE_RHF_FORMS__) {
@@ -248,6 +252,7 @@ export class ReactHookFormAdapter implements FormFrameworkAdapter {
         if (instance) {
           const id = form.id || nameOutsideBoundary(form) || `rhf-form-${idx}`;
           instances.set(id, instance);
+          this.formElements.set(id, form);
         }
         idx++;
       }
@@ -353,7 +358,7 @@ export class ReactHookFormAdapter implements FormFrameworkAdapter {
       // CLOSED when `domField` is null (registered-but-unmounted).
       const verdict = domField ? verdictOf(domField) : verdictFailClosed();
       const fieldState: FormFieldState = {
-        id: adapterFieldId(name, position, domField, verdict),
+        id: adapterFieldId(name, position, domField, this.formElements.get(formId), verdict),
         label: scrubContentRequired(this.getFieldLabel(name, domField), verdict),
         type: domField?.type || 'text',
         value: scrubValueRequired(this.stringifyValue(value), verdict),

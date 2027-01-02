@@ -357,7 +357,7 @@ const QUERY_PARAMS: Partial<Record<keyof UIBridgeServerHandlers, Record<string, 
   },
   getChangesSince: {
     since:
-      'number (epoch ms) — only changes recorded at or after this timestamp; drop the ones you have by `sequence`',
+      'number (epoch ms) — only changes recorded at or after this timestamp; drop an entry when both its `recordedAt` and its `sequence` match one you have',
     limit:
       'number (default 100) — the newest changes to return; `omitted` counts the older ones left out',
   },

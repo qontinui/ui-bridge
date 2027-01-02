@@ -174,7 +174,8 @@ const DEFAULT_CHANGES_LIMIT = 100;
  * left in the buffer, each diff capped as a drain caps it, and how many older
  * ones `limit` left out. `since` is inclusive: two changes can share a
  * millisecond, so a caller that passes its newest `recordedAt` loses none, and
- * drops the ones it has by `sequence`. While the buffer is not
+ * drops an entry when both its `recordedAt` and its `sequence` match one it has
+ * (`sequence` alone starts again with a new page). While the buffer is not
  * enabled nothing records, so the answer is UNKNOWN.
  */
 export function changesSinceRead(
