@@ -47,6 +47,7 @@ import { createBaseline, diffSnapshots } from './quality-diff';
 import type {
   QualityContext,
   QualityEvaluationReport,
+  QualityMergedEntries,
   QualityMetricId,
   QualityTextBlock,
   SnapshotBaseline,
@@ -251,11 +252,66 @@ export interface DesignCollectOptions {
   /** Attribute design properties to tokens (probes the page); default `true`. */
   attributeTokens?: boolean;
   /**
+   * Read each DOM node once, whatever number of entries it has (see
+   * `mergeEntries`); default `false`. Only `/design/evaluate` asks for it.
+   */
+  oncePerNode?: boolean;
+  /**
    * Add `structure` to each element (visibility, nearest registered ancestor,
    * scroll extent, scrubbed text of text-bearing elements, functional group);
    * default `false`. Only `/design/evaluate` reads it.
    */
   structure?: boolean;
+}
+
+type LiveElement = QualityElementSource & { element: HTMLElement };
+
+/** Types that say nothing about what an element is. */
+const UNSPECIFIC_TYPES: ReadonlySet<string> = new Set(['generic', 'content-generic']);
+
+const saysWhatItIs = (el: LiveElement): boolean =>
+  el.type !== undefined && !UNSPECIFIC_TYPES.has(el.type.toLowerCase());
+
+/** Tunable: elements listed in `mergedEntries`, at most. */
+const MERGED_ENTRIES_MAX = 20;
+
+/**
+ * One entry per DOM node. The registry keeps several for one node on purpose
+ * (an interactive row and a content row of one paragraph, under two ids), and
+ * a metric that compares entries would compare the node with itself. The first
+ * entry stands for the node, with the first type that says what it is and the
+ * first label.
+ */
+function mergeEntries(live: readonly LiveElement[]): {
+  live: LiveElement[];
+  mergedEntries?: QualityMergedEntries;
+} {
+  const entriesOf = new Map<HTMLElement, LiveElement[]>();
+  for (const el of live) {
+    const entries = entriesOf.get(el.element);
+    if (entries) entries.push(el);
+    else entriesOf.set(el.element, [el]);
+  }
+  const nodes = [...entriesOf.values()];
+  const doubled = nodes.filter((entries) => entries.length > 1);
+  return {
+    live: nodes.map((entries) => ({
+      ...entries[0],
+      type: (entries.find(saysWhatItIs) ?? entries[0]).type,
+      label: entries.find((el) => el.label)?.label,
+    })),
+    ...(doubled.length > 0
+      ? {
+          mergedEntries: {
+            count: doubled.length,
+            elements: doubled.slice(0, MERGED_ENTRIES_MAX).map(([kept, ...merged]) => ({
+              elementId: kept.id,
+              mergedIds: merged.map((el) => el.id),
+            })),
+          },
+        }
+      : {}),
+  };
 }
 
 /**
@@ -288,9 +344,10 @@ export function collectDesignBatch(
   elements: ElementDesignData[];
   textBlocks?: QualityTextBlock[];
   textBlocksTruncated?: boolean;
+  mergedEntries?: QualityMergedEntries;
 } & ReportedTokens {
   const wanted = elementIds ? new Set(elementIds) : null;
-  const live: Array<QualityElementSource & { element: HTMLElement }> = [];
+  const selected: LiveElement[] = [];
   for (const el of elements) {
     // A geometry-backed element's `element` is the host canvas its whole
     // scene shares (`core/geometry-element`): it has no node of its own, so
@@ -300,9 +357,12 @@ export function collectDesignBatch(
       el.element instanceof HTMLElement &&
       !isGeometryRow(el)
     ) {
-      live.push(el as QualityElementSource & { element: HTMLElement });
+      selected.push(el as LiveElement);
     }
   }
+  const { live, mergedEntries } = options.oncePerNode
+    ? mergeEntries(selected)
+    : { live: selected, mergedEntries: undefined };
   const customProperties =
     options.customProperties === false || typeof document === 'undefined'
       ? false
@@ -329,6 +389,7 @@ export function collectDesignBatch(
       ...(structure
         ? { textBlocks: structure.textBlocks, textBlocksTruncated: structure.textBlocksTruncated }
         : {}),
+      ...(mergedEntries ? { mergedEntries } : {}),
       // After the elements: the scopes they sit in are registered as they are read.
       ...(customProperties ? reportedTokensOf(customProperties.tokens) : noReportedTokens()),
     };
@@ -373,13 +434,15 @@ export function evaluateRegisteredQuality(
   const batch = collectDesignBatch(elements, elementIds, {
     customProperties: CUSTOM_PROPERTY_METRICS.some((id) => isMetricEnabled(context, id)),
     structure: STRUCTURE_METRICS.some((id) => isMetricEnabled(context, id)),
+    oncePerNode: true,
   });
   // A caller-supplied viewport is a hypothetical one: the document's measured
   // extent belongs to the window's, so it is attached only then.
-  return evaluateQuality(batch.elements, viewport ?? measuredViewport(), context, {
+  const report = evaluateQuality(batch.elements, viewport ?? measuredViewport(), context, {
     textBlocks: batch.textBlocks,
     textBlocksTruncated: batch.textBlocksTruncated,
   });
+  return batch.mergedEntries ? { ...report, mergedEntries: batch.mergedEntries } : report;
 }
 
 /**

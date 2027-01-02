@@ -135,6 +135,17 @@ export interface QualityContext {
 // ============================================================================
 
 /**
+ * Elements with more than one registry entry. Each is evaluated once, under
+ * its first id.
+ */
+export interface QualityMergedEntries {
+  /** How many elements that are. */
+  count: number;
+  /** The id each was evaluated under, and its other ids. At most 20. */
+  elements: Array<{ elementId: string; mergedIds: string[] }>;
+}
+
+/**
  * The `/design/evaluate` report. Values, not verdicts: scores and findings only.
  * There is deliberately no letter grade and no aggregate score (no weighted
  * overall, no UX sub-score) — a grade or a total is a judgment, and the standard a
@@ -149,6 +160,8 @@ export interface QualityEvaluationReport {
   viewport: ViewportDimensions;
   timestamp: number;
   durationMs: number;
+  /** The elements that had more than one registry entry; absent when none had. */
+  mergedEntries?: QualityMergedEntries;
 }
 
 // ============================================================================
