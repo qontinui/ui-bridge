@@ -435,6 +435,8 @@ const STRUCTURE_METRICS: readonly QualityMetricId[] = [
   'localDensityBalance',
   'horizontalBalance',
   'verticalBalance',
+  'spacingConsistency',
+  'spacingScaleAdherence',
   'wcagContrastCompliance',
   'colorHarmony',
   'saturationConsistency',

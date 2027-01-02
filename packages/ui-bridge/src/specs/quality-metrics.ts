@@ -1,7 +1,7 @@
 /**
  * Quality Metrics
  *
- * 22 metric functions measuring holistic UI quality across
+ * 28 metric functions measuring holistic UI quality across
  * density, spacing, color, typography, and consistency.
  * All functions are pure — no DOM or browser APIs.
  */
@@ -19,7 +19,14 @@ import { elementDensity, whitespaceRatio } from './quality/coverage';
 import { isInteractive } from './quality/functional-groups';
 import { readPalette, type ColourRole } from './quality/palette';
 import { parsePx, readBorder, readShadow } from './quality/surface-edge';
-import { buildGrids, siblingRows, type SiblingRow } from './quality/sibling-rows';
+import { buildGrids, siblingRows } from './quality/sibling-rows';
+import {
+  ALIGN_TOLERANCE,
+  hasGapsToCompare,
+  judgeGrids,
+  rowLinesByElement,
+  scoreRows,
+} from './quality/row-spacing';
 import {
   clip,
   contains,
@@ -554,10 +561,18 @@ export const alignmentConsistency: MetricFunction = (elements, _viewport) => {
 // Spacing (4 metrics)
 // ============================================================================
 
-export const spacingScaleAdherence: MetricFunction = (elements) => {
+/**
+ * The share of non-zero margins and paddings on the 4 px grid. An `auto` margin
+ * (`QualityPageData.autoMargins`) is as wide as the room that was left: nobody
+ * set that length, so it is counted and not judged.
+ */
+export const spacingScaleAdherence: MetricFunction = (elements, _viewport, page) => {
   const spacingValues: number[] = [];
+  let autoMargins = 0;
 
   for (const el of elements) {
+    const auto: readonly string[] = page?.autoMargins?.get(el.elementId) ?? [];
+    autoMargins += auto.length;
     for (const prop of [
       'marginTop',
       'marginRight',
@@ -568,14 +583,17 @@ export const spacingScaleAdherence: MetricFunction = (elements) => {
       'paddingBottom',
       'paddingLeft',
     ] as const) {
+      if (auto.includes(prop)) continue;
       const v = parsePx(el.styles[prop]);
       if (v > 0) spacingValues.push(v);
     }
   }
 
+  const margins = { autoMargins, marginsNotReadable: page?.marginsNotReadable ?? null };
   if (spacingValues.length === 0)
     return makeResult('spacingScaleAdherence', 'Spacing Scale Adherence', 'spacing', null, [], {
       unmeasured: 'no non-zero margin or padding',
+      ...margins,
     });
 
   const onGrid = spacingValues.filter((v) => v % 4 === 0).length;
@@ -599,224 +617,91 @@ export const spacingScaleAdherence: MetricFunction = (elements) => {
     'spacing',
     score,
     findings,
-    { ratio, total: spacingValues.length }
+    { ratio, total: spacingValues.length, ...margins }
   );
 };
 
 /**
- * Horizontal gaps between consecutive items of a row, each measured from the
- * furthest right edge so far. An overlap is not a
- * gap (a 0 would pull the CV of a regular row down), so it is left out and
- * counted.
- */
-function rowGaps(items: readonly ElementDesignData[]): { gaps: number[]; overlaps: number } {
-  const gaps: number[] = [];
-  let overlaps = 0;
-  // From the furthest right edge so far: an item nested in (or overlapping)
-  // an earlier one must not make the next gap read from its own short edge.
-  let maxRight = items.length > 0 ? items[0].rect.x + items[0].rect.width : 0;
-  for (let i = 1; i < items.length; i++) {
-    const gap = items[i].rect.x - maxRight;
-    if (gap < 0) overlaps++;
-    else gaps.push(gap);
-    maxRight = Math.max(maxRight, items[i].rect.x + items[i].rect.width);
-  }
-  return { gaps, overlaps };
-}
-
-/** The gap-count-weighted mean row score (100 − 100 × CV) over rows of 3+ siblings. */
-function scoreRows(measuredRows: readonly SiblingRow[]): {
-  score: number;
-  gapCount: number;
-  overlaps: number;
-  gappedRows: number;
-  unevenRowCount: number;
-  unevenIds: string[];
-} {
-  let gappedRows = 0;
-  let weighted = 0;
-  let gapCount = 0;
-  let overlaps = 0;
-  let unevenRowCount = 0;
-  const unevenIds: string[] = [];
-  for (const r of measuredRows) {
-    const g = rowGaps(r.items);
-    overlaps += g.overlaps;
-    if (g.gaps.length === 0) continue;
-    gappedRows++;
-    const rowScore = Math.max(0, 100 - coefficientOfVariation(g.gaps) * 100);
-    weighted += rowScore * g.gaps.length;
-    gapCount += g.gaps.length;
-    if (rowScore < 60) {
-      unevenRowCount++;
-      unevenIds.push(...r.items.map((el) => el.elementId));
-    }
-  }
-  return {
-    gappedRows,
-    score: gapCount > 0 ? weighted / gapCount : 100,
-    gapCount,
-    overlaps,
-    unevenRowCount,
-    unevenIds,
-  };
-}
-
-const ALIGN_TOLERANCE = 2;
-
-/** A column's left edges spread more than the alignment tolerance across rows. */
-function columnSpread(rows: readonly SiblingRow[], c: number): number {
-  const lefts = rows.map((r) => r.items[c].rect.x);
-  return Math.max(...lefts) - Math.min(...lefts);
-}
-
-/**
- * A flow column: not aligned, but each row's item starts a constant gap after
- * the previous item's right edge (spread of left − previous right ≤ 2 px)
- * while that previous item's width varies (spread > 2 px), as an inline badge
- * after a name of varying width does. Equal neighbour widths with a constant
- * offset are a shifted row, judged as misaligned. It follows its
- * neighbour, not a column line, so it is not judged for alignment. Column 0
- * has no previous item and is never flow.
- */
-function isFlowColumn(rows: readonly SiblingRow[], c: number): boolean {
-  if (c === 0 || columnSpread(rows, c) <= ALIGN_TOLERANCE) return false;
-  // With equal neighbour widths a constant offset means the whole row moved:
-  // judge the column. Flow needs a neighbour whose width actually varies.
-  const widths = rows.map((r) => r.items[c - 1].rect.width);
-  if (Math.max(...widths) - Math.min(...widths) <= ALIGN_TOLERANCE) return false;
-  const offsets = rows.map(
-    (r) => r.items[c].rect.x - (r.items[c - 1].rect.x + r.items[c - 1].rect.width)
-  );
-  return Math.max(...offsets) - Math.min(...offsets) <= ALIGN_TOLERANCE;
-}
-
-/**
- * Whether a stack of rows is a grid worth judging: at least one column after
- * the first that is not a flow column. Rows whose only later columns flow
- * from their neighbours (a list of name + badge) are a list, not a grid.
- */
-function hasJudgedColumn(g: { rows: SiblingRow[] }): boolean {
-  const n = g.rows[0].items.length;
-  for (let c = 1; c < n; c++) if (!isFlowColumn(g.rows, c)) return true;
-  return false;
-}
-
-/**
- * Column alignment of each grid: a column whose left edges spread more than
- * 2 px is misaligned. Flow columns are skipped and counted (`flowColumns`),
- * and leave the denominator.
- */
-function judgeGrids(grids: ReadonlyArray<{ parentId: string; rows: SiblingRow[] }>): {
-  report: Array<{ parentId: string; columns: number; misaligned: number; flowColumns: number }>;
-  columns: number;
-  misaligned: number;
-  misalignedIds: string[];
-} {
-  const report: Array<{
-    parentId: string;
-    columns: number;
-    misaligned: number;
-    flowColumns: number;
-  }> = [];
-  let columns = 0;
-  let misaligned = 0;
-  const misalignedIds: string[] = [];
-  for (const g of grids) {
-    const n = g.rows[0].items.length;
-    let gridMisaligned = 0;
-    let flowColumns = 0;
-    for (let c = 0; c < n; c++) {
-      if (isFlowColumn(g.rows, c)) {
-        flowColumns++;
-        continue;
-      }
-      if (columnSpread(g.rows, c) > ALIGN_TOLERANCE) {
-        gridMisaligned++;
-        misalignedIds.push(...g.rows.map((r) => r.items[c].elementId));
-      }
-    }
-    report.push({ parentId: g.parentId, columns: n, misaligned: gridMisaligned, flowColumns });
-    columns += n - flowColumns;
-    misaligned += gridMisaligned;
-  }
-  return { report, columns, misaligned, misalignedIds };
-}
-
-/**
- * How evenly sibling elements are spaced. Siblings are elements of one
+ * How evenly the elements of a row are spaced. A row is the elements of one
  * parent (`structure.parentId`; without collected structure, the elements of
- * one y band less any wrapper holding 2+ of them) in one 5 px y band. A row
- * of 3+ siblings not placed in a grid is scored by the CV of its gaps (a two-item row has one gap
- * and no variance of its own, e.g. a space-between header); an overlap is not
- * a gap, and is counted in `overlaps`. Vertically stacked rows of equal item
- * count (2+) under one parent, or under parents that share a parent, form a
- * grid, judged by column alignment: a column whose left edges spread more
- * than 2 px across rows is misaligned (its gaps vary by design: labels differ
- * in width). A flow column — not aligned, but a constant gap after a
- * neighbour of varying width, as an inline badge after a name — is not
- * judged and leaves the denominator (`grids[].flowColumns`); a stack whose
- * columns after the first are all flow is a list, not a grid. Rows side by
- * side (cards in a row) are not a grid. Row-to-row spacing is vertical, not
- * this metric's question.
+ * one y band less any wrapper holding 2+ of them) in one 5 px y band.
  *
- * score = (gap-count-weighted mean of 100 − 100 × CV over the measured rows
- * outside grids, or 100 when only grids are measured) × (1 − misaligned
- * columns / judged grid columns, flow columns excluded).
+ * A row with three or more things on its line is judged by its gaps
+ * (`scoreRows`). The page says what stands between two neighbours
+ * (`QualityPageData.rowLines`): a distance is cut at everything painted in it,
+ * with or without an entry, and a piece is a gap only when set spacing fills
+ * it. Room the layout left over (`freeSpaces`) pushes groups apart and is not
+ * uneven. A distance nobody can judge is counted in `notMeasured` and moves
+ * the score neither way; when those are the larger part, the gaps give no
+ * score. An overlap is no gap (`overlaps`).
+ *
+ * Vertically stacked rows of equal item count (2+) under one parent, or under
+ * parents that share a parent, form a grid, judged by column alignment
+ * (`judgeGrids`). Rows side by side (cards in a row) are not a grid.
+ * Row-to-row spacing is vertical, not this metric's question.
+ *
+ * score = (gap-weighted mean of 100 - 100 x CV over the compared gaps, or 100
+ * when only grids are measured) x (1 - misaligned columns / judged columns).
  */
-export const spacingConsistency: MetricFunction = (elements) => {
+export const spacingConsistency: MetricFunction = (elements, _viewport, page) => {
   const rendered = elements.filter(isRendered);
   const haveStructure = rendered.length > 0 && rendered.every((el) => el.structure !== undefined);
-  const rows = siblingRows(rendered, haveStructure);
-  const grids = buildGrids(rows, rendered, haveStructure).filter(hasJudgedColumn);
-  // A row placed in a grid is judged by column alignment alone: its gaps vary
-  // by design (a label, an input and a button), so its CV says nothing.
-  const inGrid = new Set(grids.flatMap((g) => g.rows));
-  const measuredRows = rows.filter((r) => r.items.length >= 3 && !inGrid.has(r));
-
-  if (measuredRows.length === 0 && grids.length === 0)
+  const lines = rowLinesByElement(page?.rowLines);
+  const allRows = siblingRows(rendered, haveStructure);
+  const rows = allRows.filter((r) => hasGapsToCompare(r, lines));
+  const grid = judgeGrids(buildGrids(allRows, rendered, haveStructure), lines);
+  const { score: rowScore, unevenRows, gappedRows, ...counted } = scoreRows(rows, lines);
+  const counts = {
+    groupBy: haveStructure ? 'parentId' : 'geometry',
+    rows: rows.length,
+    ...counted,
+    flowColumns: grid.flowColumns,
+    unknownColumns: grid.unknownColumns,
+  };
+  // Nothing to judge: never a 100 off nothing.
+  if (rowScore === null && grid.share === null) {
+    const distances = Object.values(counted.notMeasured).reduce((s, n) => s + n, 0);
+    const unknown = [
+      ...(distances > 0 ? [`${distances} distance(s) between siblings`] : []),
+      ...(grid.unknownColumns > 0 ? [`${grid.unknownColumns} column(s)`] : []),
+    ];
+    let unmeasured = 'no row of 3+ siblings and no grid';
+    if (unknown.length > 0) unmeasured = `${unknown.join(' and ')} could not be judged`;
+    // Groups that free space pushes apart.
+    else if (counted.freeSpaces + counted.singleGaps > 0)
+      unmeasured = 'no two gaps of one container to compare';
+    // An avatar stack.
+    else if (rows.length > 0) unmeasured = 'no gap between siblings measured';
     return makeResult('spacingConsistency', 'Spacing Consistency', 'spacing', null, [], {
-      unmeasured: 'no row of 3+ siblings and no grid',
-      groupBy: haveStructure ? 'parentId' : 'geometry',
+      unmeasured,
+      ...counts,
     });
-
-  const rowResult = scoreRows(measuredRows);
-  // Rows of 3+ whose siblings all overlap (an avatar stack) give no gap: never
-  // a 100 off zero gaps.
-  if (rowResult.gapCount === 0 && grids.length === 0)
-    return makeResult('spacingConsistency', 'Spacing Consistency', 'spacing', null, [], {
-      unmeasured: 'no gap between siblings measured',
-      groupBy: haveStructure ? 'parentId' : 'geometry',
-      overlaps: rowResult.overlaps,
-    });
-  const gridResult = judgeGrids(grids);
-  const { columns, misaligned } = gridResult;
-  const score = rowResult.score * (columns > 0 ? 1 - misaligned / columns : 1);
+  }
+  const { columns, misaligned } = grid;
+  const score = (rowScore ?? 100) * (grid.share ?? 1);
 
   const findings: MetricFinding[] = [];
-  if (rowResult.unevenRowCount > 0) {
+  if (unevenRows.length > 0) {
     findings.push({
       severity: 'warning',
-      message: `Uneven horizontal spacing between siblings in ${rowResult.unevenRowCount} of ${rowResult.gappedRows} row(s).`,
+      message: `Uneven horizontal spacing between siblings in ${unevenRows.length} of ${gappedRows} row(s).`,
       recommendation: 'Use uniform gap values between sibling elements of the same row.',
-      elementIds: rowResult.unevenIds.slice(0, 10),
+      elementIds: unevenRows.flatMap((r) => r.elementIds).slice(0, 10),
     });
   }
   if (misaligned > 0) {
     findings.push({
       severity: 'warning',
-      message: `${misaligned} of ${columns} grid column(s) are misaligned (left edges spread more than ${ALIGN_TOLERANCE}px across rows).`,
-      recommendation: 'Align each column of a repeated row layout to one left edge.',
-      elementIds: gridResult.misalignedIds.slice(0, 10),
+      message: `${misaligned} of ${columns} grid column(s) are misaligned (neither left edges, right edges nor centres stay within ${ALIGN_TOLERANCE}px across rows).`,
+      recommendation: 'Align each column of a repeated row layout to one edge.',
+      elementIds: grid.misalignedIds.slice(0, 10),
     });
   }
 
   return makeResult('spacingConsistency', 'Spacing Consistency', 'spacing', score, findings, {
-    groupBy: haveStructure ? 'parentId' : 'geometry',
-    rows: measuredRows.length,
-    grids: gridResult.report,
-    gapCount: rowResult.gapCount,
-    overlaps: rowResult.overlaps,
+    ...counts,
+    grids: grid.grids,
+    unevenRows: unevenRows.slice(0, 10),
   });
 };
 

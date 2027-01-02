@@ -36,6 +36,7 @@ import type { ElementDesignData } from '../../../core/types';
 import type { MetricFunction } from '../../quality-types';
 import { evaluateQuality } from '../../quality-evaluator';
 import { DESKTOP, el } from './fixtures';
+import { rowsAsPainted } from './painted-rows';
 
 /** A null score that says what was absent. */
 function expectUnmeasured(result: MetricResult): void {
@@ -703,7 +704,7 @@ function row(parentId: string, xs: number[], y = 20) {
 
 describe('spacingConsistency compares siblings and judges grids by alignment', () => {
   it('a card list of five label/value rows (values share x) scores 100, its grid aligned', () => {
-    const result = spacingConsistency(cardList(), DESKTOP);
+    const result = spacingConsistency(cardList(), DESKTOP, rowsAsPainted(cardList()));
     expect(result.score).toBe(100);
     expect(result.rawData?.groupBy).toBe('parentId');
     expect(result.rawData?.grids as Grid[]).toEqual([
@@ -712,10 +713,8 @@ describe('spacingConsistency compares siblings and judges grids by alignment', (
   });
 
   it('the same list with one value shifted 12 px reports that column misaligned and scores below 100', () => {
-    const result = spacingConsistency(
-      cardList((i) => (i === 3 ? 12 : 0)),
-      DESKTOP
-    );
+    const page = cardList((i) => (i === 3 ? 12 : 0));
+    const result = spacingConsistency(page, DESKTOP, rowsAsPainted(page));
     expect(result.rawData?.grids as Grid[]).toEqual([
       { parentId: 'list', columns: 2, misaligned: 1, flowColumns: 0 },
     ]);
@@ -725,14 +724,15 @@ describe('spacingConsistency compares siblings and judges grids by alignment', (
   it('a two-item header row with a 150 px gap contributes nothing', () => {
     // Header: two items, 150 px apart. Toolbar: four items, 16 px gaps.
     const page = [...row('header', [16, 226]), ...row('toolbar', [16, 92, 168, 244], 100)];
-    const result = spacingConsistency(page, DESKTOP);
+    const result = spacingConsistency(page, DESKTOP, rowsAsPainted(page));
     expect(result.score).toBe(100);
     expect(result.rawData?.gapCount).toBe(3);
   });
 
   it('a toolbar of siblings with gaps 8 / 24 / 40 scores below 60', () => {
     // x: 16, +60+8 = 84, +60+24 = 168, +60+40 = 268.
-    const result = spacingConsistency(row('toolbar', [16, 84, 168, 268]), DESKTOP);
+    const page = row('toolbar', [16, 84, 168, 268]);
+    const result = spacingConsistency(page, DESKTOP, rowsAsPainted(page));
     expect(result.score).toBeLessThan(60);
   });
 
@@ -748,7 +748,7 @@ describe('spacingConsistency compares siblings and judges grids by alignment', (
         { tagName: 'button', parentId: 'b' }
       ),
     ];
-    const result = spacingConsistency(page, DESKTOP);
+    const result = spacingConsistency(page, DESKTOP, rowsAsPainted(page));
     expect(result.score).toBe(100);
     expect(result.rawData?.gapCount).toBe(2);
   });
@@ -764,14 +764,15 @@ describe('spacingConsistency compares siblings and judges grids by alignment', (
     const page = [16, 92, 168, 244].map((x, i) =>
       el(`t${i}`, 'button', { x, y: 20, width: 60, height: 40 })
     );
-    const result = spacingConsistency(page, DESKTOP);
+    const result = spacingConsistency(page, DESKTOP, rowsAsPainted(page));
     expect(result.rawData?.groupBy).toBe('geometry');
     expect(result.score).toBe(100);
     expect(result.rawData?.gapCount).toBe(3);
   });
 
   it('no row of 3+ siblings and no grid is unmeasured', () => {
-    const result = spacingConsistency(row('header', [16, 226]), DESKTOP);
+    const page = row('header', [16, 226]);
+    const result = spacingConsistency(page, DESKTOP, rowsAsPainted(page));
     expect(result.score).toBeNull();
     expect(result.rawData?.unmeasured).toBe('no row of 3+ siblings and no grid');
   });
@@ -791,7 +792,7 @@ describe('spacingConsistency compares siblings and judges grids by alignment', (
         }
       ),
     ];
-    const result = spacingConsistency(page, DESKTOP);
+    const result = spacingConsistency(page, DESKTOP, rowsAsPainted(page));
     expect(result.score).toBe(100);
     expect(result.rawData?.gapCount).toBe(2);
   });
@@ -1145,7 +1146,7 @@ describe('spacingConsistency reads stacked grids, innermost row items and real g
         ),
       ]),
     ];
-    const result = spacingConsistency(page, DESKTOP);
+    const result = spacingConsistency(page, DESKTOP, rowsAsPainted(page));
     expect(result.rawData?.grids).toEqual([]);
     expect(result.score).toBe(100);
   });
@@ -1158,7 +1159,7 @@ describe('spacingConsistency reads stacked grids, innermost row items and real g
         el(`t${i}`, 'button', { x, y: 20, width: 60, height: 40 })
       ),
     ];
-    const result = spacingConsistency(page, DESKTOP);
+    const result = spacingConsistency(page, DESKTOP, rowsAsPainted(page));
     expect(result.rawData?.groupBy).toBe('geometry');
     expect(result.score).toBe(100);
     expect(result.rawData?.gapCount).toBe(3);
@@ -1166,7 +1167,8 @@ describe('spacingConsistency reads stacked grids, innermost row items and real g
 
   it('an overlap between siblings is not a 0 px gap; it is counted apart', () => {
     // x 16 (to 76), 60 (overlaps the first), then gaps of 16 and 16.
-    const result = spacingConsistency(row('toolbar', [16, 60, 136, 212]), DESKTOP);
+    const page = row('toolbar', [16, 60, 136, 212]);
+    const result = spacingConsistency(page, DESKTOP, rowsAsPainted(page));
     expect(result.score).toBe(100);
     expect(result.rawData?.gapCount).toBe(2);
     expect(result.rawData?.overlaps).toBe(1);
@@ -1348,7 +1350,8 @@ describe('the inline exception needs own text and non-link parent text', () => {
 
 describe('spacingConsistency needs a measured gap and real grid evidence', () => {
   it('a row whose siblings all overlap (an avatar stack) is unmeasured, not 100', () => {
-    const result = spacingConsistency(row('avatars', [16, 46, 76, 106]), DESKTOP);
+    const page = row('avatars', [16, 46, 76, 106]);
+    const result = spacingConsistency(page, DESKTOP, rowsAsPainted(page));
     expect(result.score).toBeNull();
     expect(result.rawData?.unmeasured).toBe('no gap between siblings measured');
     expect(result.rawData?.overlaps).toBe(3);
@@ -1356,7 +1359,7 @@ describe('spacingConsistency needs a measured gap and real grid evidence', () =>
 
   it('the uneven-row finding counts only rows that contributed a gap', () => {
     const page = [...row('avatars', [16, 46, 76]), ...row('toolbar', [16, 84, 168, 268], 100)];
-    const result = spacingConsistency(page, DESKTOP);
+    const result = spacingConsistency(page, DESKTOP, rowsAsPainted(page));
     expect(result.findings[0].message).toContain('in 1 of 1 row(s)');
   });
 
@@ -1368,7 +1371,7 @@ describe('spacingConsistency needs a measured gap and real grid evidence', () =>
       el('hero-title', 'heading', { x: 16, y: 200, width: 600, height: 60 }),
       el('cta', 'button', { x: 1100, y: 200, width: 160, height: 60 }),
     ];
-    const result = spacingConsistency(page, DESKTOP);
+    const result = spacingConsistency(page, DESKTOP, rowsAsPainted(page));
     expect(result.rawData?.grids ?? []).toEqual([]);
     expect(result.score).toBeNull();
   });
@@ -1419,7 +1422,7 @@ describe('spacingConsistency needs a measured gap and real grid evidence', () =>
         ),
       ]),
     ];
-    const result = spacingConsistency(page, DESKTOP);
+    const result = spacingConsistency(page, DESKTOP, rowsAsPainted(page));
     expect(result.rawData?.grids).toEqual([
       { parentId: 'form', columns: 2, misaligned: 1, flowColumns: 0 },
     ]);
@@ -1858,7 +1861,7 @@ describe('row gaps are measured from the furthest right edge so far', () => {
       el('t2', 'button', { x: 168, y: 20, width: 60, height: 40 }),
       el('t3', 'button', { x: 244, y: 20, width: 60, height: 40 }),
     ];
-    const result = spacingConsistency(page, DESKTOP);
+    const result = spacingConsistency(page, DESKTOP, rowsAsPainted(page));
     expect(result.rawData).toMatchObject({ gapCount: 3, overlaps: 1 });
     expect(result.score).toBe(100);
   });
@@ -1956,7 +1959,7 @@ describe('saturationConsistency excludes neutrals by OKLCH chroma and compares r
   });
 });
 
-describe('rows placed in a grid are judged by column alignment alone', () => {
+describe('rows placed in a grid are judged by their gaps and their columns', () => {
   it('an aligned 3-column grid (label, input, button over 3 rows) scores 100', () => {
     // Gaps per row are 144 and 20: as rows they would score 22.
     const page = [
@@ -1988,7 +1991,12 @@ describe('rows placed in a grid are judged by column alignment alone', () => {
         ),
       ]),
     ];
-    const result = spacingConsistency(page, DESKTOP);
+    // The label column is wider than its labels: the room before the input is left over.
+    const result = spacingConsistency(
+      page,
+      DESKTOP,
+      rowsAsPainted(page, (before) => (before.startsWith('lbl') ? 'free' : 'gap'))
+    );
     expect(result.rawData?.grids).toEqual([
       { parentId: 'form', columns: 3, misaligned: 0, flowColumns: 0 },
     ]);
@@ -2156,13 +2164,20 @@ describe('a flow column (left edge = previous right edge + a constant gap) is no
   ];
 
   it('name + inline badge list items are not a grid, so nothing is misaligned', () => {
-    const result = spacingConsistency(listRows(false), DESKTOP);
+    const page = listRows(false);
+    const result = spacingConsistency(page, DESKTOP, rowsAsPainted(page));
     expect(result.rawData?.grids ?? []).toEqual([]);
     expect(result.score).toBeNull();
   });
 
   it('with an aligned price column the grid stays, the badge column is flow, and nothing is penalised', () => {
-    const result = spacingConsistency(listRows(true), DESKTOP);
+    const page = listRows(true);
+    // The price stands in a track of its own: the room before it is left over.
+    const result = spacingConsistency(
+      page,
+      DESKTOP,
+      rowsAsPainted(page, (_, after) => (after.startsWith('price') ? 'free' : 'gap'))
+    );
     expect(result.rawData?.grids).toEqual([
       { parentId: 'list', columns: 3, misaligned: 0, flowColumns: 1 },
     ]);
@@ -2225,7 +2240,7 @@ describe('a shifted row of equal-width cells is misaligned, not flow', () => {
         ];
       }),
     ];
-    const result = spacingConsistency(page, DESKTOP);
+    const result = spacingConsistency(page, DESKTOP, rowsAsPainted(page));
     expect(result.rawData?.grids).toEqual([
       { parentId: 'table', columns: 3, misaligned: 3, flowColumns: 0 },
     ]);
@@ -2271,5 +2286,30 @@ describe('an all-zero shadow layer paints nothing, whatever its colour token', (
     const result = cardConsistency(cards, DESKTOP);
     expect(result.rawData?.cardCount).toBe(0);
     expect(result.rawData?.shadowUnreadable).toBe(0);
+  });
+});
+
+describe('spacingScaleAdherence judges the lengths somebody set', () => {
+  const box = { x: 0, y: 0, width: 100, height: 20 };
+  const page = [
+    el('auto', 'button', box, undefined, { marginLeft: '409.328px', paddingLeft: '8px' }),
+    el('set', 'button', box, undefined, { marginLeft: '13px', paddingLeft: '8px' }),
+  ];
+
+  it('an automatic margin is not off the grid, a set one of 13 px is', () => {
+    const data = {
+      autoMargins: new Map([['auto', ['marginLeft' as const]]]),
+      marginsNotReadable: 0,
+    };
+    const { score, findings, rawData } = spacingScaleAdherence(page, DESKTOP, data);
+    expect(Math.round(score ?? 0)).toBe(67);
+    expect(findings[0].recommendation).toContain('Off-grid values: 13px.');
+    expect(rawData).toMatchObject({ total: 3, autoMargins: 1, marginsNotReadable: 0 });
+  });
+
+  it('without page data every margin counts, and it says that nobody asked', () => {
+    const { score, rawData } = spacingScaleAdherence(page, DESKTOP);
+    expect(score).toBe(50);
+    expect(rawData).toMatchObject({ total: 4, autoMargins: 0, marginsNotReadable: null });
   });
 });
