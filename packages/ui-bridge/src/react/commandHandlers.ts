@@ -7571,8 +7571,10 @@ export async function executeCommand(
     // ======================================================================
 
     case 'getForms': {
-      const forms = Array.from(document.querySelectorAll('form')).map((f, i) => ({
-        id: f.id || `form-${i}`,
+      const formElements = Array.from(document.querySelectorAll('form'));
+      const ids = formIds(formElements);
+      const forms = formElements.map((f, i) => ({
+        id: ids[i],
         action: f.action,
         method: f.method,
         fields: Array.from(f.querySelectorAll('input, select, textarea')).map((inp) => {

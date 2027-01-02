@@ -112,6 +112,9 @@ export class FormikAdapter implements FormFrameworkAdapter {
 
   private cachedInstances: Map<string, FormikInstance> | null = null;
 
+  /** The form element each instance was found through; an app-provided one has none. */
+  private formElements = new Map<string, HTMLFormElement>();
+
   /* ------ Interface methods ---------------------------------------------- */
 
   detect(): boolean {
@@ -201,6 +204,7 @@ export class FormikAdapter implements FormFrameworkAdapter {
     }
 
     const instances = new Map<string, FormikInstance>();
+    this.formElements.clear();
 
     // Source 1: explicit app-provided instances (highest priority)
     if (window.__UI_BRIDGE_FORMIK_FORMS__) {
@@ -218,6 +222,7 @@ export class FormikAdapter implements FormFrameworkAdapter {
         if (instance) {
           const id = form.id || nameOutsideBoundary(form) || `formik-form-${idx}`;
           instances.set(id, instance);
+          this.formElements.set(id, form);
         }
         idx++;
       }
@@ -346,7 +351,7 @@ export class FormikAdapter implements FormFrameworkAdapter {
       // element to test, so redact rather than ship a store value un-gated.
       const verdict = domField ? verdictOf(domField) : verdictFailClosed();
       const fieldState: FormFieldState = {
-        id: adapterFieldId(name, position, domField, verdict),
+        id: adapterFieldId(name, position, domField, this.formElements.get(formId), verdict),
         label: scrubContentRequired(this.getFieldLabel(name, domField), verdict),
         type: domField?.type || 'text',
         value: scrubValueRequired(this.stringifyValue(value), verdict),

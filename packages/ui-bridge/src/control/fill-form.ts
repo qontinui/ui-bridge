@@ -8,7 +8,7 @@
 
 import type { FillResult, FillFieldResult, RegisteredElement } from '../core/types';
 import type { FillFormRequest } from './types';
-import { formIds } from '../ai/form-diff';
+import { formIds, type FormControl } from '../ai/form-diff';
 import { findElementByIdentifier } from '../core/element-identifier';
 import { isGeometryElement } from '../core/geometry-element';
 import { mapInternalErrorCode } from '../diagnostics';
@@ -166,6 +166,9 @@ export function fillSingleField(
   // a replace — route through the shared helper. `blur: true` preserves fill's
   // focus → input → change → blur lifecycle.
   if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
+    if (Array.isArray(value)) {
+      throw new Error(`The field takes one text, not ${JSON.stringify(value)}`);
+    }
     applyValueMutation(element, { value: String(value), mode: 'replace', blur: true });
     return;
   }
@@ -279,10 +282,13 @@ function controlsOfField(
   const standsForGroup = own && isCheckable(own) && own.name === key && typeof value !== 'boolean';
   if (own && !standsForGroup) return [own];
 
-  const scope = form ?? (own ? own.closest('form') : document.querySelector('form')) ?? document;
-  const byName = scope.querySelectorAll<HTMLElement>(
+  const scope = form ?? (own ? document : (document.querySelector('form') ?? document));
+  const byName = scope.querySelectorAll<FormControl>(
     ['input', 'select', 'textarea'].map((tag) => `${tag}[name="${cssStringBody(key)}"]`).join(', ')
   );
+  // A group is the controls of one form: another form's, or those of none, are
+  // other fields.
+  if (own) return Array.from(byName).filter((control) => control.form === own.form);
   if (byName.length > 0) return Array.from(byName);
   const found = findElementByIdentifier(key, form ?? document);
   return found && inForm(found) ? [found] : [];
