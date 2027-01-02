@@ -105,208 +105,180 @@ afterAll(async () => {
 });
 
 describe.skipIf(!PLAYWRIGHT_AVAILABLE)('inject settle smoke (deferred render)', () => {
-  it(
-    'ready() waits for deferred content to settle, so the first snapshot sees the form',
-    async () => {
-      const transport = createTransport({
-        kind: 'injected',
-        options: {
-          targetUrl: baseUrl,
-          readyTimeoutMs: 30_000,
-          settleQuietMs: 400,
-          settleTimeoutMs: 20_000,
-        },
-      });
-      transport.register('getControlSnapshot', (p: unknown, ctx: unknown) =>
-        (ctx as InjectedContext).execute('getControlSnapshot', p)
+  it('ready() waits for deferred content to settle, so the first snapshot sees the form', async () => {
+    const transport = createTransport({
+      kind: 'injected',
+      options: {
+        targetUrl: baseUrl,
+        readyTimeoutMs: 30_000,
+        settleQuietMs: 400,
+        settleTimeoutMs: 20_000,
+      },
+    });
+    transport.register('getControlSnapshot', (p: unknown, ctx: unknown) =>
+      (ctx as InjectedContext).execute('getControlSnapshot', p)
+    );
+
+    try {
+      await transport.ready(); // gated on settled by default
+
+      const snapshot = (await transport.dispatch('getControlSnapshot', {})) as unknown;
+      const snapText = JSON.stringify(snapshot).toLowerCase();
+      // The deferred form is present at the FIRST snapshot — no polling.
+      expect(snapText).toContain('password');
+      expect(snapText).toContain('sign in');
+      expect(snapText).not.toContain('loading');
+    } finally {
+      await transport.close().catch(() => {});
+    }
+  }, 60_000);
+
+  it('exposes settleState()/whenSettled() on the context, reporting elementCount', async () => {
+    const transport = createTransport({
+      kind: 'injected',
+      options: { targetUrl: baseUrl, readyTimeoutMs: 30_000, settleQuietMs: 400 },
+    });
+    let captured: InjectedContext | null = null;
+    transport.register('__ctx', (_p: unknown, ctx: unknown) => {
+      captured = ctx as InjectedContext;
+      return true;
+    });
+
+    try {
+      await transport.ready();
+      await transport.dispatch('__ctx');
+      expect(captured).not.toBeNull();
+      const state = await captured!.settleState();
+      expect(state.settled).toBe(true);
+      // The deferred form contributes interactive controls (2 inputs + button).
+      expect(state.elementCount).toBeGreaterThanOrEqual(3);
+    } finally {
+      await transport.close().catch(() => {});
+    }
+  }, 60_000);
+
+  it("un-settles when the page's own registry takes over, until that one is filled", async () => {
+    const transport = createTransport({
+      kind: 'injected',
+      options: { targetUrl: pageRegistryUrl, readyTimeoutMs: 30_000, settleQuietMs: 400 },
+    });
+    let captured: InjectedContext | null = null;
+    transport.register('__ctx', (_p: unknown, ctx: unknown) => {
+      captured = ctx as InjectedContext;
+      return true;
+    });
+    try {
+      await transport.ready();
+      await transport.dispatch('__ctx');
+      await captured!.page.waitForFunction(
+        () => Reflect.get(window, '__pageRegistryInstalled') === true
       );
+      const state = await captured!.whenSettled(20_000);
+      expect(state).toMatchObject({ settled: true, settledByTimeout: false, elementCount: 3 });
+    } finally {
+      await transport.close().catch(() => {});
+    }
+  }, 60_000);
 
-      try {
-        await transport.ready(); // gated on settled by default
+  it("with expectPageRegistry, ready() itself waits for the page's late provider", async () => {
+    const transport = createTransport({
+      kind: 'injected',
+      options: {
+        targetUrl: pageRegistryUrl,
+        readyTimeoutMs: 30_000,
+        settleQuietMs: 400,
+        settleTimeoutMs: 20_000,
+        expectPageRegistry: true,
+      },
+    });
+    let captured: InjectedContext | null = null;
+    transport.register('__ctx', (_p: unknown, ctx: unknown) => {
+      captured = ctx as InjectedContext;
+      return true;
+    });
+    try {
+      await transport.ready();
+      await transport.dispatch('__ctx');
+      expect(await captured!.settleState()).toMatchObject({
+        settled: true,
+        settledByTimeout: false,
+        elementCount: 3,
+      });
+    } finally {
+      await transport.close().catch(() => {});
+    }
+  }, 60_000);
 
-        const snapshot = (await transport.dispatch('getControlSnapshot', {})) as unknown;
-        const snapText = JSON.stringify(snapshot).toLowerCase();
-        // The deferred form is present at the FIRST snapshot — no polling.
-        expect(snapText).toContain('password');
-        expect(snapText).toContain('sign in');
-        expect(snapText).not.toContain('loading');
-      } finally {
-        await transport.close().catch(() => {});
-      }
-    },
-    60_000
-  );
+  it('with expectPageRegistry, ready() refuses a page that never installs a registry', async () => {
+    const transport = createTransport({
+      kind: 'injected',
+      options: {
+        targetUrl: baseUrl,
+        readyTimeoutMs: 30_000,
+        settleTimeoutMs: 4_000,
+        expectPageRegistry: true,
+      },
+    });
+    try {
+      await expect(transport.ready()).rejects.toMatchObject({
+        code: 'INJECTED_EXPECT_SELECTOR_UNMET',
+        message: expect.stringContaining('before the page installed its own') as string,
+      });
+    } finally {
+      await transport.close().catch(() => {});
+    }
+  }, 60_000);
 
-  it(
-    'exposes settleState()/whenSettled() on the context, reporting elementCount',
-    async () => {
-      const transport = createTransport({
-        kind: 'injected',
-        options: { targetUrl: baseUrl, readyTimeoutMs: 30_000, settleQuietMs: 400 },
-      });
-      let captured: InjectedContext | null = null;
-      transport.register('__ctx', (_p: unknown, ctx: unknown) => {
-        captured = ctx as InjectedContext;
-        return true;
-      });
-
-      try {
-        await transport.ready();
-        await transport.dispatch('__ctx');
-        expect(captured).not.toBeNull();
-        const state = await captured!.settleState();
-        expect(state.settled).toBe(true);
-        // The deferred form contributes interactive controls (2 inputs + button).
-        expect(state.elementCount).toBeGreaterThanOrEqual(3);
-      } finally {
-        await transport.close().catch(() => {});
-      }
-    },
-    60_000
-  );
-
-  it(
-    "un-settles when the page's own registry takes over, until that one is filled",
-    async () => {
-      const transport = createTransport({
-        kind: 'injected',
-        options: { targetUrl: pageRegistryUrl, readyTimeoutMs: 30_000, settleQuietMs: 400 },
-      });
-      let captured: InjectedContext | null = null;
-      transport.register('__ctx', (_p: unknown, ctx: unknown) => {
-        captured = ctx as InjectedContext;
-        return true;
-      });
-      try {
-        await transport.ready();
-        await transport.dispatch('__ctx');
-        await captured!.page.waitForFunction(
-          () => Reflect.get(window, '__pageRegistryInstalled') === true
-        );
-        const state = await captured!.whenSettled(20_000);
-        expect(state).toMatchObject({ settled: true, settledByTimeout: false, elementCount: 3 });
-      } finally {
-        await transport.close().catch(() => {});
-      }
-    },
-    60_000
-  );
-
-  it(
-    "with expectPageRegistry, ready() itself waits for the page's late provider",
-    async () => {
-      const transport = createTransport({
-        kind: 'injected',
-        options: {
-          targetUrl: pageRegistryUrl,
-          readyTimeoutMs: 30_000,
-          settleQuietMs: 400,
-          settleTimeoutMs: 20_000,
-          expectPageRegistry: true,
-        },
-      });
-      let captured: InjectedContext | null = null;
-      transport.register('__ctx', (_p: unknown, ctx: unknown) => {
-        captured = ctx as InjectedContext;
-        return true;
-      });
-      try {
-        await transport.ready();
-        await transport.dispatch('__ctx');
-        expect(await captured!.settleState()).toMatchObject({
-          settled: true,
-          settledByTimeout: false,
-          elementCount: 3,
-        });
-      } finally {
-        await transport.close().catch(() => {});
-      }
-    },
-    60_000
-  );
-
-  it(
-    'with expectPageRegistry, ready() refuses a page that never installs a registry',
-    async () => {
-      const transport = createTransport({
-        kind: 'injected',
-        options: {
-          targetUrl: baseUrl,
-          readyTimeoutMs: 30_000,
-          settleTimeoutMs: 4_000,
-          expectPageRegistry: true,
-        },
-      });
-      try {
-        await expect(transport.ready()).rejects.toMatchObject({
-          code: 'INJECTED_EXPECT_SELECTOR_UNMET',
-          message: expect.stringContaining('before the page installed its own') as string,
-        });
-      } finally {
-        await transport.close().catch(() => {});
-      }
-    },
-    60_000
-  );
-
-  it(
-    "ready() refuses a page whose own registry stays empty, and says that is why",
-    async () => {
-      const transport = createTransport({
-        kind: 'injected',
-        options: {
-          targetUrl: `${pageRegistryUrl}-empty`,
-          readyTimeoutMs: 30_000,
-          // Longer than the 1200 ms hydration, so only the cap can settle it.
-          settleQuietMs: 2_000,
-          settleTimeoutMs: 4_000,
-          expectSelector: '#never-mounts',
-        },
-      });
-      try {
-        const refusal = await transport.ready().then(
-          () => null,
-          (error: unknown) => error as { code: string; message: string }
-        );
-        expect(refusal?.code).toBe('INJECTED_EXPECT_SELECTOR_UNMET');
-        expect(refusal?.message).toContain("the page's own UI Bridge registry");
-        expect(refusal?.message).toContain("'#never-mounts'");
-      } finally {
-        await transport.close().catch(() => {});
-      }
-    },
-    60_000
-  );
-
-  it(
-    'with waitForSettle=false, ready() can resolve before the deferred form paints',
-    async () => {
-      const transport = createTransport({
-        kind: 'injected',
-        options: { targetUrl: formNeverMountsUrl, readyTimeoutMs: 30_000, waitForSettle: false },
-      });
-      transport.register('getControlSnapshot', (p: unknown, ctx: unknown) =>
-        (ctx as InjectedContext).execute('getControlSnapshot', p)
+  it('ready() refuses a page whose own registry stays empty, and says that is why', async () => {
+    const transport = createTransport({
+      kind: 'injected',
+      options: {
+        targetUrl: `${pageRegistryUrl}-empty`,
+        readyTimeoutMs: 30_000,
+        // Longer than the 1200 ms hydration, so only the cap can settle it.
+        settleQuietMs: 2_000,
+        settleTimeoutMs: 4_000,
+        expectSelector: '#never-mounts',
+      },
+    });
+    try {
+      const refusal = await transport.ready().then(
+        () => null,
+        (error: unknown) => error as { code: string; message: string }
       );
+      expect(refusal?.code).toBe('INJECTED_EXPECT_SELECTOR_UNMET');
+      expect(refusal?.message).toContain("the page's own UI Bridge registry");
+      expect(refusal?.message).toContain("'#never-mounts'");
+    } finally {
+      await transport.close().catch(() => {});
+    }
+  }, 60_000);
 
-      try {
-        await transport.ready(); // ready-only: returns at DOM-ready, pre-deferred-render
-        const snapshot = (await transport.dispatch('getControlSnapshot', {})) as {
-          elements?: Array<{ category?: string }>;
-        };
-        // Pre-fix behavior: the form isn't there yet at ready-only time. This
-        // documents WHY settle-gating is the default. The page never mounts the
-        // form, so a slow host cannot see it early; a gated ready() would throw
-        // here, as nothing settle counts ever registers. (The skeleton's heading
-        // is a content row, which settle does not count.)
-        const counted = (snapshot.elements ?? []).filter((e) => e.category !== 'content');
-        expect(counted).toEqual([]);
-      } finally {
-        await transport.close().catch(() => {});
-      }
-    },
-    60_000
-  );
+  it('with waitForSettle=false, ready() can resolve before the deferred form paints', async () => {
+    const transport = createTransport({
+      kind: 'injected',
+      options: { targetUrl: formNeverMountsUrl, readyTimeoutMs: 30_000, waitForSettle: false },
+    });
+    transport.register('getControlSnapshot', (p: unknown, ctx: unknown) =>
+      (ctx as InjectedContext).execute('getControlSnapshot', p)
+    );
+
+    try {
+      await transport.ready(); // ready-only: returns at DOM-ready, pre-deferred-render
+      const snapshot = (await transport.dispatch('getControlSnapshot', {})) as {
+        elements?: Array<{ category?: string }>;
+      };
+      // Pre-fix behavior: the form isn't there yet at ready-only time. This
+      // documents WHY settle-gating is the default. The page never mounts the
+      // form, so a slow host cannot see it early; a gated ready() would throw
+      // here, as nothing settle counts ever registers. (The skeleton's heading
+      // is a content row, which settle does not count.)
+      const counted = (snapshot.elements ?? []).filter((e) => e.category !== 'content');
+      expect(counted).toEqual([]);
+    } finally {
+      await transport.close().catch(() => {});
+    }
+  }, 60_000);
 });
 
 /**
@@ -396,182 +368,162 @@ afterAll(async () => {
 });
 
 describe.skipIf(!PLAYWRIGHT_AVAILABLE)('inject settle smoke (expectSelector gate)', () => {
-  it(
-    'expectSelector waits for the lazily-mounted form past the quiet window',
-    async () => {
-      const transport = createTransport({
-        kind: 'injected',
-        options: {
-          targetUrl: chromeUrl,
-          readyTimeoutMs: 30_000,
-          settleQuietMs: 400,
-          settleTimeoutMs: 20_000,
-          expectSelector: '#login',
-        },
+  it('expectSelector waits for the lazily-mounted form past the quiet window', async () => {
+    const transport = createTransport({
+      kind: 'injected',
+      options: {
+        targetUrl: chromeUrl,
+        readyTimeoutMs: 30_000,
+        settleQuietMs: 400,
+        settleTimeoutMs: 20_000,
+        expectSelector: '#login',
+      },
+    });
+    transport.register('getControlSnapshot', (p: unknown, ctx: unknown) =>
+      (ctx as InjectedContext).execute('getControlSnapshot', p)
+    );
+
+    try {
+      await transport.ready(); // gated on #login, not the chrome
+      const snapshot = (await transport.dispatch('getControlSnapshot', {})) as unknown;
+      const snapText = JSON.stringify(snapshot).toLowerCase();
+      // The lazily-mounted form is present at the first snapshot.
+      expect(snapText).toContain('password');
+      expect(snapText).toContain('sign in');
+    } finally {
+      await transport.close().catch(() => {});
+    }
+  }, 60_000);
+
+  it('ready() throws INJECTED_EXPECT_SELECTOR_UNMET when the gated control never appears', async () => {
+    const transport = createTransport({
+      kind: 'injected',
+      options: {
+        targetUrl: chromeOnlyUrl,
+        readyTimeoutMs: 30_000,
+        settleQuietMs: 300,
+        settleTimeoutMs: 1_500, // short cap: #login never mounts here
+        expectSelector: '#login',
+      },
+    });
+
+    try {
+      await expect(transport.ready()).rejects.toMatchObject({
+        code: 'INJECTED_EXPECT_SELECTOR_UNMET',
       });
-      transport.register('getControlSnapshot', (p: unknown, ctx: unknown) =>
-        (ctx as InjectedContext).execute('getControlSnapshot', p)
+    } finally {
+      await transport.close().catch(() => {});
+    }
+  }, 60_000);
+
+  it('the UNMET error carries a structured registered-element digest when obtainable', async () => {
+    // The chrome-only page DOES register interactive elements (the nav
+    // button) — it just never mounts #login. The error must let callers see
+    // WHAT registered, so "page healthy but shaped differently" is
+    // distinguishable from "inject failed / page empty".
+    const transport = createTransport({
+      kind: 'injected',
+      options: {
+        targetUrl: chromeOnlyUrl,
+        readyTimeoutMs: 30_000,
+        settleQuietMs: 300,
+        settleTimeoutMs: 1_500,
+        expectSelector: '#login',
+      },
+    });
+
+    try {
+      const err = await transport.ready().then(
+        () => null,
+        (e: unknown) => e
       );
-
-      try {
-        await transport.ready(); // gated on #login, not the chrome
-        const snapshot = (await transport.dispatch('getControlSnapshot', {})) as unknown;
-        const snapText = JSON.stringify(snapshot).toLowerCase();
-        // The lazily-mounted form is present at the first snapshot.
-        expect(snapText).toContain('password');
-        expect(snapText).toContain('sign in');
-      } finally {
-        await transport.close().catch(() => {});
+      expect(err).toMatchObject({ code: 'INJECTED_EXPECT_SELECTOR_UNMET' });
+      const details = (err as { details?: unknown }).details as {
+        registeredElements: Array<{ id: string; role?: string; label?: string }>;
+        elementCount: number;
+      };
+      expect(details).toBeDefined();
+      expect(Array.isArray(details.registeredElements)).toBe(true);
+      expect(details.registeredElements.length).toBeGreaterThanOrEqual(1);
+      expect(details.registeredElements.length).toBeLessThanOrEqual(10);
+      for (const el of details.registeredElements) {
+        expect(typeof el.id).toBe('string');
       }
-    },
-    60_000
-  );
+      expect(details.elementCount).toBeGreaterThanOrEqual(1);
+      // The message gains a one-line human-readable summary.
+      expect(String((err as Error).message)).toContain('Registered:');
+    } finally {
+      await transport.close().catch(() => {});
+    }
+  }, 60_000);
 
-  it(
-    'ready() throws INJECTED_EXPECT_SELECTOR_UNMET when the gated control never appears',
-    async () => {
-      const transport = createTransport({
-        kind: 'injected',
-        options: {
-          targetUrl: chromeOnlyUrl,
-          readyTimeoutMs: 30_000,
-          settleQuietMs: 300,
-          settleTimeoutMs: 1_500, // short cap: #login never mounts here
-          expectSelector: '#login',
-        },
-      });
+  it('settleState reports settledByTimeout + expectSatisfied=false on the unmet page (no-settle escape)', async () => {
+    // With waitForSettle=false ready() does not throw, so a driver can still
+    // inspect the state machine's verdict directly.
+    const transport = createTransport({
+      kind: 'injected',
+      options: {
+        targetUrl: chromeOnlyUrl,
+        readyTimeoutMs: 30_000,
+        settleQuietMs: 300,
+        settleTimeoutMs: 1_500,
+        expectSelector: '#login',
+        waitForSettle: false,
+      },
+    });
+    let captured: InjectedContext | null = null;
+    transport.register('__ctx', (_p: unknown, ctx: unknown) => {
+      captured = ctx as InjectedContext;
+      return true;
+    });
 
-      try {
-        await expect(transport.ready()).rejects.toMatchObject({
-          code: 'INJECTED_EXPECT_SELECTOR_UNMET',
-        });
-      } finally {
-        await transport.close().catch(() => {});
-      }
-    },
-    60_000
-  );
+    try {
+      await transport.ready();
+      await transport.dispatch('__ctx');
+      const state = await captured!.whenSettled(5_000);
+      expect(state.settled).toBe(true);
+      expect(state.settledByTimeout).toBe(true);
+      expect(state.expectSatisfied).toBe(false);
+    } finally {
+      await transport.close().catch(() => {});
+    }
+  }, 60_000);
 
-  it(
-    'the UNMET error carries a structured registered-element digest when obtainable',
-    async () => {
-      // The chrome-only page DOES register interactive elements (the nav
-      // button) — it just never mounts #login. The error must let callers see
-      // WHAT registered, so "page healthy but shaped differently" is
-      // distinguishable from "inject failed / page empty".
-      const transport = createTransport({
-        kind: 'injected',
-        options: {
-          targetUrl: chromeOnlyUrl,
-          readyTimeoutMs: 30_000,
-          settleQuietMs: 300,
-          settleTimeoutMs: 1_500,
-          expectSelector: '#login',
-        },
-      });
+  it('ready() throws on a genuinely empty page even with NO expectSelector (0-element BLOCKED)', async () => {
+    // No expectSelector: the default gate is "≥1 element registered". An empty
+    // page never satisfies it, so the settle cap fires with expectSatisfied:false
+    // and afterLaunch throws rather than handing back a control-less page.
+    const transport = createTransport({
+      kind: 'injected',
+      options: {
+        targetUrl: emptyUrl,
+        readyTimeoutMs: 30_000,
+        settleQuietMs: 300,
+        settleTimeoutMs: 1_500, // short cap: nothing interactive ever mounts
+      },
+    });
 
-      try {
-        const err = await transport.ready().then(
-          () => null,
-          (e: unknown) => e
-        );
-        expect(err).toMatchObject({ code: 'INJECTED_EXPECT_SELECTOR_UNMET' });
-        const details = (err as { details?: unknown }).details as {
-          registeredElements: Array<{ id: string; role?: string; label?: string }>;
-          elementCount: number;
-        };
-        expect(details).toBeDefined();
-        expect(Array.isArray(details.registeredElements)).toBe(true);
-        expect(details.registeredElements.length).toBeGreaterThanOrEqual(1);
-        expect(details.registeredElements.length).toBeLessThanOrEqual(10);
-        for (const el of details.registeredElements) {
-          expect(typeof el.id).toBe('string');
-        }
-        expect(details.elementCount).toBeGreaterThanOrEqual(1);
-        // The message gains a one-line human-readable summary.
-        expect(String((err as Error).message)).toContain('Registered:');
-      } finally {
-        await transport.close().catch(() => {});
-      }
-    },
-    60_000
-  );
-
-  it(
-    'settleState reports settledByTimeout + expectSatisfied=false on the unmet page (no-settle escape)',
-    async () => {
-      // With waitForSettle=false ready() does not throw, so a driver can still
-      // inspect the state machine's verdict directly.
-      const transport = createTransport({
-        kind: 'injected',
-        options: {
-          targetUrl: chromeOnlyUrl,
-          readyTimeoutMs: 30_000,
-          settleQuietMs: 300,
-          settleTimeoutMs: 1_500,
-          expectSelector: '#login',
-          waitForSettle: false,
-        },
-      });
-      let captured: InjectedContext | null = null;
-      transport.register('__ctx', (_p: unknown, ctx: unknown) => {
-        captured = ctx as InjectedContext;
-        return true;
-      });
-
-      try {
-        await transport.ready();
-        await transport.dispatch('__ctx');
-        const state = await captured!.whenSettled(5_000);
-        expect(state.settled).toBe(true);
-        expect(state.settledByTimeout).toBe(true);
-        expect(state.expectSatisfied).toBe(false);
-      } finally {
-        await transport.close().catch(() => {});
-      }
-    },
-    60_000
-  );
-
-  it(
-    'ready() throws on a genuinely empty page even with NO expectSelector (0-element BLOCKED)',
-    async () => {
-      // No expectSelector: the default gate is "≥1 element registered". An empty
-      // page never satisfies it, so the settle cap fires with expectSatisfied:false
-      // and afterLaunch throws rather than handing back a control-less page.
-      const transport = createTransport({
-        kind: 'injected',
-        options: {
-          targetUrl: emptyUrl,
-          readyTimeoutMs: 30_000,
-          settleQuietMs: 300,
-          settleTimeoutMs: 1_500, // short cap: nothing interactive ever mounts
-        },
-      });
-
-      try {
-        const err = await transport.ready().then(
-          () => null,
-          (e: unknown) => e
-        );
-        expect(err).not.toBeNull();
-        expect(err).toMatchObject({ code: 'INJECTED_EXPECT_SELECTOR_UNMET' });
-        // The no-selector branch names the empty registry, not a selector.
-        expect(String((err as Error).message)).toContain('empty registry');
-        // The digest is obtainable (page realm healthy) and confirms the
-        // registry is genuinely empty — no misleading 'Registered:' summary.
-        const details = (err as { details?: unknown }).details as {
-          registeredElements: unknown[];
-          elementCount: number;
-        };
-        expect(details).toBeDefined();
-        expect(details.registeredElements).toEqual([]);
-        expect(details.elementCount).toBe(0);
-        expect(String((err as Error).message)).not.toContain('Registered:');
-      } finally {
-        await transport.close().catch(() => {});
-      }
-    },
-    60_000
-  );
+    try {
+      const err = await transport.ready().then(
+        () => null,
+        (e: unknown) => e
+      );
+      expect(err).not.toBeNull();
+      expect(err).toMatchObject({ code: 'INJECTED_EXPECT_SELECTOR_UNMET' });
+      // The no-selector branch names the empty registry, not a selector.
+      expect(String((err as Error).message)).toContain('empty registry');
+      // The digest is obtainable (page realm healthy) and confirms the
+      // registry is genuinely empty — no misleading 'Registered:' summary.
+      const details = (err as { details?: unknown }).details as {
+        registeredElements: unknown[];
+        elementCount: number;
+      };
+      expect(details).toBeDefined();
+      expect(details.registeredElements).toEqual([]);
+      expect(details.elementCount).toBe(0);
+      expect(String((err as Error).message)).not.toContain('Registered:');
+    } finally {
+      await transport.close().catch(() => {});
+    }
+  }, 60_000);
 });

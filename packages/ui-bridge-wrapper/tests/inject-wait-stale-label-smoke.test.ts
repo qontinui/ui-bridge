@@ -79,66 +79,61 @@ afterAll(async () => {
 describe.skipIf(!PLAYWRIGHT_AVAILABLE)(
   'inject smoke — late-arriving row + a label that changed after discovery',
   () => {
-    it(
-      'a two-step exec (waitForSelector, discover) awaits the row and reads the CURRENT label',
-      async () => {
-        const args = parseArgs([
-          '--url',
-          baseUrl,
-          '--exec',
-          'waitForSelector {"selector":"[data-account-row]","timeoutMs":15000}',
-          '--exec',
-          'discover {}',
-          '--ready-timeout',
-          '30000',
-        ]);
-        // The whole point of B2: no one-shot gate is configured.
-        expect(args.expectSelector).toBeNull();
-        expect(buildTransportOptions(args).expectSelector).toBeUndefined();
-        expect(args.execActions.map((a) => a.action)).toEqual(['waitForSelector', 'discover']);
+    it('a two-step exec (waitForSelector, discover) awaits the row and reads the CURRENT label', async () => {
+      const args = parseArgs([
+        '--url',
+        baseUrl,
+        '--exec',
+        'waitForSelector {"selector":"[data-account-row]","timeoutMs":15000}',
+        '--exec',
+        'discover {}',
+        '--ready-timeout',
+        '30000',
+      ]);
+      // The whole point of B2: no one-shot gate is configured.
+      expect(args.expectSelector).toBeNull();
+      expect(buildTransportOptions(args).expectSelector).toBeUndefined();
+      expect(args.execActions.map((a) => a.action)).toEqual(['waitForSelector', 'discover']);
 
-        const transport = createTransport({
-          kind: 'injected',
-          options: buildTransportOptions(args),
-        });
-        registerWaitActions(transport);
+      const transport = createTransport({
+        kind: 'injected',
+        options: buildTransportOptions(args),
+      });
+      registerWaitActions(transport);
 
-        try {
-          await transport.ready();
+      try {
+        await transport.ready();
 
-          // Step 1 — the CLI-side wait. Without it the next step races the
-          // page's own 1200ms mutation.
-          const waited = (await transport.dispatch('waitForSelector', args.execActions[0]!
-            .payload)) as { waited: boolean; elapsedMs: number };
-          expect(waited.waited).toBe(true);
+        // Step 1 — the CLI-side wait. Without it the next step races the
+        // page's own 1200ms mutation.
+        const waited = (await transport.dispatch(
+          'waitForSelector',
+          args.execActions[0]!.payload
+        )) as { waited: boolean; elapsedMs: number };
+        expect(waited.waited).toBe(true);
 
-          // Step 2 — the read, forwarded into the page exactly as the CLI does.
-          transport.register('discover', (params: unknown, ctx: unknown) =>
-            (ctx as { execute(a: string, p?: unknown): Promise<unknown> }).execute(
-              'discover',
-              params
-            )
-          );
-          const found = (await transport.dispatch('discover', {})) as {
-            elements: { id: string; label?: string; accessibleName?: string }[];
-          };
+        // Step 2 — the read, forwarded into the page exactly as the CLI does.
+        transport.register('discover', (params: unknown, ctx: unknown) =>
+          (ctx as { execute(a: string, p?: unknown): Promise<unknown> }).execute('discover', params)
+        );
+        const found = (await transport.dispatch('discover', {})) as {
+          elements: { id: string; label?: string; accessibleName?: string }[];
+        };
 
-          // B2: the late rows are present.
-          const rows = found.elements.filter((e) => (e.label ?? '').startsWith('Account row'));
-          expect(rows).toHaveLength(2);
+        // B2: the late rows are present.
+        const rows = found.elements.filter((e) => (e.label ?? '').startsWith('Account row'));
+        expect(rows).toHaveLength(2);
 
-          // B1: the card's label is the CURRENT aria-label, not the one cached
-          // at first discovery.
-          const card = found.elements.find((e) => (e.label ?? '').includes('Account Usage'));
-          expect(card).toBeDefined();
-          expect(card!.label).toBe('Section: Account Usage (2 accounts)');
-          // ...and it agrees with the live-derived field beside it.
-          expect(card!.accessibleName).toBe('Section: Account Usage (2 accounts)');
-        } finally {
-          await transport.close().catch(() => {});
-        }
-      },
-      90_000
-    );
+        // B1: the card's label is the CURRENT aria-label, not the one cached
+        // at first discovery.
+        const card = found.elements.find((e) => (e.label ?? '').includes('Account Usage'));
+        expect(card).toBeDefined();
+        expect(card!.label).toBe('Section: Account Usage (2 accounts)');
+        // ...and it agrees with the live-derived field beside it.
+        expect(card!.accessibleName).toBe('Section: Account Usage (2 accounts)');
+      } finally {
+        await transport.close().catch(() => {});
+      }
+    }, 90_000);
   }
 );
